@@ -3,6 +3,7 @@ package com.gtnewhorizons.angelica.rendering.items;
 import com.dhj.actinium.render.FastLitItemDisplayListCache;
 import com.dhj.actinium.render.ItemVertexAlphaOverrides;
 import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.google.common.collect.ImmutableMap;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.rendering.tesr.BatchEligibility;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
@@ -16,12 +17,14 @@ import net.minecraft.client.renderer.color.ItemColors;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.client.renderer.vertex.VertexFormat;
+import net.minecraft.init.Blocks;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.launchwrapper.Launch;
 import net.minecraft.launchwrapper.LaunchClassLoader;
 import net.minecraft.util.EnumFacing;
+import net.minecraftforge.client.model.PerspectiveMapWrapper;
 import net.minecraftforge.client.model.pipeline.LightUtil;
 import net.minecraftforge.common.ForgeModContainer;
 import org.junit.jupiter.api.AfterEach;
@@ -126,13 +129,13 @@ class DroppedItemBailTest {
         final long checks = DroppedItemInstancer.statPackChecks();
         final long immediate = BatchEligibility.immediateParts();
         DroppedItemInstancer.exitScope();
-        assertEquals(DroppedItemInstancer.RUN, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack, quads.model));
-        DroppedItemInstancer.endPart();
+        assertEquals(DroppedItemInstancer.RUN,
+            DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack, quads.model, () -> {}));
         DroppedItemInstancer.enterScope();
         DroppedItemInstancer.renderHeldItem(null, stack, quads.model, ItemCameraTransforms.TransformType.GUI, () -> {
             assertEquals(DroppedItemInstancer.BailReason.SCOPE, DroppedItemInstancer.check(stack, quads.model));
-            assertEquals(DroppedItemInstancer.RUN, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack, quads.model));
-            DroppedItemInstancer.endPart();
+            assertEquals(DroppedItemInstancer.RUN,
+                DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack, quads.model, () -> {}));
         });
         assertEquals(checks, DroppedItemInstancer.statPackChecks());
         assertEquals(immediate, BatchEligibility.immediateParts());
@@ -144,17 +147,17 @@ class DroppedItemBailTest {
         final IBakedModel model = model();
         final long checks = DroppedItemInstancer.statPackChecks();
         final long immediate = BatchEligibility.immediateParts();
-        assertEquals(GLSMDraws.drawCalls, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), model));
-        DroppedItemInstancer.enterScope();
-        try {
-            assertEquals(DroppedItemInstancer.RUN,
-                DroppedItemInstancer.renderItemPart(QUADS, COLORS, ItemStack.EMPTY, model));
-        } finally {
-            DroppedItemInstancer.exitScope();
-        }
-        DroppedItemInstancer.endPart();
+        assertEquals(GLSMDraws.drawCalls, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), model, () -> {
+            DroppedItemInstancer.enterScope();
+            try {
+                assertEquals(DroppedItemInstancer.RUN,
+                    DroppedItemInstancer.renderItemPart(QUADS, COLORS, ItemStack.EMPTY, null, () -> {}));
+            } finally {
+                DroppedItemInstancer.exitScope();
+            }
+        }));
         assertEquals(immediate + 1, BatchEligibility.immediateParts());
-        assertEquals(checks + 2, DroppedItemInstancer.statPackChecks());
+        assertEquals(checks + 1, DroppedItemInstancer.statPackChecks());
     }
 
     @Test
@@ -163,11 +166,9 @@ class DroppedItemBailTest {
         final IBakedModel model = model();
         BatchEligibility.begin(BatchEligibility.UNKNOWN, before);
         try {
-            assertEquals(before, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), model));
-            assertEquals(before, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), model));
-            GLSMDraws.drawCalls++;
-            DroppedItemInstancer.endPart();
-            DroppedItemInstancer.endPart();
+            assertEquals(before, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), model, () ->
+                assertEquals(before, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), model,
+                    () -> GLSMDraws.drawCalls++))));
             GLSMDraws.drawCalls++;
             assertEquals(BatchEligibility.DENIED, BatchEligibility.end(BatchEligibility.UNKNOWN, GLSMDraws.drawCalls));
         } finally {
@@ -238,6 +239,31 @@ class DroppedItemBailTest {
     }
 
     @Test
+    void aPerspectiveWrappedBlockItemRemainsEligible() {
+        final ItemStack stone = new ItemStack(Blocks.STONE);
+        final IBakedModel wrapped = new PerspectiveMapWrapper(model(), ImmutableMap.of());
+
+        assertNull(DroppedItemInstancer.check(stone, wrapped));
+        assertNull(DroppedItemInstancer.check(stone, new PerspectiveMapWrapper(wrapped, ImmutableMap.of())));
+    }
+
+    @Test
+    void wrappingAnUnknownModelDoesNotMakeItStable() {
+        final IBakedModel wrapped = new PerspectiveMapWrapper(new TestModel(), ImmutableMap.of());
+        final IBakedModel nested = new PerspectiveMapWrapper(wrapped, ImmutableMap.of());
+
+        assertEquals(DroppedItemInstancer.BailReason.STABLE, DroppedItemInstancer.check(stack(), nested));
+    }
+
+    @Test
+    void anUnknownPerspectiveWrapperSubclassStaysVanilla() {
+        final IBakedModel subclass = new PerspectiveMapWrapper(model(), ImmutableMap.of()) {};
+        final IBakedModel wrapped = new PerspectiveMapWrapper(subclass, ImmutableMap.of());
+
+        assertEquals(DroppedItemInstancer.BailReason.STABLE, DroppedItemInstancer.check(stack(), wrapped));
+    }
+
+    @Test
     void aQuadThatIsNotInTheItemFormatStaysVanilla() {
         final IBakedModel model = new SimpleBakedModel(new ArrayList<>(), faces(quad(DefaultVertexFormats.POSITION_TEX)),
             false, true, null, ItemCameraTransforms.DEFAULT, ItemOverrideList.NONE);
@@ -262,7 +288,7 @@ class DroppedItemBailTest {
         final long refused = DroppedItemInstancer.statBail(DroppedItemInstancer.BailReason.NOT_ALLOWED);
         final long drawsBefore = GLSMDraws.drawCalls;
 
-        assertEquals(drawsBefore, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), quads.model),
+        assertEquals(drawsBefore, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), quads.model, () -> {}),
             "the rejected item remains on the vanilla path with its expected draw count");
         assertEquals(0, quads.faces.getCalls(), "a closed batch rejects before querying directional quads");
         assertEquals(refused + 1, DroppedItemInstancer.statBail(DroppedItemInstancer.BailReason.NOT_ALLOWED));
@@ -302,7 +328,7 @@ class DroppedItemBailTest {
         final long refused = DroppedItemInstancer.statBail(DroppedItemInstancer.BailReason.NOT_ALLOWED);
         final long drawsBefore = GLSMDraws.drawCalls;
 
-        assertEquals(drawsBefore, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), model()),
+        assertEquals(drawsBefore, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), model(), () -> {}),
             "a draw left to vanilla reports the count it starts from, so the batch can expect it");
         assertEquals(refused + 1, DroppedItemInstancer.statBail(DroppedItemInstancer.BailReason.NOT_ALLOWED),
             "a closed batch is the only thing left to refuse the item");
@@ -312,10 +338,10 @@ class DroppedItemBailTest {
     void aDrawThatNeverHappensReportsNoDrawCount() {
         DroppedItemInstancer.exitScope();
 
-        assertEquals(DroppedItemInstancer.RUN, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), model()),
+        assertEquals(DroppedItemInstancer.RUN, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), model(), () -> {}),
             "an item outside the dropped item scope is not this class's draw to account for");
         DroppedItemInstancer.enterScope();
-        assertEquals(DroppedItemInstancer.RUN, DroppedItemInstancer.renderItemPart(QUADS, COLORS, ItemStack.EMPTY, model()),
+        assertEquals(DroppedItemInstancer.RUN, DroppedItemInstancer.renderItemPart(QUADS, COLORS, ItemStack.EMPTY, model(), () -> {}),
             "an empty stack draws nothing");
     }
 

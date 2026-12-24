@@ -148,17 +148,12 @@ public final class ParticleInstancer {
         final float scale = ParticleRendering.renderScale(particle);
         if (scale == 0) return true;
         if (!layerActive || ParticleDrawBoundary.isWatching()) {
+            if (!ParticleDrawBoundary.isWatching()) ParticleRunSplitter.bindRunParticleIds(runBuffer, particle);
             if (scale == 1) return false;
             particle.renderParticle(runBuffer, entity, partialTicks, rotationX * scale, rotationXZ * scale,
                 rotationZ * scale, rotationYZ * scale, rotationXY * scale);
             return true;
         }
-
-        rotX = rotationX;
-        rotXZ = rotationXZ;
-        rotZ = rotationZ;
-        rotYZ = rotationYZ;
-        rotXY = rotationXY;
 
         // A later instance must not pass an earlier vertex waiting for the shared draw.
         final boolean eligible = runBuffer.getVertexCount() == 0
@@ -168,6 +163,17 @@ public final class ParticleInstancer {
             && (deferred != null || GLSMPrograms.getActiveProgram() == 0);
         final ParticleDescriptor descriptor = eligible
             ? ParticleDescriptorRegistry.forParticle(particle) : ParticleDescriptorRegistry.CAPTURE;
+        final int ids = ParticleIds.of(particle);
+        if (descriptor == ParticleDescriptorRegistry.CAPTURE && ParticleIds.programReadsMaterial()) {
+            ParticleRunSplitter.bindRunParticleIds(runBuffer, ids);
+        }
+        SCRATCH.packedIds = ids;
+        rotX = rotationX;
+        rotXZ = rotationXZ;
+        rotZ = rotationZ;
+        rotYZ = rotationYZ;
+        rotXY = rotationXY;
+
         if (descriptor != ParticleDescriptorRegistry.CAPTURE) {
             STATE.sample();
             SCRATCH.brightness = particle.getBrightnessForRender(partialTicks);
@@ -335,7 +341,7 @@ public final class ParticleInstancer {
         ParticleInstancedAttribs.writeInstance(memAddress0(instances) + instances.position(),
             SCRATCH.centerX, SCRATCH.centerY, SCRATCH.centerZ, SCRATCH.half,
             SCRATCH.u0, SCRATCH.v0, SCRATCH.u1, SCRATCH.v1,
-            SCRATCH.colorABGR, SCRATCH.brightness);
+            SCRATCH.colorABGR, SCRATCH.brightness, SCRATCH.packedIds);
         instances.position(instances.position() + STRIDE);
     }
 
@@ -369,12 +375,7 @@ public final class ParticleInstancer {
             GbufferPrograms.setTranslucencyDeclaration(group.translucent);
             deferred.rebindCurrentPass();
             if (!deferred.hasInstancedVariant(Instancing.PARTICLE)) {
-                // The shared buffer may already contain vertices for a different material or renderer.
-                if (immediateReplay == null) immediateReplay = new BufferBuilder(256);
-                immediateReplay.begin(GL11.GL_QUADS, DefaultVertexFormats.PARTICLE_POSITION_TEX_COLOR_LMAP);
-                replayGroupAsVertices(group.state, list, count, immediateReplay, rotX, rotXZ, rotZ, rotYZ, rotXY);
-                immediateReplay.finishDrawing();
-                VanillaBufferBuilderRenderer.draw(immediateReplay, "ParticleReplay");
+                replayGroup(group.state, list);
                 return;
             }
         }
@@ -383,6 +384,7 @@ public final class ParticleInstancer {
 
         if (deferred != null) {
             final TesrInstancingPipeline pipeline = deferred;
+            final boolean savedMaterial = ParticleIds.push();
             Throwable failure = null;
             try {
                 pipeline.bindInstancedVariant(Instancing.PARTICLE);
@@ -391,7 +393,11 @@ public final class ParticleInstancer {
                 failure = drawFailure;
             } finally {
                 try {
-                    pipeline.rebindCurrentPass();
+                    try {
+                        pipeline.rebindCurrentPass();
+                    } finally {
+                        ParticleIds.pop(savedMaterial);
+                    }
                 } catch (Throwable cleanup) {
                     failure = RenderFailures.suppress(failure, cleanup);
                 }
@@ -446,6 +452,33 @@ public final class ParticleInstancer {
         } finally {
             GLSMPrograms.setFfpInstancing(Instancing.NONE);
             GLSMVertexInput.glBindVertexArray(0);
+        }
+    }
+
+    private static void replayGroup(ParticleRenderState state, ByteBuffer list) {
+        if (immediateReplay == null) immediateReplay = new BufferBuilder(256);
+        final boolean readsMaterial = ParticleIds.programReadsMaterial();
+        final boolean savedMaterial = readsMaterial && ParticleIds.push();
+        try {
+            while (list.hasRemaining()) {
+                final int start = list.position();
+                int end = list.limit();
+                if (readsMaterial) {
+                    final int ids = list.getInt(start + ParticleInstancedAttribs.OFFSET_IDS);
+                    end = start + STRIDE;
+                    while (end < list.limit() && list.getInt(end + ParticleInstancedAttribs.OFFSET_IDS) == ids) {
+                        end += STRIDE;
+                    }
+                    ParticleIds.bind(ids);
+                }
+                immediateReplay.begin(GL11.GL_QUADS, DefaultVertexFormats.PARTICLE_POSITION_TEX_COLOR_LMAP);
+                replayGroupAsVertices(state, list, (end - start) / STRIDE, immediateReplay, rotX, rotXZ, rotZ, rotYZ, rotXY);
+                immediateReplay.finishDrawing();
+                VanillaBufferBuilderRenderer.draw(immediateReplay, "ParticleReplay");
+                list.position(end);
+            }
+        } finally {
+            ParticleIds.pop(savedMaterial);
         }
     }
 

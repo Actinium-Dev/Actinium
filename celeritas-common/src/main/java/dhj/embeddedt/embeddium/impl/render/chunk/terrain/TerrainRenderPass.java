@@ -252,6 +252,11 @@ public class TerrainRenderPass {
         return this.pipelineState.allowsBlockFaceCulling();
     }
 
+    /** Returns the anisotropy applied to the block atlas by this pass. */
+    public int atlasAnisotropy() {
+        return this.pipelineState.atlasAnisotropy();
+    }
+
     public void startDrawing() {
         this.previousDepthMaskEnabled = GLStateManager.getDepthState().isMaskEnabled();
         this.pipelineState.setup();
@@ -327,6 +332,11 @@ public class TerrainRenderPass {
         void setup();
         /** Restores caller state after the terrain shader has been released. */
         void clear();
+
+        /** Supplies the anisotropy applied to the block atlas, with 1 for isotropic sampling. */
+        default int atlasAnisotropy() {
+            return 1;
+        }
 
         /** Applies state that must take precedence over shader setup. */
         default void afterShaderSetup() {

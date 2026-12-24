@@ -1,6 +1,7 @@
 package net.coderbot.iris.compat.dh;
 
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.seibel.distanthorizons.api.DhApi;
 import com.seibel.distanthorizons.api.interfaces.override.rendering.IDhApiGenericObjectShaderProgram;
 import net.coderbot.iris.Iris;
@@ -168,7 +169,7 @@ public class DHCompatInternal {
             depthTexNoTranslucent = null;
         }
 
-        translucentDepthDirty = true;
+        translucentDepthDirty = !RenderSystem.isGLES();
 
         depthTexNoTranslucent = new DepthTexture(width, height, DepthBufferFormat.DEPTH32F);
     }

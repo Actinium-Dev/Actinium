@@ -9,6 +9,7 @@ import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandType;
 import com.gtnewhorizons.angelica.glsm.shader.ProgramBinaryCache;
+import com.gtnewhorizons.angelica.glsm.shader.SpirvShaderTranslator;
 import com.gtnewhorizons.angelica.glsm.stacks.BooleanStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.IntegerStateStack;
 import org.lwjgl.BufferUtils;
@@ -127,7 +128,10 @@ public final class GLSMPrograms {
     public static void glShaderSource(int shader, CharSequence source) {
         rejectExitCapture();
         String src = source.toString();
-        // Always rename reserved words for the target GLSL version (e.g. 'sampler' at 460)
+        if (RenderSystem.isGLES() && SpirvShaderTranslator.isGlslEs(src)) {
+            RENDER_BACKEND.shaderSource(shader, src);
+            return;
+        }
         src = GlslTransformUtils.renameReservedWords(src, RENDER_BACKEND.getMinGLSLVersion());
         if (ShaderManager.getInstance().isEnabled()) {
             src = CompatShaderTransformer.transform(src, isFragmentShader(shader));

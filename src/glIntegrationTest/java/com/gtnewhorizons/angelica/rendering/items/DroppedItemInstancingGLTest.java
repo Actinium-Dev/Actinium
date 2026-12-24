@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.rendering.items;
 
 import com.dhj.actinium.mixinterface.features.tesr.CustomHeldItemRenderer;
+import com.dhj.actinium.mixinterface.features.tesr.EntityBatchEligibilityAccess;
 import com.dhj.actinium.mixinterface.features.tesr.ItemRenderCalls;
 import com.dhj.actinium.render.FastLitItemDisplayListCache;
 import com.dhj.actinium.render.RenderingState;
@@ -23,7 +24,6 @@ import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.ITessellatorData;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
-import com.gtnewhorizons.angelica.mixins.interfaces.IBatchEligibility;
 import com.gtnewhorizons.angelica.rendering.tesr.BatchEligibility;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityRenderCalls;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityTextureFixture;
@@ -140,6 +140,7 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
     private boolean savedBatching;
     private boolean savedGlintWorld;
     private int entityAtlas;
+    private boolean savedEmissive;
 
     @BeforeAll
     static void bootstrapRegistries(@TempDir Path directory) {
@@ -161,6 +162,7 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         GLSMMatrices.glLoadIdentity();
         this.savedBatching = ActiniumRuntime.options().performance.enableEntityBatching;
         this.savedGlintWorld = ActiniumRuntime.options().quality.glintWorld;
+        this.savedEmissive = ForgeModContainer.allowEmissiveItems;
         ActiniumRuntime.options().performance.enableEntityBatching = true;
         ActiniumRuntime.options().quality.glintWorld = true;
         ShaderManager.enable();
@@ -182,13 +184,12 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
 
     @AfterEach
     void tearDown() {
-        DroppedItemInstancer.endPart();
         DroppedItemInstancer.exitScope();
         BatchEligibility.reset();
         ModelPartBatcher.INSTANCE.clear();
         TesrBatchRenderer.INSTANCE.clearRetained();
         if (entityAtlas != 0) {
-            GbufferPrograms.endEntityLoop();
+            if (GbufferPrograms.isEntityLoopActive()) GbufferPrograms.endEntityLoop();
             GLSMTextures.glDeleteTextures(entityAtlas);
             loadedAtlas = null;
             routeVertexFormats(false);
@@ -196,6 +197,7 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         }
         ActiniumRuntime.options().performance.enableEntityBatching = this.savedBatching;
         ActiniumRuntime.options().quality.glintWorld = this.savedGlintWorld;
+        ForgeModContainer.allowEmissiveItems = this.savedEmissive;
         ShaderManager.disable();
         DroppedItemInstancer.clear();
         assertEquals(GL11.GL_NO_ERROR, GL11.glGetError(), "the dropped item path must leave no GL error");
@@ -263,10 +265,10 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         final long capturedBefore = DroppedItemInstancer.statCaptured();
         final long baseBefore = DroppedItemInstancer.statInstanced();
         assertEquals(DroppedItemInstancer.SKIP,
-            DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(false), model));
+            DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(false), model, DroppedItemInstancingGLTest::vanillaDraw));
         final long capturedAfterFirst = DroppedItemInstancer.statCaptured();
         assertEquals(DroppedItemInstancer.SKIP,
-            DroppedItemInstancer.renderItemPart(OTHER_QUADS, OTHER_COLORS, stack(false), model));
+            DroppedItemInstancer.renderItemPart(OTHER_QUADS, OTHER_COLORS, stack(false), model, DroppedItemInstancingGLTest::vanillaDraw));
         assertEquals(capturedBefore + 2, capturedAfterFirst);
         assertEquals(capturedAfterFirst, DroppedItemInstancer.statCaptured());
         assertEquals(baseBefore + 2, DroppedItemInstancer.statInstanced());
@@ -278,11 +280,11 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         final IBakedModel model = model(quad(EnumFacing.NORTH, 0, -1), genericQuad(0, -1));
         GLSMCurrentAttribs.glColor4f(0.5F, 1, 1, 1);
         assertEquals(DroppedItemInstancer.SKIP,
-            DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(true), model));
+            DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(true), model, DroppedItemInstancingGLTest::vanillaDraw));
         final long capturedBefore = DroppedItemInstancer.statCaptured();
         GLSMCurrentAttribs.glColor4f(1, 1, 1, 1);
         assertEquals(DroppedItemInstancer.SKIP,
-            DroppedItemInstancer.renderItemPart(OTHER_QUADS, OTHER_COLORS, stack(true), model));
+            DroppedItemInstancer.renderItemPart(OTHER_QUADS, OTHER_COLORS, stack(true), model, DroppedItemInstancingGLTest::vanillaDraw));
         assertEquals(capturedBefore, DroppedItemInstancer.statCaptured());
     }
 
@@ -294,7 +296,7 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         final long glintBefore = DroppedItemInstancer.statGlintInstanced();
         final IBakedModel model = model(quad(EnumFacing.NORTH, -1, 0xFFFFFFFF), genericQuad(-1, 0xFFFFFFFF));
 
-        assertEquals(DroppedItemInstancer.SKIP, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(true), model),
+        assertEquals(DroppedItemInstancer.SKIP, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(true), model, DroppedItemInstancingGLTest::vanillaDraw),
             "an enchanted item is queued together with its glint");
         assertEquals(glintPasses + 1, ModelPartBatcher.INSTANCE.statGlintPassReuses());
         assertEquals(baseBefore + 1, DroppedItemInstancer.statInstanced(), "one instance for the base geometry");
@@ -315,7 +317,7 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         final long baseBefore = DroppedItemInstancer.statInstanced();
         final long glintBefore = DroppedItemInstancer.statGlintInstanced();
 
-        assertEquals(DroppedItemInstancer.SKIP, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(true), model),
+        assertEquals(DroppedItemInstancer.SKIP, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(true), model, DroppedItemInstancingGLTest::vanillaDraw),
             "disabling glint must not remove the base item");
         assertEquals(baseBefore + 1, DroppedItemInstancer.statInstanced(), "the base geometry is still instanced");
         assertEquals(glintBefore, DroppedItemInstancer.statGlintInstanced(), "no glint layer may be queued while world glint is off");
@@ -323,6 +325,7 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
 
     @Test
     void forgeLightingKeepsRegularInstancesAndLeavesMixedModelsToTheOriginalDraw() {
+        bindItemAtlas();
         final boolean previous = ForgeModContainer.allowEmissiveItems;
         ForgeModContainer.allowEmissiveItems = true;
         BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls);
@@ -335,11 +338,10 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
             final long instanced = DroppedItemInstancer.statInstanced();
             final long rejected = DroppedItemInstancer.statBail(DroppedItemInstancer.BailReason.EMISSIVE);
             assertTrue(DroppedItemInstancer.inItemScope());
-            assertEquals(GLSMDraws.drawCalls, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack, mixed));
-            vanillaDraw();
-            DroppedItemInstancer.endPart();
-            assertEquals(DroppedItemInstancer.SKIP, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack, regular));
-            DroppedItemInstancer.endPart();
+            assertEquals(GLSMDraws.drawCalls, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack, mixed,
+                DroppedItemInstancingGLTest::vanillaDraw));
+            assertEquals(DroppedItemInstancer.SKIP, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack, regular,
+                DroppedItemInstancingGLTest::vanillaDraw));
             DroppedItemInstancer.exitScope();
 
             final HeldItemProbe renderer = new HeldItemProbe();
@@ -388,6 +390,7 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
 
     @Test
     void thirdPersonHeldItemsRequireDepthWritesAndFixedNeedsAnEntityRenderer() {
+        ForgeModContainer.allowEmissiveItems = true;
         DroppedItemInstancer.exitScope();
         final ItemStack stack = stack(false);
         final IBakedModel model = model(quad(EnumFacing.NORTH, -1, 0xFFFFFFFF), genericQuad(-1, 0xFFFFFFFF));
@@ -395,17 +398,18 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         final long baseBefore = DroppedItemInstancer.statInstanced();
         BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls);
         try {
-            renderer.draw(stack, model, TransformType.THIRD_PERSON_RIGHT_HAND);
-            renderer.draw(stack, model, TransformType.THIRD_PERSON_LEFT_HAND);
-            assertEquals(baseBefore + 2, DroppedItemInstancer.statInstanced());
-            assertEquals(0, renderer.immediateDraws);
-
             renderer.draw(stack, model, TransformType.FIRST_PERSON_RIGHT_HAND);
             renderer.draw(stack, model, TransformType.GUI);
             renderer.draw(stack, model, TransformType.FIXED);
             assertEquals(3, renderer.immediateDraws);
             GLSMDepthStencilAlpha.glDepthMask(false);
             renderer.draw(stack, model, TransformType.THIRD_PERSON_RIGHT_HAND);
+            assertEquals(baseBefore, DroppedItemInstancer.statInstanced());
+            assertEquals(4, renderer.immediateDraws);
+
+            GLSMDepthStencilAlpha.glDepthMask(true);
+            renderer.draw(stack, model, TransformType.THIRD_PERSON_RIGHT_HAND);
+            renderer.draw(stack, model, TransformType.THIRD_PERSON_LEFT_HAND);
             assertEquals(baseBefore + 2, DroppedItemInstancer.statInstanced());
             assertEquals(4, renderer.immediateDraws);
         } finally {
@@ -416,30 +420,38 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
 
     private void beginEntityLoop() {
         DroppedItemInstancer.exitScope();
+        bindItemAtlas();
+        GbufferPrograms.beginEntityLoop();
+    }
+
+    private void bindItemAtlas() {
         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
         GLSMTextures.enableTexture();
         entityAtlas = GLSMTextures.glGenTextures();
         loadedAtlas = LoadedSimpleTextureFixture.create(ATLAS, entityAtlas);
         GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, entityAtlas);
+        final ByteBuffer pixel = BufferUtils.createByteBuffer(4).putInt(-1).flip();
+        GLSMTextures.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, 1, 1, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixel);
+        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
         ModelPartBatcher.onTextureBind(TextureMap.LOCATION_BLOCKS_TEXTURE, entityAtlas);
-        GbufferPrograms.beginEntityLoop();
     }
 
     private EntityProbe litItemRenderer(int[] vertices, LitItemTessellator tessellator) {
         final ItemStack stack = stack(false);
         final IBakedModel model = new UnstableModel();
         final BakedQuad quad = new BakedQuad(vertices, 0, EnumFacing.NORTH, null, true, DefaultVertexFormats.ITEM);
-        return new EntityProbe(BatchEligibility.SAFE, () -> {
+        return new EntityProbe(() -> {
             DroppedItemInstancer.enterScope();
             try {
-                assertEquals(GLSMDraws.drawCalls, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack, model));
-                tessellator.buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.ITEM);
-                tessellator.writer.renderQuads(tessellator.buffer, List.of(quad), -1, stack);
-                DroppedItemInstancer.drawLitItem(tessellator, stack, model);
-                assertEquals(0, tessellator.buffer.getVertexCount());
-                assertFalse(tessellator.buffer.isDrawing());
+                assertEquals(GLSMDraws.drawCalls, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack, model, () -> {
+                    tessellator.buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.ITEM);
+                    tessellator.writer.renderQuads(tessellator.buffer, List.of(quad), -1, stack);
+                    DroppedItemInstancer.drawLitItem(tessellator, stack, model);
+                    assertEquals(0, tessellator.buffer.getVertexCount());
+                    assertFalse(tessellator.buffer.isDrawing());
+                }));
             } finally {
-                DroppedItemInstancer.endPart();
                 DroppedItemInstancer.exitScope();
             }
         });
@@ -449,7 +461,8 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
     void mutableItemModelsReuseOnlyTheVerticesTheirWriterActuallySubmitted() {
         final LitItemTessellator tessellator = new LitItemTessellator();
         final EntityProbe renderer = litItemRenderer(prepareTintedQuad(), tessellator);
-        final Entity projectile = new EntitySnowball(null);
+        final BatchSnowball projectile = new BatchSnowball();
+        projectile.actinium$setBatchState(renderer, BatchEligibility.SAFE);
         final long before = DroppedItemInstancer.statInstanced();
         final long cached = DroppedItemInstancer.statCached();
         final long immediate = BatchEligibility.immediateParts();
@@ -490,7 +503,8 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
     void completedItemDrawAllowsOnlyAnInertTwoSidedStencilTest() {
         final LitItemTessellator tessellator = new LitItemTessellator();
         final EntityProbe renderer = litItemRenderer(prepareTintedQuad(), tessellator);
-        final Entity projectile = new EntitySnowball(null);
+        final BatchSnowball projectile = new BatchSnowball();
+        projectile.actinium$setBatchState(renderer, BatchEligibility.SAFE);
         final long before = DroppedItemInstancer.statInstanced();
         final long immediate = BatchEligibility.immediateParts();
         GLSMMatrices.setModelViewMatrix(new Matrix4f().translation(-0.5F, -0.5F, 0));
@@ -525,7 +539,8 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
     void scaledLitItemsMatchAnImmediateDrawWithRescalingAndAnInertStencil() {
         final LitItemTessellator tessellator = new LitItemTessellator();
         final EntityProbe renderer = litItemRenderer(prepareTintedQuad(), tessellator);
-        final Entity projectile = new EntitySnowball(null);
+        final BatchSnowball projectile = new BatchSnowball();
+        projectile.actinium$setBatchState(renderer, BatchEligibility.SAFE);
         final long before = DroppedItemInstancer.statInstanced();
         final long immediate = BatchEligibility.immediateParts();
         GLSMLighting.enableLighting();
@@ -561,7 +576,8 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         for (int i = 0; i < 4; i++) vertices[i * DefaultVertexFormats.ITEM.getIntegerSize() + 6] = 63 << 16;
         final LitItemTessellator tessellator = new LitItemTessellator();
         final EntityProbe renderer = litItemRenderer(vertices, tessellator);
-        final Entity projectile = new EntitySnowball(null);
+        final BatchSnowball projectile = new BatchSnowball();
+        projectile.actinium$setBatchState(renderer, BatchEligibility.SAFE);
         final long before = DroppedItemInstancer.statInstanced();
         final long immediate = BatchEligibility.immediateParts();
         GLSMLighting.enableLighting();
@@ -588,11 +604,11 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
     @Test
     void aGroundProjectileLearnsFromTheOriginalDrawAndInstancesTheNextVisit() {
         beginEntityLoop();
-        final Entity projectile = new EntitySnowball(null);
+        final BatchSnowball projectile = new BatchSnowball();
         final HeldItemProbe items = new HeldItemProbe();
         final ItemStack stack = stack(false);
         final IBakedModel model = model(quad(EnumFacing.NORTH, -1, -1), genericQuad(-1, -1));
-        final EntityProbe renderer = new EntityProbe(BatchEligibility.UNKNOWN, () ->
+        final EntityProbe renderer = new EntityProbe(() ->
             DroppedItemInstancer.renderHeldItem(items, stack, model, TransformType.GROUND, () -> {
                 items.immediateDraws++;
                 vanillaDraw();
@@ -606,7 +622,7 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
             renderer.draw(projectile);
             assertEquals(1, items.immediateDraws);
             assertEquals(before, DroppedItemInstancer.statInstanced());
-            assertEquals(BatchEligibility.SAFE, renderer.angelica$batchState());
+            assertEquals(BatchEligibility.SAFE, projectile.actinium$batchState(renderer));
             renderer.draw(projectile);
         } finally {
             GLSMMatrices.glPopMatrix();
@@ -616,7 +632,7 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         assertEquals(before + 1, DroppedItemInstancer.statInstanced());
     }
 
-    private int[] prepareTintedQuad() {
+    private void prepareItemScene() {
         beginEntityLoop();
         GLStateManager.recreateDefaultVertexArray();
         routeVertexFormats(true);
@@ -630,13 +646,13 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE1);
         GLSMTextures.disableTexture();
         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
-        final ByteBuffer pixel = BufferUtils.createByteBuffer(4).putInt(-1).flip();
-        GLSMTextures.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, 1, 1, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixel);
-        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
-        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
         GLSMBlend.glClearColor(0, 0, 0, 1);
         GLSMDepthStencilAlpha.glClearDepth(1);
         GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
+    }
+
+    private int[] prepareTintedQuad() {
+        prepareItemScene();
         final int[] vertices = vertexData(-1);
         for (int vertex = 0; vertex < 4; vertex++) {
             final int base = vertex * DefaultVertexFormats.ITEM.getIntegerSize();
@@ -655,15 +671,19 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
             DefaultVertexFormats.ITEM), new BakedQuad(vertices, 0, null, null, true, DefaultVertexFormats.ITEM));
         final HeldItemProbe items = new HeldItemProbe();
         final ItemStack stack = stack(false);
-        final EntityProbe renderer = new EntityProbe(BatchEligibility.SAFE, () ->
+        final EntityProbe renderer = new EntityProbe(() ->
             items.draw(stack, model, TransformType.GROUND));
         final long draws = GLSMDraws.drawCalls;
         final long instances = ModelPartBatcher.INSTANCE.statInstancedInstances();
         GLSMMatrices.setModelViewMatrix(new Matrix4f().translation(-0.5F, 0, 0).scale(0.5F));
-        renderer.draw(new EntitySnowball(null));
+        final BatchSnowball first = new BatchSnowball();
+        final BatchSnowball second = new BatchSnowball();
+        first.actinium$setBatchState(renderer, BatchEligibility.SAFE);
+        second.actinium$setBatchState(renderer, BatchEligibility.SAFE);
+        renderer.draw(first);
         items.colors = OTHER_COLORS;
         GLSMMatrices.setModelViewMatrix(new Matrix4f().translation(0.5F, 0, 0).scale(0.5F));
-        renderer.draw(new EntitySnowball(null));
+        renderer.draw(second);
         assertEquals(0, items.immediateDraws);
         assertEquals(draws, GLSMDraws.drawCalls);
         ModelPartBatcher.INSTANCE.flush();
@@ -689,18 +709,19 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
     @Test
     void layersInheritOnlyTheActiveEntityModelDraw() {
         beginEntityLoop();
-        final EntityLivingBase entity = new EntityArmorStand(null);
+        final BatchArmorStand entity = new BatchArmorStand();
         final HeldItemProbe items = new HeldItemProbe();
         final ItemStack stack = stack(false);
         final IBakedModel model = model(quad(EnumFacing.NORTH, -1, -1), genericQuad(-1, -1));
         final List<TransformType> transforms = List.of(TransformType.GROUND, TransformType.NONE,
             TransformType.FIXED, TransformType.HEAD);
-        final EntityProbe layer = new EntityProbe(BatchEligibility.SAFE, () -> {
+        final EntityProbe layer = new EntityProbe(() -> {
             for (TransformType transform : transforms) items.draw(stack, model, transform);
         });
         final long before = DroppedItemInstancer.statInstanced();
-        final EntityProbe renderer = new EntityProbe(BatchEligibility.SAFE, () ->
+        final EntityProbe renderer = new EntityProbe(() ->
             TesrBrackets.renderLayer(layer, entity, 0, 0, 0, 0, 0, 0, 1));
+        entity.actinium$setBatchState(renderer, BatchEligibility.SAFE);
         renderer.draw(entity);
         assertEquals(0, items.immediateDraws);
         assertEquals(before + transforms.size(), DroppedItemInstancer.statInstanced());
@@ -715,13 +736,13 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
     @Test
     void nestedRenderersAndCustomItemDrawsCannotBorrowTheEntityScope() {
         beginEntityLoop();
-        final Entity entity = new EntitySnowball(null);
+        final BatchSnowball entity = new BatchSnowball();
         final HeldItemProbe items = new HeldItemProbe();
         final ItemStack stack = stack(false);
         final IBakedModel model = model(quad(EnumFacing.NORTH, -1, -1), genericQuad(-1, -1));
-        final EntityProbe nested = new EntityProbe(BatchEligibility.SAFE,
+        final EntityProbe nested = new EntityProbe(
             () -> items.expectImmediate(stack, model, TransformType.GROUND));
-        final EntityProbe renderer = new EntityProbe(BatchEligibility.SAFE, () -> {
+        final EntityProbe renderer = new EntityProbe(() -> {
             nested.draw(entity);
             EntityRenderCalls.renderEntity(nested, entity, 0, 0, 0, 0, 0, true);
             EntityRenderCalls.renderEffects(nested, entity, 0, 0, 0, 0, 0, false);
@@ -752,6 +773,8 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
             items.draw(stack, model, TransformType.GROUND);
         });
         final long before = DroppedItemInstancer.statInstanced();
+        entity.actinium$setBatchState(renderer, BatchEligibility.SAFE);
+        assertEquals(BatchEligibility.UNKNOWN, entity.actinium$batchState(nested));
         renderer.draw(entity);
         assertEquals(before + 1, DroppedItemInstancer.statInstanced());
     }
@@ -763,9 +786,10 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         final ItemStack stack = stack(true);
         final IBakedModel model = model(quad(EnumFacing.NORTH, -1, -1), genericQuad(-1, -1));
         final HeldItemProbe items = new HeldItemProbe();
-        final EntityProbe renderer = new EntityProbe(BatchEligibility.SAFE, () ->
+        final EntityProbe renderer = new EntityProbe(() ->
             items.draw(stack, model, TransformType.GROUND));
-        final Entity entity = new EntitySnowball(null);
+        final BatchSnowball entity = new BatchSnowball();
+        entity.actinium$setBatchState(renderer, BatchEligibility.SAFE);
         final long base = DroppedItemInstancer.statInstanced();
         final long glint = DroppedItemInstancer.statGlintInstanced();
         final Path texture = root.resolve("assets/minecraft").resolve(ItemGlint.texture().getPath());
@@ -798,7 +822,7 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         final HeldItemProbe items = new HeldItemProbe();
         final ItemStack stack = stack(false);
         final IBakedModel model = model(quad(EnumFacing.NORTH, -1, -1), genericQuad(-1, -1));
-        final EntityProbe renderer = new EntityProbe(BatchEligibility.SAFE, () -> {
+        final EntityProbe renderer = new EntityProbe(() -> {
             ModelPartBatcher.onTextureBind(new ResourceLocation("test", "custom"), entityAtlas);
             items.expectImmediate(stack, model, TransformType.GROUND);
             ModelPartBatcher.onTextureBind(TextureMap.LOCATION_BLOCKS_TEXTURE, entityAtlas);
@@ -836,7 +860,9 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
                 GLSMEnable.glDisable(GL11.GL_STENCIL_TEST);
             }
         });
-        renderer.draw(new EntitySnowball(null));
+        final BatchSnowball entity = new BatchSnowball();
+        entity.actinium$setBatchState(renderer, BatchEligibility.SAFE);
+        renderer.draw(entity);
     }
 
     @Test
@@ -910,20 +936,19 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
 
     @Test
     void aFallbackFramePromotesTheRendererToSafeAndTheNextFrameIsInstanced() {
+        ForgeModContainer.allowEmissiveItems = true;
         final IBakedModel model = model(quad(EnumFacing.NORTH, -1, 0xFFFFFFFF), genericQuad(-1, 0xFFFFFFFF));
 
         final long observationDraws = GLSMDraws.drawCalls;
         assertFalse(BatchEligibility.begin(BatchEligibility.UNKNOWN, observationDraws),
             "an unknown renderer starts unbatched");
-        final long part = DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(false), model);
+        final long part = DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(false), model, DroppedItemInstancingGLTest::vanillaDraw);
         assertEquals(observationDraws, part, "a draw left to vanilla reports the count it starts from");
-        vanillaDraw();
-        DroppedItemInstancer.endPart();
         assertEquals(BatchEligibility.SAFE, BatchEligibility.end(BatchEligibility.UNKNOWN, GLSMDraws.drawCalls),
             "the fallback draw is what promotes the renderer");
 
         assertTrue(BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls));
-        assertEquals(DroppedItemInstancer.SKIP, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(false), model),
+        assertEquals(DroppedItemInstancer.SKIP, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(false), model, DroppedItemInstancingGLTest::vanillaDraw),
             "a trusted renderer has its item instanced");
         assertEquals(BatchEligibility.SAFE, BatchEligibility.end(BatchEligibility.SAFE, GLSMDraws.drawCalls));
     }
@@ -934,16 +959,35 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         final IBakedModel unstable = new UnstableModel();
 
         BatchEligibility.begin(BatchEligibility.UNKNOWN, GLSMDraws.drawCalls);
-        assertEquals(GLSMDraws.drawCalls, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(false), stable));
-        vanillaDraw();
-        DroppedItemInstancer.endPart();
-        assertEquals(GLSMDraws.drawCalls, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(false), unstable),
+        assertEquals(GLSMDraws.drawCalls, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(false), stable, DroppedItemInstancingGLTest::vanillaDraw));
+        assertEquals(GLSMDraws.drawCalls, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(false), unstable, DroppedItemInstancingGLTest::vanillaDraw),
             "the model outside the stable set stays vanilla in the observation frame too");
-        vanillaDraw();
-        DroppedItemInstancer.endPart();
 
         assertEquals(BatchEligibility.SAFE, BatchEligibility.end(BatchEligibility.UNKNOWN, GLSMDraws.drawCalls),
             "both draws of the frame have to be expected, or the second one reads as a foreign draw");
+    }
+
+    @Test
+    void anEmissiveDroppedItemKeepsTheSharedRendererEligible() {
+        ForgeModContainer.allowEmissiveItems = true;
+        final BakedQuad unlit = new BakedQuad(vertexData(-1), -1, EnumFacing.NORTH, null, false,
+            DefaultVertexFormats.ITEM);
+        final IBakedModel emissive = model(unlit, genericQuad(-1, -1));
+        final long refused = DroppedItemInstancer.statBail(DroppedItemInstancer.BailReason.EMISSIVE);
+        final long drawsBefore = GLSMDraws.drawCalls;
+        BatchEligibility.begin(BatchEligibility.SAFE, drawsBefore);
+        assertEquals(drawsBefore, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(false), emissive,
+            DroppedItemInstancingGLTest::vanillaDraw));
+        assertEquals(drawsBefore + 1, GLSMDraws.drawCalls);
+        assertEquals(refused + 1, DroppedItemInstancer.statBail(DroppedItemInstancer.BailReason.EMISSIVE));
+        final byte observed = BatchEligibility.end(BatchEligibility.SAFE, GLSMDraws.drawCalls);
+        assertEquals(BatchEligibility.SAFE, observed);
+
+        BatchEligibility.begin(observed, GLSMDraws.drawCalls);
+        final IBakedModel ordinary = model(quad(EnumFacing.NORTH, -1, -1), genericQuad(-1, -1));
+        assertEquals(DroppedItemInstancer.SKIP, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(false),
+            ordinary, DroppedItemInstancingGLTest::vanillaDraw));
+        assertEquals(BatchEligibility.SAFE, BatchEligibility.end(observed, GLSMDraws.drawCalls));
     }
 
     @Test
@@ -953,7 +997,7 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         final long refused = DroppedItemInstancer.statBail(DroppedItemInstancer.BailReason.MATERIAL);
         GLSMBlend.tryBlendFuncSeparate(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE);
 
-        assertEquals(GLSMDraws.drawCalls, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(false), model),
+        assertEquals(GLSMDraws.drawCalls, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(false), model, DroppedItemInstancingGLTest::vanillaDraw),
             "a blend the batch has no material for leaves the item to the vanilla draw");
         assertEquals(refused + 1, DroppedItemInstancer.statBail(DroppedItemInstancer.BailReason.MATERIAL));
     }
@@ -964,7 +1008,7 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         final IBakedModel model = model(quad(EnumFacing.NORTH, -1, 0xFFFFFFFF), genericQuad(-1, 0xFFFFFFFF));
         final Matrix4f before = new Matrix4f(GLSMMatrices.getModelViewMatrix());
 
-        assertEquals(DroppedItemInstancer.SKIP, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(false), model));
+        assertEquals(DroppedItemInstancer.SKIP, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(false), model, DroppedItemInstancingGLTest::vanillaDraw));
 
         assertEquals(GL11.GL_MODELVIEW, GLSMMatrices.getMatrixMode().getMode(), "the matrix mode is restored");
         assertTrue(before.equals(GLSMMatrices.getModelViewMatrix(), 0.0F),
@@ -1035,13 +1079,62 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         }
     }
 
-    private static final class EntityProbe extends Render<Entity> implements IBatchEligibility, LayerRenderer<EntityLivingBase> {
-        private final Runnable render;
+    /** Replaces the entity fields normally installed by the production Mixin. */
+    private static final class EntityVerdict {
+        private Render<?> renderer;
         private byte state;
 
-        EntityProbe(byte state, Runnable render) {
+        byte get(Render<?> current) {
+            return renderer == current ? state : BatchEligibility.UNKNOWN;
+        }
+
+        void set(Render<?> current, byte next) {
+            renderer = current;
+            state = next;
+        }
+    }
+
+    private static final class BatchSnowball extends EntitySnowball implements EntityBatchEligibilityAccess {
+        private final EntityVerdict verdict = new EntityVerdict();
+
+        BatchSnowball() {
             super(null);
-            this.state = state;
+        }
+
+        @Override
+        public byte actinium$batchState(Render<?> renderer) {
+            return verdict.get(renderer);
+        }
+
+        @Override
+        public void actinium$setBatchState(Render<?> renderer, byte state) {
+            verdict.set(renderer, state);
+        }
+    }
+
+    private static final class BatchArmorStand extends EntityArmorStand implements EntityBatchEligibilityAccess {
+        private final EntityVerdict verdict = new EntityVerdict();
+
+        BatchArmorStand() {
+            super(null);
+        }
+
+        @Override
+        public byte actinium$batchState(Render<?> renderer) {
+            return verdict.get(renderer);
+        }
+
+        @Override
+        public void actinium$setBatchState(Render<?> renderer, byte state) {
+            verdict.set(renderer, state);
+        }
+    }
+
+    private static final class EntityProbe extends Render<Entity> implements LayerRenderer<EntityLivingBase> {
+        private final Runnable render;
+
+        EntityProbe(Runnable render) {
+            super(null);
             this.render = render;
         }
 
@@ -1049,8 +1142,6 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
             EntityRenderCalls.renderEntity(this, entity, 0, 0, 0, 0, 0, false);
         }
 
-        @Override public byte angelica$batchState() { return state; }
-        @Override public void angelica$setBatchState(byte state) { this.state = state; }
         @Override protected ResourceLocation getEntityTexture(Entity entity) { return ATLAS; }
         @Override public boolean shouldCombineTextures() { return false; }
 

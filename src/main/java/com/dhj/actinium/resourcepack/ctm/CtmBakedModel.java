@@ -52,12 +52,7 @@ final class CtmBakedModel extends BakedModelWrapper<IBakedModel> {
         List<BakedQuad> result = null;
         for (int i = 0; i < source.size(); i++) {
             BakedQuad quad = source.get(i);
-            Map<String, FaceOverride> byTexture = overrides.get(quad.getTintIndex());
-            FaceOverride override = byTexture == null ? null : byTexture.get(quad.getSprite().getIconName());
-            if (state == null) {
-                if (quad instanceof CtmModelQuad.Item) override = null;
-                else if (override == null && items != null) override = items.itemRules.get(quad.getSprite().getIconName());
-            }
+            FaceOverride override = findOverride(quad, state == null);
             if (override != null) {
                 if (result == null) {
                     result = new ArrayList<>(source.subList(0, i));
@@ -72,6 +67,18 @@ final class CtmBakedModel extends BakedModelWrapper<IBakedModel> {
             }
         }
         return result == null ? source : List.copyOf(result);
+    }
+
+    @Nullable
+    private FaceOverride findOverride(BakedQuad quad, boolean item) {
+        if (item && quad instanceof CtmModelQuad.Item) return null;
+        Map<String, FaceOverride> byTexture = overrides.get(quad.getTintIndex());
+        if (byTexture == null && (!item || items == null)) return null;
+        TextureAtlasSprite sprite = quad.getSprite();
+        if (sprite == null) return null;
+        String name = sprite.getIconName();
+        FaceOverride local = byTexture == null ? null : byTexture.get(name);
+        return local == null && item && items != null ? items.itemRules.get(name) : local;
     }
 
     @Override

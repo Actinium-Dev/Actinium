@@ -265,4 +265,41 @@ class CoreTransformHelper {
 
         ShaderTransformer.applyIntelHd4000Workaround(transformer);
     }
+
+    static boolean takeChunkFadeInput(Transformer transformer) {
+        final String name = "mc_chunkFade";
+        if (!transformer.containsCall(name)) return false;
+        boolean[] useBuiltIn = {true};
+        transformer.mutateTree(root -> {
+            for (var external : root.external_declaration()) {
+                var declaration = external.declaration();
+                if (declaration == null || declaration.init_declarator_list() == null) continue;
+                var list = declaration.init_declarator_list();
+                var first = list.single_declaration();
+                var qualifiers = first.fully_specified_type().type_qualifier();
+                for (var variable : ShaderIndex.declarators(list)) {
+                    if (variable.IDENTIFIER() == null || !name.equals(variable.IDENTIFIER().getText())) continue;
+                    useBuiltIn[0] = ShaderIndex.hasStorageQualifier(qualifiers, "in")
+                            || ShaderIndex.hasStorageQualifier(qualifiers, "attribute");
+                    if (useBuiltIn[0]) {
+                        // Keep the insertion anchor and all other declarators, including local shadows.
+                        if (variable == first.typeless_declaration() && list.typeless_declaration().isEmpty()) {
+                            external.children.clear();
+                        } else {
+                            var removed = variable;
+                            if (variable == first.typeless_declaration()) {
+                                removed = list.typeless_declaration(0);
+                                first.children.set(first.children.indexOf(variable), removed);
+                                removed.setParent(first);
+                            }
+                            int index = list.children.indexOf(removed);
+                            list.children.subList(index - 1, index + 1).clear();
+                        }
+                    }
+                    return;
+                }
+            }
+        });
+        return useBuiltIn[0];
+    }
 }

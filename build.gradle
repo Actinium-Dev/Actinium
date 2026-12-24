@@ -784,6 +784,7 @@ dependencies {
     glIntegrationTestImplementation "org.lwjgl:lwjgl:${lwjglVersion}"
     glIntegrationTestImplementation "org.lwjgl:lwjgl-sdl:${lwjglVersion}"
     glIntegrationTestImplementation "org.lwjgl:lwjgl-glfw:${lwjglVersion}"
+    glIntegrationTestImplementation 'org.junit.platform:junit-platform-launcher'
     glIntegrationTestRuntimeOnly 'org.apache.logging.log4j:log4j-core:2.24.3'
     if (glIntegrationLwjglNatives != null) {
         glIntegrationTestRuntimeOnly "org.lwjgl:lwjgl:${lwjglVersion}:${glIntegrationLwjglNatives}"
@@ -794,9 +795,11 @@ dependencies {
     // SpirvCompilerDiskCacheTest drives the real shaderc compiler, so the JNI wrapper and its host
     // natives must be on the unit test classpath; production code only needs the compileOnly binding.
     testImplementation "org.lwjgl:lwjgl-shaderc:${lwjglVersion}"
+    testImplementation "org.lwjgl:lwjgl-spvc:${lwjglVersion}"
     if (glIntegrationLwjglNatives != null) {
         testRuntimeOnly "org.lwjgl:lwjgl:${lwjglVersion}:${glIntegrationLwjglNatives}"
         testRuntimeOnly "org.lwjgl:lwjgl-shaderc:${lwjglVersion}:${glIntegrationLwjglNatives}"
+        testRuntimeOnly "org.lwjgl:lwjgl-spvc:${lwjglVersion}:${glIntegrationLwjglNatives}"
     }
 }
 
@@ -812,23 +815,66 @@ def validateGlIntegrationPlatform = tasks.register('validateGlIntegrationPlatfor
     }
 }
 
-tasks.register('glIntegrationTest', Test) {
-    group = 'verification'
-    description = 'Runs the opt-in SDL window integration tests; requires a native display driver.'
-    testClassesDirs = sourceSets.glIntegrationTest.output.classesDirs
-    classpath = sourceSets.glIntegrationTest.runtimeClasspath.filter { !it.name.startsWith('lwjglx-') }
-    dependsOn validateGlIntegrationPlatform
-    dependsOn tasks.named('compileGlIntegrationTestJava')
-    useJUnitPlatform()
-    maxParallelForks = 1
-    forkEvery = 1
-    javaLauncher = javaToolchains.launcherFor {
+def glTestRuntime = sourceSets.glIntegrationTest.runtimeClasspath.filter { !it.name.startsWith('lwjglx-') }
+def configureGlTest = { Test task ->
+    task.group = 'verification'
+    task.dependsOn validateGlIntegrationPlatform, prepareTestRunDirectory
+    task.workingDir = testRunDirectory
+    task.testClassesDirs = sourceSets.glIntegrationTest.output.classesDirs
+    task.classpath = glTestRuntime
+    task.useJUnitPlatform()
+    task.maxParallelForks = 1
+    task.forkEvery = 1
+    task.javaLauncher = javaToolchains.launcherFor {
         languageVersion = JavaLanguageVersion.of(25)
     }
-    jvmArgs '--enable-native-access=ALL-UNNAMED'
-    // Forge's registry bootstrap accesses Field.modifiers, the same module access :test grants.
-    jvmArgs '--add-opens=java.base/java.lang.reflect=ALL-UNNAMED'
-    workingDir = rootProject.projectDir
+    task.jvmArgs '--enable-native-access=ALL-UNNAMED'
+    // Forge's registry bootstrap accesses Field.modifiers.
+    task.jvmArgs '--add-opens=java.base/java.lang.reflect=ALL-UNNAMED'
+}
+
+tasks.register('glIntegrationTest', Test) {
+    configureGlTest(delegate)
+    description = 'Runs the opt-in SDL window integration tests; requires a native display driver.'
+    exclude '**/GlesIntegrationTest.class'
+}
+
+def displayClassesDir = layout.buildDirectory.dir('glIntegrationTest/outlands')
+def prepareGlesDisplay = tasks.register('prepareGlesDisplay', JavaExec) {
+    classpath = glTestRuntime
+    mainClass = 'com.dhj.actinium.test.OutlandsDisplayClasses'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+    outputs.dir(displayClassesDir)
+    args displayClassesDir.get().asFile.absolutePath
+}
+
+tasks.register('glesIntegrationTest', Test) {
+    configureGlTest(delegate)
+    description = 'Runs OpenGL ES 3.2 integration tests using the Outlands SDL display.'
+    dependsOn prepareGlesDisplay
+    classpath = files(displayClassesDir) + glTestRuntime
+    include '**/GlesIntegrationTest.class'
+    systemProperty 'junit.platform.launcher.interceptors.enabled', 'true'
+    systemProperty 'angelica.glProfile', 'es'
+    systemProperty 'angelica.sdlgpu.enable', 'false'
+    def eglDir = providers.gradleProperty('glesEglDir')
+    if (eglDir.isPresent()) {
+        def dir = file(eglDir.get())
+        def egl = new File(dir, 'libEGL.dll')
+        def gles = new File(dir, 'libGLESv2.dll')
+        inputs.files(egl, gles)
+        environment 'SDL_VIDEO_FORCE_EGL', '1'
+        environment 'SDL_EGL_LIBRARY', egl.absolutePath
+        environment 'SDL_OPENGL_LIBRARY', gles.absolutePath
+        environment 'PATH', dir.absolutePath + File.pathSeparator + System.getenv('PATH')
+        doFirst {
+            if (!egl.isFile() || !gles.isFile()) {
+                throw new GradleException("glesEglDir must contain libEGL.dll and libGLESv2.dll: ${dir}")
+            }
+        }
+    }
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
 }
 
 // Opt-in javaagent that installs the production GL redirector in the integration-test JVM. The suite works without

@@ -5,7 +5,11 @@ import org.joml.Matrix4fc;
 
 import java.nio.FloatBuffer;
 
-public record ChunkRenderMatrices(Matrix4fc projection, Matrix4fc modelView) {
+public record ChunkRenderMatrices(Matrix4fc projection, Matrix4fc modelView, boolean bypassFrustumCulling) {
+    public ChunkRenderMatrices(Matrix4fc projection, Matrix4fc modelView) {
+        this(projection, modelView, false);
+    }
+
     public ChunkRenderMatrices(FloatBuffer projection, FloatBuffer modelView) {
         this(new Matrix4f(projection), new Matrix4f(modelView));
     }

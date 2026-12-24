@@ -300,6 +300,8 @@ class CitItemFilterTest {
             off.run();
             ItemPackRendering.withPerspective(TransformType.GUI, EnumHandSide.RIGHT, main);
             off.run();
+            ItemPackRendering.withPerspective(null, EnumHandSide.LEFT, main);
+            off.run();
         });
         ItemPackRendering.withPerspective(TransformType.GROUND, EnumHandSide.RIGHT, main);
         main.run();

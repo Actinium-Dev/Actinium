@@ -61,7 +61,8 @@ public final class TerrainPackRules {
         return snapshot == null ? model : snapshot.itemModel(model);
     }
 
-    public static TextureAtlasSprite particleSprite(TextureAtlasSprite source) {
+    @Nullable
+    public static TextureAtlasSprite particleSprite(@Nullable TextureAtlasSprite source) {
         Snapshot snapshot = snapshot();
         return snapshot == null ? source : snapshot.particleSprite(source);
     }
@@ -420,7 +421,10 @@ public final class TerrainPackRules {
             this.particleSprites = Map.copyOf(particles);
         }
 
-        TextureAtlasSprite particleSprite(TextureAtlasSprite source) {
+        @Nullable
+        TextureAtlasSprite particleSprite(@Nullable TextureAtlasSprite source) {
+            // Built-in models may have no particle sprite. ParticleDigging handles that case with its own UVs.
+            if (source == null) return null;
             return particleSprites.getOrDefault(source.getIconName(), source);
         }
 

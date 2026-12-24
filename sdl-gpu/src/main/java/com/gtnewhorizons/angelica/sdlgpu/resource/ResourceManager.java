@@ -2070,10 +2070,15 @@ public final class ResourceManager {
      * packs allocate as storage buffers.
      */
     public void fillBuffer(long copyPass, ByteBuffer pattern, long gpuBuffer, long offset, long size) {
+        tryFillBuffer(copyPass, pattern, gpuBuffer, offset, size);
+    }
+
+    /** Returns false if no staging buffer could be allocated. */
+    public boolean tryFillBuffer(long copyPass, ByteBuffer pattern, long gpuBuffer, long offset, long size) {
         final int chunk = pattern.remaining();
-        if (chunk <= 0 || size <= 0) return;
+        if (chunk <= 0 || size <= 0) return true;
         final long xfer = acquireTransferBuffer(chunk);
-        if (xfer == 0) return;
+        if (xfer == 0) return false;
         try {
             final ByteBuffer mapped = SDL_MapGPUTransferBuffer(device.getDevice(), xfer, true, getTransferBufferMapSize(chunk));
             if (mapped == null || mapped.capacity() < chunk) {
@@ -2094,6 +2099,7 @@ public final class ResourceManager {
                 }
             }
             frameManager.recordUploadCommands(size, uploads);
+            return true;
         } finally {
             returnTransferBuffer(xfer, chunk);
         }
@@ -2919,9 +2925,9 @@ public final class ResourceManager {
             case GL11.GL_RGB, GL11.GL_RGB8 -> SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM; // RGB -> RGBA promotion
             case GL11.GL_ALPHA, GL11.GL_LUMINANCE, GL11.GL_LUMINANCE_ALPHA -> SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM; // expanded to RGBA at upload
             case GL21.GL_SRGB8_ALPHA8 -> SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
-            case GL30.GL_RGBA32F -> SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
+            case GL30.GL_RGB32F, GL30.GL_RGBA32F -> SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
             case GL11.GL_RGBA16 -> SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM;
-            case GL30.GL_RGB16F, GL30.GL_RGBA16F -> SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+            case GL30.GL_RGB16F, GL30.GL_RGBA16F, GL30.GL_RGB9_E5 -> SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
             case GL30.GL_RG16 -> SDL_GPU_TEXTUREFORMAT_R16G16_UNORM;
             case GL30.GL_R8 -> SDL_GPU_TEXTUREFORMAT_R8_UNORM;
             case GL30.GL_RG8 -> SDL_GPU_TEXTUREFORMAT_R8G8_UNORM;

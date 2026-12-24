@@ -421,6 +421,14 @@ Windows 10、NVIDIA GeForce RTX 5070 Laptop GPU（驱动 610.74）。
 
 ## 光影包
 
+2026-12-21，BSL v10.0 与 Xaero’s World Map 1.47.0 的[周期性地图更新停顿](compat/xaero.md#bsl-下的周期性地图更新停顿)
+已在开发客户端手测通过。以 Actinium `7294439` 加本次逻辑在 Cleanroom 0.6.13-alpha、Java 25、RTX 5090 上
+进行 4K 离屏对照，三次地图更新整帧从约 4.5 秒降至 22～30 毫秒，平均提交帧率下降 2.4%。
+
+2026-12-23，在 `b2f5962c0` 上修订[限帧时的等待统计](compat/xaero.md#限帧时的等待统计)。
+交换前按世界和光影状态决定是否记录标记，交换后将标记等待计入 GPU 时间，再开始下一帧的 CPU 计时。
+普通双缓冲窗口下的限帧表现待复测。
+
 解压后的光影包必须在根目录直接包含 `shaders/`。原先列表递归查找子目录，会列出加载器无法打开的
 `Pack/Wrapper/shaders/`。现在选择列表、拖放导入和预编译列表都按加载路径检查目录，ZIP 仍支持嵌套目录。
 2026-12-16，在 Windows、Java 25、Actinium `2a12ce2cf` 加本次修改的环境中，临时目录和 ZIP 测试覆盖了
@@ -499,6 +507,14 @@ Actinium 将这些参数作为 uniform 传给着色器和自定义表达式。�
 基础角度为 0°、0.030°、0.050°、0.100° 时，每秒搜索提交次数的中位数分别为 120、19、11、6。
 0° 时每次阴影渲染都提交搜索，默认角度下 83.7% 的阴影渲染复用了地形可见列表。
 
+### 远景玻璃、建筑立面与发光窗
+
+2026-12-21，`fix/distant-glass-sampling`（`a8753cc2f`），提交者确认开发客户端手测通过。
+此前基于 `7294439` 的组合版在 Cleanroom 1.12.2、RTX 5090 上使用内置现代 OpenGL 原生最近邻采样，
+关闭外部光影及 RGSS，Mipmap 4，各向异性 1。多层热力玻璃移动时整列闪动减轻，局部仍可见点状断线。
+建筑快转的分区观察见[地形采样记录](compat/cutout-glass.md)。
+2026-12-23 的 OpenGL 回归用例另行检查 BLOOM 共享深度、后方染色玻璃和原版熔岩、水面的选级。
+
 ### 地形各向异性过滤
 
 在画质设置中选择各向异性过滤倍数。默认值为 1 倍（关闭），上限取硬件支持值与 16 倍中的较小值。
@@ -517,6 +533,12 @@ Outlands 在预取阶段生成的 Mipmap 会被当作已有层级，跳过后续
 
 2026-12-13，开发客户端使用 Outlands `2026.12.11-2`，关闭光影，Mipmap 级别设为 4。
 实测切换三种算法后均完成资源重载。
+
+2026-12-23，修正 `c6d2b3b` 中[半透明方块的多级纹理生成](compat/translucent-block-mipmaps.md)范围。
+CELERITAS 补齐缺失层时保留窗格细边，半透明树叶和自定义图标沿用原混合方式。
+提交者确认 `c6d2b3b` 所在分支开发客户端手测通过，未记录具体画质设置。关闭光影及 BSL v10.0、
+Mipmap 4 的建筑画面记录来自基于 `7294439` 的组合版本（Cleanroom 0.6.13-alpha、Java 25、RTX 5090、
+4K、视距 12）。本次修订按四级纹理像素核对。
 
 ### 雨天云层与降水
 
@@ -547,6 +569,23 @@ Ender IO 储罐外壳使用普通半透明地形批次，储罐内部的液体�
 `build` 和 `RenderTargetsTranslucentDepthGLTest` 已通过。OpenGL 回归测试验证两种玻璃均写入
 `depthtex0`，以及 `depthtex1` 保留天空深度。Outlands Relauncher 实例中的光影视觉回归与 Ender IO 储罐场景待实机确认。
 
+### 区块构建的兼容缓冲
+
+2026-12-23，基于 Actinium `5ba13c0`、Minecraft 1.12.2。区块构建线程按需创建的原版兼容层
+从每层 512 KiB 调整为 64 KiB。小网格按当前容量扩容，增量的取整单位上限沿用原版的 2 MiB。
+普通 `BufferBuilder` 保持原扩容方式。两种缓冲都由原版复制数据并重建视图，扩容后更新原生地址。
+
+此前基于 `7294439` 的组合包在 Windows、Cleanroom 0.6.13-alpha、Java 25、RTX 5090、视距 12
+下复核了两段共 89,600 字节的顶点写入。兼容层扩至 128 KiB，同初始容量的普通缓冲扩至 2,112 KiB，
+逐项读回均正确。关闭光影和 BSL v10.0 的整包回归覆盖单台及 24 台机器的构建、显示和产出。
+`ChunkBufferGrowthTest` 在独立进程加载生产 Mixin，检查两段写入、跨多个增量的大块写入及扩容后的位置属性。
+
+LittleTiles 1.5.87 的图层缓存原先通过 CreativeCore 1.10.71 直接替换缓冲，绕过原版扩容后的地址更新。
+在空图层追加 800 个四边形后复用同一图层，隔离测试中首个顶点的 X 坐标写入了旧缓冲。
+现在从缓存起点按有效字节数调用 Forge `putBulkData`，每个面只追加一份缓存中的光影数据。
+同一测试逐字节检查 89,600 字节的内容、800 份光影数据、下一次绘制的首个顶点以及旧缓冲未被改写。
+带 LittleTiles 的完整客户端和光影画面待复验。
+
 ## 模组与环境
 
 `performance.deferred_block_ids` 是 C09 引入的本地判据，默认空列表表示所有方块保持构建线程路径；
@@ -560,6 +599,7 @@ Ender IO 储罐外壳使用普通半透明地形批次，储罐内部的液体�
 | 组件               | 状态   | 接入方式                               | 备注               |
 |------------------|------|------------------------------------|------------------|
 | Cleanroom Loader | 必需   | Forge/Cleanroom 启动与 MixinBootstrap | `0.6.13-alpha` 搭配 Actinium Debugger 和 ModularUI `3.3.0` 时，ModernConfig 的默认目录解析会在反混淆注册前加载 Forge `Loader`，造成 `MissingModsException.createGui()` 的 `VerifyError`。启动配置现从 `Launch.minecraftHome` 定位实例目录。分发包探针确认异常类可通过校验，并能从指定实例读取 JSON5；完整客户端回归待确认。 |
+| Avaritiaddons | 自动化回归 | 连接纹理的粒子贴图查询 | 1.12.2-1.9 的无限箱模型可返回空贴图，保留原版破坏粒子的纹理坐标。见[模型与复验步骤](compat/resource-pack-features.md#缺少粒子贴图的方块模型)。 |
 | 交错客户端顶点数组 | 已验证（OpenGL） | GLSM 流式 VBO | MMCE 2.3.3 的位置、UV、颜色与法线指向同一份顶点数据。逐属性上传会重复复制，现对步长、范围和对齐兼容的视图共享一次上传。关闭光影，同屏 24 台机器的 6 次绘制保持 392,544 个顶点，非空上传从 24 次降至 6 次。BSL 10.0 重载后模型继续提交。 |
 | Modular Machinery CE | 已验证（基因构造器） | 条件 Mixin（成型模型批次与透明组状态） | GreedyCraft2-T 使用 MMCE 2.3.2、GeckoLib 3.0.31 与 Complementary Shaders v4.7.2，实机确认机器本体和玻璃罩恢复显示。见 [兼容说明](compat/modular-machinery-ce.md) |
 | Modular Machinery CE 光影发光部件 | 已验证（天气发电机） | 条件 Mixin（主画面发光几何与阴影阶段入队） | MMCE 2.3.3、Lumenized 1.0.3 与 BSL v10.0 下，工作中的晶体和线圈随主批次绘制，阴影阶段不再重复入队。见 [兼容说明](compat/modular-machinery-ce.md) |

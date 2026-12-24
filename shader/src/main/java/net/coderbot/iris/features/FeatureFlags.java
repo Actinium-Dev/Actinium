@@ -16,10 +16,12 @@ public enum FeatureFlags {
 	BLOCK_EMISSION_ATTRIBUTE(() -> true, () -> true),
 	CUSTOM_IMAGES(() -> true, RenderSystem::supportsImageLoadStore),
 	SSBO(() -> true, RenderSystem::supportsSSBO),
+	TEXTURE_FILTERING(() -> true, () -> true),
 	HIGHER_SHADOWCOLOR(() -> true, () -> true),
 	TESSELLATION_SHADERS(() -> !BackendManager.RENDER_BACKEND.isSDLGPU(), RenderSystem::supportsTesselation),
 	REVERSED_CULLING(() -> true, () -> true),
 	CAN_DISABLE_WEATHER(() -> true, () -> true),
+	FADE_VARIABLE(() -> true, () -> true),
 	UNKNOWN(() -> false, () -> false);
 
     /**

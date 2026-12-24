@@ -101,6 +101,7 @@ public final class GpuTerrainCuller {
     private boolean indirectBufferBound;
 
     private ByteBuffer frustumUboBytes;
+    private boolean preparedBypassesFrustum;
     private ByteBuffer uboBytes;
     private Matrix4f mvp;
 
@@ -205,7 +206,8 @@ public final class GpuTerrainCuller {
      */
     public void beginRenderPass(ChunkRenderMatrices matrices, ChunkRenderListIterable renderLists, TerrainRenderPass renderPass,
                                 CameraTransform occlusionCamera, CameraTransform camera, boolean useBlockFaceCulling) {
-        if (renderLists == this.preparedRenderLists && renderLists.hasPass(renderPass)) {
+        if (renderLists == this.preparedRenderLists && this.preparedBypassesFrustum == bypassesFrustum(matrices)
+                && renderLists.hasPass(renderPass)) {
             final PassState prepared = this.states.get(renderPass);
             if (prepared != null && selectPrepared(prepared)) {
                 return;
@@ -385,10 +387,13 @@ public final class GpuTerrainCuller {
             this.mvp = new Matrix4f();
         }
         FrustumExtractor.writeFrustum(matrices.projection(), matrices.modelView(), camera, this.mvp, this.uboBytes);
-        // The shadow pass renders the section set its own frustum already selected, so the plane test must not cull
-        // it a second time against the player camera.
-        FrustumExtractor.patchBypassFrustum(ShaderProviderHolder.isShadowPass(), this.uboBytes);
+        this.preparedBypassesFrustum = bypassesFrustum(matrices);
+        FrustumExtractor.patchBypassFrustum(this.preparedBypassesFrustum, this.uboBytes);
         this.frustumUboBytes = this.uboBytes;
+    }
+
+    private static boolean bypassesFrustum(ChunkRenderMatrices matrices) {
+        return matrices.bypassFrustumCulling() || ShaderProviderHolder.isShadowPass();
     }
 
     private void syncSectionMetaIfDirty() {

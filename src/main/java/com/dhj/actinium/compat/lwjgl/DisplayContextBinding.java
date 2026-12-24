@@ -6,13 +6,38 @@ import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
 import com.gtnewhorizons.angelica.glsm.context.NativeContextHandle;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
 import org.lwjgl.opengl.ContextGL;
+import org.lwjgl.opengl.Display;
 import org.lwjgl.opengl.DrawableGL;
+import org.lwjgl.opengl.GL11;
+
+import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
 /**
  * Binds LWJGL native context lifetime events to GLSM's per-drawable state.
  */
 public final class DisplayContextBinding {
+    private static volatile boolean esDisplay;
+
     private DisplayContextBinding() {
+    }
+
+    /** Records the validated API for thread switches that may start without a current context. */
+    public static void markEsDisplay() {
+        esDisplay = true;
+    }
+
+    public static boolean isEsDisplay() {
+        return esDisplay;
+    }
+
+    // LWJGL probes the desktop-only GL_CONTEXT_PROFILE_MASK when it creates a 3.2 function table.
+    public static void checkCapabilityProbe() {
+        String version = RENDER_BACKEND.getString(GL11.GL_VERSION);
+        if (version == null || !version.startsWith("OpenGL ES ")) return;
+        int error = RENDER_BACKEND.getError();
+        if (error != GL11.GL_NO_ERROR && error != GL11.GL_INVALID_ENUM) {
+            throw new IllegalStateException("LWJGL capability probe failed with GL error 0x" + Integer.toHexString(error));
+        }
     }
 
     public static void bindDisplayContextIfNativeCurrent(DrawableGL drawable) {
@@ -53,7 +78,12 @@ public final class DisplayContextBinding {
             assertCurrentBindingMatches(nativeCurrent);
             return;
         }
-        GLStateManager.bindDrawableContext(contextToken, nativeCurrent);
+        // Outlands binds the display drawable before Display.create returns and refreshes the legacy caps.
+        if (Display.getDrawable() instanceof DrawableGL display && display.getContext() == contextToken) {
+            GLStateManager.bindDisplayContext(contextToken, nativeCurrent);
+        } else {
+            GLStateManager.bindDrawableContext(contextToken, nativeCurrent);
+        }
     }
 
     public static void releaseIfNativeUnbound() {
@@ -86,6 +116,7 @@ public final class DisplayContextBinding {
     }
 
     public static void retireDestroyedDisplayContext(Object contextToken) {
+        esDisplay = false;
         if (contextToken != null) {
             GpuTimings.retireContext(contextToken);
             GLStateManager.retireDisplayContext(contextToken);

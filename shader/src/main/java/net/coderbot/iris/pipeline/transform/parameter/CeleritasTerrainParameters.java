@@ -4,10 +4,16 @@ import net.coderbot.iris.pipeline.transform.Patch;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
 
 public class CeleritasTerrainParameters extends Parameters {
+	public final boolean chunkFade;
 	// WARNING: adding new fields requires updating hashCode and equals methods!
 
 	public CeleritasTerrainParameters(Patch patch) {
+		this(patch, true);
+	}
+
+	public CeleritasTerrainParameters(Patch patch, boolean chunkFade) {
 		super(patch, null);
+		this.chunkFade = chunkFade;
 	}
 
 	@Override
@@ -15,5 +21,13 @@ public class CeleritasTerrainParameters extends Parameters {
 		return TextureStage.GBUFFERS_AND_SHADOW;
 	}
 
-	// since this class has no additional fields, hashCode() and equals() are inherited from Parameters
+	@Override
+	public int hashCode() {
+		return 31 * super.hashCode() + Boolean.hashCode(chunkFade);
+	}
+
+	@Override
+	public boolean equals(Object other) {
+		return super.equals(other) && chunkFade == ((CeleritasTerrainParameters) other).chunkFade;
+	}
 }

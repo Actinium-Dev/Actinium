@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.dhj.actinium.mixinterface.features.tesr.EntityBatchEligibilityAccess;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
 import com.dhj.actinium.render.model.PreparedModelAnimation;
 import com.dhj.actinium.render.terrain.TileEntityBatchDrawGuard;
@@ -11,7 +12,6 @@ import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.StateSet;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
-import com.gtnewhorizons.angelica.mixins.interfaces.IBatchEligibility;
 import com.gtnewhorizons.angelica.rendering.RenderFailures;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import net.coderbot.iris.layer.GbufferPrograms;
@@ -167,8 +167,12 @@ public final class TesrBrackets {
     }
 
     private static int beginEntity(Render<?> renderer, Entity entity, float partialTicks) {
-        final IBatchEligibility holder = (IBatchEligibility) renderer;
-        final byte state = holder.angelica$batchState();
+        final byte state = ((EntityBatchEligibilityAccess) entity).actinium$batchState(renderer);
+        if (state != BatchEligibility.SAFE && !BatchEligibility.insideRenderer()
+            && ModelPartBatcher.INSTANCE.entitiesActive() && ModelPartBatcher.INSTANCE.hasQueuedGeometry()) {
+            // Keep the preceding entity's batch flush out of this immediate renderer's draw count.
+            BatchStateGuard.beforeChange();
+        }
         final boolean recording = AngelicaConfig.entityShadowReplayEnabled()
             && EntityShadowReplay.beginRenderer(renderer, entity, partialTicks, state);
         BatchEligibility.begin(state, GLSMDraws.drawCalls);
@@ -183,7 +187,7 @@ public final class TesrBrackets {
             EntityShadowReplay.endRenderer(completed, next);
         }
         if (next != state) {
-            ((IBatchEligibility) renderer).angelica$setBatchState(next);
+            ((EntityBatchEligibilityAccess) entity).actinium$setBatchState(renderer, next);
             BatchEligibility.onStateChange(renderer, next);
         }
     }

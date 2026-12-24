@@ -25,8 +25,12 @@ public enum MipmapStrategy {
 
     /** Selects foliage only for leaf sprites whose frames use binary alpha. */
     public static MipmapStrategy choose(String path, SpriteTransparencyLevel transparency) {
-        return transparency == SpriteTransparencyLevel.TRANSPARENT
-                && path.substring(path.lastIndexOf('/') + 1).contains("leaves") ? FOLIAGE : DEFAULT;
+        return transparency == SpriteTransparencyLevel.TRANSPARENT && isLeafSprite(path) ? FOLIAGE : DEFAULT;
+    }
+
+    /** Leaf names also identify translucent leaves that use the loader's regular blend. */
+    public static boolean isLeafSprite(String path) {
+        return path.indexOf("leaves", path.lastIndexOf('/') + 1) >= 0;
     }
 
     /** Assigns an RGB color to fully transparent pixels so filtering does not introduce black fringes. */
@@ -95,14 +99,19 @@ public enum MipmapStrategy {
      * Returns null when the loader should generate the chain.
      */
     public int @Nullable [][] generate(int[][] frame, int width, int levels) {
-        if (this != FOLIAGE || levels <= 0 || (width >> levels) == 0 || frame[0] == null) {
+        return generate(frame, width, levels, false);
+    }
+
+    public int @Nullable [][] generate(int[][] frame, int width, int levels, boolean translucentBlock) {
+        if ((this != FOLIAGE && !translucentBlock) || levels <= 0 || levels > 30
+                || width <= 0 || (width >> levels) == 0 || frame.length == 0 || frame[0] == null) {
             return null;
         }
         int height = frame[0].length / width;
         if ((height >> levels) == 0) {
             return null;
         }
-        return generateMissing(frame, width, levels, false, true);
+        return generateMissing(frame, width, levels, false, this == FOLIAGE);
     }
 
     /**
@@ -203,7 +212,7 @@ public enum MipmapStrategy {
                     int c = previous[i + stride], d = previous[i + stride + 1];
                     pixels[y * levelWidth + x] = modern
                             ? ModernMipmapBlender.blend(a, b, c, d, this == FOLIAGE)
-                            : darkenedAverage(a, b, c, d);
+                            : cutout ? darkenedAverage(a, b, c, d) : translucentAverage(a, b, c, d);
                 }
             }
             if (cutout) {
@@ -245,6 +254,24 @@ public enum MipmapStrategy {
                 ColorSRGB.srgbToLinear(ColorARGB.unpackGreen(a)) * weightA + ColorSRGB.srgbToLinear(ColorARGB.unpackGreen(b)) * weightB,
                 ColorSRGB.srgbToLinear(ColorARGB.unpackBlue(a)) * weightA + ColorSRGB.srgbToLinear(ColorARGB.unpackBlue(b)) * weightB,
                 alpha);
+    }
+
+    // Pairwise truncation can remove faint marks and makes a rotated pane average differently.
+    // Accumulate all four weights before rounding, retaining the RGB fill inside transparent holes.
+    private static int translucentAverage(int a, int b, int c, int d) {
+        if (a == b && a == c && a == d) return a;
+        int sum = (a >>> 24) + (b >>> 24) + (c >>> 24) + (d >>> 24);
+        if (sum == 0) return blend(a, b, c, d);
+        int alpha = (sum + 2) >>> 2;
+        if ((((a ^ b) | (a ^ c) | (a ^ d)) & 0xFFFFFF) == 0) return ColorARGB.withAlpha(a, alpha);
+        float scale = 1.0f / sum;
+        return ColorSRGB.linearToSrgb(weightedChannel(a, b, c, d, 16) * scale,
+                weightedChannel(a, b, c, d, 8) * scale, weightedChannel(a, b, c, d, 0) * scale, alpha);
+    }
+
+    private static float weightedChannel(int a, int b, int c, int d, int shift) {
+        return ColorSRGB.srgbToLinear(a >>> shift) * (a >>> 24) + ColorSRGB.srgbToLinear(b >>> shift) * (b >>> 24)
+                + ColorSRGB.srgbToLinear(c >>> shift) * (c >>> 24) + ColorSRGB.srgbToLinear(d >>> shift) * (d >>> 24);
     }
 
     private static int darkenedAverage(int a, int b, int c, int d) {

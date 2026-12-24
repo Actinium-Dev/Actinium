@@ -73,6 +73,11 @@ public interface WorldRenderingPipeline {
 	FrameUpdateNotifier getFrameUpdateNotifier();
 	DHCompat getDHCompat();
 
+	/** Returns whether the shader pack requires geometry outside the main view frustum. */
+	default boolean shouldDisableFrustumCulling() {
+		return false;
+	}
+
 	boolean shouldDisableVanillaEntityShadows();
 	boolean shouldDisableDirectionalShading();
 	CloudSetting getCloudSetting();
@@ -84,6 +89,11 @@ public interface WorldRenderingPipeline {
 	boolean shouldRenderSkyDisc();
 	boolean shouldRenderWeather();
 	boolean shouldRenderWeatherParticles();
+
+    /** Whether this pack needs sections behind occluders to remain in the main terrain list. */
+    default boolean shouldDisableOcclusionCulling() {
+        return false;
+    }
 	boolean shouldWriteRainAndSnowToDepthBuffer();
 	boolean shouldRenderParticlesBeforeDeferred();
 

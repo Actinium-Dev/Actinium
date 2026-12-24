@@ -108,7 +108,7 @@ public final class PixelPack {
         }
         final int kind = sourceKind(srcSdlFormat);
         final boolean srcInteger = kind == K_UINT || kind == K_SINT;
-        final boolean dstInteger = isIntegerFormat(format);
+        final boolean dstInteger = GLTypes.isIntegerFormat(format);
         if (srcInteger != dstInteger) {
             throw new IllegalArgumentException("GL_INVALID_OPERATION: integer / non-integer mismatch, source 0x" + Integer.toHexString(srcSdlFormat) + " format 0x" + Integer.toHexString(format));
         }
@@ -307,6 +307,10 @@ public final class PixelPack {
         return floatToPackedUfloat(val, 5, 64512.0f);
     }
 
+    static int floatToR11G11B10(float red, float green, float blue) {
+        return floatToUf11(red) | (floatToUf11(green) << 11) | (floatToUf10(blue) << 22);
+    }
+
     private static int floatToPackedUfloat(float val, int mantBits, float maxFinite) {
         final int bits = Float.floatToRawIntBits(val);
         final boolean negative = bits < 0;
@@ -333,7 +337,7 @@ public final class PixelPack {
         return mant;
     }
 
-    private static int floatToRgb9e5(float r, float g, float b) {
+    static int floatToRgb9e5(float r, float g, float b) {
         final int rc = rgb9e5ClampRange(r);
         final int gc = rgb9e5ClampRange(g);
         final int bc = rgb9e5ClampRange(b);
@@ -349,6 +353,10 @@ public final class PixelPack {
         gm = (gm & 1) + (gm >> 1);
         bm = (bm & 1) + (bm >> 1);
         return (expShared << 27) | (bm << 18) | (gm << 9) | rm;
+    }
+
+    static float rgb9e5Component(int texel, int channel) {
+        return Math.scalb((float) ((texel >>> (9 * channel)) & 511), (texel >>> 27) - 24);
     }
 
     private static int rgb9e5ClampRange(float x) {
@@ -406,9 +414,9 @@ public final class PixelPack {
 
     private static int packedTexel(long t, int fmt, int kind, int swizzle, int n, int type, boolean direct, boolean clamp, boolean dstInteger) {
         if (type == GL30.GL_UNSIGNED_INT_10F_11F_11F_REV) {
-            return floatToUf11(channelFloat(t, fmt, kind, swizzle & 15, clamp))
-                | (floatToUf11(channelFloat(t, fmt, kind, (swizzle >> 4) & 15, clamp)) << 11)
-                | (floatToUf10(channelFloat(t, fmt, kind, (swizzle >> 8) & 15, clamp)) << 22);
+            return floatToR11G11B10(channelFloat(t, fmt, kind, swizzle & 15, clamp),
+                channelFloat(t, fmt, kind, (swizzle >> 4) & 15, clamp),
+                channelFloat(t, fmt, kind, (swizzle >> 8) & 15, clamp));
         }
         if (type == GL30.GL_UNSIGNED_INT_5_9_9_9_REV) {
             return floatToRgb9e5(channelFloat(t, fmt, kind, swizzle & 15, clamp),
@@ -418,14 +426,14 @@ public final class PixelPack {
         int word = 0;
         for (int i = 0; i < n; i++) {
             final int ch = (swizzle >> (i << 2)) & 15;
-            final int bits = packedBits(type, i);
+            final int bits = GLTypes.packedBits(type, i);
             final int v;
             if (dstInteger) {
                 v = (int) clampRange(integerChannel(t, fmt, ch), 0L, (1L << bits) - 1L);
             } else {
                 v = normField(t, fmt, kind, ch, bits, direct, clamp);
             }
-            word |= (v & ((1 << bits) - 1)) << packedShift(type, i);
+            word |= (v & ((1 << bits) - 1)) << GLTypes.packedShift(type, i);
         }
         return word;
     }
@@ -772,44 +780,6 @@ public final class PixelPack {
         };
     }
 
-    static int packedBits(int type, int i) {
-        return switch (type) {
-            case GL12.GL_UNSIGNED_BYTE_3_3_2 -> i == 2 ? 2 : 3;
-            case GL12.GL_UNSIGNED_BYTE_2_3_3_REV -> i == 2 ? 2 : 3;
-            case GL12.GL_UNSIGNED_SHORT_5_6_5, GL12.GL_UNSIGNED_SHORT_5_6_5_REV -> i == 1 ? 6 : 5;
-            case GL12.GL_UNSIGNED_SHORT_4_4_4_4, GL12.GL_UNSIGNED_SHORT_4_4_4_4_REV -> 4;
-            case GL12.GL_UNSIGNED_SHORT_5_5_5_1, GL12.GL_UNSIGNED_SHORT_1_5_5_5_REV -> i == 3 ? 1 : 5;
-            case GL12.GL_UNSIGNED_INT_8_8_8_8, GL12.GL_UNSIGNED_INT_8_8_8_8_REV -> 8;
-            default -> i == 3 ? 2 : 10;
-        };
-    }
-
-    static int packedShift(int type, int i) {
-        return switch (type) {
-            case GL12.GL_UNSIGNED_BYTE_3_3_2 -> i == 0 ? 5 : (i == 1 ? 2 : 0);
-            case GL12.GL_UNSIGNED_BYTE_2_3_3_REV -> i * 3;
-            case GL12.GL_UNSIGNED_SHORT_5_6_5 -> i == 0 ? 11 : (i == 1 ? 5 : 0);
-            case GL12.GL_UNSIGNED_SHORT_5_6_5_REV -> i == 0 ? 0 : (i == 1 ? 5 : 11);
-            case GL12.GL_UNSIGNED_SHORT_4_4_4_4 -> 12 - 4 * i;
-            case GL12.GL_UNSIGNED_SHORT_4_4_4_4_REV -> 4 * i;
-            case GL12.GL_UNSIGNED_SHORT_5_5_5_1 -> i == 3 ? 0 : 11 - 5 * i;
-            case GL12.GL_UNSIGNED_SHORT_1_5_5_5_REV -> 5 * i;
-            case GL12.GL_UNSIGNED_INT_8_8_8_8 -> 24 - 8 * i;
-            case GL12.GL_UNSIGNED_INT_8_8_8_8_REV -> 8 * i;
-            case GL12.GL_UNSIGNED_INT_10_10_10_2 -> i == 3 ? 0 : 22 - 10 * i;
-            default -> 10 * i;
-        };
-    }
-
-    private static boolean isIntegerFormat(int format) {
-        return switch (format) {
-            case GL30.GL_RED_INTEGER, GL30.GL_GREEN_INTEGER, GL30.GL_BLUE_INTEGER, GL30.GL_ALPHA_INTEGER,
-                 GL30.GL_RG_INTEGER, GL30.GL_RGB_INTEGER, GL30.GL_BGR_INTEGER, GL30.GL_RGBA_INTEGER,
-                 GL30.GL_BGRA_INTEGER -> true;
-            default -> false;
-        };
-    }
-
     private static boolean isLuminanceFormat(int format) {
         return format == GL11.GL_LUMINANCE || format == GL11.GL_LUMINANCE_ALPHA;
     }
@@ -945,7 +915,7 @@ public final class PixelPack {
             case GL11.GL_RED, GL11.GL_GREEN, GL11.GL_BLUE, GL11.GL_ALPHA, GL30.GL_RG, GL11.GL_RGB, GL12.GL_BGR,
                  GL11.GL_RGBA, GL12.GL_BGRA, GL11.GL_LUMINANCE, GL11.GL_LUMINANCE_ALPHA,
                  GL11.GL_DEPTH_COMPONENT, GL11.GL_STENCIL_INDEX, GL30.GL_DEPTH_STENCIL -> true;
-            default -> isIntegerFormat(format);
+            default -> GLTypes.isIntegerFormat(format);
         };
     }
 
@@ -980,7 +950,7 @@ public final class PixelPack {
                 return format == GL11.GL_RGB ? OK : INVALID_ENUM;
             }
             default -> {
-                if (isIntegerFormat(format)) return isIntegerBaseType(type) ? OK : INVALID_ENUM;
+                if (GLTypes.isIntegerFormat(format)) return isIntegerBaseType(type) ? OK : INVALID_ENUM;
                 return isBaseType(type) ? OK : INVALID_ENUM;
             }
         }

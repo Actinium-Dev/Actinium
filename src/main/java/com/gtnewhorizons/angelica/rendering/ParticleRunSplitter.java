@@ -10,6 +10,7 @@ import com.gtnewhorizons.angelica.client.rendering.DeferredDrawBatcher;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.rendering.particles.ParticleIds;
 import com.gtnewhorizons.angelica.rendering.particles.ParticleInstancer;
 import dhj.embeddedt.embeddium.api.shader.buffer.BufferBuilderExtension;
 import dhj.embeddedt.embeddium.impl.render.chunk.sprite.SpriteTransparencyLevel;
@@ -125,12 +126,29 @@ public final class ParticleRunSplitter {
             // The instancer normally owns the scale lookup, including zero-scale suppression.
             final float scale = ParticleRendering.renderScale(particle);
             if (scale == 0) return;
+            bindRunParticleIds(buffer, particle);
             draw.render(particle, buffer, entity, partialTicks, rotationX * scale, rotationZ * scale,
                 rotationYZ * scale, rotationXY * scale, rotationXZ * scale);
         } else if (!ParticleInstancer.renderParticle(particle, buffer, entity, partialTicks,
             rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ)) {
             draw.render(particle, buffer, entity, partialTicks,
                 rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
+        }
+    }
+
+    /** Looks up ordinary particle IDs only when the matching program consumes them. */
+    public static void bindRunParticleIds(BufferBuilder run, Particle particle) {
+        if (ParticleIds.programReadsMaterial()) bindRunParticleIds(run, ParticleIds.of(particle));
+    }
+
+    /** Submits existing vertices before changing the attribute shared by an ordinary draw. */
+    public static void bindRunParticleIds(BufferBuilder run, int ids) {
+        if (ParticleIds.isBound(ids)) return;
+        final boolean reopen = run.getVertexCount() != 0 && beforeNestedDraw();
+        try {
+            ParticleIds.bind(ids);
+        } finally {
+            afterNestedDraw(reopen);
         }
     }
 
@@ -206,11 +224,17 @@ public final class ParticleRunSplitter {
         final float scale = ParticleRendering.renderScale(particle);
         if (scale == 0) return;
         final Boolean previous = GbufferPrograms.beginTranslucencyDeclaration(isTranslucent(particle));
+        final boolean savedMaterial = ParticleIds.push();
         try {
+            if (savedMaterial) ParticleIds.bind(ParticleIds.of(particle));
             draw.render(particle, buffer, entity, partialTicks, rotationX * scale, rotationZ * scale,
                 rotationYZ * scale, rotationXY * scale, rotationXZ * scale);
         } finally {
-            GbufferPrograms.endTranslucencyDeclaration(previous);
+            try {
+                ParticleIds.pop(savedMaterial);
+            } finally {
+                GbufferPrograms.endTranslucencyDeclaration(previous);
+            }
         }
     }
 
@@ -234,7 +258,9 @@ public final class ParticleRunSplitter {
         if (reopen) independentDrawOwner = particle;
         try {
             final Boolean previous = GbufferPrograms.beginTranslucencyDeclaration(isTranslucent(particle));
+            final boolean savedMaterial = ParticleIds.push();
             try {
+                if (savedMaterial) ParticleIds.bind(ParticleIds.of(particle));
                 if (fireworkBlend) {
                     FireworkDraw.render(particle, buffer, mode, format, entity, partialTicks, rotationX * scale,
                         rotationZ * scale, rotationYZ * scale, rotationXY * scale, rotationXZ * scale, draw);
@@ -250,7 +276,11 @@ public final class ParticleRunSplitter {
                     }
                 }
             } finally {
-                GbufferPrograms.endTranslucencyDeclaration(previous);
+                try {
+                    ParticleIds.pop(savedMaterial);
+                } finally {
+                    GbufferPrograms.endTranslucencyDeclaration(previous);
+                }
             }
         } catch (RuntimeException | Error failure) {
             if (reopen) discardBuffer(buffer);

@@ -21,6 +21,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.ITessellatorData;
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.states.Color4;
 import com.gtnewhorizons.angelica.rendering.SkippedGlintBlock;
@@ -32,7 +33,6 @@ import com.gtnewhorizons.angelica.rendering.tesr.ModelPartBatcher;
 import com.gtnewhorizons.angelica.rendering.tesr.SharedVertexLayout;
 import com.gtnewhorizons.angelica.rendering.tesr.TemplateBuffer;
 import com.gtnewhorizons.angelica.rendering.tesr.TemplateCapture;
-import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
 import net.coderbot.iris.layer.GbufferPrograms;
@@ -59,7 +59,7 @@ public final class DroppedItemInstancer {
 
     /** The item was queued; the caller must not run the vanilla draw. */
     public static final long SKIP = -2L;
-    /** The item was left to the vanilla draw, which has not run yet. */
+    /** The original draw does not contribute to dropped item eligibility. */
     public static final long RUN = -1L;
 
     /**
@@ -79,7 +79,6 @@ public final class DroppedItemInstancer {
     private static int scopeDepth;
     private static int itemModelDepth;
     private static final List<EntityItem> scopeEntities = new ObjectArrayList<>();
-    private static final IntArrayList scopeStarts = new IntArrayList();
     private static final ObjectArrayList<DiagnosticFrame> diagnosticFrames = new ObjectArrayList<>();
     private static int diagnosticDepth;
 
@@ -122,7 +121,6 @@ public final class DroppedItemInstancer {
         private BailReason bailReason;
         private long drawsAtStart;
         private long drawnFrom;
-        private long expectedBefore;
     }
 
     private static final long[] bails = new long[BailReason.VALUES.length];
@@ -183,7 +181,6 @@ public final class DroppedItemInstancer {
     public static void enterScope(EntityItem entity) {
         scopeDepth++;
         scopeEntities.add(entity);
-        scopeStarts.add(diagnosticDepth);
     }
 
     public static void enterScope() {
@@ -200,7 +197,6 @@ public final class DroppedItemInstancer {
         if (scopeDepth > 0) {
             scopeDepth--;
             scopeEntities.remove(scopeDepth);
-            discardItemFrames(scopeStarts.removeInt(scopeDepth));
         }
     }
 
@@ -217,49 +213,52 @@ public final class DroppedItemInstancer {
         return reason == null ? checkGeometry(modelGeometry(model)) : reason;
     }
 
-    /** Drops the per-draw state a renderer that threw in the middle of an item left behind. */
-    public static void forgetItemDraws() {
-        discardItemFrames(0);
-    }
-
-    /** Marks the caller's draw so a cancelled or failed nested render cannot consume it. */
-    public static int itemFrameDepth() {
-        return diagnosticDepth;
-    }
-
-    /** Releases draws that skipped the normal return hook. */
-    public static void discardItemFrames(int start) {
-        while (diagnosticDepth > start) clearDiagnosticFrame(endDiagnosticFrame());
-    }
-
     private static boolean droppedItemDraw() {
         return scopeDepth != 0 && itemModelDepth == 0;
     }
 
     private static boolean preserveModelProbe(IBakedModel model) {
-        return ItemPackRendering.probesModel() && !FastLitItemDisplayListCache.isStableModel(model);
+        return model != null && ItemPackRendering.probesModel() && !FastLitItemDisplayListCache.isStableModel(model);
     }
 
     private static boolean requiresImmediate(ItemStack stack, IBakedModel model) {
+        if (stack == null || stack.isEmpty() || model == null) return false;
         packChecks++;
         return ItemPackRendering.requiresImmediate(stack, model);
     }
 
-    /** Returns the vanilla draw count only when this render belongs to batch eligibility tracking. */
-    public static long renderItemPart(ItemQuadWriter writer, ItemColors colors, ItemStack stack, IBakedModel model) {
+    /** Queues a dropped item or invokes the original renderer once in the appropriate batch scope. */
+    public static long renderItemPart(ItemQuadWriter writer, ItemColors colors, ItemStack stack, IBakedModel model,
+                                      Runnable original) {
         final DiagnosticFrame frame = beginDiagnosticFrame(stack, model);
-        if (!droppedItemDraw()) {
-            if (preserveModelProbe(model)) requiresImmediate(stack, model);
-            return bail(BailReason.SCOPE, RUN);
+        try {
+            if (!droppedItemDraw()) {
+                if (preserveModelProbe(model)) requiresImmediate(stack, model);
+                original.run();
+                return bail(BailReason.SCOPE, RUN);
+            }
+            final long expectedBefore = BatchEligibility.expectedDraws();
+            final long drawsBefore = GLSMDraws.drawCalls;
+            frame.drawnFrom = requiresImmediate(stack, model) ? bail(BailReason.RESOURCE_PACK, drawsBefore)
+                : queueItem(writer, colors, stack, model, EntityMaterials.GLINT);
+            if (frame.drawnFrom == SKIP) return SKIP;
+            final long drawnFrom = frame.drawnFrom;
+            if (frame.bailReason == BailReason.STABLE && scopeDepth == 1 && diagnosticDepth == 1
+                && BatchEligibility.batchingAllowed() && ModelPartBatcher.INSTANCE.entitiesActive()) {
+                frame.stack = stack;
+                frame.model = model;
+                try {
+                    original.run();
+                } finally {
+                    reportFallback(frame.drawnFrom, expectedBefore);
+                }
+            } else {
+                drawItemFallback(original, drawnFrom, expectedBefore, frame);
+            }
+            return drawnFrom;
+        } finally {
+            endDiagnosticFrame(frame);
         }
-        if (requiresImmediate(stack, model)) return bail(BailReason.RESOURCE_PACK, RUN);
-        frame.expectedBefore = BatchEligibility.expectedDraws();
-        frame.drawnFrom = queueItem(writer, colors, stack, model, EntityMaterials.GLINT);
-        if (frame.bailReason == BailReason.STABLE && scopeDepth == 1 && diagnosticDepth == 1) {
-            frame.stack = stack;
-            frame.model = model;
-        }
-        return frame.drawnFrom;
     }
 
     /** Limits late submission to the original lit item's completed draw, after all quad writers. */
@@ -337,19 +336,12 @@ public final class DroppedItemInstancer {
 
     private static void renderItemModel(ItemRenderCalls renderer, ItemStack stack, IBakedModel model,
                                         TransformType transform, Runnable original) {
-        if (stack.getItem() instanceof CustomHeldItemRenderer
-            || renderer instanceof RenderItem itemRenderer && itemRenderer.getClass() != RenderItem.class) {
-            EntityShadowReplay.rejectForeignDraw();
-            original.run();
-            return;
-        }
         final boolean entityBatchActive = ModelPartBatcher.INSTANCE.entitiesActive();
         String bypassReason = bypassReason(transform, entityBatchActive);
-        if ((bypassReason == null || preserveModelProbe(model)) && requiresImmediate(stack, model)) {
-            EntityShadowReplay.rejectForeignDraw();
-            original.run();
-            return;
-        }
+        final boolean customRenderer = (stack != null && stack.getItem() instanceof CustomHeldItemRenderer)
+            || renderer instanceof RenderItem itemRenderer && itemRenderer.getClass() != RenderItem.class;
+        final boolean requiresPackDraw = !customRenderer && (bypassReason == null || preserveModelProbe(model))
+            && requiresImmediate(stack, model);
         // Pack callbacks can reenter rendering and change the current material.
         if (bypassReason == null && transform != TransformType.THIRD_PERSON_LEFT_HAND
             && transform != TransformType.THIRD_PERSON_RIGHT_HAND
@@ -361,15 +353,13 @@ public final class DroppedItemInstancer {
             drawHeldItemImmediate(original, stack, model, transform, bypassReason, entityBatchActive);
             return;
         }
-        final ItemColors colors = renderer.actinium$itemColors();
         final long expectedBefore = BatchEligibility.expectedDraws();
-        final long drawnFrom = queueItem(renderer, colors, stack, model, EntityMaterials.ITEM_GLINT);
+        final long drawnFrom = customRenderer || requiresPackDraw ? GLSMDraws.drawCalls
+            : queueItem(renderer, renderer.actinium$itemColors(), stack, model, EntityMaterials.ITEM_GLINT);
         if (drawnFrom != SKIP) {
-            try {
-                drawHeldItemImmediate(original, stack, model, transform, "instancing_fallback", entityBatchActive);
-            } finally {
-                reportFallback(drawnFrom, expectedBefore);
-            }
+            final String route = customRenderer || requiresPackDraw ? "requires_immediate" : "instancing_fallback";
+            drawItemFallback(() -> drawHeldItemImmediate(original, stack, model, transform, route, entityBatchActive),
+                drawnFrom, expectedBefore, null);
         }
     }
 
@@ -378,26 +368,46 @@ public final class DroppedItemInstancer {
         if (scopeDepth != 0 || itemModelDepth != 1 || ItemPackRendering.nestedPerspective()) return "item_scope";
         if (RenderingState.isRenderingGuiItem() || GuiGlStateBoundary.isEntityGuiSurface()
             || HandRenderer.INSTANCE.isActive()) return "view";
-        return switch (transform) {
+        return switch (transform == null ? TransformType.NONE : transform) {
             case THIRD_PERSON_LEFT_HAND, THIRD_PERSON_RIGHT_HAND, GROUND, NONE, FIXED, HEAD -> null;
             default -> "transform";
         };
     }
 
-    private static void drawHeldItemImmediate(Runnable original, ItemStack stack, IBakedModel model, TransformType transform,
-                                              String route, boolean entityBatchActive) {
+    private static void drawHeldItemImmediate(Runnable original, ItemStack stack, IBakedModel model,
+                                              TransformType transform, String route, boolean entityBatchActive) {
         final boolean logDiagnostics = entityBatchActive && RenderCaptures.wants(CaptureEvidence.STATE);
         final long drawsBefore = logDiagnostics ? GLSMDraws.drawCalls : 0L;
         try {
             original.run();
         } finally {
             final long draws = logDiagnostics ? GLSMDraws.drawCalls - drawsBefore : 0L;
-            if (logDiagnostics && draws > 0L) {
+            if (draws > 0L) {
                 RenderCaptures.event(CaptureEvidence.STATE, "held_item_fallback", () -> Map.of(
-                    "route", route, "transform", transform.name(),
+                    "route", route, "transform", String.valueOf(transform),
                     "item", stack == null || stack.isEmpty() ? "empty" : stack.getItem().getClass().getName(),
                     "model", model == null ? "unknown" : model.getClass().getName(),
                     "immediateDraws", draws), CaptureStackSite.DETECTION);
+            }
+        }
+    }
+
+    private static void drawItemFallback(Runnable original, long drawnFrom, long expectedBefore, DiagnosticFrame frame) {
+        final boolean isolated = drawnFrom >= 0L && ModelPartBatcher.INSTANCE.entitiesActive();
+        if (isolated) {
+            final long draws = GLSMDraws.drawCalls;
+            BatchEligibility.onPartFallback(draws, draws);
+            BatchEligibility.beginIsolated(BatchEligibility.UNKNOWN, draws);
+        }
+        try {
+            if (isolated) BatchStateGuard.beforeChange();
+            if (frame != null) frame.drawsAtStart = GLSMDraws.drawCalls;
+            original.run();
+        } finally {
+            if (isolated) {
+                BatchEligibility.endIsolated(BatchEligibility.UNKNOWN, GLSMDraws.drawCalls);
+            } else {
+                reportFallback(drawnFrom, expectedBefore);
             }
         }
     }
@@ -496,14 +506,8 @@ public final class DroppedItemInstancer {
         return color.getRed() == 1 && color.getGreen() == 1 && color.getBlue() == 1 && color.getAlpha() == 1;
     }
 
-    /**
-     * Closes one {@code RenderItem.renderItem} call. A draw that stayed vanilla is reported to the
-     * batch as an expected draw, so the renderer that produced it is not mistaken for one that
-     * mixes its own geometry with batched parts.
-     */
-    public static void endPart() {
-        final DiagnosticFrame diagnostic = endDiagnosticFrame();
-        if (diagnostic == null) return;
+    private static void endDiagnosticFrame(DiagnosticFrame diagnostic) {
+        diagnosticDepth--;
         final long draws = GLSMDraws.drawCalls - diagnostic.drawsAtStart;
         if (diagnostic.entity != null && diagnostic.stack != null && diagnostic.model != null
             && draws > 0) {
@@ -514,7 +518,6 @@ public final class DroppedItemInstancer {
                 "reason", diagnostic.bailReason == null ? "none" : diagnostic.bailReason.name(),
                 "immediateDraws", draws), CaptureStackSite.DETECTION);
         }
-        reportFallback(diagnostic.drawnFrom, diagnostic.expectedBefore);
         clearDiagnosticFrame(diagnostic);
     }
 
@@ -531,10 +534,6 @@ public final class DroppedItemInstancer {
         frame.bailReason = null;
         frame.drawsAtStart = GLSMDraws.drawCalls;
         return frame;
-    }
-
-    private static DiagnosticFrame endDiagnosticFrame() {
-        return diagnosticDepth == 0 ? null : diagnosticFrames.get(--diagnosticDepth);
     }
 
     private static void clearDiagnosticFrame(DiagnosticFrame frame) {
@@ -554,7 +553,6 @@ public final class DroppedItemInstancer {
 
     /** Drops every cached mesh, on a texture reload or a shader pack change. */
     public static void clear() {
-        forgetItemDraws();
         MESHES.clear();
     }
 

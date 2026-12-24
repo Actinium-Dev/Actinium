@@ -1,6 +1,7 @@
 package net.coderbot.iris.uniforms;
 
 import java.util.Map;
+import java.util.function.BiFunction;
 import net.coderbot.iris.debug.IrisDebugOptions;
 import com.gtnewhorizons.angelica.compat.mojang.GameModeUtil;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
@@ -9,7 +10,9 @@ import com.gtnewhorizons.angelica.glsm.states.BlendState;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfo;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import com.gtnewhorizons.angelica.client.rendering.TextureTracker;
+import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.celeritas.IrisCeleritasShaderProvider;
 import net.coderbot.iris.compat.dh.DHCompat;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
@@ -23,16 +26,23 @@ import net.coderbot.iris.shaderpack.IdMap;
 import net.coderbot.iris.shaderpack.PackDirectives;
 import net.coderbot.iris.uniforms.transforms.SmoothedFloat;
 import net.coderbot.iris.uniforms.transforms.SmoothedVec2f;
+import net.minecraft.block.Block;
+import net.minecraft.block.BlockLiquid;
 import net.minecraft.block.material.Material;
+import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.ActiveRenderInfo;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.init.Blocks;
 import net.minecraft.init.MobEffects;
 import net.minecraft.potion.PotionEffect;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.IBlockAccess;
+import net.minecraft.world.World;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Math;
 import org.joml.Vector2f;
 import org.joml.Vector2i;
@@ -49,13 +59,13 @@ public final class CommonUniforms {
 	private static final Minecraft client = Minecraft.getMinecraft();
 	private static final Vector2i ZERO_VECTOR_2i = new Vector2i();
 	private static final Vector3d ZERO_VECTOR_3d = new Vector3d();
+	private static Material cameraMaterial = Material.AIR;
 
 	// Scratch vectors for push-notified suppliers -- GL thread only, never escapes
 	private static final Vector2i scratch2i = new Vector2i();
 	private static final Vector4i scratch4i = new Vector4i();
 
 	private CommonUniforms() {
-		// no construction allowed
 	}
 
     public static void addNonDynamicUniforms(UniformHolder uniforms, IdMap idMap, PackDirectives directives, FrameUpdateNotifier updateNotifier) {
@@ -63,7 +73,7 @@ public final class CommonUniforms {
         ViewportUniforms.addViewportUniforms(uniforms);
         WorldTimeUniforms.addWorldTimeUniforms(uniforms);
         SystemTimeUniforms.addSystemTimeUniforms(uniforms);
-		BiomeUniforms.addBiomeUniforms(uniforms);
+        BiomeUniforms.addBiomeUniforms(uniforms, idMap.usesLegacyBiomeIds());
         new CelestialUniforms(directives.getSunPathRotation()).addCelestialUniforms(uniforms);
         IrisExclusiveUniforms.addIrisExclusiveUniforms(uniforms);
         IdMapUniforms.addIdMapUniforms(updateNotifier, uniforms, idMap, directives.isOldHandLight());
@@ -73,6 +83,7 @@ public final class CommonUniforms {
             HardcodedCustomUniforms.addHardcodedCustomUniforms(uniforms, updateNotifier);
         }
 
+        addTextureFilteringUniforms(uniforms);
         CommonUniforms.generalCommonUniforms(uniforms, updateNotifier, directives);
     }
 
@@ -161,6 +172,7 @@ public final class CommonUniforms {
 			// just a dummy value for shaders where entityColor isn't supplied through a vertex attribute (and thus is
 			// not available) - suppresses warnings. See AttributeShaderTransformer for the actual entityColor code.
             .uniform1f(PER_TICK, "playerMood", CommonUniforms::getPlayerMood)
+            .uniform1f(PER_TICK, "constantMood", CommonUniforms::getPlayerMood)
 			.uniform2i(PER_FRAME, "eyeBrightness", CommonUniforms::getEyeBrightness)
 			.uniform2i(PER_FRAME, "eyeBrightnessSmooth", () -> {
 				final Vector2f smoothed = eyeBrightnessSmooth.get();
@@ -174,6 +186,21 @@ public final class CommonUniforms {
 			.uniform1f(PER_FRAME, "dhNearPlane", DHCompat::getNearPlane)
 			.uniform1i(PER_FRAME, "dhRenderDistance", DHCompat::getRenderDistance);
 	}
+
+    // Iris exposes the global terrain quality policy to every program, including fullscreen passes.
+    static void addTextureFilteringUniforms(UniformHolder uniforms) {
+        uniforms.uniform1i(PER_FRAME, "anisotropicFiltering", CommonUniforms::getAnisotropicFiltering);
+        // Active shader packs use native terrain sampling without the built-in RGSS variant.
+        uniforms.uniform1i(PER_FRAME, "textureFilteringMode", () -> getAnisotropicFiltering() > 0 ? 2 : 0);
+    }
+
+    private static int getAnisotropicFiltering() {
+        if (ShaderProviderHolder.getProvider() instanceof IrisCeleritasShaderProvider provider) {
+            int anisotropy = provider.getTerrainQualityAnisotropy();
+            return anisotropy > 1 ? anisotropy : 0;
+        }
+        return 0;
+    }
 
     private static boolean isOnGround() {
         return client.player != null && client.player.onGround;
@@ -226,7 +253,7 @@ public final class CommonUniforms {
 	}
 
 	private static float getPlayerMood() {
-        // TODO: What should this be?
+        // Minecraft 1.12.2 lacks the modern ambient mood accumulator.
         return 0.0F;
 	}
 
@@ -273,23 +300,40 @@ public final class CommonUniforms {
 		return 0.0F;
 	}
 
+	/** Samples the already captured main view before Iris programs update their uniforms. */
+	public static void captureCameraMaterial(World world, @Nullable BiFunction<IBlockAccess, BlockPos, IBlockState> fluidLookup) {
+		cameraMaterial = getCameraMaterial(world, CameraUniforms.getUnshiftedCameraPosition(), fluidLookup);
+	}
+
 	static int isEyeInWater() {
-		if (client.world == null) {
+		if (client.world == null || client.getRenderViewEntity() == null) {
 			return 0;
 		}
 
-		Material material = ActiveRenderInfo.getBlockStateAtEntityViewpoint(
-			client.world,
-			client.getRenderViewEntity(),
-			CapturedRenderingState.INSTANCE.getTickDelta()
-		).getMaterial();
-		if (material == Material.WATER) {
+		if (cameraMaterial == Material.WATER) {
 			return 1;
 		}
-		if (material == Material.LAVA && !GameModeUtil.isSpectator()) {
+		if (cameraMaterial == Material.LAVA && !GameModeUtil.isSpectator()) {
 			return 2;
 		}
 		return 0;
+	}
+
+	static Material getCameraMaterial(World world, Vector3d camera,
+			@Nullable BiFunction<IBlockAccess, BlockPos, IBlockState> fluidLookup) {
+		BlockPos pos = new BlockPos(camera.x, camera.y, camera.z);
+		IBlockState state = fluidLookup == null ? world.getBlockState(pos) : fluidLookup.apply(world, pos);
+		Block block = state.getBlock();
+		IBlockState viewpoint = block.getStateAtViewpoint(state, world, pos, new Vec3d(camera.x, camera.y, camera.z));
+
+		// Fluidlogged API supplies its own liquid surface through getStateAtViewpoint.
+		if (fluidLookup == null && viewpoint == state
+			&& (block == Blocks.WATER || block == Blocks.FLOWING_WATER || block == Blocks.LAVA || block == Blocks.FLOWING_LAVA)
+			&& camera.y >= BlockLiquid.getLiquidHeight(state, world, pos)
+			&& world.getBlockState(pos.up()).getMaterial() != state.getMaterial()) {
+			return Material.AIR;
+		}
+		return viewpoint.getMaterial();
 	}
 
 	static {

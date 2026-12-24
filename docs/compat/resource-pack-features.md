@@ -105,6 +105,46 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 自定义规则的物品预览使用第一个输出指定的纹理和 UV。模型的粒子纹理对应同一条纹理元数据时，方块破坏粒子也从该区域取样。实机待验时可将地形输出和默认输出设为两种颜色，分别观察放置后的方块、物品栏和破坏粒子，再更换默认输出并按 `F3+T` 重载。[默认输出与预览](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/ctm/CtmQuadProcessor.java) · [粒子取样](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/ctm/CtmParticleSprite.java)
 
+### 缺少贴图的模型面
+
+第三方模型可以返回没有贴图的 `BakedQuad`。连接纹理按染色索引匹配局部规则或查询物品贴图规则时，
+直接读取空贴图的名称会抛出空指针异常。`CtmBakedModel` 保留这种面和原有顺序，继续为其他面匹配规则。
+
+快速区块构建在写入顶点后还会为当前区块登记动画贴图。缺图面已经有模型提供的位置和 UV，
+[快速渲染器](../../src/main/java/com/dhj/actinium/render/terrain/compile/pipeline/VintageBlockRenderer.java)
+照常提交它的四个顶点，只在贴图存在时查询动画信息。
+
+[模型测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/CtmModelsTest.java)核对原列表、物品面的方向、
+染色索引、UV 和重复查询。[区块测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/MissingSpriteMeshProbe.java)
+在 1.12.2 的隔离开发环境中启用内置 CTM，用一个北面缺图、南面经 CTM 代理替换为动画贴图的模型调用
+`VintageBlockRenderer.renderModel`。测试比较编码器收到的北面位置和 UV、南面的替换 UV、两个面的顶点数、
+区块动画列表和物品模型查询结果。
+
+资源包只要有一条生效的自然纹理规则，未被 CTM 替换的原面就可能在写入网格前进入
+[自然纹理处理](../../src/main/java/com/dhj/actinium/resourcepack/ctm/NaturalTextures.java)。
+开发环境中，JDK 的 `Map.copyOf` 返回的规则表在查询空键时抛出空指针异常。
+缺少贴图时直接返回原面，让其他面继续执行自然纹理或 CTM 规则。
+区块测试同时加载 `optifine/natural.properties` 中的 `stone=F`，先检查石头面的 UV 确实翻转，
+再验证缺图面和 CTM 替换面的输出。
+
+2026-12-23，在 Minecraft 1.12.2、Outlands 2026.12.11-2 的开发环境和重映射发行包上完成离屏回归。
+测试用 IndustrialCraft 2 2.8.188-ex112 的 `BasicBakedItemModel.createQuad` 生成北面的空贴图面，
+南面使用 Modernity Adjunct f3-1.3 的天根木书架纹理、代理和横向连接规则。在内存区块中通过
+`ItemBlock.placeBlockAt` 放置石头并为它提供上述混合模型。快速构建的顶点送入离屏绘制，
+物品栏通过 `RenderItem.renderItemIntoGUI` 绘制。东侧增加相邻方块后，南面切换到预期的连接纹理，
+北面和物品栏两面保持原样。四张 128 × 128 画面逐像素通过，未报告 GL 错误。
+该场景单独加载模型代码和纹理资源，未启动完整整合包。
+
+### 缺少粒子贴图的方块模型
+
+Avaritiaddons 1.12.2-1.9 的无限箱使用 `builtin/entity` 模型，没有声明粒子贴图。
+在 Cleanroom 0.6.13-alpha 中，创造模式破坏箱子时，`BlockModelShapes.getTexture` 从模型得到空值。
+连接纹理规则直接读取贴图名会导致事件 2001 抛出空指针异常。Xaero 地图查询方块颜色也会经过这个入口。
+
+模型没有粒子贴图时，连接纹理规则保留空值，让 `ParticleDigging` 沿用自身的纹理坐标。
+[模型回归测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/CtmModelsTest.java)在同一组规则下检查空值、匹配贴图和未匹配贴图。
+实机可在创造模式放置并破坏无限箱，再检查普通方块和连接纹理方块的破坏粒子。
+
 ## 实测清单
 
 容器规则的 `large`、`trapped`、`christmas`、`ender` 接受大小写不敏感的 `true` 和 `false`。无效值会记录警告并跳过对应条件。例如 `large=yes` 与 `trapped=true` 并用时，大小陷阱箱都显示指定纹理，普通箱子保留原纹理。[箱子纹理选择测试](../../src/test/java/com/dhj/actinium/resourcepack/gui/ContainerGuiTest.java)
@@ -128,6 +168,8 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 `tiles` 和 `matchTiles` 中的 `~/` 与 `/` 指向规则所属命名空间下的 `mcpatcher/` 或 `optifine/` 目录。旧版 G5 规则也接受 `/~/`。例如，`assets/example/mcpatcher/ctm/walls/rule.properties` 中的 `tiles=~/ctm/shared/brick.png` 使用 `assets/example/mcpatcher/ctm/shared/brick.png`，后续规则可用同一路径匹配该贴图。[路径重定向与多次匹配测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
 
 地形 CTM 首次替换单张贴图后，后续 `matchTiles` 规则最多再替换三次。例如五条规则依次输出 `a`、`b`、`c`、`d`、`e` 时，最终显示 `d`。两条规则循环引用时同样在第四轮结束。[规则链与循环引用测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java) · [Continuity 上游实现](https://github.com/PepperCode1/Continuity/blob/e283f6e5ba2972d943be28809d80061974f0a6c4/src/main/java/me/pepperbell/continuity/client/model/CtmBakedModel.java)
+
+区块构建时，多条 CTM 规则会检查同一个面，过去每次检查都从贴图名构造 `ResourceLocation`。现在每个构建线程按贴图对象缓存解析结果，CTM 和标准叠层共用该缓存。弱引用键允许旧图集的贴图在资源重载后被回收。回归测试检查同一线程跨规则和多轮匹配时每张贴图只读取一次名称，并验证方块条件和命名空间仍能区分匹配结果。[贴图匹配测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainPackRulesTest.java)
 
 `mcpatcher/ctm` 的 `ctm_compact` 在首轮拆分基础面片后，每个子面片按自己的贴图独立匹配后续三轮规则。资源包可以分别替换边缘和连接处的贴图。旧版紧凑规则只在首轮参与匹配。[紧凑面片规则链测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/TerrainOverlayMethodsTest.java)
 

@@ -141,6 +141,7 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
                              boolean spectator,
                              boolean updateChunksImmediately) {
         NativeBuffer.reclaim(false);
+        this.renderSectionManager.prepareTerrainFrustumMode(viewport);
 
         // The last shadow pass submitted its searches after the previous terrain setup. The next shadow pass joins
         // them before terrain drawing, so joining again here would stall on those searches. Chunk events must be
@@ -153,6 +154,7 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
         if (getEffectiveRenderDistance() != this.renderDistance) {
             this.renderSectionManager.runAsyncTasks();
             this.reload();
+            this.renderSectionManager.prepareTerrainFrustumMode(viewport);
         }
 
         // The last shadow pass used the same camera position with its own fog parameters. Comparing the player pass's
@@ -177,6 +179,8 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
 
         if (updateChunksImmediately) {
             this.renderSectionManager.finishImmediateUpdates(viewport, frame, spectator);
+        } else {
+            this.renderSectionManager.finishTerrainFrustumTransition(viewport);
         }
 
         this.renderSectionManager.tickVisibleRenders();

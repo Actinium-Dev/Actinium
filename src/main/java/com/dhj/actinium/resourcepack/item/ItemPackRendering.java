@@ -46,7 +46,7 @@ public final class ItemPackRendering {
     public static void withPerspective(TransformType transform, EnumHandSide primaryHand, Runnable render) {
         final Perspective scope = PERSPECTIVE.get();
         final CitConditions.Hand previous = scope.hand;
-        scope.hand = switch (transform) {
+        scope.hand = switch (transform == null ? TransformType.NONE : transform) {
             case FIRST_PERSON_LEFT_HAND, THIRD_PERSON_LEFT_HAND -> primaryHand == EnumHandSide.LEFT ? CitConditions.Hand.MAIN : CitConditions.Hand.OFF;
             case FIRST_PERSON_RIGHT_HAND, THIRD_PERSON_RIGHT_HAND -> primaryHand == EnumHandSide.RIGHT ? CitConditions.Hand.MAIN : CitConditions.Hand.OFF;
             default -> CitConditions.Hand.MAIN;

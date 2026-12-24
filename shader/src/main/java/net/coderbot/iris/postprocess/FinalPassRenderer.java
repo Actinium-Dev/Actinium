@@ -189,13 +189,7 @@ public class FinalPassRenderer {
 				throw new RuntimeException("Shader transformation failed for '" + source.getName() + "' in stage '" + stageName + "'", e.getCause() != null ? e.getCause() : e);
 			}
 		}
-		return TransformPatcher.patchComposite(
-			source.getVertexSource().orElseThrow(NullPointerException::new),
-			source.getGeometrySource().orElse(null),
-			source.getTessControlSource().orElse(null),
-			source.getTessEvalSource().orElse(null),
-			source.getFragmentSource().orElseThrow(NullPointerException::new),
-			TextureStage.COMPOSITE_AND_FINAL,
+		return TransformPatcher.patchComposite(source, TextureStage.COMPOSITE_AND_FINAL,
 			pipeline != null ? pipeline.getTextureMap() : null);
 	}
 
@@ -226,10 +220,7 @@ public class FinalPassRenderer {
         // unlikely that this issue occurs in practice with most shader packs.
         RenderSystem.generateMipmaps(texture, GL11.GL_TEXTURE_2D);
 
-        int filter = GL11.GL_LINEAR_MIPMAP_LINEAR;
-        if (target.getInternalFormat().getPixelFormat().isInteger()) {
-            filter = GL11.GL_NEAREST_MIPMAP_NEAREST;
-        }
+        int filter = target.getInternalFormat().allowsLinearFiltering() ? GL11.GL_LINEAR_MIPMAP_LINEAR : GL11.GL_NEAREST_MIPMAP_NEAREST;
 
         RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
     }
@@ -434,10 +425,7 @@ public class FinalPassRenderer {
     private static void resetRenderTarget(RenderTarget target) {
         // Resets the sampling mode of the given render target and then unbinds it to prevent accidental sampling of it
         // elsewhere.
-        int filter = GL11.GL_LINEAR;
-        if (target.getInternalFormat().getPixelFormat().isInteger()) {
-            filter = GL11.GL_NEAREST;
-        }
+        int filter = target.getInternalFormat().allowsLinearFiltering() ? GL11.GL_LINEAR : GL11.GL_NEAREST;
 
         RenderSystem.texParameteri(target.getMainTexture(), GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
         RenderSystem.texParameteri(target.getAltTexture(), GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
@@ -500,6 +488,8 @@ public class FinalPassRenderer {
 
 		if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
 			IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null, pipeline != null && pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
+		}
+		if (IrisImages.hasShadowImages(builder)) {
 			IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
 		}
 
@@ -538,6 +528,8 @@ public class FinalPassRenderer {
 
 		if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
 			IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null, pipeline != null && pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
+		}
+		if (IrisImages.hasShadowImages(builder)) {
 			IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
 		}
 
@@ -559,7 +551,7 @@ public class FinalPassRenderer {
 				final ProgramBuilder builder;
 
 				try {
-					String transformed = TransformPatcher.patchCompute(source.getName(), source.getSource().orElse(null),
+					String transformed = TransformPatcher.patchCompute(source,
 						TextureStage.COMPOSITE_AND_FINAL, pipeline != null ? pipeline.getTextureMap() : null, renderTargets);
 					PatchedShaderPrinter.debugPatchedShaders(source.getName() + "_compute", null, null, null, transformed);
 					builder = ProgramBuilder.beginCompute(source.getName(), transformed, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
@@ -585,6 +577,8 @@ public class FinalPassRenderer {
 
 				if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
 					IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null, pipeline != null && pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
+				}
+				if (IrisImages.hasShadowImages(builder)) {
 					IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
 				}
 

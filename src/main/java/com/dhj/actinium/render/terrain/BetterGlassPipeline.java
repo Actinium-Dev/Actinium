@@ -42,6 +42,11 @@ final class BetterGlassPipeline implements TerrainRenderPass.PipelineState {
     }
 
     @Override
+    public int atlasAnisotropy() {
+        return textures.atlasAnisotropy();
+    }
+
+    @Override
     public void afterShaderSetup() {
         if (!settings.culls(pass)) GLSMEnable.glDisable(GL11.GL_CULL_FACE);
         if (pass == Pass.OVERLAY && !ShaderProviderHolder.isShadowPass()) {

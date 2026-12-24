@@ -3,8 +3,10 @@ package com.dhj.actinium.resourcepack.ctm;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 
 import com.dhj.actinium.resourcepack.ctm.api.client.QuadProcessor.ProcessingResult;
+import com.dhj.actinium.resourcepack.ctm.client.ctm.CtmCachingPredicates;
 import com.dhj.actinium.resourcepack.ctm.client.ctm.CtmMcmetaParser;
 import com.dhj.actinium.resourcepack.ctm.client.model.OverlayBakedQuad;
 import com.dhj.actinium.resourcepack.ctm.client.processor.BaseCachingPredicates;
@@ -31,6 +33,48 @@ class TerrainPackRulesTest {
     @BeforeAll
     static void bootstrap() {
         Bootstrap.register();
+    }
+
+    @Test
+    void repeatedSpriteChecksReuseNamesAcrossRulesAndPasses() {
+        var stone = Blocks.STONE.getDefaultState();
+        var dirt = Blocks.DIRT.getDefaultState();
+        var tiles = Set.of(new ResourceLocation("minecraft:blocks/stone"));
+        var mixed = new TerrainPackRules.Rule(null,
+                new BaseCachingPredicates(tiles, state -> state == stone, true), null, null, false);
+        var metadata = new TerrainPackRules.Rule(null,
+                new CtmCachingPredicates(Set.of(new ResourceLocation("other:blocks/stone"))), null, null, false);
+        var vanilla = new Sprite("Blocks/Stone");
+        var other = new Sprite("other:blocks/stone");
+
+        assertFalse(mixed.matches(dirt, vanilla, 0));
+        assertFalse(metadata.matches(stone, vanilla, 1));
+        assertEquals(0, vanilla.nameReads);
+        for (int pass = 0; pass < 2; pass++) {
+            assertTrue(mixed.matches(stone, vanilla, pass));
+            assertFalse(mixed.matches(dirt, vanilla, pass));
+            assertFalse(mixed.matches(stone, other, pass));
+            assertFalse(metadata.matches(dirt, vanilla, 0));
+            assertTrue(metadata.matches(dirt, other, 0));
+        }
+        assertEquals(1, vanilla.nameReads);
+        assertEquals(1, other.nameReads);
+    }
+
+    @Test
+    void missingSpriteOnlyExcludesRulesThatRequireTilesOnFirstPass() {
+        var stone = Blocks.STONE.getDefaultState();
+        var tiles = Set.of(new ResourceLocation("blocks/stone"));
+        var blocks = new TerrainPackRules.Rule(null,
+                new BaseCachingPredicates(null, state -> state == stone, true), null, null, false);
+        var any = new TerrainPackRules.Rule(null, new BaseCachingPredicates(null, null, true), null, null, false);
+
+        assertFalse(new BaseCachingPredicates(tiles, null, true).affectsSprite(null));
+        assertFalse(new CtmCachingPredicates(tiles).affectsSprite(null));
+        assertTrue(blocks.matches(stone, null, 0));
+        assertFalse(blocks.matches(stone, null, 1));
+        assertTrue(any.matches(stone, null, 0));
+        assertFalse(any.matches(stone, null, 1));
     }
 
     @Test
@@ -99,8 +143,16 @@ class TerrainPackRulesTest {
     }
 
     private static final class Sprite extends TextureAtlasSprite {
+        private int nameReads;
+
         Sprite(String name) {
             super(name);
+        }
+
+        @Override
+        public String getIconName() {
+            nameReads++;
+            return super.getIconName();
         }
     }
 }

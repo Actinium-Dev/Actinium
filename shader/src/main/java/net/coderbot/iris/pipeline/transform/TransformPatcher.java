@@ -20,6 +20,9 @@ import net.coderbot.iris.pipeline.transform.parameter.DHParameters;
 import net.coderbot.iris.pipeline.transform.parameter.Parameters;
 import net.coderbot.iris.pipeline.transform.parameter.TextureStageParameters;
 import net.coderbot.iris.rendertarget.RenderTargets;
+import net.coderbot.iris.shaderpack.ComputeSource;
+import net.coderbot.iris.shaderpack.ProgramSet;
+import net.coderbot.iris.shaderpack.ProgramSource;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
 
 import java.util.Collections;
@@ -52,6 +55,7 @@ public class TransformPatcher {
         final Parameters parameters;
         final boolean emulatedClipDistance = RenderSystem.isClipDistanceEmulated();
         final boolean sdlGpu = BackendManager.RENDER_BACKEND.isSDLGPU();
+        final boolean gles = RenderSystem.isGLES();
         final Set<SamplerToStorageImageRewriter.Candidate> imageSamplers = SamplerToStorageImageRewriter.activeCandidates();
         final Map<String, ImageInformation> customImages = RwImageStoreExtractor.activeCustomImages();
         final String imageAtomics = RwImageStoreExtractor.atomicCustomImagesKey();
@@ -61,10 +65,12 @@ public class TransformPatcher {
         final String tessEval;
         final String fragment;
         final String compute;
+        final Map<String, InternalTextureFormat> glesImageFormats;
         final boolean adaptiveShadowBoundsInstrumentation;
         final int adaptiveShadowBoundsBinding;
 
-        public CacheKey(Parameters parameters, String vertex, String geometry, String tessControl, String tessEval, String fragment) {
+        public CacheKey(Parameters parameters, String vertex, String geometry, String tessControl, String tessEval,
+                        String fragment, Map<String, InternalTextureFormat> glesImageFormats) {
             this.parameters = parameters;
             this.vertex = vertex;
             this.geometry = geometry;
@@ -72,6 +78,7 @@ public class TransformPatcher {
             this.tessEval = tessEval;
             this.fragment = fragment;
             this.compute = null;
+            this.glesImageFormats = glesImageFormats;
             this.adaptiveShadowBoundsInstrumentation = AdaptiveShadowBoundsStats.isInstrumentationEnabled();
             this.adaptiveShadowBoundsBinding = this.adaptiveShadowBoundsInstrumentation
                 ? AdaptiveShadowBoundsStats.getActiveBinding() : -1;
@@ -85,6 +92,7 @@ public class TransformPatcher {
             this.tessEval = null;
             this.fragment = null;
             this.compute = compute;
+            this.glesImageFormats = Map.of();
             this.adaptiveShadowBoundsInstrumentation = AdaptiveShadowBoundsStats.isInstrumentationEnabled();
             this.adaptiveShadowBoundsBinding = this.adaptiveShadowBoundsInstrumentation
                 ? AdaptiveShadowBoundsStats.getActiveBinding() : -1;
@@ -105,8 +113,10 @@ public class TransformPatcher {
             result = prime * result + adaptiveShadowBoundsBinding;
             result = prime * result + Boolean.hashCode(emulatedClipDistance);
             result = prime * result + Boolean.hashCode(sdlGpu);
+            result = prime * result + Boolean.hashCode(gles);
             result = prime * result + imageSamplers.hashCode();
             result = prime * result + customImages.hashCode();
+            result = prime * result + glesImageFormats.hashCode();
             result = prime * result + imageAtomics.hashCode();
             return result;
         }
@@ -127,18 +137,35 @@ public class TransformPatcher {
                 && adaptiveShadowBoundsBinding == other.adaptiveShadowBoundsBinding
                 && emulatedClipDistance == other.emulatedClipDistance
                 && sdlGpu == other.sdlGpu
+                && gles == other.gles
                 && imageSamplers.equals(other.imageSamplers)
                 && customImages.equals(other.customImages)
+                && glesImageFormats.equals(other.glesImageFormats)
                 && imageAtomics.equals(other.imageAtomics);
         }
     }
 
     private static Map<PatchShaderType, String> transform(String vertex, String geometry, String tessControl, String tessEval, String fragment, Parameters parameters) {
+        return transform(vertex, geometry, tessControl, tessEval, fragment, parameters, Map.of());
+    }
+
+    private static Map<PatchShaderType, String> transform(ProgramSource source, Parameters parameters) {
+        return transform(source.getVertexSource().orElse(null), source.getGeometrySource().orElse(null),
+            source.getTessControlSource().orElse(null), source.getTessEvalSource().orElse(null), source.getFragmentSource().orElse(null),
+            parameters, glesImageFormats(source.getParent()));
+    }
+
+    private static Map<String, InternalTextureFormat> glesImageFormats(ProgramSet programs) {
+        return RenderSystem.isGLES() && programs != null ? programs.getPackDirectives().getGlesImageFormats() : Map.of();
+    }
+
+    private static Map<PatchShaderType, String> transform(String vertex, String geometry, String tessControl, String tessEval,
+                                                         String fragment, Parameters parameters, Map<String, InternalTextureFormat> glesImageFormats) {
         if (vertex == null && geometry == null && tessControl == null && tessEval == null && fragment == null) {
             return null;
         }
 
-        final CacheKey key = new CacheKey(parameters, vertex, geometry, tessControl, tessEval, fragment);
+        final CacheKey key = new CacheKey(parameters, vertex, geometry, tessControl, tessEval, fragment, glesImageFormats);
         final boolean logCacheEvents = GLSMPerfDebug.isEnabled();
         if (useCache) {
             final Map<PatchShaderType, String> cached = getCached(key, CacheDomain.GRAPHICS, logCacheEvents);
@@ -148,7 +175,8 @@ public class TransformPatcher {
         }
 
         final long transformStart = logCacheEvents ? System.nanoTime() : 0L;
-        final Map<PatchShaderType, String> transformed = ShaderTransformer.transform(vertex, geometry, tessControl, tessEval, fragment, parameters);
+        final Map<PatchShaderType, String> transformed = ShaderTransformer.transform(vertex, geometry, tessControl, tessEval,
+            fragment, parameters, glesImageFormats);
         if (!useCache) {
             return finishWithoutCache(transformed, CacheDomain.GRAPHICS, transformStart, logCacheEvents);
         }
@@ -245,6 +273,12 @@ public class TransformPatcher {
         return transform(vertex, geometry, tessControl, tessEval, fragment, new AttributeParameters(Patch.ATTRIBUTES, geometry != null, hasTesselation(tessControl, tessEval), inputs, Instancing.NONE));
     }
 
+    public static Map<PatchShaderType, String> patchAttributes(ProgramSource source, InputAvailability inputs,
+                                                               Instancing instancing, boolean clipDiscard) {
+        return transform(source, new AttributeParameters(Patch.ATTRIBUTES, source.getGeometrySource().isPresent(),
+            source.getTessControlSource().isPresent() || source.getTessEvalSource().isPresent(), inputs, instancing, clipDiscard));
+    }
+
     /**
      * Transforms the vertex stage to read a per-instance attribute layout while leaving the other
      * stages alone. The layout is a cache key component, so each {@link Instancing} kind keeps its
@@ -267,7 +301,16 @@ public class TransformPatcher {
     }
 
     public static Map<PatchShaderType, String> patchCeleritasTerrain(String vertex, String geometry, String fragment) {
-        return transform(vertex, geometry, null, null, fragment, new CeleritasTerrainParameters(Patch.CELERITAS_TERRAIN));
+        return patchCeleritasTerrain(vertex, geometry, fragment, true);
+    }
+
+    public static Map<PatchShaderType, String> patchCeleritasTerrain(String vertex, String geometry, String fragment, boolean chunkFade) {
+        return transform(vertex, geometry, null, null, fragment, new CeleritasTerrainParameters(Patch.CELERITAS_TERRAIN, chunkFade));
+    }
+
+    public static Map<PatchShaderType, String> patchCeleritasTerrain(ProgramSource source, boolean chunkFade) {
+        return transform(source.getVertexSource().orElse(null), source.getGeometrySource().orElse(null), null, null,
+            source.getFragmentSource().orElse(null), new CeleritasTerrainParameters(Patch.CELERITAS_TERRAIN, chunkFade), glesImageFormats(source.getParent()));
     }
 
     public static Map<PatchShaderType, String> patchComposite(String vertex, String geometry, String fragment) {
@@ -278,12 +321,22 @@ public class TransformPatcher {
         return transform(vertex, geometry, tessControl, tessEval, fragment, new TextureStageParameters(Patch.COMPOSITE, stage, textureMap));
     }
 
+    public static Map<PatchShaderType, String> patchComposite(ProgramSource source, TextureStage stage,
+                                                               Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap) {
+        return transform(source, new TextureStageParameters(Patch.COMPOSITE, stage, textureMap));
+    }
+
 
     public static Map<PatchShaderType, String> patchDHTerrain(
         String name, String vertex, String tessControl, String tessEval, String geometry, String fragment,
         Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap) {
         return transform(vertex, geometry, tessControl, tessEval, fragment,
             new DHParameters(Patch.DH_TERRAIN, textureMap));
+    }
+
+    public static Map<PatchShaderType, String> patchDHTerrain(ProgramSource source,
+                                                               Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap) {
+        return transform(source, new DHParameters(Patch.DH_TERRAIN, textureMap));
     }
 
 
@@ -295,6 +348,11 @@ public class TransformPatcher {
 
     }
 
+    public static Map<PatchShaderType, String> patchDHGeneric(ProgramSource source,
+                                                                Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap) {
+        return transform(source, new DHParameters(Patch.DH_GENERIC, textureMap));
+    }
+
     public static Map<PatchShaderType, String> patchComposite(String vertex, String geometry, String fragment, TextureStage stage, Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap) {
         return patchComposite(vertex, geometry, null, null, fragment, stage, textureMap);
     }
@@ -303,10 +361,21 @@ public class TransformPatcher {
         return patchCompute(name, compute, stage, textureMap, Map.of());
     }
 
+    public static String patchCompute(ComputeSource source, TextureStage stage,
+                                      Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap,
+                                      RenderTargets renderTargets) {
+        String code = source.getSource().orElse(null);
+        if (RenderSystem.isGLES() && source.getParent() != null) {
+            return patchCompute(source.getName(), code, stage, textureMap, glesImageFormats(source.getParent()));
+        }
+        return renderTargets == null ? patchCompute(source.getName(), code, stage, textureMap)
+            : patchCompute(source.getName(), code, stage, textureMap, renderTargets);
+    }
+
     public static String patchCompute(String name, String compute, TextureStage stage,
                                       Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap,
                                       RenderTargets renderTargets) {
-        if (!BackendManager.RENDER_BACKEND.isSDLGPU()) {
+        if (!BackendManager.RENDER_BACKEND.isSDLGPU() && !RenderSystem.isGLES()) {
             return patchCompute(name, compute, stage, textureMap);
         }
 

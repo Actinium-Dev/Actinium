@@ -39,12 +39,15 @@ import com.gtnewhorizons.angelica.glsm.states.Color4;
 import com.gtnewhorizons.angelica.glsm.states.ImageUnitArray;
 import com.gtnewhorizons.angelica.glsm.states.PixelStoreState;
 import com.gtnewhorizons.angelica.glsm.states.TextureUnitArray;
+import com.gtnewhorizons.angelica.glsm.texture.ProxyTexture;
 import com.gtnewhorizons.angelica.glsm.streaming.StreamingVaos;
+import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
+import org.joml.Vector4f;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -121,6 +124,9 @@ public class GLContextState {
     public float shaderColorB = 1.0f;
     public float shaderColorA = 1.0f;
     public int texGenGeneration;
+    // Current generic attribute at InstancedAttribs.LOC_ENTITY.
+    final Vector4f currentEntityAttrib = new Vector4f(0, 0, 0, 1);
+    final FloatArrayList entityAttribStack = new FloatArrayList(4 * GLStateManager.MAX_ATTRIB_STACK_DEPTH);
     public boolean dirtyColorAttrib;
     public boolean dirtyNormalAttrib;
     public boolean dirtyTexCoordAttrib;
@@ -172,6 +178,7 @@ public class GLContextState {
     public int clientActiveTextureUnit;
     public final IntegerStateStack shadeModelState = member(new IntegerStateStack(GL11.GL_SMOOTH, StackIdAllocator.nextId()));
     public final TextureUnitArray textures = new TextureUnitArray();
+    public ProxyTexture proxyTexture;
     public final ImageUnitArray imageUnits = new ImageUnitArray();
     /** Highest image unit bound since the last reset, so cleanup loops stop early. */
     public int maxBoundImageUnit = 0;
@@ -261,6 +268,7 @@ public class GLContextState {
     public final MaterialStateStack frontMaterial = member(new MaterialStateStack(GL11.GL_FRONT, StackIdAllocator.nextId()));
     public final MaterialStateStack backMaterial = member(new MaterialStateStack(GL11.GL_BACK, StackIdAllocator.nextId()));
     public final ViewPortStateStack viewportState = member(new ViewPortStateStack(StackIdAllocator.nextId()));
+    boolean glesDrawableBoundsInitialized;
     public int activeProgram;
     public final IntegerStateStack programStack = member(new IntegerStateStack(0, StackIdAllocator.nextId()));
     public int listBase;

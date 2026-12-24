@@ -203,7 +203,11 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
             return Objects.requireNonNull(this.portalMatrices, "Portal matrices must be captured before terrain rendering");
         }
 
-        return new ChunkRenderMatrices(RenderingState.INSTANCE.getProjectionMatrix(), Camera.INSTANCE.getModelViewMatrix());
+        Viewport viewport = this.getLastViewport();
+        boolean bypassFrustum = RenderWorldRecursionGuard.bypassesFrustumCulling() && viewport != null
+                && viewport.bypassesTerrainFrustumCulling();
+        return new ChunkRenderMatrices(RenderingState.INSTANCE.getProjectionMatrix(),
+                Camera.INSTANCE.getModelViewMatrix(), bypassFrustum);
     }
 
     @Override
@@ -374,8 +378,11 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         TerrainProjection projection = this.portalCamera || RenderWorldRecursionGuard.isNested()
                 ? null : TerrainProjection.current();
         this.renderSectionManager.setTerrainProjection(projection);
-        // The entity angles can settle before the interpolated view, especially when switching rigs.
-        if (projection != null && orthographicViewChanged(this.getLastViewport(), viewport)) {
+        if (!this.portalCamera && RenderWorldRecursionGuard.bypassesFrustumCulling()) {
+            viewport = viewport.withTerrainFrustumCullingDisabled();
+        }
+        Viewport previous = this.getLastViewport();
+        if (projection != null && orthographicViewChanged(previous, viewport)) {
             this.renderSectionManager.markGraphDirty();
         }
         super.setupTerrain(viewport, cameraState, frame, spectator, updateChunksImmediately);
@@ -409,7 +416,8 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
      * stand in for the player camera's, which the terrain search the shadow pass runs is rooted at.
      */
     public void setShadowPassPlayerViewport(Viewport viewport) {
-        this.shadowPassPlayerViewport = viewport;
+        this.shadowPassPlayerViewport = !this.portalCamera && RenderWorldRecursionGuard.bypassesFrustumCulling()
+                ? viewport.withTerrainFrustumCullingDisabled() : viewport;
     }
 
     @Override

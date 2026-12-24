@@ -2,6 +2,7 @@ package com.dhj.actinium.render.frustum;
 
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
 import dhj.embeddedt.embeddium.impl.render.viewport.frustum.Frustum;
+import org.jetbrains.annotations.Nullable;
 import org.joml.FrustumIntersection;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
@@ -16,22 +17,21 @@ public final class ClippingHelperState {
     private final Matrix4f combined = new Matrix4f();
     private final Matrix4f vpMatrix = new Matrix4f();
     private final FrustumIntersection vanillaFrustum = new FrustumIntersection();
-    private final FrustumIntersection cameraFrustum = new FrustumIntersection();
-    private final Frustum cameraBoxTest = cameraFrustum::testAab;
     private final Vector3f cameraOffset = new Vector3f();
+    private @Nullable Frustum cameraBoxTest;
 
     /** Captures the matrices belonging to this clipping helper without allocating frame scratch objects. */
     public void update(float[] projection, float[] modelView) {
         update(this.projection.set(projection), this.modelView.set(modelView));
     }
 
-    /** Rebuilds both frusta and the camera offset once per matrix capture. */
+    /** Updates immediate vanilla clipping and the inputs for camera-relative viewport snapshots. */
     public void update(Matrix4fc projection, Matrix4fc modelView) {
         vanillaFrustum.set(combined.set(projection).mul(modelView), true);
         inverseModelView.set(modelView).invert().transformPosition(cameraOffset.set(0, 0, 0));
         combined.set(modelView).m30(0).m31(0).m32(0);
         vpMatrix.set(projection).mul(combined);
-        cameraFrustum.set(vpMatrix, true);
+        cameraBoxTest = null;
     }
 
     /** Supplies clipping planes for world boxes expressed relative to the entity's feet. */
@@ -46,6 +46,9 @@ public final class ClippingHelperState {
 
     /** Creates a viewport whose box coordinates and clipping planes share the actual camera origin. */
     public Viewport createViewport(double feetX, double feetY, double feetZ) {
+        if (cameraBoxTest == null) {
+            cameraBoxTest = new FrustumIntersection(vpMatrix)::testAab;
+        }
         return new Viewport(cameraBoxTest,
             new Vector3d(feetX + cameraOffset.x, feetY + cameraOffset.y, feetZ + cameraOffset.z), vpMatrix);
     }

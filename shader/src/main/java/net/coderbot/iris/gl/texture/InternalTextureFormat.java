@@ -11,8 +11,6 @@ import org.lwjgl.opengl.GL41;
 import java.util.Optional;
 
 public enum InternalTextureFormat {
-	// Default
-	// TODO: This technically shouldn't be exposed to shaders since it's not in the specification, it's the default anyways
 	RGBA(GL11.GL_RGBA, GlVersion.GL_11, PixelFormat.RGBA),
 	// 8-bit normalized
 	R8(GL30.GL_R8, GlVersion.GL_30, PixelFormat.RED),
@@ -115,7 +113,49 @@ public enum InternalTextureFormat {
 		return minimumGlVersion;
 	}
 
+	public boolean allowsLinearFiltering() {
+		if (expectedPixelFormat.isInteger()) return false;
+		return switch (this) {
+			case R32F, RG32F, RGB32F, RGBA32F -> RenderSystem.supportsFloat32LinearFiltering();
+			default -> true;
+		};
+	}
+
+	/** Storage that can be both bound as an ESSL image and attached for clearing. */
+	public InternalTextureFormat getGlesImageFormat() {
+		return switch (this) {
+			case RGBA, R8, RG8, RGB8, RGBA2, RGBA4, R3_G3_B2, RGB5_A1, RGB565 -> RGBA8;
+			case R8_SNORM, R16, R16_SNORM -> R32F;
+			case RG8_SNORM, RGB8_SNORM, RGBA8_SNORM, R16F, RG16F, RGB16F, R11F_G11F_B10F, RGB9_E5 -> RGBA16F;
+			case RG16, RGB16, RGBA16, RG16_SNORM, RGB16_SNORM, RGBA16_SNORM, RG32F, RGB32F, RGB10_A2 -> RGBA32F;
+			case R8I, RG8I, RGB8I -> RGBA8I;
+			case R16I, RG16I, RGB16I -> RGBA16I;
+			case RG32I, RGB32I -> RGBA32I;
+			case R8UI, RG8UI, RGB8UI -> RGBA8UI;
+			case R16UI, RG16UI, RGB16UI, RGB10_A2UI -> RGBA16UI;
+			case RG32UI, RGB32UI -> RGBA32UI;
+			default -> this;
+		};
+	}
+
 	public InternalTextureFormat getColorRenderableFallback() {
+		if (RenderSystem.isGLES()) {
+			// ES requires sized storage and excludes three-component float and integer color attachments.
+			return switch (this) {
+				case RGBA, RGBA2, R3_G3_B2 -> RGBA8;
+				case R16, R8_SNORM, R16_SNORM -> R16F;
+				case RG16, RG8_SNORM, RG16_SNORM -> RG16F;
+				case RGB16, RGBA16, RGB16F, RGB9_E5, RGB8_SNORM, RGBA8_SNORM, RGB16_SNORM, RGBA16_SNORM -> RGBA16F;
+				case RGB32F -> RGBA32F;
+				case RGB8I -> RGBA8I;
+				case RGB16I -> RGBA16I;
+				case RGB32I -> RGBA32I;
+				case RGB8UI -> RGBA8UI;
+				case RGB16UI -> RGBA16UI;
+				case RGB32UI -> RGBA32UI;
+				default -> this;
+			};
+		}
 		if (!RenderSystem.supportsSnormFormats()) {
 			return switch (this) {
 				case R8_SNORM, RG8_SNORM, RGB8_SNORM, RGBA8_SNORM -> RGBA16F;

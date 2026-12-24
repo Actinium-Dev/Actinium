@@ -1,5 +1,6 @@
 package net.coderbot.iris.celeritas;
 
+import com.gtnewhorizons.angelica.glsm.shader.ProgramBinaryCache;
 import dhj.embeddedt.embeddium.api.shader.BlockRenderLayer;
 import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
 import net.coderbot.iris.Iris;
@@ -7,6 +8,7 @@ import net.coderbot.iris.block_rendering.BlockRenderingSettings;
 import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
 import net.coderbot.iris.celeritas.vertices.QuadRelativeIrisVertexType;
 import net.coderbot.iris.celeritas.vertices.TerrainVertexFormatRequirements;
+import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.shadows.ShadowRenderingState;
 import net.minecraft.block.Block;
 import dhj.embeddedt.embeddium.impl.gl.shader.GlProgram;
@@ -27,6 +29,12 @@ public class IrisCeleritasShaderProvider implements ShaderProvider {
     private ChunkVertexType attributeVertexType = new ExtendedChunkVertexType(this.vertexFormatRequirements);
     private ChunkVertexType pulledVertexType = new QuadRelativeIrisVertexType(this.vertexFormatRequirements);
     private RenderPassConfiguration<?> renderPassConfiguration;
+
+    /** Reports the global terrain filtering policy using the standard solid atlas pass. */
+    public int getTerrainQualityAnisotropy() {
+        return this.renderPassConfiguration == null ? 1
+                : this.renderPassConfiguration.defaultSolidMaterial().pass.atlasAnisotropy();
+    }
 
     @Override
     public boolean isShadersEnabled() {
@@ -66,10 +74,6 @@ public class IrisCeleritasShaderProvider implements ShaderProvider {
 
     @Override
     public void setRenderPassConfiguration(RenderPassConfiguration<?> configuration) {
-        if (this.renderPassConfiguration != null && this.renderPassConfiguration.defaultSolidMaterial().pass.vertexType()
-                != configuration.defaultSolidMaterial().pass.vertexType()) {
-            this.overrides.deleteShaders();
-        }
         this.renderPassConfiguration = configuration;
     }
 
@@ -88,6 +92,27 @@ public class IrisCeleritasShaderProvider implements ShaderProvider {
         overrides.deleteShaders();
     }
 
+    public void prepareTerrainPrograms(WorldRenderingPipeline worldPipeline) {
+        final CeleritasTerrainPipeline terrain = worldPipeline.getCeleritasTerrainPipeline();
+        if (terrain == null) return;
+
+        try {
+            overrides.prepareShaders(worldPipeline, terrain, terrainWarmupPass());
+        } catch (RuntimeException failure) {
+            ProgramBinaryCache.abortFolderCompile();
+            Iris.logger.warn("Terrain program precompilation failed. Compilation will be retried at first draw", failure);
+        }
+    }
+
+    public void deleteTerrainPrograms(WorldRenderingPipeline worldPipeline) {
+        overrides.deleteShaders(worldPipeline);
+    }
+
+    private TerrainRenderPass terrainWarmupPass() {
+        return TerrainRenderPass.builder().name("iris_terrain_warmup")
+                .vertexType(this.extendedVertexType()).primitiveType(QuadPrimitiveType.TRIANGULATED).build();
+    }
+
     /**
      * Compiles every terrain program of {@code pipeline} and throws the results away. A separate overrides instance
      * keeps the programs the renderer is actually using untouched.
@@ -95,11 +120,7 @@ public class IrisCeleritasShaderProvider implements ShaderProvider {
     public void compileTerrainPrograms(CeleritasTerrainPipeline pipeline) {
         if (pipeline == null) return;
         final IrisCeleritasChunkProgramOverrides scratch = new IrisCeleritasChunkProgramOverrides();
-        var warmupPass = TerrainRenderPass.builder().name("iris_terrain_warmup")
-                .vertexType(this.extendedVertexType()).primitiveType(QuadPrimitiveType.TRIANGULATED).build();
-        for (GlProgram<?> program : scratch.createShaders(pipeline, warmupPass).values()) {
-            if (program != null) program.delete();
-        }
+        IrisCeleritasChunkProgramOverrides.deletePrograms(scratch.createShaders(pipeline, terrainWarmupPass()));
     }
 
     public IrisCeleritasChunkProgramOverrides getOverrides() {

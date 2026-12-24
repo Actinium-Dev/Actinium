@@ -32,7 +32,7 @@ class ModelAnimationReuseTransformerTest {
     private static final String MODEL_PACKAGE = "net.minecraft.client.model.";
     private static final String HOOK_PACKAGE = "com.dhj.actinium.render.model.";
     private static final String HOOK = "com/dhj/actinium/render/model/PreparedModelAnimation";
-    private final ModelAnimationReuseTransformer transformer = new ModelAnimationReuseTransformer();
+    private final ModelAnimationReuseTransformer transformer = new ModelAnimationReuseTransformer(() -> false);
 
     @Test
     void executesTransformedModelsWithPreparedNestedAndExceptionalDraws(@TempDir Path directory) throws Exception {
@@ -136,6 +136,18 @@ class ModelAnimationReuseTransformerTest {
             assertEquals(0, angleCalls(transformedSrg, false), name);
             assertEquals(initialCalls, angleCalls(transformedSrg, true), name);
         }
+    }
+
+    @Test
+    void preservesAquaAcrobaticsRedirectTargetInBothTransformerEntrypoints() throws IOException {
+        final ModelAnimationReuseTransformer compatibleTransformer = new ModelAnimationReuseTransformer(() -> true);
+        final String modelBiped = MODEL_PACKAGE + "ModelBiped";
+        final byte[] original = resource(modelBiped);
+        assertArrayEquals(original, compatibleTransformer.transform(original));
+        assertArrayEquals(original, compatibleTransformer.transform("ModelBiped", modelBiped, original));
+
+        final byte[] creeper = resource(MODEL_PACKAGE + "ModelCreeper");
+        assertEquals(angleCalls(creeper, false), angleCalls(compatibleTransformer.transform(creeper), true));
     }
 
     @Test

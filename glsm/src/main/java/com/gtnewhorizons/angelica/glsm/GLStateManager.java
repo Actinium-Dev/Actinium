@@ -113,7 +113,6 @@ import java.io.PrintStream;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Field;
-import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.DoubleBuffer;
@@ -915,7 +914,7 @@ public class GLStateManager {
      */
     static boolean shouldUseDSA(int target) {
         // Callers resolve the explicit name through the 2D server-state binding.
-        return isCachingEnabled() && target == GL11.GL_TEXTURE_2D;
+        return isCachingEnabled() && target == GL11.GL_TEXTURE_2D && !RenderSystem.isGLES();
     }
 
     public static void glEnable(int cap) { GLSMEnable.glEnable(cap); }
@@ -1364,12 +1363,9 @@ public class GLStateManager {
 
     public static void glBindTexture(int target, int texture) { GLSMTextures.glBindTexture(target, texture); }
 
-    static int changeFormatIfDeprecated(int internalformat) {
-        internalformat = GLESFormatRemap.promoteAlphaFormat(internalformat);
-        if (RenderSystem.isGLES()) {
-            internalformat = GLESFormatRemap.remapInternalFormat(internalformat);
-        }
-        return internalformat;
+    static int changeFormatIfDeprecated(int internalFormat, int type) {
+        return RenderSystem.isGLES() ? GLESFormatRemap.storage(internalFormat, type)
+            : GLESFormatRemap.promoteAlphaFormat(internalFormat);
     }
 
     public static final class GLESTexImageRemap {
@@ -1390,12 +1386,6 @@ public class GLStateManager {
 
     static int remapPixelTypeForGLES(int format, int type) {
         return RenderSystem.isGLES() ? GLESFormatRemap.remapPixelType(format, type) : type;
-    }
-
-    static int remapTypeForRemappedInternalFormat(int internalformat, int type) {
-        if (!RenderSystem.isGLES()) return type;
-        if (!GLESFormatRemap.isGenericPixelType(type)) return type;
-        return GLESFormatRemap.typeForInternalFormatES32(internalformat, type);
     }
 
     public static void glTexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type, IntBuffer pixels) { GLSMTextures.glTexImage2D(target, level, internalformat, width, height, border, format, type, pixels); }
@@ -2376,6 +2366,18 @@ public class GLStateManager {
         }
         final GLContextState target = contextFor(contextToken);
         target.bindClipDistanceContext(nativeHandle);
+        if (RenderSystem.isGLES() && !target.glesDrawableBoundsInitialized) {
+            // A shared GLES drawable can have its own window size.
+            final IntBuffer bounds = BufferUtils.createIntBuffer(4);
+            RENDER_BACKEND.getInteger(GL11.GL_VIEWPORT, bounds);
+            target.viewportState.beforeModify(target);
+            target.viewportState.setViewPort(bounds.get(0), bounds.get(1), bounds.get(2), bounds.get(3));
+            bounds.clear();
+            RENDER_BACKEND.getInteger(GL11.GL_SCISSOR_BOX, bounds);
+            target.scissorState.beforeModify(target);
+            target.scissorState.setScissor(bounds.get(0), bounds.get(1), bounds.get(2), bounds.get(3));
+            target.glesDrawableBoundsInitialized = true;
+        }
         initializeDrawableResources(target);
         if (drawableGLHolder == Thread.currentThread()) drawableGLHolder = null;
         tlBoundContextHandle.set(nativeHandle);
@@ -2831,66 +2833,6 @@ public class GLStateManager {
     public static void glGetTexImage(int target, int level, int format, int type, ByteBuffer pixels) { GLSMTextures.glGetTexImage(target, level, format, type, pixels); }
     public static void glGetTexImage(int target, int level, int format, int type, IntBuffer pixels) { GLSMTextures.glGetTexImage(target, level, format, type, pixels); }
 
-    static void getTexImageViaFboReadPixels(int target, int level, int format, int type, Buffer pixels) {
-        if (target != GL11.GL_TEXTURE_2D) {
-            LOGGER.warn("glGetTexImage ES: unsupported target 0x{}", Integer.toHexString(target));
-            return;
-        }
-        final int texId = getBoundTextureForServerState();
-        if (texId == 0) return;
-        final int width = RENDER_BACKEND.getTexLevelParameteri(target, level, GL11.GL_TEXTURE_WIDTH);
-        final int height = RENDER_BACKEND.getTexLevelParameteri(target, level, GL11.GL_TEXTURE_HEIGHT);
-        if (width <= 0 || height <= 0) return;
-
-        final int prevReadFb = RENDER_BACKEND.getInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-        final int fbo = RENDER_BACKEND.genFramebuffers();
-        try {
-            RENDER_BACKEND.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, fbo);
-            RENDER_BACKEND.framebufferTexture2D(GL30.GL_READ_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, target, texId, level);
-            final int status = RENDER_BACKEND.checkFramebufferStatus(GL30.GL_READ_FRAMEBUFFER);
-            if (status != GL30.GL_FRAMEBUFFER_COMPLETE) {
-                LOGGER.warn("glGetTexImage ES: FBO incomplete (0x{})", Integer.toHexString(status));
-                return;
-            }
-            final int esType = remapPixelTypeForGLES(format, type);
-            final boolean bgra = format == GL12.GL_BGRA;
-            final int esFormat = bgra ? GL11.GL_RGBA : format;
-            suspendPixelPackBuffer();
-            try {
-                if (pixels instanceof ByteBuffer bb) {
-                    RENDER_BACKEND.readPixels(0, 0, width, height, esFormat, esType, bb);
-                } else if (pixels instanceof IntBuffer ib) {
-                    RENDER_BACKEND.readPixels(0, 0, width, height, esFormat, esType, ib);
-                }
-                if (bgra) swapRedBlueInPlace(pixels);
-            } finally {
-                restorePixelPackBuffer();
-            }
-        } finally {
-            RENDER_BACKEND.bindFramebuffer(GL30.GL_READ_FRAMEBUFFER, prevReadFb);
-            RENDER_BACKEND.deleteFramebuffers(fbo);
-        }
-    }
-
-    private static void swapRedBlueInPlace(Buffer pixels) {
-        if (pixels instanceof ByteBuffer bb) {
-            final int p = bb.position();
-            final int lim = bb.limit();
-            for (int i = p; i + 3 < lim; i += 4) {
-                final byte r = bb.get(i);
-                bb.put(i, bb.get(i + 2));
-                bb.put(i + 2, r);
-            }
-        } else if (pixels instanceof IntBuffer ib) {
-            final int p = ib.position();
-            final int lim = ib.limit();
-            for (int i = p; i < lim; i++) {
-                final int w = ib.get(i);
-                ib.put(i, (w & 0xFF00FF00) | ((w & 0xFF) << 16) | ((w >> 16) & 0xFF));
-            }
-        }
-    }
-
             public static void glReadPixels(int x, int y, int width, int height, int format, int type, ByteBuffer pixels) { GLSMFramebuffer.glReadPixels(x, y, width, height, format, type, pixels); }
             public static void glReadPixels(int x, int y, int width, int height, int format, int type, FloatBuffer pixels) { GLSMFramebuffer.glReadPixels(x, y, width, height, format, type, pixels); }
             public static void glReadPixels(int x, int y, int width, int height, int format, int type, IntBuffer pixels) { GLSMFramebuffer.glReadPixels(x, y, width, height, format, type, pixels); }
@@ -2978,7 +2920,9 @@ public class GLStateManager {
     public static void glTexStorage3D(int target, int levels, int internalFormat, int width, int height, int depth) {
         final int texture = getBoundTextureForGpuDiagnostics();
         recordGpuCommand(GpuCommandType.TEX_STORAGE_3D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
+        if (RenderSystem.isGLES()) internalFormat = GLESFormatRemap.remapInternalFormat(internalFormat);
         RENDER_BACKEND.texStorage3D(target, levels, internalFormat, width, height, depth);
+        TextureInfoCache.INSTANCE.onBoundStorage(target, internalFormat, width, height);
         TextureAllocations.boundStorage("tex_storage_3d", target, levels, internalFormat, width, height, depth);
         recordGpuCommand(GpuCommandType.TEX_STORAGE_3D, GpuCommandPhase.END, texture, packDimensions(width, height));
         gpuCheckpoint(GpuCommandType.TEX_STORAGE_3D);
@@ -2995,8 +2939,11 @@ public class GLStateManager {
     public static void glTextureSubImage3D(int texture, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type, ByteBuffer pixels) {
         recordGpuCommand(GpuCommandType.TEX_SUB_IMAGE_3D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         suspendPixelUnpackBuffer();
-        RENDER_BACKEND.textureSubImage3D(texture, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels);
-        restorePixelUnpackBuffer();
+        try {
+            RENDER_BACKEND.textureSubImage3D(texture, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels);
+        } finally {
+            restorePixelUnpackBuffer();
+        }
         recordGpuCommand(GpuCommandType.TEX_SUB_IMAGE_3D, GpuCommandPhase.END, texture, packDimensions(width, height));
         gpuCheckpoint(GpuCommandType.TEX_SUB_IMAGE_3D);
     }
@@ -3006,9 +2953,12 @@ public class GLStateManager {
         final int texture = getBoundTextureForGpuDiagnostics();
         recordGpuCommand(GpuCommandType.TEX_IMAGE_2D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         suspendPixelUnpackBuffer();
-        RENDER_BACKEND.compressedTexImage2D(target, level, internalFormat, width, height, border, pixels);
-        TextureAllocations.boundImage("compressed_tex_image_2d", target, level, internalFormat, width, height, 1);
-        restorePixelUnpackBuffer();
+        try {
+            RENDER_BACKEND.compressedTexImage2D(target, level, internalFormat, width, height, border, pixels);
+            TextureAllocations.boundImage("compressed_tex_image_2d", target, level, internalFormat, width, height, 1);
+        } finally {
+            restorePixelUnpackBuffer();
+        }
         recordGpuCommand(GpuCommandType.TEX_IMAGE_2D, GpuCommandPhase.END, texture, packDimensions(width, height));
         gpuCheckpoint(GpuCommandType.TEX_IMAGE_2D);
     }
@@ -3017,10 +2967,8 @@ public class GLStateManager {
         BatchStateGuard.beforeTextureOrFramebufferAccess();
         final int texture = getBoundTextureForGpuDiagnostics();
         recordGpuCommand(GpuCommandType.TEX_IMAGE_2D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
-        suspendPixelUnpackBuffer();
         RENDER_BACKEND.compressedTexImage2D(target, level, internalFormat, width, height, border, imageSize, data);
         TextureAllocations.boundImage("compressed_tex_image_2d", target, level, internalFormat, width, height, 1);
-        restorePixelUnpackBuffer();
         recordGpuCommand(GpuCommandType.TEX_IMAGE_2D, GpuCommandPhase.END, texture, packDimensions(width, height));
         gpuCheckpoint(GpuCommandType.TEX_IMAGE_2D);
     }
@@ -3029,9 +2977,12 @@ public class GLStateManager {
         final int texture = getBoundTextureForGpuDiagnostics();
         recordGpuCommand(GpuCommandType.TEX_IMAGE_3D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         suspendPixelUnpackBuffer();
-        RENDER_BACKEND.compressedTexImage3D(target, level, internalFormat, width, height, depth, border, pixels);
-        TextureAllocations.boundImage("compressed_tex_image_3d", target, level, internalFormat, width, height, depth);
-        restorePixelUnpackBuffer();
+        try {
+            RENDER_BACKEND.compressedTexImage3D(target, level, internalFormat, width, height, depth, border, pixels);
+            TextureAllocations.boundImage("compressed_tex_image_3d", target, level, internalFormat, width, height, depth);
+        } finally {
+            restorePixelUnpackBuffer();
+        }
         recordGpuCommand(GpuCommandType.TEX_IMAGE_3D, GpuCommandPhase.END, texture, packDimensions(width, height));
         gpuCheckpoint(GpuCommandType.TEX_IMAGE_3D);
     }
@@ -3040,8 +2991,11 @@ public class GLStateManager {
         final int texture = getBoundTextureForGpuDiagnostics();
         recordGpuCommand(GpuCommandType.TEX_SUB_IMAGE_3D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         suspendPixelUnpackBuffer();
-        RENDER_BACKEND.compressedTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, pixels);
-        restorePixelUnpackBuffer();
+        try {
+            RENDER_BACKEND.compressedTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, pixels);
+        } finally {
+            restorePixelUnpackBuffer();
+        }
         recordGpuCommand(GpuCommandType.TEX_SUB_IMAGE_3D, GpuCommandPhase.END, texture, packDimensions(width, height));
         gpuCheckpoint(GpuCommandType.TEX_SUB_IMAGE_3D);
     }
@@ -3049,8 +3003,11 @@ public class GLStateManager {
     public static void glCompressedTextureSubImage3D(int texture, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, ByteBuffer pixels) {
         recordGpuCommand(GpuCommandType.TEX_SUB_IMAGE_3D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         suspendPixelUnpackBuffer();
-        RENDER_BACKEND.compressedTextureSubImage3D(texture, level, xoffset, yoffset, zoffset, width, height, depth, format, pixels);
-        restorePixelUnpackBuffer();
+        try {
+            RENDER_BACKEND.compressedTextureSubImage3D(texture, level, xoffset, yoffset, zoffset, width, height, depth, format, pixels);
+        } finally {
+            restorePixelUnpackBuffer();
+        }
         recordGpuCommand(GpuCommandType.TEX_SUB_IMAGE_3D, GpuCommandPhase.END, texture, packDimensions(width, height));
         gpuCheckpoint(GpuCommandType.TEX_SUB_IMAGE_3D);
     }
@@ -3081,20 +3038,29 @@ public class GLStateManager {
 
     public static void glGetTextureImage(int texture, int level, int format, int type, ByteBuffer pixels) {
         suspendPixelPackBuffer();
-        RENDER_BACKEND.getTextureImage(texture, level, format, type, pixels);
-        restorePixelPackBuffer();
+        try {
+            RENDER_BACKEND.getTextureImage(texture, level, format, type, pixels);
+        } finally {
+            restorePixelPackBuffer();
+        }
     }
 
     public static void glGetCompressedTextureImage(int texture, int level, ByteBuffer pixels) {
         suspendPixelPackBuffer();
-        RENDER_BACKEND.getCompressedTextureImage(texture, level, pixels);
-        restorePixelPackBuffer();
+        try {
+            RENDER_BACKEND.getCompressedTextureImage(texture, level, pixels);
+        } finally {
+            restorePixelPackBuffer();
+        }
     }
 
     public static void glGetCompressedTexImage(int target, int level, ByteBuffer pixels) {
         suspendPixelPackBuffer();
-        RENDER_BACKEND.getCompressedTexImage(target, level, pixels);
-        restorePixelPackBuffer();
+        try {
+            RENDER_BACKEND.getCompressedTexImage(target, level, pixels);
+        } finally {
+            restorePixelPackBuffer();
+        }
     }
 
             public static int glGenSamplers() { return GLSMTextures.glGenSamplers(); }
@@ -3855,6 +3821,8 @@ public class GLStateManager {
         final StateSet set = glCtx.attribSets[poppedDepth - 1];
         if ((set.restore & StateSet.R_TEXTURE) != 0) DeferredTextureBinding.consume();
         glCtx.exitCapture.popAttrib(set);
+        final boolean inspectFog = GLSMHooks.FOG_STATE_CHANGE.hasListeners();
+        boolean fogChanged = false;
         final boolean inspectAlpha = GLSMHooks.ALPHA_STATE_CHANGE.hasListeners()
             && ((glCtx.alphaState.cowDepths().claimedAt(poppedDepth) && set.contains(glCtx.alphaState.stackId()))
             || (glCtx.alphaTest.cowDepths().claimedAt(poppedDepth) && set.contains(glCtx.alphaTest.stackId())));
@@ -3905,7 +3873,12 @@ public class GLStateManager {
                         && textureState == glCtx.textures.getTextureUnitStates(textureState.getUnitIndex());
                     final boolean enabledBeforeRestore = trackTextureUnit && ((TextureUnitBooleanStateStack) cow).isEnabled();
                     final int slot = glCtx.depthsById[id].pop();
-                    if (slot >= 0) CowDispatch.restoreSlot(kind, cow, slot);
+                    if (slot >= 0) {
+                        if (inspectFog && (cow == glCtx.fogState || cow == glCtx.fogMode)) {
+                            fogChanged |= CowDispatch.slotChanged(kind, cow, slot);
+                        }
+                        CowDispatch.restoreSlot(kind, cow, slot);
+                    }
                     if (trackTextureUnit && enabledBeforeRestore != ((TextureUnitBooleanStateStack) cow).isEnabled()) {
                         if (restoredTextureUnits == null) restoredTextureUnits = new IntArrayList();
                         restoredTextureUnits.add(((TextureUnitBooleanStateStack) cow).getUnitIndex());
@@ -3951,6 +3924,9 @@ public class GLStateManager {
             }
         }
         DisplayListManager.liveStatePopped(poppedDepth);
+        if (fogChanged) {
+            GLSMHooks.FOG_STATE_CHANGE.post(GLSMHooks.fogStateChangeEvent);
+        }
     }
 
     /**
@@ -4104,19 +4080,19 @@ public class GLStateManager {
         final String vertSource = CompatShaderTransformer.generatePassthroughVertexShader(fragSource);
 
         final int vertShader = RENDER_BACKEND.createShader(GL20.GL_VERTEX_SHADER);
-        RENDER_BACKEND.shaderSource(vertShader, vertSource);
-        RENDER_BACKEND.compileShader(vertShader);
-
-        if (RENDER_BACKEND.getShaderi(vertShader, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
-            final String log = RENDER_BACKEND.getShaderInfoLog(vertShader, 8192);
-            LOGGER.warn("CompatShaderTransformer: Generated passthrough vertex shader failed to compile:\n{}\nSource:\n{}", log, vertSource);
+        try {
+            RENDER_BACKEND.shaderSource(vertShader, vertSource);
+            RENDER_BACKEND.compileShader(vertShader);
+            if (RENDER_BACKEND.getShaderi(vertShader, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
+                final String log = RENDER_BACKEND.getShaderInfoLog(vertShader, 8192);
+                LOGGER.warn("CompatShaderTransformer: Generated passthrough vertex shader failed to compile:\n{}\nSource:\n{}", log, vertSource);
+                return;
+            }
+            LOGGER.debug("CompatShaderTransformer: Generated passthrough vertex shader for fragment-only program {}", program);
+            RENDER_BACKEND.attachShader(program, vertShader);
+        } finally {
             RENDER_BACKEND.deleteShader(vertShader);
-            return;
         }
-
-        LOGGER.debug("CompatShaderTransformer: Generated passthrough vertex shader for fragment-only program {}", program);
-        RENDER_BACKEND.attachShader(program, vertShader);
-        RENDER_BACKEND.deleteShader(vertShader);
     }
 
     static long programLifetimeGeneration;
