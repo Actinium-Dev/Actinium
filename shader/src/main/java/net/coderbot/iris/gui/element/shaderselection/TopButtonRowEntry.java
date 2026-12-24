@@ -3,6 +3,7 @@ package net.coderbot.iris.gui.element.shaderselection;
 import net.coderbot.iris.gui.GuiUtil;
 import net.coderbot.iris.gui.element.IrisElementRow;
 import net.coderbot.iris.gui.element.ShaderPackSelectionList;
+import net.coderbot.iris.gui.screen.ShaderPackApplyLogic;
 import net.coderbot.iris.gui.screen.ShaderPackScreen;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.resources.I18n;
@@ -10,7 +11,7 @@ import net.minecraft.client.resources.I18n;
 import java.util.function.Function;
 
 public class TopButtonRowEntry extends BaseEntry {
-    private static final String NONE_PRESENT_LABEL = I18n.format("options.iris.shaders.nonePresent"); //.withStyle(ChatFormatting.GRAY);
+    private static final String NONE_PRESENT_LABEL = I18n.format("options.iris.shaders.nonePresent");
     private static final String SHADERS_DISABLED_LABEL = I18n.format("options.iris.shaders.disabled");
     private static final String SHADERS_ENABLED_LABEL = I18n.format("options.iris.shaders.enabled");
     private static final int REFRESH_BUTTON_WIDTH = 18;
@@ -20,7 +21,7 @@ public class TopButtonRowEntry extends BaseEntry {
     private final EnableShadersButtonElement enableDisableButton;
     private final IrisElementRow.Element refreshPacksButton;
 
-    public boolean allowEnableShadersButton = true;
+    private boolean hasShaderPacks = true;
     public boolean shadersEnabled;
 
     public TopButtonRowEntry(ShaderPackSelectionList list, boolean shadersEnabled) {
@@ -30,13 +31,7 @@ public class TopButtonRowEntry extends BaseEntry {
         this.enableDisableButton = new EnableShadersButtonElement(
             getEnableDisableLabel(),
             button -> {
-                if (!this.allowEnableShadersButton) {
-                    return false;
-                }
-
                 if (!this.shadersEnabled && this.shaderPackSelectionList.getSelected() == null) {
-                    // Enabling without a selected pack can never load anything; refuse the
-                    // toggle so the switch never shows "enabled" while nothing can load.
                     this.shaderPackSelectionList.getScreen().displayNotification(
                         I18n.format("options.iris.shaders.selectPackFirst"));
                     return true;
@@ -57,10 +52,20 @@ public class TopButtonRowEntry extends BaseEntry {
         this.buttons.add(this.enableDisableButton, 0).add(this.refreshPacksButton, REFRESH_BUTTON_WIDTH);
     }
 
+    public void setShaderPacksAvailable(boolean hasShaderPacks) {
+        this.hasShaderPacks = hasShaderPacks;
+        refreshToggle();
+    }
+
     public void setShadersEnabled(boolean shadersEnabled) {
         this.shadersEnabled = shadersEnabled;
-        this.enableDisableButton.text = getEnableDisableLabel();
+        refreshToggle();
         this.shaderPackSelectionList.getScreen().refreshScreenSwitchButton();
+    }
+
+    private void refreshToggle() {
+        this.enableDisableButton.disabled = !ShaderPackApplyLogic.canToggleShaders(this.shadersEnabled, this.hasShaderPacks);
+        this.enableDisableButton.text = getEnableDisableLabel();
     }
 
     @Override
@@ -72,7 +77,8 @@ public class TopButtonRowEntry extends BaseEntry {
     }
 
     private String getEnableDisableLabel() {
-        return this.allowEnableShadersButton ? this.shadersEnabled ? SHADERS_ENABLED_LABEL : SHADERS_DISABLED_LABEL : NONE_PRESENT_LABEL;
+        if (this.shadersEnabled) return SHADERS_ENABLED_LABEL;
+        return this.hasShaderPacks ? SHADERS_DISABLED_LABEL : NONE_PRESENT_LABEL;
     }
 
     public boolean mouseClicked(double mouseX, double mouseY, int button) {

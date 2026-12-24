@@ -1173,6 +1173,15 @@ public class CompatShaderTransformer {
             transformer.injectVariable("layout(location = 3) in vec4 actinium_MultiTexCoord1;");
             transformer.rename("gl_MultiTexCoord1", "actinium_MultiTexCoord1");
         }
+        for (int unit = 2; unit <= 3; unit++) {
+            final String builtin = "gl_MultiTexCoord" + unit;
+            if (transformer.containsCall(builtin)) {
+                final String uniform = "actinium_CurrentTexCoord" + unit;
+                transformer.injectVariable("uniform vec4 " + uniform + ";");
+                transformer.rename(builtin, uniform);
+            }
+        }
+        GlslTransformUtils.replaceUnusedMultiTexCoords(transformer, 4);
         if (transformer.containsCall("gl_Normal")) {
             transformer.injectVariable("layout(location = 4) in vec3 actinium_Normal;");
             transformer.rename("gl_Normal", "actinium_Normal");

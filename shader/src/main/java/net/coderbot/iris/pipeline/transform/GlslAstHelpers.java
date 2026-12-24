@@ -12,6 +12,25 @@ final class GlslAstHelpers {
 
     private GlslAstHelpers() {}
 
+    static void removeGlobalDeclarator(GLSLParser.External_declarationContext external,
+                                       GLSLParser.Init_declarator_listContext list,
+                                       GLSLParser.Typeless_declarationContext variable) {
+        final var first = list.single_declaration();
+        if (variable == first.typeless_declaration()) {
+            if (list.typeless_declaration().isEmpty()) {
+                // Keep the transformer's insertion anchor when removing the only declarator.
+                external.children.clear();
+                return;
+            }
+            final var next = list.typeless_declaration(0);
+            first.children.set(first.children.indexOf(variable), next);
+            next.setParent(first);
+            variable = next;
+        }
+        final int index = list.children.indexOf(variable);
+        list.children.subList(index - 1, index + 1).clear();
+    }
+
     @SuppressWarnings("unchecked")
     static <T extends ParseTree> ObjectArrayList<T> collectAll(ParseTree root, Class<T> klass) {
         final ObjectArrayList<T> out = new ObjectArrayList<>();

@@ -67,7 +67,8 @@ class PulledIrisTerrainGLTest extends GLStateManagerIntegrationFixture {
                 void main() {
                     gl_Position = gl_Vertex;
                     result = vec3(material == 65000.0 && mc_Entity.y == 1.0 ? 1.0 : 0.0,
-                            midpoint.x, at_midBlock.y / 128.0 + 0.5);
+                            midpoint.x, at_midBlock.y / 128.0 + 0.5
+                                + (gl_TextureMatrix[2] * gl_MultiTexCoord5).z);
                 }
                 """, null, """
                 #version 120
@@ -108,6 +109,11 @@ class PulledIrisTerrainGLTest extends GLStateManagerIntegrationFixture {
                 GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, indices);
                 GL15.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, new int[] {0, 1, 2, 2, 3, 0}, GL15.GL_STATIC_DRAW);
                 program.bind();
+                int lightmapMatrix = GL20.glGetUniformLocation(program.handle(), "iris_LightmapTextureMatrix");
+                assertTrue(lightmapMatrix >= 0);
+                GL20.glUniformMatrix4fv(lightmapMatrix, false, new float[] {
+                    1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0.125f, 1
+                });
                 var samplerBuilder = ProgramSamplers.terrainBuilder(program.handle(), IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
                 assertTrue(samplerBuilder.addDynamicSampler(TextureType.TEXTURE_2D, () -> 0, "customTerrainTexture"));
                 samplerBuilder.build().update();
@@ -127,7 +133,7 @@ class PulledIrisTerrainGLTest extends GLStateManagerIntegrationFixture {
                 assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
                 assertEquals(255, Byte.toUnsignedInt(pixel.get(0)));
                 assertEquals(64, Byte.toUnsignedInt(pixel.get(1)), 1);
-                assertEquals(191, Byte.toUnsignedInt(pixel.get(2)), 2);
+                assertEquals(223, Byte.toUnsignedInt(pixel.get(2)), 2);
             } finally {
                 ProgramSamplers.clearActiveSamplers();
                 program.unbind();
