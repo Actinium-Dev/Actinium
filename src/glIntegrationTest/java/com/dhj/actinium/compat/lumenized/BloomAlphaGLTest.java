@@ -144,6 +144,33 @@ class BloomAlphaGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void nestedBloomRestoresTheOuterShaderProgram() {
+        final int outer = program(IMAGE_COPY);
+        final int inner = program(BloomAlphaMask.FRAGMENT);
+        try {
+            assertFalse(BloomStateGuard.push());
+            try {
+                GLSMPrograms.glUseProgram(outer);
+                assertTrue(BloomStateGuard.push());
+                try {
+                    GLSMPrograms.glUseProgram(inner);
+                } finally {
+                    BloomStateGuard.pop();
+                }
+                assertEquals(outer, GLSMPrograms.getActiveProgram());
+                assertEquals(outer, GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM));
+            } finally {
+                BloomStateGuard.pop();
+            }
+            assertEquals(0, GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM));
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        } finally {
+            GL20.glDeleteProgram(outer);
+            GL20.glDeleteProgram(inner);
+        }
+    }
+
+    @Test
     void failedDrawRestoresTrackedAndDriverMasks() {
         var failure = new IllegalStateException("interrupted image draw");
         GLSMBlend.glColorMask(true, false, true, true);

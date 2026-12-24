@@ -123,82 +123,129 @@ class BloomPassGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
     }
 
     @Test
-    void aRejectedTicketCannotHideAColorClearOrBlit() {
-        BloomStateGuard.push();
-        try (Target main = new Target(); Target bloom = new Target()) {
-            var pass = BloomStateGuard.current();
-            pass.bind(main, true, null, null);
-            GLSMBlend.glClearColor(1, 0, 0, 1);
-            GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT);
-            submitTarget(pass, bloom);
-            submitTarget(pass, bloom);
-            GLSMBlend.glClearColor(1, 0, 0, 1);
-            GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT);
-            assertFalse(pass.acceptTicket(false));
-            assertFalse(pass.skipInput(bloom));
-            assertTrue(pass.runFilter(true));
-            assertEquals(255, red());
+    void nestedViewCanResizeAndClearWithoutOverwritingTheOuterImage() {
+        try (Target outer = new Target(); Target scene = new Target()) {
+            assertFalse(BloomStateGuard.push());
+            try {
+                var pass = BloomStateGuard.current();
+                pass.bind(scene, true, null, null);
+                submitTarget(pass, outer);
+                GLSMBlend.glClearColor(1, 0, 0, 1);
+                GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT);
+                assertEquals(255, red());
+                assertTrue(BloomStateGuard.push());
+                Target temporary = null;
+                int innerId;
+                try {
+                    temporary = new Target(3, 5);
+                    innerId = temporary.framebufferObject;
+                    var nested = BloomStateGuard.current();
+                    nested.bind(scene, true, null, null);
+                    submitTarget(nested, temporary);
+                    assertEquals(0, red());
+                } finally {
+                    BloomStateGuard.pop(temporary);
+                }
+                assertFalse(GL30.glIsFramebuffer(innerId));
+                assertEquals(outer.framebufferObject, GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
+                assertEquals(outer.framebufferObject, GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));
+                assertEquals(255, red());
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            } finally {
+                BloomStateGuard.pop();
+            }
+        }
+    }
 
-            submitTarget(pass, bloom);
-            assertEquals(0, red());
-            GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, main.framebufferObject);
-            GLSMFramebuffer.glBlitFramebuffer(0, 0, 2, 2, 0, 0, 2, 2, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
-            GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, bloom.framebufferObject);
-            assertEquals(255, red());
-            assertFalse(pass.skipInput(bloom));
-            assertTrue(pass.runFilter(true));
-            submitTarget(pass, bloom);
-            assertEquals(0, red());
-            assertTrue(pass.skipInput(bloom));
-            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
-        } finally {
-            BloomStateGuard.pop();
+    @Test
+    void aRejectedTicketCannotHideAColorClearOrBlit() {
+        try (Target main = new Target(); Target bloom = new Target()) {
+            BloomStateGuard.push();
+            try {
+                var pass = BloomStateGuard.current();
+                pass.bind(main, true, null, null);
+                GLSMBlend.glClearColor(1, 0, 0, 1);
+                GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT);
+                submitTarget(pass, bloom);
+                submitTarget(pass, bloom);
+                GLSMBlend.glClearColor(1, 0, 0, 1);
+                GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT);
+                assertFalse(pass.acceptTicket(false));
+                assertFalse(pass.skipInput(bloom));
+                assertTrue(pass.runFilter(true));
+                assertEquals(255, red());
+
+                submitTarget(pass, bloom);
+                assertEquals(0, red());
+                GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, main.framebufferObject);
+                GLSMFramebuffer.glBlitFramebuffer(0, 0, 2, 2, 0, 0, 2, 2, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
+                GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, bloom.framebufferObject);
+                assertEquals(255, red());
+                assertFalse(pass.skipInput(bloom));
+                assertTrue(pass.runFilter(true));
+                submitTarget(pass, bloom);
+                assertEquals(0, red());
+                assertTrue(pass.skipInput(bloom));
+                submitTarget(pass, bloom);
+                GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, main.framebufferObject);
+                GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, bloom.framebufferTexture);
+                GLSMTextures.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, 2, 2);
+                GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, bloom.framebufferObject);
+                assertFalse(pass.acceptTicket(false));
+                assertFalse(pass.skipInput(bloom), "a texture copy bypasses framebuffer clear and blit");
+                assertEquals(255, red());
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            } finally {
+                BloomStateGuard.pop();
+            }
         }
     }
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void onlyRebindingBloomForDrawingInvalidatesEmptyTerrain(boolean foreignBloom) {
-        BloomStateGuard.push();
         try (Target main = new Target(); Target bloom = new Target()) {
-            var pass = BloomStateGuard.current();
-            pass.bind(main, true, null, null);
-            pass.beginTerrain(bloom, true);
-            GLStateManager.enableBlend();
-            GLSMBlend.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, bloom.framebufferTexture);
-            assertTrue(pass.skipTerrainCopy(main, true));
-            pass.watchTranslucentLayer();
-            assertEquals(main.framebufferObject, GLSMFramebuffer.getDrawFramebuffer());
-            GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, bloom.framebufferObject);
-            if (foreignBloom) GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, bloom.framebufferObject);
-            GLSMBlend.glClearColor(1, 0, 0, 1);
-            GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT);
-            assertEquals(foreignBloom ? 255 : 0, red());
-            main.bindFramebuffer(true);
-            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, main.framebufferTexture);
-            GLSMBlend.glBlendFunc(GL11.GL_DST_ALPHA, GL11.GL_ZERO);
-            assertEquals(!foreignBloom, pass.skipInput(bloom));
-            assertEquals(foreignBloom, pass.runFilter(true));
-            assertEquals(!foreignBloom, pass.skipOutput());
-            long transfers = GLStateManager.ctx().colorTransferGeneration;
-            submitTarget(pass, bloom);
-            assertEquals(0, red());
-            assertEquals(foreignBloom ? 1 : 0, GLStateManager.ctx().colorTransferGeneration - transfers);
-            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
-        } finally {
-            BloomStateGuard.pop();
+            BloomStateGuard.push();
+            try {
+                var pass = BloomStateGuard.current();
+                pass.bind(main, true, null, null);
+                pass.beginTerrain(bloom, true);
+                GLStateManager.enableBlend();
+                GLSMBlend.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+                GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, bloom.framebufferTexture);
+                assertTrue(pass.skipTerrainCopy(main, true));
+                pass.watchTranslucentLayer();
+                assertEquals(main.framebufferObject, GLSMFramebuffer.getDrawFramebuffer());
+                GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, bloom.framebufferObject);
+                if (foreignBloom) GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, bloom.framebufferObject);
+                GLSMBlend.glClearColor(1, 0, 0, 1);
+                GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT);
+                assertEquals(foreignBloom ? 255 : 0, red());
+                main.bindFramebuffer(true);
+                GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, main.framebufferTexture);
+                GLSMBlend.glBlendFunc(GL11.GL_DST_ALPHA, GL11.GL_ZERO);
+                assertEquals(!foreignBloom, pass.skipInput(bloom));
+                assertEquals(foreignBloom, pass.runFilter(true));
+                assertEquals(!foreignBloom, pass.skipOutput());
+                long transfers = GLStateManager.ctx().colorTransferGeneration;
+                submitTarget(pass, bloom);
+                assertEquals(0, red());
+                assertEquals(foreignBloom ? 1 : 0, GLStateManager.ctx().colorTransferGeneration - transfers);
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            } finally {
+                BloomStateGuard.pop();
+            }
         }
     }
 
-    private static void submitTarget(BloomPass pass, Target bloom) {
+    static void submitTarget(BloomPass pass, Target bloom) {
         pass.scheduleClear(bloom);
         pass.bind(bloom, true, null, null);
         assertEquals(bloom.framebufferObject, GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
         assertEquals(bloom.framebufferObject, GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));
     }
 
-    private static int red() {
+    static int red() {
         var pixel = BufferUtils.createByteBuffer(4);
         GL11.glReadPixels(0, 0, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixel);
         return Byte.toUnsignedInt(pixel.get(0));
@@ -210,17 +257,24 @@ class BloomPassGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
         return depth;
     }
 
-    private static final class Target extends Framebuffer implements AutoCloseable {
+    static final class Target extends Framebuffer implements AutoCloseable {
+        static final int SIZE = 2;
         int binds;
 
         Target() {
-            super(2, 2, false);
+            this(SIZE, SIZE);
+        }
+
+        Target(int width, int height) {
+            super(width, height, false);
             setFramebufferColor(0, 0, 0, 0);
         }
 
         @Override public void createBindFramebuffer(int width, int height) {
             framebufferWidth = width;
             framebufferHeight = height;
+            framebufferTextureWidth = width;
+            framebufferTextureHeight = height;
             framebufferObject = GLSMFramebuffer.glGenFramebuffers();
             framebufferTexture = GLSMTextures.glGenTextures();
             GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, framebufferTexture);
@@ -237,9 +291,13 @@ class BloomPassGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
             if (viewport) GLSMRasterizer.glViewport(0, 0, framebufferWidth, framebufferHeight);
         }
 
-        @Override public void close() {
+        @Override public void deleteFramebuffer() {
             GLSMFramebuffer.glDeleteFramebuffers(framebufferObject);
             GLSMTextures.glDeleteTextures(framebufferTexture);
+        }
+
+        @Override public void close() {
+            deleteFramebuffer();
         }
     }
 }

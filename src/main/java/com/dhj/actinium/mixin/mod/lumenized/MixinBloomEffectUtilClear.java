@@ -1,11 +1,10 @@
 package com.dhj.actinium.mixin.mod.lumenized;
 
-import com.dhj.actinium.compat.lumenized.BloomDepthAttachment;
 import com.dhj.actinium.compat.lumenized.BloomStateGuard;
+import com.dhj.actinium.render.translucency.TranslucencyLayers;
 import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
-import com.llamalad7.mixinextras.sugar.Local;
 import gregtech.client.utils.BloomEffectUtil;
-import gregtech.client.utils.RenderUtil;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.RenderGlobal;
 import net.minecraft.client.shader.Framebuffer;
 import net.minecraft.entity.Entity;
@@ -17,11 +16,21 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 /** The shared pass is inline in Lumenized and inside renderBloomInternal in GTCEu. */
 @Mixin(value = BloomEffectUtil.class, remap = false)
 public abstract class MixinBloomEffectUtilClear {
+    @Redirect(method = {"renderBloomBlockLayer", "renderBloomInternal"},
+        at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;getFramebuffer()Lnet/minecraft/client/shader/Framebuffer;", remap = true),
+        remap = false, require = 1, allow = 1)
+    private static Framebuffer actinium$worldFramebuffer(Minecraft client) {
+        return TranslucencyLayers.worldFramebuffer();
+    }
+
+    // Both allocation hooks use cached IDs. The pass borrows the bound scene attachments before its first clear.
     @WrapWithCondition(method = {"renderBloomBlockLayer", "renderBloomInternal"},
-        at = @At(value = "INVOKE", target = "Lgregtech/client/utils/RenderUtil;hookDepthBuffer(Lnet/minecraft/client/shader/Framebuffer;I)V", remap = false),
-        remap = false, require = 0, allow = 1)
-    private static boolean actinium$useBloomRenderbuffer(Framebuffer bloom, int depthBuffer, @Local Framebuffer main) {
-        return !BloomDepthAttachment.attachTexture(main, bloom, depthBuffer, RenderUtil::hookDepthTexture);
+        at = {
+            @At(value = "INVOKE", target = "Lgregtech/client/utils/RenderUtil;hookDepthBuffer(Lnet/minecraft/client/shader/Framebuffer;I)V"),
+            @At(value = "INVOKE", target = "Lgregtech/client/utils/RenderUtil;hookDepthTexture(Lnet/minecraft/client/shader/Framebuffer;I)V")
+        }, remap = false, require = 0, allow = 2)
+    private static boolean actinium$deferDepthAttachment(Framebuffer bloom, int depth) {
+        return false;
     }
 
     @Redirect(method = {"renderBloomBlockLayer", "renderBloomInternal"},

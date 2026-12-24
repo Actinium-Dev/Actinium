@@ -731,6 +731,11 @@ public final class TranslucencyLayers {
         }
     }
 
+    /** The scene whose color and depth are shared by world post-processing, even in FAST mode. */
+    public static Framebuffer worldFramebuffer() {
+        return MinecraftTarget.fb();
+    }
+
     private static final class MinecraftTarget implements MainTarget {
         private static Framebuffer fb() {
             return Minecraft.getMinecraft().getFramebuffer();

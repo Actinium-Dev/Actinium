@@ -11,6 +11,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.stacks.BlendStateStack;
 import com.gtnewhorizons.angelica.glsm.states.Color4;
+import net.minecraft.client.shader.Framebuffer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
@@ -31,12 +32,13 @@ public final class BloomStateGuard {
     private BloomStateGuard() {
     }
 
-    /** Snapshots the GLSM-tracked state that the bloom pass is allowed to disturb. */
-    public static void push() {
+    /** A nested invocation needs its own target so a resize or clear cannot destroy the outer image. */
+    public static boolean push() {
         if (VIEWS.size() == depth) VIEWS.add(new Saved());
         final Saved saved = VIEWS.get(depth);
         saved.drawFramebuffer = GLSMQueries.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         saved.readFramebuffer = GLSMQueries.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+        saved.program = GLSMPrograms.getActiveProgram();
         saved.activeUnit = GLStateManager.getActiveTextureUnit();
         var viewport = GLSMRasterizer.getViewportState();
         saved.x = viewport.x;
@@ -59,21 +61,38 @@ public final class BloomStateGuard {
         saved.cull = GLStateManager.getCullState().isEnabled();
         saved.pass.reset();
         depth++;
+        return depth > 1;
     }
 
-    /** Restores the snapshot taken by {@link #push()}. */
+    /** Restores a pass that did not allocate a private framebuffer. */
     public static void pop() {
+        pop(null);
+    }
+
+    /** Releases a nested view's temporary image before restoring the enclosing bindings. */
+    public static void pop(Framebuffer temporary) {
         if (depth == 0) {
             LOGGER.error("Bloom GL state pop without a matching push; skipping restore");
             return;
         }
         final Saved saved = VIEWS.get(--depth);
-        saved.pass.reset();
-        logDivergenceOnce(saved);
-        // The bloom pass must run with program 0 afterwards; CCL releases its programs
-        // but force it in case an early return skipped a release.
-        GLSMPrograms.glUseProgram(0);
-        // A combined bind also changes the read source, which may differ after a blit.
+        try {
+            try {
+                logDivergenceOnce(saved);
+            } finally {
+                saved.pass.finish(depth == 0 ? null : VIEWS.get(depth - 1).pass);
+            }
+        } finally {
+            try {
+                if (temporary != null) temporary.deleteFramebuffer();
+            } finally {
+                restore(saved);
+            }
+        }
+    }
+
+    private static void restore(Saved saved) {
+        GLSMPrograms.glUseProgram(saved.program);
         if (saved.drawFramebuffer == saved.readFramebuffer) {
             GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, saved.drawFramebuffer);
         } else {
@@ -168,6 +187,7 @@ public final class BloomStateGuard {
         int x, y, width, height;
         int drawFramebuffer;
         int readFramebuffer;
+        int program;
         int activeUnit;
         final int[] bindings = new int[GLStateManager.MAX_TEXTURE_UNITS];
         final boolean[] textures = new boolean[GLStateManager.MAX_TEXTURE_UNITS];

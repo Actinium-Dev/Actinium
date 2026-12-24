@@ -18,18 +18,33 @@ import org.lwjgl.opengl.GL30;
 public final class BloomPass {
     private final BloomSubmissionState state = new BloomSubmissionState();
     private final GLSMFramebuffer.DrawTargetWatch translucent = new GLSMFramebuffer.DrawTargetWatch();
+    private final BloomDepthAttachment depth = new BloomDepthAttachment();
     private Framebuffer main;
     private Framebuffer bloom;
     private Framebuffer pendingClear;
     private boolean reusable;
-    private int depthType;
-    private int depthName;
+    private int borrowedFramebuffer;
 
     void reset() {
         translucent.end();
         main = bloom = pendingClear = null;
+        borrowedFramebuffer = 0;
         reusable = false;
         state.reset();
+    }
+
+    void finish(BloomPass enclosing) {
+        try {
+            if (borrowedFramebuffer == 0 || bloom.framebufferObject != borrowedFramebuffer) return;
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, borrowedFramebuffer);
+            if (enclosing != null && enclosing.borrowedFramebuffer == borrowedFramebuffer) {
+                enclosing.depth.install();
+            } else {
+                BloomDepthAttachment.detach();
+            }
+        } finally {
+            reset();
+        }
     }
 
     public void scheduleClear(Framebuffer target) {
@@ -39,7 +54,8 @@ public final class BloomPass {
     public void bind(Framebuffer target, boolean viewport, RenderGlobal renderer, BlockRenderLayer layer) {
         if (pendingClear == null) {
             target.bindFramebuffer(viewport);
-            captureDepth(target);
+            main = target;
+            depth.capture();
             return;
         }
         if (pendingClear != target) throw new IllegalStateException("Bloom target changed between clear and bind");
@@ -47,32 +63,18 @@ public final class BloomPass {
         if (bloom == null) {
             var client = Minecraft.getMinecraft();
             beginTerrain(target, renderer != null && client != null && renderer == client.renderGlobal
-                && main == client.getFramebuffer() && BloomTerrain.isEmpty(layer));
+                && main == TranslucencyLayers.worldFramebuffer() && BloomTerrain.isEmpty(layer));
         } else {
             beginGroup(target);
         }
     }
 
-    private void captureDepth(Framebuffer target) {
-        main = target;
-        depthType = GLSMFramebuffer.glGetFramebufferAttachmentParameteri(GL30.GL_FRAMEBUFFER,
-            GL30.GL_DEPTH_ATTACHMENT, GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
-        depthName = depthType == GL11.GL_NONE ? 0 : GLSMFramebuffer.glGetFramebufferAttachmentParameteri(
-            GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
-    }
-
     void beginTerrain(Framebuffer target, boolean passesEmpty) {
         bloom = target;
+        target.bindFramebuffer(true);
+        borrowedFramebuffer = target.framebufferObject;
+        depth.install();
         clearColor(target);
-        if (depthName != 0) {
-            if (depthType == GL30.GL_RENDERBUFFER) {
-                GLSMFramebuffer.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT,
-                    GL30.GL_RENDERBUFFER, depthName);
-            } else if (depthType == GL11.GL_TEXTURE) {
-                GLSMFramebuffer.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT,
-                    GL11.GL_TEXTURE_2D, depthName, 0);
-            }
-        }
         GLStateManager.enableDepthTest();
         GLSMDepthStencilAlpha.glDepthMask(false);
         state.beginTerrain(passesEmpty && reusable && GLSMFramebuffer.getDrawFramebuffer() == target.framebufferObject,
@@ -84,8 +86,6 @@ public final class BloomPass {
     }
 
     private void clearColor(Framebuffer target) {
-        // Vanilla framebufferClear also binds the display. The next operation immediately needs this FBO.
-        target.bindFramebuffer(true);
         float[] color = target.framebufferColor;
         GLSMBlend.glClearColor(color[0], color[1], color[2], color[3]);
         GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT);
@@ -152,6 +152,7 @@ public final class BloomPass {
         // Ticket validation and shouldRender may inspect the bound FBO before the first preDraw.
         var viewport = GLStateManager.ctx().viewportState;
         if (target != bloom || !reusable || !state.empty() || !fullyCleared(target)) {
+            target.bindFramebuffer(true);
             clearColor(target);
         } else if (GLSMFramebuffer.getDrawFramebuffer() != target.framebufferObject
                 || GLSMFramebuffer.getReadFramebuffer() != target.framebufferObject || viewport.x != 0 || viewport.y != 0
