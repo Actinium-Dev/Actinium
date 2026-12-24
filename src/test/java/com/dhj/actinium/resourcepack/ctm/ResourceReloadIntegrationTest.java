@@ -9,6 +9,12 @@ import java.nio.file.Path;
 
 class ResourceReloadIntegrationTest {
     @Test
+    void fastMesherKeepsSpriteLessGeometryAndRegistersTheCtmReplacement(@TempDir Path directory) throws Exception {
+        MixinProbeRunner.run(directory, ResourceReloadTweaker.Mesh.class, "mesh.ok",
+                "ResourceReload.production.json", "ResourceReload.fixture.json", "MissingSpriteMesh.fixture.json");
+    }
+
+    @Test
     void reusesRegisteredDomainsAndModelJson(@TempDir Path directory) throws Exception {
         MixinProbeRunner.run(directory, ResourceReloadTweaker.class, "resources.ok",
                 "ResourceReload.production.json", "ResourceReload.fixture.json");

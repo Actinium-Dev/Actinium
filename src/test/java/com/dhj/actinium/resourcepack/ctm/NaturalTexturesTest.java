@@ -222,6 +222,8 @@ class NaturalTexturesTest {
         var foreign = new BakedQuad(input.getVertexData(), 0, EnumFacing.UP, sprite("minecraft:blocks/dirt"),
                 true, DefaultVertexFormats.BLOCK);
         assertSame(foreign, next.transform(foreign, chosen));
+        var missing = new BakedQuad(input.getVertexData(), 0, EnumFacing.UP, null, true, DefaultVertexFormats.BLOCK);
+        assertSame(missing, next.transform(missing, chosen));
         var noUv = new BakedQuad(new int[12], 0, EnumFacing.UP, stone, true, DefaultVertexFormats.POSITION);
         assertSame(noUv, next.transform(noUv, chosen));
     }

@@ -105,6 +105,36 @@ OptiFine 资源包的路径、属性语法和配置示例可查阅官方文档�
 
 自定义规则的物品预览使用第一个输出指定的纹理和 UV。模型的粒子纹理对应同一条纹理元数据时，方块破坏粒子也从该区域取样。实机待验时可将地形输出和默认输出设为两种颜色，分别观察放置后的方块、物品栏和破坏粒子，再更换默认输出并按 `F3+T` 重载。[默认输出与预览](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/ctm/CtmQuadProcessor.java) · [粒子取样](../../src/main/java/com/dhj/actinium/resourcepack/ctm/client/ctm/CtmParticleSprite.java)
 
+### 缺少贴图的模型面
+
+第三方模型可以返回没有贴图的 `BakedQuad`。连接纹理按染色索引匹配局部规则或查询物品贴图规则时，
+直接读取空贴图的名称会抛出空指针异常。`CtmBakedModel` 保留这种面和原有顺序，继续为其他面匹配规则。
+
+快速区块构建在写入顶点后还会为当前区块登记动画贴图。缺图面已经有模型提供的位置和 UV，
+[快速渲染器](../../src/main/java/com/dhj/actinium/render/terrain/compile/pipeline/VintageBlockRenderer.java)
+照常提交它的四个顶点，只在贴图存在时查询动画信息。
+
+[模型测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/CtmModelsTest.java)核对原列表、物品面的方向、
+染色索引、UV 和重复查询。[区块测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/MissingSpriteMeshProbe.java)
+在 1.12.2 的隔离开发环境中启用内置 CTM，用一个北面缺图、南面经 CTM 代理替换为动画贴图的模型调用
+`VintageBlockRenderer.renderModel`。测试比较编码器收到的北面位置和 UV、南面的替换 UV、两个面的顶点数、
+区块动画列表和物品模型查询结果。
+
+资源包只要有一条生效的自然纹理规则，未被 CTM 替换的原面就可能在写入网格前进入
+[自然纹理处理](../../src/main/java/com/dhj/actinium/resourcepack/ctm/NaturalTextures.java)。
+开发环境中，JDK 的 `Map.copyOf` 返回的规则表在查询空键时抛出空指针异常。
+缺少贴图时直接返回原面，让其他面继续执行自然纹理或 CTM 规则。
+区块测试同时加载 `optifine/natural.properties` 中的 `stone=F`，先检查石头面的 UV 确实翻转，
+再验证缺图面和 CTM 替换面的输出。
+
+2026-12-23，在 Minecraft 1.12.2、Outlands 2026.12.11-2 的开发环境和重映射发行包上完成离屏回归。
+测试用 IndustrialCraft 2 2.8.188-ex112 的 `BasicBakedItemModel.createQuad` 生成北面的空贴图面，
+南面使用 Modernity Adjunct f3-1.3 的天根木书架纹理、代理和横向连接规则。在内存区块中通过
+`ItemBlock.placeBlockAt` 放置石头并为它提供上述混合模型。快速构建的顶点送入离屏绘制，
+物品栏通过 `RenderItem.renderItemIntoGUI` 绘制。东侧增加相邻方块后，南面切换到预期的连接纹理，
+北面和物品栏两面保持原样。四张 128 × 128 画面逐像素通过，未报告 GL 错误。
+该场景单独加载模型代码和纹理资源，未启动完整整合包。
+
 ### 缺少粒子贴图的方块模型
 
 Avaritiaddons 1.12.2-1.9 的无限箱使用 `builtin/entity` 模型，没有声明粒子贴图。
