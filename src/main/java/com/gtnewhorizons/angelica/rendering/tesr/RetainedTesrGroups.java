@@ -1326,6 +1326,10 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         group.builtCount = -1;
     }
 
+    void endProjectedShadowFrame() {
+        if (shadowRenderer != null) shadowRenderer.endFrame();
+    }
+
     void clear() {
         ModelDrawInputs.invalidateCurrent();
         if (localPoses != null) localPoses.delete();

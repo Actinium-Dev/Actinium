@@ -156,9 +156,11 @@ public final class TesrBatchRenderer {
         return instanceRing;
     }
 
-    /** Releases compact cube ranges after the final draw of the frame. */
+    /** Retires per-frame inputs after the last entity and block entity draws. */
     public void endFrame() {
         instancedRenderer.endFrame();
+        for (RetainedTesrGroups group : retained) group.endProjectedShadowFrame();
+        ModelPartBatcher.INSTANCE.endProjectedShadowFrame();
         if (softwareTransforms != null) softwareTransforms.endFrame();
         releaseRetiredSoftwareTemplates();
     }

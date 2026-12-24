@@ -1972,6 +1972,10 @@ public final class ModelPartBatcher {
         return layerFor(texture, material, pass, offsetEnabled ? offsetFactor : 0, offsetEnabled ? offsetUnits : 0, glintSlot, cullCode, lit, lightmap, afterGlint);
     }
 
+    void endProjectedShadowFrame() {
+        for (RetainedTesrGroups group : allGroups) group.endProjectedShadowFrame();
+    }
+
     public void clear() {
         invalidateModelSubmission();
         if (AngelicaConfig.entityShadowReplayEnabled()) EntityShadowReplay.clear();
