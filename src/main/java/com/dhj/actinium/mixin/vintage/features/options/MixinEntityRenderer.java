@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.EntityRenderer;
 import net.minecraft.client.settings.GameSettings;
 import org.objectweb.asm.Opcodes;
+import org.spongepowered.asm.mixin.Dynamic;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -28,13 +29,15 @@ public class MixinEntityRenderer {
         }
     }
 
-    @Inject(method = "setupFog", at = @At("HEAD"))
+    // Keep the reset on the entry point: BetterFps can disable fog and return without calling the body.
+    @Inject(method = "setupFog(IF)V", at = @At("HEAD"), require = 1, allow = 1)
     private void actinium$clearViewFog(int fogMode, float partialTicks, CallbackInfo ci) {
         GLSMFog.clearViewFog();
     }
 
+    @Dynamic("BetterFps 1.4.8 moves the original fog branches to a_BetterFps when fog is disabled")
     @Inject(
-        method = "setupFog",
+        method = {"setupFog(IF)V", "a_BetterFps(IF)V"},
         slice = @Slice(
             from = @At(value = "FIELD", target = "Lnet/minecraft/init/MobEffects;BLINDNESS:Lnet/minecraft/potion/Potion;",
                 opcode = Opcodes.GETSTATIC, ordinal = 0),
@@ -51,8 +54,9 @@ public class MixinEntityRenderer {
         GLSMFog.markBlindnessFog();
     }
 
+    @Dynamic("BetterFps 1.4.8 moves the original fog branches to a_BetterFps when fog is disabled")
     @Inject(
-        method = "setupFog",
+        method = {"setupFog(IF)V", "a_BetterFps(IF)V"},
         slice = @Slice(from = @At(value = "FIELD",
             target = "Lnet/minecraft/block/material/Material;LAVA:Lnet/minecraft/block/material/Material;",
             opcode = Opcodes.GETSTATIC)),

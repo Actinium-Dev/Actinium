@@ -14,6 +14,33 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FogRestoreIntegrationTest extends GLStateManagerIntegrationFixture {
     @Test
+    void changingViewsReleasesBlindnessAndRestoresTheOrdinaryFogRange() {
+        GLSMAttribStack.glPushAttrib(GL11.GL_FOG_BIT);
+        try {
+            GLSMFog.clearViewFog();
+            GLSMFog.glFogi(GL11.GL_FOG_MODE, GL11.GL_EXP);
+            GLSMFog.glFogf(GL11.GL_FOG_START, 12.0f);
+            GLSMFog.glFogf(GL11.GL_FOG_END, 64.0f);
+            GLSMFog.glFogf(GL11.GL_FOG_DENSITY, 2.0f);
+            FogState ordinary = GLSMFog.getFogState().copy();
+
+            GLSMFog.markBlindnessFog();
+            assertTrue(GLSMFog.getFogState().shouldPreserveCloudRange());
+            GLSMFog.clearViewFog();
+            assertTrue(ordinary.sameAs(GLSMFog.getFogState()));
+
+            GLSMFog.setTemporaryLinearRange(0.25f, 1.0f);
+            assertTrue(GLSMFog.getFogState().shouldPreserveCloudRange());
+            assertEquals(64.0f, GLSMFog.getFogState().getBaseEnd());
+            GLSMFog.clearViewFog();
+            GLSMFog.clearViewFog();
+            assertTrue(ordinary.sameAs(GLSMFog.getFogState()));
+        } finally {
+            GLSMAttribStack.glPopAttrib();
+        }
+    }
+
+    @Test
     void attributePopNotifiesListenersOfRestoredFog() {
         final List<FogState> changes = new ArrayList<>();
         GLSMHooks.FOG_STATE_CHANGE.addListener(event -> changes.add(GLSMFog.getFogState().copy()));

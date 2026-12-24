@@ -1,6 +1,6 @@
 # Actinium 兼容性矩阵
 
-最后更新：2026-12-21。
+最后更新：2026-12-24。
 
 状态定义：`已验证` 表示在记录的版本和场景中通过；`部分` 表示能运行但存在已知缺口；
 `无法启用` 表示光影包不能成功开启；`未验证` 不代表不兼容。更新记录时必须填写 Actinium commit、
@@ -8,6 +8,19 @@
 
 本轮验证环境：Actinium `30c7ffb`、Java 25.0.3、Cleanroom 0.5.12-alpha、Distant Horizons 3.1.2-b、
 Windows 10、NVIDIA GeForce RTX 5070 Laptop GPU（驱动 610.74）。
+
+> 2026-12-24，Actinium 基于 `ad22ad8a` 的 BetterFps 兼容修订，Minecraft 1.12.2、
+> Cleanroom 0.6.13-alpha、CleanMix 0.7.2、BetterFps 1.4.8、BSL v10.0、视距 12 区块。
+> Windows、Java 25、RTX 5090，驱动 616.92。
+>
+> BetterFps 设置 `fog=false` 后，原版 `setupFog` 的方法体移到 `a_BetterFps(IF)V`。
+> 失明雾注入找不到调用点，客户端在初始化 `EntityRenderer` 时崩溃。
+> 现在仍在原入口清除上个视角的雾效状态，失明雾和岩浆雾分别在包含对应分支的方法中注入一次。
+>
+> - 两种方法布局均通过字节码检查，真实 GL 测试覆盖雾效状态恢复。
+> - 保持 `fog=false` 的离屏整合包成功进入暮色森林，开启、关闭并重新开启 BSL，
+>   七帧读回均未报告 GL 错误，客户端正常退出。
+> - `fog=true` 的整包对照因内存保护中止。开发客户端手测和其他加载器组合待验。
 
 > 2026-12-21，Actinium `d11e7e767`（含 `9cb6027a2`，基于 `6871d4c`），Minecraft 1.12.2、
 > Cleanroom 0.6.13-alpha、Windows 11、Java 25.0.3、RTX 5090、OpenGL 4.6，驱动 616.92。
