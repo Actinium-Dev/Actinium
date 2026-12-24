@@ -16,6 +16,7 @@ import org.lwjgl.opengl.GL11;
 
 import java.net.Proxy;
 import java.nio.file.Path;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /** Binds a test-owned texture when an entity batch replays its render layer. */
@@ -24,12 +25,18 @@ public final class EntityTextureFixture {
 
     public static SimpleReloadableResourceManager install(Path directory, int width, int height,
                                                           ResourceLocation texture, Supplier<ITextureObject> loaded) {
+        return install(directory, width, height, location -> texture.equals(location) ? loaded.get() : null);
+    }
+
+    /** Resolves each layer's texture independently when a scene mixes models and entity effects. */
+    public static SimpleReloadableResourceManager install(Path directory, int width, int height,
+                                                          Function<ResourceLocation, ITextureObject> loaded) {
         final var folder = directory.toFile();
         final var resources = new SimpleReloadableResourceManager(new MetadataSerializer());
         final TextureManager textures = new TextureManager(resources) {
             @Override
             public ITextureObject getTexture(ResourceLocation location) {
-                return texture.equals(location) ? loaded.get() : null;
+                return loaded.apply(location);
             }
 
             @Override

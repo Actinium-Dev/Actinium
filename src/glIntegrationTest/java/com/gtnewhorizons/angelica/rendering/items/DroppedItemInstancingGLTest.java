@@ -8,6 +8,7 @@ import com.dhj.actinium.render.RenderingState;
 import com.dhj.actinium.render.TessellatorDrawRouter;
 import com.dhj.actinium.resourcepack.item.ItemPackRendering;
 import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.dhj.actinium.texture.SpriteExtension;
 import com.gtnewhorizon.gtnhlib.client.renderer.ITessellatorInstance;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
@@ -28,23 +29,37 @@ import com.gtnewhorizons.angelica.rendering.tesr.BatchEligibility;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityRenderCalls;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityTextureFixture;
 import com.gtnewhorizons.angelica.rendering.tesr.ModelPartBatcher;
+import com.gtnewhorizons.angelica.rendering.tesr.ProjectedShadowWriter;
 import com.gtnewhorizons.angelica.rendering.tesr.SharedVertexLayout;
+import com.gtnewhorizons.angelica.rendering.tesr.ShadowInstanceWriter;
 import com.gtnewhorizons.angelica.rendering.tesr.TemplateBuffer;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrBatchRenderer;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrBrackets;
+import com.gtnewhorizons.angelica.rendering.tesr.VanillaEntityEffects;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.coderbot.iris.layer.GbufferPrograms;
 import net.minecraft.block.state.IBlockState;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.BufferBuilder;
+import net.minecraft.client.renderer.RenderHelper;
+import net.minecraft.client.renderer.RenderItem;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.block.model.BakedQuad;
+import net.minecraft.client.renderer.block.model.BlockFaceUV;
+import net.minecraft.client.renderer.block.model.BlockPartFace;
+import net.minecraft.client.renderer.block.model.FaceBakery;
 import net.minecraft.client.renderer.block.model.IBakedModel;
 import net.minecraft.client.renderer.block.model.ItemCameraTransforms;
 import net.minecraft.client.renderer.block.model.ItemCameraTransforms.TransformType;
 import net.minecraft.client.renderer.block.model.ItemOverrideList;
+import net.minecraft.client.renderer.block.model.ItemTransformVec3f;
+import net.minecraft.client.renderer.block.model.ModelManager;
+import net.minecraft.client.renderer.block.model.ModelResourceLocation;
+import net.minecraft.client.renderer.block.model.ModelRotation;
 import net.minecraft.client.renderer.block.model.SimpleBakedModel;
 import net.minecraft.client.renderer.color.ItemColors;
 import net.minecraft.client.renderer.entity.Render;
+import net.minecraft.client.renderer.entity.RenderEntityItem;
 import net.minecraft.client.renderer.entity.layers.LayerRenderer;
 import net.minecraft.client.renderer.texture.ITextureObject;
 import net.minecraft.client.renderer.texture.LoadedSimpleTextureFixture;
@@ -57,7 +72,9 @@ import net.minecraft.client.resources.SimpleReloadableResourceManager;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.item.EntityArmorStand;
+import net.minecraft.entity.item.EntityItem;
 import net.minecraft.entity.projectile.EntitySnowball;
+import net.minecraft.init.Blocks;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.Enchantments;
 import net.minecraft.item.Item;
@@ -67,6 +84,7 @@ import net.minecraft.launchwrapper.LaunchClassLoader;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.EnumHandSide;
 import net.minecraft.util.ResourceLocation;
+import net.minecraftforge.client.model.PerspectiveMapWrapper;
 import net.minecraftforge.client.model.pipeline.LightUtil;
 import net.minecraftforge.common.ForgeModContainer;
 import org.joml.Matrix4f;
@@ -80,12 +98,14 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.util.vector.Vector3f;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.net.URL;
 import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -105,6 +125,7 @@ import static com.gtnewhorizon.gtnhlib.client.renderer.cel.util.ModelQuadUtil.Z_
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -114,6 +135,7 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
 
     private static final ResourceLocation ATLAS = new ResourceLocation("minecraft", "textures/atlas/blocks.png");
     private static ITextureObject loadedAtlas;
+    private static ITextureObject loadedShadow;
     private static SimpleReloadableResourceManager resources;
     private static final int LIGHTMAP_U = 0x00F0;
     private static final int LIGHTMAP_V = 0x000A;
@@ -149,7 +171,10 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         Launch.blackboard.putIfAbsent("fml.deobfuscatedEnvironment", false);
         if (Launch.classLoader == null) Launch.classLoader = new LaunchClassLoader(new URL[0]);
         Bootstrap.register();
-        resources = EntityTextureFixture.install(directory, WINDOW_WIDTH, WINDOW_HEIGHT, ATLAS, () -> loadedAtlas);
+        resources = EntityTextureFixture.install(directory, WINDOW_WIDTH, WINDOW_HEIGHT, location -> {
+            if (ATLAS.equals(location)) return loadedAtlas;
+            return VanillaEntityEffects.SHADOW_TEXTURE.equals(location) ? loadedShadow : null;
+        });
     }
 
     @BeforeEach
@@ -188,6 +213,10 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         BatchEligibility.reset();
         ModelPartBatcher.INSTANCE.clear();
         TesrBatchRenderer.INSTANCE.clearRetained();
+        if (loadedShadow != null) {
+            GLSMTextures.glDeleteTextures(loadedShadow.getGlTextureId());
+            loadedShadow = null;
+        }
         if (entityAtlas != 0) {
             if (GbufferPrograms.isEntityLoopActive()) GbufferPrograms.endEntityLoop();
             GLSMTextures.glDeleteTextures(entityAtlas);
@@ -458,6 +487,139 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void perspectiveWrappedWoolAndInterleavedShadowsShareTwoDraws() {
+        prepareItemScene();
+        final int shadow = GLSMTextures.glGenTextures();
+        loadedShadow = LoadedSimpleTextureFixture.create(VanillaEntityEffects.SHADOW_TEXTURE, shadow);
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, shadow);
+        final ByteBuffer blue = BufferUtils.createByteBuffer(4).putInt(0xFFFF0000).flip();
+        GLSMTextures.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, 1, 1, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, blue);
+        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+        GLSMMatrices.setProjectionMatrix(new Matrix4f().rotateX((float) Math.toRadians(30)));
+        final boolean previousProjection = ActiniumRuntime.options().performance.enableGpuShadowProjection;
+        ActiniumRuntime.options().performance.enableGpuShadowProjection = true;
+        GLSMLighting.enableLighting();
+        try {
+            final WoolRenderer renderer = new WoolRenderer(woolModel(false));
+            final BatchItem left = new BatchItem();
+            final BatchItem right = new BatchItem();
+            renderer.draw(left, -0.5F);
+            renderer.draw(right, 0.5F);
+            assertEquals(BatchEligibility.SAFE, left.actinium$batchState(renderer));
+            assertEquals(BatchEligibility.SAFE, right.actinium$batchState(renderer));
+            final ByteBuffer reference = pixelAt(WINDOW_WIDTH / 4);
+            assertTrue(Byte.toUnsignedInt(reference.get(0)) > 0);
+            GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
+            final ModelPartBatcher batcher = ModelPartBatcher.INSTANCE;
+            final long draws = GLSMDraws.drawCalls;
+            final long instances = DroppedItemInstancer.statInstanced();
+            final long templates = DroppedItemInstancer.statCaptured();
+            final long shadows = batcher.statShadowDraws();
+            final long receivers = batcher.statShadowReceivers() + batcher.statShadowQuads();
+            final int count = 630;
+            for (int i = 0; i < count; i++) {
+                final float x = (i & 1) == 0 ? -0.5F : 0.5F;
+                renderer.draw((i & 1) == 0 ? left : right, x);
+                queueWoolShadow(x);
+            }
+            assertEquals(draws, GLSMDraws.drawCalls, "the next item must not drain the previous shadow");
+            assertEquals(instances + count, DroppedItemInstancer.statInstanced());
+            assertEquals(templates + 1, DroppedItemInstancer.statCaptured());
+            assertEquals(shadows + 1, batcher.statShadowDraws());
+            assertEquals(receivers + count, batcher.statShadowReceivers() + batcher.statShadowQuads());
+            batcher.flush();
+            assertEquals(draws + 2, GLSMDraws.drawCalls, "one cube mesh and one receiver stream");
+            for (int x : new int[] {WINDOW_WIDTH / 4, 3 * WINDOW_WIDTH / 4}) {
+                final ByteBuffer actual = pixelAt(x);
+                for (int channel = 0; channel < 3; channel++) {
+                    assertEquals(Byte.toUnsignedInt(reference.get(channel)), Byte.toUnsignedInt(actual.get(channel)), 2);
+                }
+                final ByteBuffer floor = pixelAt(x, WINDOW_HEIGHT / 3);
+                assertTrue(Byte.toUnsignedInt(floor.get(2)) > Byte.toUnsignedInt(floor.get(0)));
+            }
+        } finally {
+            ActiniumRuntime.options().performance.enableGpuShadowProjection = previousProjection;
+            GLSMMatrices.setProjectionMatrix(new Matrix4f());
+            GLSMLighting.disableLighting();
+            RenderHelper.disableStandardItemLighting();
+        }
+    }
+
+    private static void queueWoolShadow(float x) {
+        final ModelPartBatcher batcher = ModelPartBatcher.INSTANCE;
+        final ShadowInstanceWriter writer = batcher.beginEntityShadow(Minecraft.getMinecraft().getTextureManager());
+        assertNotNull(writer);
+        final int first = writer.size();
+        if (writer instanceof ProjectedShadowWriter projected && projected.projectsReceivers()) {
+            projected.projection(x, -0.35F, 0, 0, 0, 0, 0.15F, 0.75F);
+            projected.receiver(-0.15F, 0, -0.15F, 0.15F, 0.15F, 0, 1);
+        } else {
+            writer.quad(x - 0.15F, -0.35F + 1F / 64, -0.15F, x + 0.15F, 0.15F, 1, 1, 0, 0, 0x5FFFFFFF);
+        }
+        batcher.endEntityShadow(writer, first);
+    }
+
+    @Test
+    void changedWoolVerticesRenderTheirNewColorUnderTheSamePerspectiveWrapper() {
+        prepareItemScene();
+        final IBakedModel model = woolModel(true);
+        final WoolRenderer renderer = new WoolRenderer(model);
+        final BatchItem item = new BatchItem();
+        try {
+            renderer.draw(item, -0.5F);
+            assertEquals(BatchEligibility.SAFE, item.actinium$batchState(renderer));
+            final long instances = DroppedItemInstancer.statInstanced();
+            renderer.draw(item, -0.5F);
+            assertEquals(instances + 1, DroppedItemInstancer.statInstanced());
+            for (EnumFacing face : EnumFacing.values()) {
+                final int[] vertices = model.getQuads(null, face, 0).get(0).getVertexData();
+                for (int i = 3; i < vertices.length; i += DefaultVertexFormats.ITEM.getIntegerSize()) {
+                    vertices[i] = 0xFF0000FF;
+                }
+            }
+            renderer.draw(item, 0.5F);
+            assertEquals(instances + 1, DroppedItemInstancer.statInstanced());
+            ModelPartBatcher.INSTANCE.flush();
+            assertTrue(Byte.toUnsignedInt(pixelAt(WINDOW_WIDTH / 4).get(1)) > 0);
+            assertTintAt(3 * WINDOW_WIDTH / 4, OTHER_TINT);
+        } finally {
+            RenderHelper.disableStandardItemLighting();
+        }
+    }
+
+    private static final class WoolSprite extends TextureAtlasSprite implements SpriteExtension {
+        private boolean active;
+
+        WoolSprite() { super("minecraft:blocks/wool_colored_white"); }
+        @Override public void celeritas$markActive() { active = true; }
+        @Override public boolean celeritas$shouldUpdate() { return active; }
+    }
+
+    private static IBakedModel woolModel(boolean mutable) {
+        final TextureAtlasSprite sprite = new WoolSprite();
+        sprite.setIconWidth(16);
+        sprite.setIconHeight(16);
+        sprite.initSprite(16, 16, 0, 0, false);
+        final FaceBakery bakery = new FaceBakery();
+        final Map<EnumFacing, List<BakedQuad>> faces = new Object2ObjectOpenHashMap<>();
+        for (EnumFacing side : EnumFacing.values()) {
+            final BlockPartFace face = new BlockPartFace(side, -1, "#all", new BlockFaceUV(new float[] {0, 0, 16, 16}, 0));
+            faces.put(side, List.of(bakery.makeBakedQuad(new Vector3f(), new Vector3f(16, 16, 16), face,
+                sprite, side, ModelRotation.X0_Y0, null, false, true)));
+        }
+        final ItemTransformVec3f identity = ItemTransformVec3f.DEFAULT;
+        final ItemTransformVec3f ground = new ItemTransformVec3f(new Vector3f(), new Vector3f(0, 3F / 16, 0),
+            new Vector3f(0.25F, 0.25F, 0.25F));
+        final ItemCameraTransforms transforms = new ItemCameraTransforms(identity, identity, identity, identity,
+            identity, identity, ground, identity);
+        // A custom parent can change its vertices. Forge's plain wrapper preserves the parent's stability.
+        final IBakedModel cube = mutable
+            ? new SimpleBakedModel(List.of(), faces, true, true, sprite, transforms, ItemOverrideList.NONE) {}
+            : new SimpleBakedModel(List.of(), faces, true, true, sprite, transforms, ItemOverrideList.NONE);
+        return new PerspectiveMapWrapper(cube, PerspectiveMapWrapper.getTransforms(transforms));
+    }
+
+    @Test
     void mutableItemModelsReuseOnlyTheVerticesTheirWriterActuallySubmitted() {
         final LitItemTessellator tessellator = new LitItemTessellator();
         final EntityProbe renderer = litItemRenderer(prepareTintedQuad(), tessellator);
@@ -694,8 +856,12 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
     }
 
     private static ByteBuffer pixelAt(int x) {
+        return pixelAt(x, WINDOW_HEIGHT / 2);
+    }
+
+    private static ByteBuffer pixelAt(int x, int y) {
         final ByteBuffer pixel = BufferUtils.createByteBuffer(4);
-        GLSMFramebuffer.glReadPixels(x, WINDOW_HEIGHT / 2, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixel);
+        GLSMFramebuffer.glReadPixels(x, y, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixel);
         return pixel;
     }
 
@@ -1037,6 +1203,68 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
 
     private static final class DrawableItem extends Item implements CustomHeldItemRenderer {}
 
+    /** Vanilla owns the copy count, bob, rotation and Forge GROUND perspective. */
+    private static final class WoolRenderer extends RenderEntityItem {
+
+        WoolRenderer(IBakedModel model) {
+            super(null, new WoolItemRenderer(model));
+        }
+
+        @Override
+        protected boolean bindEntityTexture(EntityItem entity) {
+            Minecraft.getMinecraft().getTextureManager().bindTexture(ATLAS);
+            return false; // The fixture atlas already uses nearest filtering and has no mip levels.
+        }
+
+        @SuppressWarnings("unchecked")
+        void draw(BatchItem item, float x) {
+            item.setPosition(x, -0.35, 0);
+            final Render<Entity> renderer = (Render<Entity>) (Render<?>) this;
+            ItemPackRendering.withPerspective(TransformType.GROUND, EnumHandSide.RIGHT,
+                () -> EntityRenderCalls.renderEntity(renderer, item, x, item.posY, 0, 0, 0, false));
+            GLSMBlend.disableBlend();
+            GLSMEnable.glDisable(GL12.GL_RESCALE_NORMAL);
+        }
+    }
+
+    /** The fixture has no Minecraft mixins. Bridge the vanilla matrix and ITEM writer into the live draw router. */
+    private static final class WoolItemRenderer extends RenderItem {
+        private final FloatBuffer pose = BufferUtils.createFloatBuffer(16);
+        private final LitItemTessellator tessellator = new LitItemTessellator();
+
+        WoolItemRenderer(IBakedModel model) {
+            super(Minecraft.getMinecraft().getTextureManager(), new ModelManager(null) {
+                @Override public IBakedModel getModel(ModelResourceLocation location) { return model; }
+            }, COLORS);
+        }
+
+        @Override
+        public void renderItem(ItemStack stack, IBakedModel model) {
+            assertEquals(PerspectiveMapWrapper.class, model.getClass());
+            assertTrue(model.isGui3d());
+            GL11.glGetFloatv(GL11.GL_MODELVIEW_MATRIX, pose);
+            GLSMMatrices.glPushMatrix();
+            try {
+                GLSMMatrices.setModelViewMatrix(new Matrix4f().set(pose));
+                GLSMEnable.glEnable(GL12.GL_RESCALE_NORMAL);
+                GLSMBlend.enableBlend();
+                GLSMBlend.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
+                DroppedItemInstancer.renderItemPart(this::renderQuads, itemColors, stack, model, () -> {
+                    GLSMMatrices.glTranslatef(-0.5F, -0.5F, -0.5F);
+                    final LitBuffer buffer = tessellator.buffer;
+                    buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.ITEM);
+                    for (EnumFacing face : EnumFacing.values()) {
+                        renderQuads(buffer, model.getQuads(null, face, 0), -1, stack);
+                    }
+                    renderQuads(buffer, model.getQuads(null, null, 0), -1, stack);
+                    DroppedItemInstancer.drawLitItem(tessellator, stack, model);
+                });
+            } finally {
+                GLSMMatrices.glPopMatrix();
+            }
+        }
+    }
+
     /** The GL fixture runs without the mixins that expose the live vanilla builder to the draw router. */
     private static final class LitItemTessellator extends Tessellator implements ITessellatorInstance {
         final LitBuffer buffer = new LitBuffer();
@@ -1066,7 +1294,7 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
         @Override public int[] getBorrowedRawBuffer() { return packed.borrowed(getByteBuffer(), getVertexFormat(), getVertexCount()); }
         @Override public int getRawBufferIndex() { return getVertexCount() * SharedVertexLayout.VERTEX_INTS; }
         @Override public int getRawBufferSize() { return packed.ownedSize(); }
-        @Override public void setRawBufferSize(int size) { throw new AssertionError("Unexpected resize of a single quad"); }
+        @Override public void setRawBufferSize(int size) { throw new AssertionError("Unexpected resize of the packed item"); }
         @Override public void setRawBuffer(int[] buffer) { packed.setOwned(buffer); }
         @Override public boolean hasTexture() { return true; }
         @Override public boolean hasColor() { return true; }
@@ -1117,6 +1345,25 @@ class DroppedItemInstancingGLTest extends GLStateManagerIntegrationFixture {
 
         BatchArmorStand() {
             super(null);
+        }
+
+        @Override
+        public byte actinium$batchState(Render<?> renderer) {
+            return verdict.get(renderer);
+        }
+
+        @Override
+        public void actinium$setBatchState(Render<?> renderer, byte state) {
+            verdict.set(renderer, state);
+        }
+    }
+
+    private static final class BatchItem extends EntityItem implements EntityBatchEligibilityAccess {
+        private final EntityVerdict verdict = new EntityVerdict();
+
+        BatchItem() {
+            super(null, 0, -0.35, 0, new ItemStack(Blocks.WOOL));
+            hoverStart = 0;
         }
 
         @Override
