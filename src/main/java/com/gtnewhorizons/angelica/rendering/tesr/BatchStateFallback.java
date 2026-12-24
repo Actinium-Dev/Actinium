@@ -26,19 +26,21 @@ final class BatchStateFallback {
         final ModelPartBatcher models = ModelPartBatcher.INSTANCE;
         final TesrBatchRenderer tesrs = TesrBatchRenderer.INSTANCE;
         if (!models.isActive() && !tesrs.hasPendingGeometry()) return;
-        // Pass setup may establish defaults after beginPass, before any renderer or queued draw.
-        if (!models.hasQueuedGeometry() && !tesrs.hasQueuedGeometry() && !BatchEligibility.insideRenderer()) return;
+        final boolean queued = models.hasQueuedGeometry() || tesrs.hasQueuedGeometry();
+        if (!queued && !BatchEligibility.insideRenderer() && tesrs.currentScope() == 0) return;
         RenderCaptures.event(CaptureEvidence.STATE, "batch_state_flush", () -> Map.of(
             "insideRenderer", BatchEligibility.insideRenderer(),
             "modelGeometry", models.hasQueuedGeometry(),
             "tesrGeometry", tesrs.hasQueuedGeometry()), CaptureStackSite.CHANGE);
+        BatchEligibility.onUncapturedState();
+        tesrs.markImmediateScope();
+        if (!queued) return;
         final int mode = GLSMMatrices.getMatrixMode().getMode();
         final int unit = GLSMTextures.getActiveTextureUnit();
-        BatchEligibility.onUncapturedState();
         final long before = GLSMDraws.drawCalls;
         try {
             GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
-            if (models.hasQueuedGeometry() || tesrs.hasQueuedGeometry()) TranslucentPeel.flush();
+            TranslucentPeel.flush();
             models.flushForStateChange();
             tesrs.flushForStateChange();
         } finally {
