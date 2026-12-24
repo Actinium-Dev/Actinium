@@ -1,6 +1,7 @@
 package net.coderbot.iris.celeritas;
 
 import com.gtnewhorizons.angelica.glsm.GLDebug;
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.shader.ProgramBinaryCache;
 import dhj.embeddedt.embeddium.impl.gl.GlObject;
 import dhj.embeddedt.embeddium.impl.gl.shader.GlProgram;
@@ -32,8 +33,19 @@ public class IrisCeleritasChunkProgramOverrides {
     // Programs embed per-pipeline state (custom uniforms, pass info), so each world pipeline gets
     // its own cached program set. Portal-style mods (BetterPortals) alternate dimensions within a
     // frame; rebuilding on every switch would stall the render loop.
-    private final Reference2ObjectOpenHashMap<WorldRenderingPipeline, EnumMap<IrisTerrainPass, GlProgram<IrisCeleritasChunkShaderInterface>>> programsPerPipeline = new Reference2ObjectOpenHashMap<>();
+    private final Reference2ObjectOpenHashMap<WorldRenderingPipeline, TerrainPrograms> programsPerPipeline = new Reference2ObjectOpenHashMap<>();
     private int versionCounterForShaderReload = -1;
+
+    private record TerrainPrograms(TerrainRenderPass layout, EnumMap<IrisTerrainPass, GlProgram<IrisCeleritasChunkShaderInterface>> programs) {
+        boolean matches(TerrainRenderPass pass) {
+            return layout.vertexType() == pass.vertexType() && layout.primitiveType() == pass.primitiveType()
+                    && layout.vertexFetchMode() == pass.vertexFetchMode();
+        }
+
+        void delete() {
+            deletePrograms(programs);
+        }
+    }
 
     @Nullable
     private static ProgramBinaryCache.Key cacheKey(String vertex, @Nullable String geometry, String fragment,
@@ -80,8 +92,13 @@ public class IrisCeleritasChunkProgramOverrides {
         if (cacheKey != null) {
             final int saved = ProgramBinaryCache.load(cacheKey);
             if (saved != 0) {
-                GLDebug.nameObject(KHRDebug.GL_PROGRAM, saved, name);
-                return new SavedProgram(saved, factory);
+                try {
+                    GLDebug.nameObject(KHRDebug.GL_PROGRAM, saved, name);
+                    return new SavedProgram(saved, factory);
+                } catch (RuntimeException | Error failure) {
+                    GLSMPrograms.glDeleteProgram(saved);
+                    throw failure;
+                }
             }
         }
 
@@ -133,9 +150,9 @@ public class IrisCeleritasChunkProgramOverrides {
 
     private EnumMap<IrisTerrainPass, GlProgram<IrisCeleritasChunkShaderInterface>> createShaders(CeleritasTerrainPipeline pipeline,
                                                                                                  Function<IrisTerrainPass, TerrainRenderPass> terrainPassOf) {
+        final EnumMap<IrisTerrainPass, GlProgram<IrisCeleritasChunkShaderInterface>> programs = new EnumMap<>(IrisTerrainPass.class);
         Iris.beginFolderTracking(Iris.getCurrentDimensionName());
         try {
-            final EnumMap<IrisTerrainPass, GlProgram<IrisCeleritasChunkShaderInterface>> programs = new EnumMap<>(IrisTerrainPass.class);
             if (pipeline != null) {
                 for (IrisTerrainPass pass : IrisTerrainPass.VALUES) {
                     if (pass.isShadow() && !pipeline.hasShadowPass()) {
@@ -146,21 +163,22 @@ public class IrisCeleritasChunkProgramOverrides {
                 }
             }
             return programs;
+        } catch (RuntimeException | Error failure) {
+            deletePrograms(programs);
+            throw failure;
         } finally {
             Iris.endFolderTracking();
         }
     }
 
+    void prepareShaders(WorldRenderingPipeline worldPipeline, CeleritasTerrainPipeline terrain, TerrainRenderPass layout) {
+        updateReloadVersion();
+        programsPerPipeline.put(worldPipeline, new TerrainPrograms(layout, createShaders(terrain, layout)));
+    }
+
     @Nullable
     public GlProgram<? extends ChunkShaderInterface> getProgramOverride(TerrainRenderPass pass, RenderPassConfiguration<?> configuration) {
-        if (versionCounterForShaderReload != Iris.getPipelineManager().getVersionCounterForSodiumShaderReload()) {
-            versionCounterForShaderReload = Iris.getPipelineManager().getVersionCounterForSodiumShaderReload();
-            deleteShaders();
-        }
-
-        // Drop programs whose dimension pipeline has been evicted or destroyed since the last
-        // lookup; their GL objects would otherwise leak until the next full shader reload.
-        programsPerPipeline.keySet().removeIf(candidate -> !Iris.getPipelineManager().isPipelineCached(candidate));
+        updateReloadVersion();
 
         final WorldRenderingPipeline worldPipeline = Iris.getPipelineManager().getPipelineNullable();
         if (worldPipeline == null) {
@@ -168,8 +186,16 @@ public class IrisCeleritasChunkProgramOverrides {
         }
 
         final CeleritasTerrainPipeline celeritasPipeline = worldPipeline.getCeleritasTerrainPipeline();
-        final EnumMap<IrisTerrainPass, GlProgram<IrisCeleritasChunkShaderInterface>> programs =
-            programsPerPipeline.computeIfAbsent(worldPipeline, p -> createShaders(celeritasPipeline, configuration));
+        final TerrainRenderPass layout = configuration.defaultSolidMaterial().pass;
+        TerrainPrograms programs = programsPerPipeline.get(worldPipeline);
+        if (programs != null && !programs.matches(layout)) {
+            deleteShaders(worldPipeline);
+            programs = null;
+        }
+        if (programs == null) {
+            programs = new TerrainPrograms(layout, createShaders(celeritasPipeline, configuration));
+            programsPerPipeline.put(worldPipeline, programs);
+        }
 
         final boolean isShadow = ShadowRenderingState.areShadowsCurrentlyBeingRendered();
         if (isShadow) {
@@ -178,17 +204,33 @@ public class IrisCeleritasChunkProgramOverrides {
             }
         }
 
-        return programs.get(IrisTerrainPass.fromTerrainPass(pass, isShadow));
+        return programs.programs().get(IrisTerrainPass.fromTerrainPass(pass, isShadow));
+    }
+
+    private void updateReloadVersion() {
+        int version = Iris.getPipelineManager().getVersionCounterForSodiumShaderReload();
+        if (versionCounterForShaderReload != version) {
+            deleteShaders();
+            versionCounterForShaderReload = version;
+        }
+    }
+
+    void deleteShaders(WorldRenderingPipeline worldPipeline) {
+        final TerrainPrograms programs = programsPerPipeline.remove(worldPipeline);
+        if (programs != null) programs.delete();
     }
 
     public void deleteShaders() {
-        for (EnumMap<IrisTerrainPass, GlProgram<IrisCeleritasChunkShaderInterface>> programs : programsPerPipeline.values()) {
-            for (GlProgram<?> program : programs.values()) {
-                if (program != null) {
-                    program.delete();
-                }
+        programsPerPipeline.values().forEach(TerrainPrograms::delete);
+        programsPerPipeline.clear();
+    }
+
+    static void deletePrograms(EnumMap<IrisTerrainPass, GlProgram<IrisCeleritasChunkShaderInterface>> programs) {
+        for (GlProgram<IrisCeleritasChunkShaderInterface> program : programs.values()) {
+            if (program != null) {
+                program.getInterface().deleteUniformBindings();
+                program.delete();
             }
         }
-        programsPerPipeline.clear();
     }
 }
