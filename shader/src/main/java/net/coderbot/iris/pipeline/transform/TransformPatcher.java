@@ -292,6 +292,13 @@ public class TransformPatcher {
         return transform(vertex, geometry, tessControl, tessEval, fragment, new AttributeParameters(Patch.ATTRIBUTES, geometry != null, hasTesselation(tessControl, tessEval), inputs, instancing, clipDiscard));
     }
 
+    public static Map<PatchShaderType, String> patchLine(ProgramSource source, InputAvailability inputs,
+                                                        boolean clipDiscard, AttributeParameters.LineMode mode) {
+        return transform(source, new AttributeParameters(Patch.ATTRIBUTES, source.getGeometrySource().isPresent(),
+            source.getTessControlSource().isPresent() || source.getTessEvalSource().isPresent(), inputs,
+            Instancing.NONE, clipDiscard, mode));
+    }
+
     private static boolean hasTesselation(String tessControl, String tessEval) {
         return tessControl != null || tessEval != null;
     }

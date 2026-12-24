@@ -6,6 +6,10 @@ import net.coderbot.iris.pipeline.transform.Patch;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
 
 public class AttributeParameters extends Parameters {
+	public enum LineMode { NONE, PACK, WIDE }
+
+	/** Selects the shader-pack line inputs or the width emulation variant. */
+	public final LineMode lineMode;
 	public final boolean hasGeometry;
 	/**
 	 * Whether the program has a tessellation stage. The entity id and overlay varyings are passed on
@@ -36,12 +40,18 @@ public class AttributeParameters extends Parameters {
 	}
 
 	public AttributeParameters(Patch patch, boolean hasGeometry, boolean hasTesselation, InputAvailability inputs, Instancing instancing, boolean clipDiscard) {
+		this(patch, hasGeometry, hasTesselation, inputs, instancing, clipDiscard, LineMode.NONE);
+	}
+
+	public AttributeParameters(Patch patch, boolean hasGeometry, boolean hasTesselation, InputAvailability inputs,
+	                           Instancing instancing, boolean clipDiscard, LineMode lineMode) {
 		super(patch, null);
 		this.hasGeometry = hasGeometry;
 		this.hasTesselation = hasTesselation;
 		this.inputs = inputs;
 		this.instancing = instancing;
 		this.clipDiscard = clipDiscard;
+		this.lineMode = lineMode;
 	}
 
 	@Override
@@ -57,6 +67,7 @@ public class AttributeParameters extends Parameters {
 		result = prime * result + (hasTesselation ? 1231 : 1237);
 		result = prime * result + instancing.ordinal();
 		result = prime * result + Boolean.hashCode(clipDiscard);
+		result = prime * result + lineMode.ordinal();
 		result = prime * result + ((inputs == null) ? 0 : inputs.hashCode());
 		return result;
 	}
@@ -74,7 +85,7 @@ public class AttributeParameters extends Parameters {
 			return false;
 		if (hasTesselation != other.hasTesselation)
 			return false;
-		if (instancing != other.instancing || clipDiscard != other.clipDiscard)
+		if (instancing != other.instancing || clipDiscard != other.clipDiscard || lineMode != other.lineMode)
 			return false;
 		if (inputs == null) {
 			if (other.inputs != null)
