@@ -56,7 +56,18 @@ class WindowEventQueueIntegrationTest {
         events.record(1, 800, 600, 100);
         assertFalse(events.take(99));
         events.record(1, 800, 600, 100);
-        assertFalse(events.take(250_100));
+        assertTrue(events.take(1_500_100));
+        events.record(1, 800, 600, 100);
+        assertFalse(events.take(2_000_100));
+    }
+
+    @Test
+    void synchronousMessagesDuringPeekCanExhaustTheRemainingTime() {
+        var events = new WindowEventQueue();
+        events.record(1, 800, 600, 100);
+        assertTrue(events.take(1_900_100));
+        assertFalse(events.withinGap(2_000_100));
+        assertFalse(events.take(2_000_101));
     }
 
     @Test

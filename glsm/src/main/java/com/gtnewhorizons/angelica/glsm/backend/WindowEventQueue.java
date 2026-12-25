@@ -6,7 +6,8 @@ import org.lwjgl.system.windows.User32;
 
 /** Win32 only. Peek on the window thread without removing or filtering any queued event. */
 final class WindowEventQueue {
-    private static final long MAX_POLL_GAP_NANOS = 250_000L;
+    // Ignore waits and slow swaps. A normal uncapped present can still take more than one millisecond.
+    private static final long MAX_POLL_GAP_NANOS = 2_000_000L;
     private Thread owner;
     private long window;
     private int width;
@@ -29,8 +30,12 @@ final class WindowEventQueue {
     boolean take(long now) {
         final Thread previous = owner;
         clear();
+        return previous == Thread.currentThread() && withinGap(now);
+    }
+
+    boolean withinGap(long now) {
         final long elapsed = now - polledAt;
-        return previous == Thread.currentThread() && elapsed >= 0 && elapsed < MAX_POLL_GAP_NANOS;
+        return elapsed >= 0 && elapsed < MAX_POLL_GAP_NANOS;
     }
 
     boolean matches(long window, int width, int height) {

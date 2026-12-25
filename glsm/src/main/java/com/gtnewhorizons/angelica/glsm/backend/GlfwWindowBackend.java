@@ -13,6 +13,20 @@ import java.util.List;
 public final class GlfwWindowBackend implements WindowBackend {
     private final WindowEventQueue events = new WindowEventQueue();
 
+    // Resolve only while GLFW is initialized. Older bindings have no platform query.
+    private static final class NativePlatform {
+        static final boolean WIN32 = win32();
+
+        private static boolean win32() {
+            if (Platform.get() != Platform.WINDOWS) return false;
+            try {
+                return GLFW.glfwGetPlatform() == GLFW.GLFW_PLATFORM_WIN32;
+            } catch (NoSuchMethodError unavailable) {
+                return false;
+            }
+        }
+    }
+
     @Override
     public long currentContextHandle() {
         return GLFW.glfwGetCurrentContext();
@@ -70,7 +84,7 @@ public final class GlfwWindowBackend implements WindowBackend {
         events.clear();
         if (!processMessages) return;
         Display.processMessages();
-        if (Platform.get() == Platform.WINDOWS && activeGameWindow()) {
+        if (activeGameWindow() && NativePlatform.WIN32) {
             events.record(Display.getWindow(), Display.getWidth(), Display.getHeight(), System.nanoTime());
         }
     }
@@ -83,7 +97,8 @@ public final class GlfwWindowBackend implements WindowBackend {
     @Override
     public void pumpAfterPresent() {
         // PeekMessage can dispatch sent messages synchronously. Recheck focus and size after the peek.
-        if (events.take(System.nanoTime()) && WindowEventQueue.empty() && activeGameWindow()
+        if (events.take(System.nanoTime()) && activeGameWindow() && WindowEventQueue.empty()
+                && events.withinGap(System.nanoTime()) && activeGameWindow()
                 && events.matches(Display.getWindow(), Display.getWidth(), Display.getHeight())) {
             Keyboard.poll();
             Mouse.poll();
