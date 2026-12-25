@@ -36,6 +36,7 @@ import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
 import net.coderbot.iris.postprocess.FullScreenQuadRenderer;
 import net.coderbot.iris.rendertarget.RenderTargets;
+import net.coderbot.iris.rendertarget.WorldViewBridge;
 import net.coderbot.iris.samplers.IrisImages;
 import net.coderbot.iris.samplers.IrisSamplers;
 import net.coderbot.iris.shaderpack.ComputeSource;
@@ -48,7 +49,6 @@ import net.coderbot.iris.shaderpack.texture.TextureStage;
 import net.coderbot.iris.uniforms.CommonUniforms;
 import net.coderbot.iris.uniforms.FrameUpdateNotifier;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.shader.Framebuffer;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL13;
@@ -195,11 +195,11 @@ public class ShadowCompositeRenderer {
                     for (ComputeProgram computeProgram : renderPass.computes) {
                         if (computeProgram != null) {
                             ranCompute = true;
-                            final Framebuffer main = Minecraft.getMinecraft().getFramebuffer();
+                            final Framebuffer world = WorldViewBridge.framebuffer();
                             computeProgram.use();
                             ShaderRenderCaptures.program("compute", computeProgram.getProgramId());
                             this.customUniforms.push(computeProgram);
-                            computeProgram.dispatch(main.framebufferWidth, main.framebufferHeight);
+                            computeProgram.dispatch(world.framebufferWidth, world.framebufferHeight);
                         }
                     }
 

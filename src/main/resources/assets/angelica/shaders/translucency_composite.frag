@@ -1,7 +1,6 @@
 #version 330 core
 
-// A sample is skipped only when all zero, so additive light with no coverage still counts. The TERRAIN_BEHIND sheet
-// sorts at the block-entity depth where the front sheet has terrain, inserted first so a tie keeps it behind.
+// Additive light may have zero alpha. The rear terrain sheet wins a depth tie behind a block entity.
 
 in vec2 v_TexCoord;
 
@@ -24,7 +23,11 @@ uniform sampler2D u_TerrainBehind;
 #define SHEETS 5
 #endif
 
-out vec4 fragColor;
+layout(location = 0) out vec4 fragColor;
+#ifdef TEMPORAL_MASKS
+layout(location = 1) out vec4 reactivity;
+layout(location = 2) out vec4 transparency;
+#endif
 
 vec4 colors[SHEETS];
 float depths[SHEETS];
@@ -82,5 +85,11 @@ void main() {
         result = result * (1.0 - colors[i].a) + colors[i];
     }
     fragColor = result;
+#ifdef TEMPORAL_MASKS
+    // Both R8 attachments use the scene's premultiplied blend. Additive light has no opacity.
+    float energy = max(max(result.r, result.g), result.b);
+    reactivity = vec4(max(energy, result.a), 0.0, 0.0, result.a);
+    transparency = vec4(result.a, 0.0, 0.0, result.a);
+#endif
     gl_FragDepth = depths[count - 1];
 }

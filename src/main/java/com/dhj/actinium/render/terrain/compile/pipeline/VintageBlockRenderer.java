@@ -444,7 +444,8 @@ public class VintageBlockRenderer {
             this.writeGeometry(localX, localY, localZ, buffer, offset, quadMaterial,
                     quadView, colors, light, orientation, packedLightOverride);
 
-            if (sprite.hasAnimationMetadata() && buffer.getSectionContextBundle() instanceof MinecraftBuiltRenderSectionData<?,?> mcData) {
+            if (sprite != null && sprite.hasAnimationMetadata()
+                    && buffer.getSectionContextBundle() instanceof MinecraftBuiltRenderSectionData<?,?> mcData) {
                 //noinspection unchecked
                 ((Collection<TextureAtlasSprite>)mcData.animatedSprites).add(sprite);
             }

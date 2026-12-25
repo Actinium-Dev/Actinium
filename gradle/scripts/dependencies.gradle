@@ -92,6 +92,8 @@ dependencies {
     compileOnly "org.lwjgl:lwjgl:${lwjglVersion}"
     compileOnly "org.lwjgl:lwjgl-glfw:${lwjglVersion}"
     compileOnly "org.lwjgl:lwjgl-opengl:${lwjglVersion}"
+    // Only the optional Vulkan presentation addon supplies these bindings at runtime.
+    compileOnly "org.lwjgl:lwjgl-vulkan:${lwjglVersion}"
 
     // Outlands/FCL supplies the platform native libraries. Actinium only embeds the Java bindings so the
     // backend can load on hosts that provide the matching LWJGL native toolchain.
@@ -118,7 +120,7 @@ dependencies {
     glIntegrationTestRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 
 //    modRuntimeOnly 'curse.maven:catalogue-vintage-1465746:7872634'
-    modImplementation "curse.maven:distant-horizons-508933:10154136"  // Distant Horizons 3.4.1-1.12.2 (API 7.3)
+    modImplementation 'maven.modrinth:uCdwusMi:LUdAElGz'  // Distant Horizons 3.5.0-1.12.2 (API 7.4)
     // XaeroLib and both maps are needed together to reproduce #175.
     modCompileOnly 'curse.maven:xaerolib-1417462:8849823'
     modCompileOnly 'curse.maven:xaeros-minimap-263420:8863814'

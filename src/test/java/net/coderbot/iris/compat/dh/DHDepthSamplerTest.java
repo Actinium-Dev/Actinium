@@ -15,6 +15,7 @@ class DHDepthSamplerTest {
 
     @Test
     void samplesMainFramebufferWhenDhHasNoActiveOverride() {
+        when(compat.getDepthTarget()).thenReturn(framebuffer);
         when(framebuffer.iris$getDepthTextureId()).thenReturn(11);
         when(compat.getStoredDepthTex()).thenReturn(21);
         when(compat.getDepthTexNoTranslucent()).thenReturn(22);
@@ -27,6 +28,7 @@ class DHDepthSamplerTest {
     @Test
     void usesEachDhTextureAsItBecomesReadyAndFallsBackAfterResize() {
         compat.shouldOverride = true;
+        when(compat.getDepthTarget()).thenReturn(framebuffer);
         when(framebuffer.iris$getDepthTextureId()).thenReturn(11);
         when(framebuffer.iris$getDepthBufferVersion()).thenReturn(1);
         when(compat.getCachedDepthBufferVersion()).thenReturn(1);
@@ -51,6 +53,12 @@ class DHDepthSamplerTest {
 
         when(compat.getDepthTexNoTranslucent()).thenReturn(24);
         assertDepthTextures(23, 24);
+
+        IRenderTargetExt replacement = mock(IRenderTargetExt.class, withSettings().mockMaker(MockMakers.PROXY));
+        when(replacement.iris$getDepthBufferVersion()).thenReturn(2);
+        when(replacement.iris$getDepthTextureId()).thenReturn(13);
+        assertEquals(13, DHCompat.resolveDepthTexture(compat, replacement, false));
+        assertEquals(13, DHCompat.resolveDepthTexture(compat, replacement, true));
     }
 
     private void assertDepthTextures(int allGeometry, int opaqueOnly) {

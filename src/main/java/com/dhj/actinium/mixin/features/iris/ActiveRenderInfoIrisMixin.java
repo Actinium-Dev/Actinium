@@ -1,6 +1,6 @@
 package com.dhj.actinium.mixin.features.iris;
 
-import com.gtnewhorizons.angelica.rendering.RenderingState;
+import com.dhj.actinium.render.world.WorldFrameHistory;
 import net.minecraft.client.renderer.ActiveRenderInfo;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -20,7 +20,6 @@ public class ActiveRenderInfoIrisMixin {
 
     @Inject(method = "updateRenderInfo(Lnet/minecraft/entity/Entity;Z)V", at = @At("TAIL"))
     private static void actinium$captureRenderMatrices(CallbackInfo ci) {
-        RenderingState.INSTANCE.setProjectionMatrix(PROJECTION);
-        RenderingState.INSTANCE.setModelViewMatrix(MODELVIEW);
+        WorldFrameHistory.captureActiveRenderInfo(PROJECTION, MODELVIEW);
     }
 }

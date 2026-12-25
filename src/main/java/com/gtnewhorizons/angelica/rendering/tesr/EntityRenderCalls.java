@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
 import com.dhj.actinium.debug.MinecraftRenderCaptures;
+import com.dhj.actinium.render.world.DynamicMotion;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import com.dhj.actinium.mixinterface.features.iris.LivingEntityLayerAccess;
 import com.dhj.actinium.mixinterface.features.iris.RenderManagerBoundsAccess;
@@ -118,6 +119,8 @@ public final class EntityRenderCalls {
     private static void render(Draw draw, RenderManager manager, Render<Entity> renderer, Entity entity,
                                 double x, double y, double z, float yaw, float partialTicks, boolean outlines) {
         ModelPartBatcher.INSTANCE.invalidateModelSubmission();
+        boolean model = !outlines && (draw == Draw.MODEL || draw == Draw.MULTIPASS);
+        int motion = DynamicMotion.beginObject(model ? entity : null);
         try (CaptureScope ignored = MinecraftRenderCaptures.entity(entity, renderer, switch (draw) {
             case MODEL -> "entity_model";
             case EFFECTS -> "entity_effects";
@@ -149,6 +152,7 @@ public final class EntityRenderCalls {
                 }
             }
         } finally {
+            DynamicMotion.endObject(motion);
             ModelPartBatcher.INSTANCE.invalidateModelSubmission();
         }
     }

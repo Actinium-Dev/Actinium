@@ -1,27 +1,26 @@
 package net.coderbot.iris.postprocess;
 
-import com.google.common.collect.ImmutableList;
 import com.google.common.primitives.Ints;
 import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
+import com.gtnewhorizons.angelica.glsm.GLSMEnable;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
-import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
-import it.unimi.dsi.fastutil.ints.IntList;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.ints.IntSets;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import net.coderbot.iris.Iris;
 import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.debug.ShaderRenderCaptures;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import net.coderbot.iris.features.FeatureFlags;
+import net.coderbot.iris.gl.GlResource;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
 import net.coderbot.iris.gl.blending.BufferBlendOverride;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
@@ -35,18 +34,22 @@ import net.coderbot.iris.gl.program.ProgramUniforms;
 import net.coderbot.iris.gl.sampler.SamplerLimits;
 import net.coderbot.iris.gl.state.FogMode;
 import net.coderbot.iris.gl.texture.TextureAccess;
+import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.pipeline.PatchedShaderPrinter;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
 import net.coderbot.iris.pipeline.transform.PreRasterComputeDispatcher;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
+import net.coderbot.iris.rendertarget.FinalPassInputs;
 import net.coderbot.iris.rendertarget.IRenderTargetExt;
 import net.coderbot.iris.rendertarget.RenderTarget;
 import net.coderbot.iris.rendertarget.RenderTargets;
+import net.coderbot.iris.rendertarget.WorldViewBridge;
 import net.coderbot.iris.samplers.IrisImages;
 import net.coderbot.iris.samplers.IrisSamplers;
 import net.coderbot.iris.shaderpack.ComputeSource;
+import net.coderbot.iris.shaderpack.PackRenderTargetDirectives;
 import net.coderbot.iris.shaderpack.ProgramDirectives;
 import net.coderbot.iris.shaderpack.ProgramSet;
 import net.coderbot.iris.shaderpack.ProgramSource;
@@ -55,11 +58,11 @@ import net.coderbot.iris.shadows.ShadowRenderTargets;
 import net.coderbot.iris.uniforms.CommonUniforms;
 import net.coderbot.iris.uniforms.FrameUpdateNotifier;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.shader.Framebuffer;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
@@ -69,20 +72,26 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 public class FinalPassRenderer {
 	private final RenderTargets renderTargets;
+    private final FinalPassInputs temporalInputs;
 
 	@Nullable
 	private final Pass finalPass;
-	private final ImmutableList<SwapPass> swapPasses;
+    private final ComputeProgram[] finalComputes;
+    private final int temporalImageUnits;
+    private final ObjectArrayList<GlResource> ownedPrograms = new ObjectArrayList<>();
+    private final ObjectArrayList<SwapPass> swapPasses = new ObjectArrayList<>();
 	private final GlFramebuffer baseline;
+	@Nullable private final Program integerColorCopy;
 	private final GlFramebuffer colorHolder;
+	private Framebuffer colorOwner;
 	private int lastColorTextureId;
 	private int lastColorTextureVersion;
 	private final TextureAccess noiseTexture;
-	private final FrameUpdateNotifier updateNotifier;
 	private final CenterDepthSampler centerDepthSampler;
 	private final Object2ObjectMap<String, TextureAccess> customTextureIds;
     private final CustomUniforms customUniforms;
@@ -102,7 +111,6 @@ public class FinalPassRenderer {
 
     public FinalPassRenderer(ProgramSet pack, ProgramBuildContext context, IntSet flippedBuffers, IntSet flippedAtLeastOnce, CompletableFuture<Map<PatchShaderType, String>> precomputedTransformFuture, String stageName) {
         final IntSet flippedBuffersSnapshot = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flippedBuffers));
-		this.updateNotifier = context.updateNotifier();
 		this.centerDepthSampler = context.centerDepthSampler();
 		this.customTextureIds = context.customTextureIds();
 
@@ -112,71 +120,72 @@ public class FinalPassRenderer {
 		this.customImages = context.customImages();
 		this.irisCustomTextures = context.irisCustomTextures();
 		this.pipeline = context.pipeline();
-		this.finalPass = pack.getCompositeFinal().filter(ProgramSource::isValid).map(source -> {
-			final Pass pass = new Pass();
-			final ProgramDirectives directives = source.getDirectives();
+        var temporal = pack.getPackDirectives().getTemporalDirectives();
+        int scene = temporal.scene();
+        if (scene >= 0 && !flippedAtLeastOnce.contains(scene)
+                && (customTextureIds.containsKey("colortex" + scene)
+                || scene < PackRenderTargetDirectives.LEGACY_RENDER_TARGETS.size()
+                && customTextureIds.containsKey(PackRenderTargetDirectives.LEGACY_RENDER_TARGETS.get(scene)))) {
+            throw new IllegalArgumentException("A custom sampler overrides the temporal scene colortex" + scene);
+        }
+        this.temporalInputs = new FinalPassInputs(temporal, renderTargets, flippedBuffersSnapshot, customUniforms);
+        try {
+            var shadows = context.shadowTargetsSupplier();
+            var source = pack.getCompositeFinal().filter(ProgramSource::isValid).orElse(null);
+            this.finalPass = source == null ? null : createRasterPass(source,
+                getTransformed(source, precomputedTransformFuture, stageName), flippedBuffersSnapshot, flippedAtLeastOnce, shadows);
+            this.finalComputes = finalPass != null || temporal.hasInputs()
+                ? createComputes(pack.getFinalCompute(), flippedBuffersSnapshot, flippedAtLeastOnce, shadows)
+                : new ComputeProgram[0];
+            // GLES uses sparse image bindings and cannot borrow a reconstructed scene.
+            this.temporalImageUnits = temporal.hasInputs() && !RenderSystem.isGLES() ? countImageUnits() : 0;
 
-			final Map<PatchShaderType, String> transformed = getTransformed(source, precomputedTransformFuture, stageName);
-			pass.sourceName = source.getName();
-            pass.program = createProgramFromTransformed(source, transformed, flippedBuffersSnapshot, flippedAtLeastOnce, context.shadowTargetsSupplier());
-            final String preComputeSource = transformed.get(PatchShaderType.COMPUTE);
-            pass.preRasterMode = RwImageStoreExtractor.parseSentinel(preComputeSource);
-            if (pass.preRasterMode != null) {
-                pass.preRasterCompute = buildPreRasterCompute(source.getName(), preComputeSource, flippedBuffersSnapshot, flippedAtLeastOnce, context.shadowTargetsSupplier());
+            this.baseline = renderTargets.createColorFramebuffer(
+                flippedBuffersSnapshot.contains(0) ? IntSets.EMPTY_SET : IntSets.singleton(0), new int[]{0});
+            this.colorHolder = new GlFramebuffer();
+            this.colorHolder.drawBuffers(new int[]{0});
+            attachWorldColor(WorldViewBridge.framebuffer());
+
+            var format = renderTargets.get(0).getInternalFormat();
+            this.integerColorCopy = finalPass == null && format.getPixelFormat().isInteger()
+                ? createIntegerColorCopy(format.name().endsWith("UI")) : null;
+            var cleared = pack.getPackDirectives().getRenderTargetDirectives().getBuffersToBeCleared();
+            for (int target : flippedBuffersSnapshot) {
+                if (cleared.contains(target)) continue;
+                var swap = new SwapPass();
+                swap.target = target;
+                swap.refresh(renderTargets);
+                swapPasses.add(swap);
             }
-            pass.computes = createComputes(pack.getFinalCompute(), flippedBuffersSnapshot, flippedAtLeastOnce, context.shadowTargetsSupplier());
-            pass.stageReadsFromAlt = flippedBuffersSnapshot;
-			pass.mipmappedBuffers = directives.getMipmappedBuffers();
-			pass.blendModeOverride = directives.getBlendModeOverride().orElse(null);
-			pass.bufferBlendOverrides = createBufferBlendOverrides(directives, directives.getDrawBuffers());
-            IrisGlDebug.logFullscreenProgram("FINAL", pass.sourceName, pass.program.getProgramId(), directives.getDrawBuffers());
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
+        } catch (RuntimeException | Error failure) {
+            try {
+                releaseResources();
+            } catch (RuntimeException | Error cleanup) {
+                if (cleanup != failure) failure.addSuppressed(cleanup);
+            }
+            throw failure;
+        }
+    }
 
-			return pass;
-		}).orElse(null);
-
-		final IntList buffersToBeCleared = pack.getPackDirectives().getRenderTargetDirectives().getBuffersToBeCleared();
-
-		// The name of this method might seem a bit odd here, but we want a framebuffer with color attachments that line
-		// up with whatever was written last (since we're reading from these framebuffers) instead of trying to create
-		// a framebuffer with color attachments different from what was written last (as we do with normal composite
-		// passes that write to framebuffers).
-        final Framebuffer main = Minecraft.getMinecraft().getFramebuffer();
-        this.baseline = renderTargets.createGbufferFramebuffer(flippedBuffersSnapshot, new int[]{0});
-		this.colorHolder = new GlFramebuffer();
-        this.lastColorTextureId = main.framebufferTexture;
-		this.lastColorTextureVersion = ((IRenderTargetExt)main).iris$getColorBufferVersion();
-		this.colorHolder.addColorAttachment(0, lastColorTextureId);
-
-		// TODO: We don't actually fully swap the content, we merely copy it from alt to main
-		// This works for the most part, but it's not perfect. A better approach would be creating secondary
-		// framebuffers for every other frame, but that would be a lot more complex...
-
-		final ImmutableList.Builder<SwapPass> swapPasses = ImmutableList.builder();
-
-        flippedBuffersSnapshot.forEach((i) -> {
-			final int target = i;
-
-			if (buffersToBeCleared.contains(target)) {
-				return;
-			}
-
-			Iris.logger.info("Creating swap-pass framebuffer for colortex{}", target);
-			final SwapPass swap = new SwapPass();
-			final RenderTarget target1 = renderTargets.get(target);
-			swap.target = target;
-			swap.width = target1.getWidth();
-			swap.height = target1.getHeight();
-			// Non-flipped buffers write to ALT, copy ALT→MAIN to preserve data
-            swap.from = renderTargets.createColorFramebuffer(IntSets.EMPTY_SET, new int[]{target});
-			swap.targetTexture = renderTargets.get(target).getMainTexture();
-
-			swapPasses.add(swap);
-		});
-
-		this.swapPasses = swapPasses.build();
-
-		GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
-	}
+    private Pass createRasterPass(ProgramSource source, Map<PatchShaderType, String> transformed,
+                                  IntSet flipped, IntSet flippedAtLeastOnce, Supplier<ShadowRenderTargets> shadows) {
+        Pass pass = new Pass();
+        ProgramDirectives directives = source.getDirectives();
+        pass.sourceName = source.getName();
+        pass.program = createProgramFromTransformed(source, transformed, flipped, flippedAtLeastOnce, shadows);
+        String preComputeSource = transformed.get(PatchShaderType.COMPUTE);
+        pass.preRasterMode = RwImageStoreExtractor.parseSentinel(preComputeSource);
+        if (pass.preRasterMode != null) {
+            pass.preRasterCompute = buildPreRasterCompute(source.getName(), preComputeSource, flipped, flippedAtLeastOnce, shadows);
+        }
+        pass.stageReadsFromAlt = flipped;
+        pass.mipmappedBuffers = directives.getMipmappedBuffers();
+        pass.blendModeOverride = directives.getBlendModeOverride().orElse(null);
+        pass.bufferBlendOverrides = createBufferBlendOverrides(directives, directives.getDrawBuffers());
+        IrisGlDebug.logFullscreenProgram("FINAL", pass.sourceName, pass.program.getProgramId(), directives.getDrawBuffers());
+        return pass;
+    }
 
 	private Map<PatchShaderType, String> getTransformed(ProgramSource source, CompletableFuture<Map<PatchShaderType, String>> precomputedTransformFuture, String stageName) {
 		if (precomputedTransformFuture != null) {
@@ -204,27 +213,6 @@ public class FinalPassRenderer {
 		return overrides;
 	}
 
-    private static void setupMipmapping(RenderTarget target, boolean readFromAlt) {
-        final int texture = readFromAlt ? target.getAltTexture() : target.getMainTexture();
-
-        // TODO: Only generate the mipmap if a valid mipmap hasn't been generated or if we've written to the buffer
-        // (since the last mipmap was generated)
-        //
-        // NB: We leave mipmapping enabled even if the buffer is written to again, this appears to match the
-        // behavior of ShadersMod/OptiFine, however I'm not sure if it's desired behavior. It's possible that a
-        // program could use mipmapped sampling with a stale mipmap, which probably isn't great. However, the
-        // sampling mode is always reset between frames, so this only persists after the first program to use
-        // mipmapping on this buffer.
-        //
-        // Also note that this only applies to one of the two buffers in a render target buffer pair - making it
-        // unlikely that this issue occurs in practice with most shader packs.
-        RenderSystem.generateMipmaps(texture, GL11.GL_TEXTURE_2D);
-
-        int filter = target.getInternalFormat().allowsLinearFiltering() ? GL11.GL_LINEAR_MIPMAP_LINEAR : GL11.GL_NEAREST_MIPMAP_NEAREST;
-
-        RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
-    }
-
 	private static void applyBlendOverrides(Pass pass) {
 		if (pass.blendModeOverride != null) {
 			pass.blendModeOverride.apply();
@@ -242,23 +230,50 @@ public class FinalPassRenderer {
         }
 	}
 
-	private static void restoreBlendOverrides(Pass pass) {
-		if (pass.blendModeOverride != null || !pass.bufferBlendOverrides.isEmpty()) {
-			BlendModeOverride.restore();
-		}
-	}
+    private int countImageUnits() {
+        int count = 0;
+        for (ComputeProgram compute : finalComputes) {
+            count = Math.max(count, compute.getActiveImages());
+        }
+        if (finalPass != null) {
+            count = Math.max(count, finalPass.program.getActiveImages());
+            if (finalPass.preRasterCompute != null) {
+                count = Math.max(count, finalPass.preRasterCompute.getActiveImages());
+            }
+        }
+        return count;
+    }
 
-	private static final class SwapPass {
-		public int target;
-		public int width;
-		public int height;
-		GlFramebuffer from;
-		int targetTexture;
-	}
+    private static final class SwapPass {
+        int target;
+        int width;
+        int height;
+        GlFramebuffer from;
+        int targetTexture;
 
-	public void renderFinalPass() {
-        try (CaptureScope ignored = ShaderRenderCaptures.pass(finalPass == null ? "final_copy" : finalPass.sourceName, "final", false)) {
-            renderFinalPassInternal();
+        void refresh(RenderTargets targets) {
+            RenderTarget attachment = targets.get(target);
+            GlFramebuffer next = targets.createColorFramebuffer(IntSets.EMPTY_SET, new int[]{target});
+            if (from != null) targets.destroyFramebuffer(from);
+            from = next;
+            width = attachment.getWidth();
+            height = attachment.getHeight();
+            targetTexture = attachment.getMainTexture();
+        }
+    }
+
+    public void renderFinalPass() {
+        String name = finalPass == null ? "final_copy" : finalPass.sourceName;
+        try (CaptureScope ignored = ShaderRenderCaptures.pass(name, "final", false)) {
+            temporalInputs.beforeFinal();
+            try {
+                renderFinalPassInternal();
+            } finally {
+                restoreFinalState();
+            }
+            temporalInputs.afterFinal();
+        } finally {
+            temporalInputs.release();
         }
     }
 
@@ -268,163 +283,203 @@ public class FinalPassRenderer {
         GLStateManager.disableAlphaTest();
         GLSMDepthStencilAlpha.glDepthMask(false);
 
-        final Framebuffer main = Minecraft.getMinecraft().getFramebuffer();
-		final int baseWidth = main.framebufferWidth;
-		final int baseHeight = main.framebufferHeight;
-
-		// Note that since DeferredWorldRenderingPipeline uses the depth texture of the main Minecraft framebuffer,
-		// we'll be writing to that depth buffer directly automatically and won't need to futz around with copying
-		// depth buffer content.
-		//
-		// Previously, we had our own depth texture and then copied its content to the main Minecraft framebuffer.
-		// This worked with vanilla, but broke with mods that used the stencil buffer.
-		//
-		// This approach is a fairly succinct solution to the issue of having to deal with the main Minecraft
-		// framebuffer potentially having a depth-stencil buffer or similar - we'll automatically enable that to
-		// work properly since we re-use the depth buffer instead of trying to make our own.
-		//
-		// This is not a concern for depthtex1 / depthtex2 since the copy call extracts the depth values, and the
-		// shader pack only ever uses them to read the depth values.
-		if (((IRenderTargetExt)main).iris$getColorBufferVersion() != lastColorTextureVersion || main.framebufferTexture != lastColorTextureId) {
-			lastColorTextureVersion = ((IRenderTargetExt)main).iris$getColorBufferVersion();
-			this.lastColorTextureId = main.framebufferTexture;
-			colorHolder.addColorAttachment(0, lastColorTextureId);
-		}
-
-		if (this.finalPass != null) {
-            IrisGlDebug.markStage("final:draw");
-			// If there is a final pass, we use the shader-based full screen quad rendering pathway instead of just copying the color buffer.
-
-			colorHolder.bind();
+        Framebuffer world = WorldViewBridge.framebuffer();
+        int width = world.framebufferWidth;
+        int height = world.framebufferHeight;
+        attachWorldColor(world);
+        if (finalPass != null || finalComputes.length != 0) {
+            colorHolder.bind();
             IrisGlDebug.check("final:bind-color-holder");
-            GLSMRasterizer.glViewport(0, 0, baseWidth, baseHeight);
-
-            FullScreenQuadRenderer.INSTANCE.renderPass(quad -> {
-                IrisGlDebug.check("final:quad-begin");
-
-                boolean ranCompute = false;
-
-                for (ComputeProgram computeProgram : finalPass.computes) {
-                    if (computeProgram != null) {
-                        ranCompute = true;
-                        computeProgram.use();
-                        ShaderRenderCaptures.program("compute", computeProgram.getProgramId());
-                        IrisGlDebug.check("final:compute-use");
-                        this.customUniforms.push(computeProgram);
-                        IrisGlDebug.check("final:compute-uniforms");
-                        computeProgram.dispatch(baseWidth, baseHeight);
-                        IrisGlDebug.check("final:compute-dispatch");
-                    }
-                }
-
-                if (ranCompute) {
-                    RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
-                }
-                IrisGlDebug.check("final:memory-barrier");
-
-                if (!finalPass.mipmappedBuffers.isEmpty()) {
-                    GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
-
-                    for (int index : finalPass.mipmappedBuffers) {
-                        setupMipmapping(renderTargets.get(index), finalPass.stageReadsFromAlt.contains(index));
-                    }
-                }
-
-                if (finalPass.preRasterCompute != null) {
-                    finalPass.preRasterTargetSizeLoc = PreRasterComputeDispatcher.dispatch(
-                        finalPass.preRasterCompute, finalPass.preRasterMode, finalPass.preRasterTargetSizeLoc,
-                        baseWidth, baseHeight, customUniforms);
-                }
-                applyBlendOverrides(finalPass);
-                finalPass.program.use();
-                ShaderRenderCaptures.program("raster", finalPass.program.getProgramId(), 0);
-                IrisGlDebug.check("final:use-program");
-
-                this.customUniforms.push(finalPass.program);
-                IrisGlDebug.check("final:uniforms");
-                IrisGlDebug.logFullscreenPassState("FINAL", finalPass.sourceName, finalPass.program.getProgramId(), new int[] {0}, finalPass.stageReadsFromAlt, this.renderTargets);
-                IrisGlDebug.logWorldPassState("FINAL", "fullscreen", finalPass.sourceName);
-                IrisGlDebug.capturePassPixels("FINAL:" + finalPass.sourceName, this.renderTargets,
-                    this.pipeline == null ? 0 : this.pipeline.getDHCompat().getDepthTex(),
-                    this.pipeline == null ? 0 : this.pipeline.getDHCompat().getDepthTexNoTranslucent());
-                FullScreenQuadRenderer.uploadCompositeMatrices();
-                IrisGlDebug.check("final:matrices");
-
-                quad.renderQuad();
-                IrisGlDebug.check("final:render-quad");
-                IrisGlDebug.logCurrentFramebufferSamples("final:" + finalPass.sourceName, 1);
-                restoreBlendOverrides(finalPass);
-            });
+            GLSMRasterizer.glViewport(0, 0, width, height);
+        }
+        if (finalPass != null) {
+            IrisGlDebug.markStage("final:draw");
+            FullScreenQuadRenderer.INSTANCE.renderPass(quad -> renderRasterPass(quad, width, height));
+            if (finalPass.program.getActiveImages() > 0 || finalPass.preRasterCompute != null) {
+                RenderSystem.imageMemoryBarrier(GL42.GL_FRAMEBUFFER_BARRIER_BIT | GL42.GL_TEXTURE_UPDATE_BARRIER_BIT);
+            }
             IrisGlDebug.check("final:quad-end");
-		} else {
+        } else {
+            dispatchComputes(width, height);
             IrisGlDebug.markStage("final:copy");
-			// If there are no passes, we somehow need to transfer the content of the Iris color render targets into
-			// the main Minecraft framebuffer.
-			//
-			// Thus, the following call transfers the content of colortex0 into the main Minecraft framebuffer.
-			//
-			// Note that glCopyTexSubImage2D is not as strict as glBlitFramebuffer, so we don't have to worry about
-			// colortex0 having a weird format. This should just work.
-			//
-			// We could have used a shader here, but it should be about the same performance either way:
-			// https://stackoverflow.com/a/23994979/18166885
-			this.baseline.bindAsReadBuffer();
-            IrisGlDebug.check("final:bind-baseline-read");
+            copyColorToWorld(world);
+        }
 
-			RenderSystem.copyTexSubImage2D(main.framebufferTexture, GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, baseWidth, baseHeight);
-            IrisGlDebug.check("final:copy-main");
-		}
-
-		GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
-
-		for (int i = 0; i < renderTargets.getRenderTargetCount(); i++) {
-			resetRenderTarget(renderTargets.get(i));
-		}
-
-		for (SwapPass swapPass : swapPasses) {
+        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+        for (SwapPass swapPass : swapPasses) {
             IrisGlDebug.markStage("final:swap");
-			// NB: We need to use bind(), not bindAsReadBuffer()... Previously we used bindAsReadBuffer() here which
-			//     broke TAA on many packs and on many drivers.
-			//
-			// Note that glCopyTexSubImage2D reads from the current GL_READ_BUFFER (given by glReadBuffer()) for the
-			// current framebuffer bound to GL_FRAMEBUFFER, but that is distinct from the current GL_READ_FRAMEBUFFER,
-			// which is what bindAsReadBuffer() binds.
-			//
-			// Also note that RenderTargets already calls readBuffer(0) for us.
-			swapPass.from.bind();
+            // Keep both framebuffer bindings on the original low-resolution history source.
+            swapPass.from.bind();
             IrisGlDebug.check("final:swap-bind");
-
-			GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, swapPass.targetTexture);
+            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, swapPass.targetTexture);
             GLSMTextures.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, swapPass.width, swapPass.height);
             IrisGlDebug.check("final:swap-copy");
-		}
+        }
+    }
 
-		// Make sure to reset the viewport to how it was before... Otherwise weird issues could occur.
-		// Also bind the "main" framebuffer if it isn't already bound.
+    private void renderRasterPass(FullScreenQuadRenderer quad, int width, int height) {
+        IrisGlDebug.check("final:quad-begin");
+        dispatchComputes(width, height);
+        if (!finalPass.mipmappedBuffers.isEmpty()) {
+            GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+            for (int index : finalPass.mipmappedBuffers) {
+                temporalInputs.setupMipmapping(index);
+            }
+        }
+        if (finalPass.preRasterCompute != null) {
+            finalPass.preRasterTargetSizeLoc = PreRasterComputeDispatcher.dispatch(
+                finalPass.preRasterCompute, finalPass.preRasterMode, finalPass.preRasterTargetSizeLoc,
+                width, height, customUniforms);
+        }
+        applyBlendOverrides(finalPass);
+        finalPass.program.use();
+        ShaderRenderCaptures.program("raster", finalPass.program.getProgramId(), 0);
+        IrisGlDebug.check("final:use-program");
+        customUniforms.push(finalPass.program);
+        IrisGlDebug.check("final:uniforms");
+        IrisGlDebug.logFullscreenPassState("FINAL", finalPass.sourceName, finalPass.program.getProgramId(),
+            new int[] {0}, finalPass.stageReadsFromAlt, renderTargets);
+        IrisGlDebug.logWorldPassState("FINAL", "fullscreen", finalPass.sourceName);
+        IrisGlDebug.capturePassPixels("FINAL:" + finalPass.sourceName, renderTargets,
+            pipeline == null ? 0 : pipeline.getDHCompat().getDepthTex(),
+            pipeline == null ? 0 : pipeline.getDHCompat().getDepthTexNoTranslucent());
+        FullScreenQuadRenderer.uploadCompositeMatrices();
+        IrisGlDebug.check("final:matrices");
+        quad.renderQuad();
+        IrisGlDebug.check("final:render-quad");
+        IrisGlDebug.logCurrentFramebufferSamples("final:" + finalPass.sourceName, 1);
+    }
+
+    private void restoreFinalState() {
         IrisGlDebug.check("final:before-restore-main");
-        MinecraftFramebufferHelper.restoreMainFramebuffer(true);
-        IrisGlDebug.check("final:restore-main");
-		ProgramUniforms.clearActiveUniforms();
-		ProgramSamplers.clearActiveSamplers();
-		BlendModeOverride.restore();
-		GLSMPrograms.glUseProgram(0);
-
-		for (int i = 0; i < SamplerLimits.get().getMaxTextureUnits(); i++) {
-			// Unbind all textures that we may have used.
-			// NB: This is necessary for shader pack reloading to work properly
-			GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + i);
-			GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
-		}
-
-		GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+        MinecraftFramebufferHelper.restoreWorldFramebuffer(true);
+        ProgramUniforms.clearActiveUniforms();
+        ProgramSamplers.clearActiveSamplers();
+        BlendModeOverride.restore();
         GLSMDepthStencilAlpha.glDepthMask(true);
         GLSMBlend.glColorMask(true, true, true, true);
+
+        // Desktop ProgramImages assigns consecutive units starting at zero.
+        for (int i = 0; i < temporalImageUnits; i++) {
+            RenderSystem.bindImageTexture(i, 0, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
+        }
+        for (int i = 0; i < renderTargets.getRenderTargetCount(); i++) {
+            resetRenderTarget(renderTargets.get(i));
+        }
+        for (int i = 0; i < SamplerLimits.get().getMaxTextureUnits(); i++) {
+            GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + i);
+            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+        }
+        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+        IrisGlDebug.check("final:restore-main");
         IrisGlDebug.markStage("final:end");
-	}
+    }
+
+    private void dispatchComputes(int width, int height) {
+        for (ComputeProgram compute : finalComputes) {
+            compute.use();
+            ShaderRenderCaptures.program("compute", compute.getProgramId());
+            IrisGlDebug.check("final:compute-use");
+            customUniforms.push(compute);
+            IrisGlDebug.check("final:compute-uniforms");
+            compute.dispatch(width, height);
+            IrisGlDebug.check("final:compute-dispatch");
+        }
+        if (finalComputes.length != 0) {
+            RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT
+                | GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_TEXTURE_UPDATE_BARRIER_BIT | GL42.GL_FRAMEBUFFER_BARRIER_BIT);
+            IrisGlDebug.check("final:memory-barrier");
+        }
+    }
+
+    private void attachWorldColor(Framebuffer world) {
+        int version = ((IRenderTargetExt) world).iris$getColorBufferVersion();
+        if (colorOwner != world || lastColorTextureVersion != version || lastColorTextureId != world.framebufferTexture) {
+            colorHolder.addColorAttachment(0, world.framebufferTexture);
+            colorOwner = world;
+            lastColorTextureVersion = version;
+            lastColorTextureId = world.framebufferTexture;
+        }
+    }
+
+    private void copyColorToWorld(Framebuffer world) {
+        RenderTarget color = renderTargets.get(0);
+        int width = world.framebufferWidth;
+        int height = world.framebufferHeight;
+        if (temporalInputs.replacement() != 0) {
+            int original = baseline.getColorAttachment(0);
+            try {
+                baseline.addColorAttachment(0, temporalInputs.replacement());
+                baseline.bindAsReadBuffer();
+                RenderSystem.copyTexSubImage2D(world.framebufferTexture, GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+            } finally {
+                baseline.addColorAttachment(0, original);
+            }
+            return;
+        }
+        if (integerColorCopy == null && color.getWidth() == width && color.getHeight() == height) {
+            baseline.bindAsReadBuffer();
+            RenderSystem.copyTexSubImage2D(world.framebufferTexture, GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+            return;
+        }
+
+        if (integerColorCopy != null) {
+            colorHolder.bind();
+        }
+        int state = GL11.GL_SCISSOR_BIT;
+        if (integerColorCopy != null) {
+            state |= GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT | GL11.GL_ENABLE_BIT | GL11.GL_POLYGON_BIT;
+        }
+        GLSMAttribStack.glPushAttrib(state);
+        try {
+            GLSMRasterizer.disableScissorTest();
+            if (integerColorCopy != null) {
+                GLSMRasterizer.glViewport(0, 0, width, height);
+                GLSMRasterizer.disableCull();
+                GLSMRasterizer.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_FILL);
+                GLSMEnable.glDisable(GL30.GL_RASTERIZER_DISCARD);
+                GLStateManager.disableColorLogic();
+                GLSMBlend.glColorMask(true, true, true, true);
+                integerColorCopy.use();
+                FullScreenQuadRenderer.INSTANCE.render();
+            } else {
+                RenderSystem.blitFramebuffer(baseline.getId(), colorHolder.getId(), 0, 0, color.getWidth(), color.getHeight(),
+                    0, 0, width, height, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_LINEAR);
+            }
+        } finally {
+            GLSMAttribStack.glPopAttrib();
+        }
+    }
+
+    private Program createIntegerColorCopy(boolean unsigned) {
+        // GL framebuffer copies require integer color attachments at both ends when the source is integer.
+        String vertex = """
+            #version 130
+            out vec2 uv;
+            void main() {
+                uv = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+                gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+            }
+            """;
+        String fragment = """
+            #version 130
+            uniform %s inputColor;
+            in vec2 uv;
+            out vec4 color;
+            void main() {
+                ivec2 pixel = ivec2(uv * vec2(textureSize(inputColor, 0)));
+                color = vec4(texelFetch(inputColor, pixel, 0));
+            }
+            """.formatted(unsigned ? "usampler2D" : "isampler2D");
+        try (var builder = ProgramBuilder.begin("iris_copy_integer_color", vertex, null, fragment, IntSets.EMPTY_SET)) {
+            builder.addDynamicSampler(TextureType.TEXTURE_2D, () -> baseline.getColorAttachment(0), "inputColor");
+            Program program = builder.build();
+            ownedPrograms.add(program);
+            return program;
+        }
+    }
 
     private static void resetRenderTarget(RenderTarget target) {
-        // Resets the sampling mode of the given render target and then unbinds it to prevent accidental sampling of it
-        // elsewhere.
         int filter = target.getInternalFormat().allowsLinearFiltering() ? GL11.GL_LINEAR : GL11.GL_NEAREST;
 
         RenderSystem.texParameteri(target.getMainTexture(), GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
@@ -434,19 +489,9 @@ public class FinalPassRenderer {
     }
 
     public void recalculateSwapPassSize() {
-        for (SwapPass swapPass : swapPasses) {
-            final RenderTarget target = renderTargets.get(swapPass.target);
-            renderTargets.destroyFramebuffer(swapPass.from);
-            // Match constructor logic - swap passes are only for non-flipped buffers
-            // Copy ALT→MAIN to preserve data written to ALT
-            swapPass.from = renderTargets.createColorFramebuffer(IntSets.EMPTY_SET, new int[]{swapPass.target});
-            swapPass.width = target.getWidth();
-            swapPass.height = target.getHeight();
-            swapPass.targetTexture = target.getMainTexture();
-        }
+        for (SwapPass swap : swapPasses) swap.refresh(renderTargets);
     }
 
-	// TODO: Don't just copy this from DeferredWorldRenderingPipeline
 	private Program createProgramFromTransformed(ProgramSource source, Map<PatchShaderType, String> transformed,
                                                  IntSet flipped, IntSet flippedAtLeastOnceSnapshot,
 												 Supplier<ShadowRenderTargets> shadowTargetsSupplier) {
@@ -464,142 +509,87 @@ public class FinalPassRenderer {
 			builder = ProgramBuilder.begin(source.getName(), vertex, geometry, tessControl, tessEval, fragment,
 				IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
 		} catch (RuntimeException e) {
-			// TODO: Better error handling
 			throw new RuntimeException("Shader compilation failed!", e);
 		}
 
-        this.customUniforms.assignTo(builder);
+        return buildProgram(builder, ProgramBuilder::build, flipped, flippedAtLeastOnceSnapshot, shadowTargetsSupplier);
+    }
 
-		final ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureIds, flippedAtLeastOnceSnapshot);
+    private ComputeProgram buildPreRasterCompute(String name, String computeSource, IntSet flipped,
+                                                 IntSet flippedAtLeastOnce, Supplier<ShadowRenderTargets> shadows) {
+        PatchedShaderPrinter.debugPatchedShaders(name + "_pre_compute", null, null, null, computeSource);
+        final ProgramBuilder builder;
+        try {
+            builder = ProgramBuilder.beginCompute(name + "_pre", computeSource, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
+        } catch (RuntimeException e) {
+            throw new IllegalStateException("Pre-raster compute compilation failed for " + name, e);
+        }
+        return buildProgram(builder, ProgramBuilder::buildCompute, flipped, flippedAtLeastOnce, shadows);
+    }
 
-		CommonUniforms.addDynamicUniforms(builder, FogMode.OFF);
-		IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, () -> flipped, renderTargets, true, pipeline);
-		// Bind custom images as samplers BEFORE render target images
-		IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
-		// Bind custom textures (PNG files from shader pack)
-		IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, irisCustomTextures);
+    private ComputeProgram[] createComputes(ComputeSource[] sources, IntSet flipped, IntSet flippedAtLeastOnce,
+                                            Supplier<ShadowRenderTargets> shadows) {
+        var programs = new ObjectArrayList<ComputeProgram>();
+        for (ComputeSource source : sources) {
+            if (source == null || source.getSource().isEmpty()) continue;
+            final ProgramBuilder builder;
+            try {
+                String transformed = TransformPatcher.patchCompute(source,
+                    TextureStage.COMPOSITE_AND_FINAL, pipeline != null ? pipeline.getTextureMap() : null, renderTargets);
+                PatchedShaderPrinter.debugPatchedShaders(source.getName() + "_compute", null, null, null, transformed);
+                builder = ProgramBuilder.beginCompute(source.getName(), transformed, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
+            } catch (RuntimeException e) {
+                throw new IllegalStateException("Final compute compilation failed for " + source.getName(), e);
+            }
+            var program = buildProgram(builder, ProgramBuilder::buildCompute, flipped, flippedAtLeastOnce, shadows);
+            program.setWorkGroupInfo(source.getWorkGroupRelative(), source.getWorkGroups(), null);
+            programs.add(program);
+        }
+        return programs.toArray(new ComputeProgram[0]);
+    }
 
-		IrisImages.addRenderTargetImages(builder, () -> flipped, renderTargets);
-		// Bind custom images as image units AFTER render target images
-		IrisImages.addCustomImages(builder, customImages);
+    /** A later stage can fail before the final pass or compute array is assigned to the renderer. */
+    private <P extends GlResource> P buildProgram(ProgramBuilder builder, Function<ProgramBuilder, P> build,
+                                                  IntSet flipped, IntSet flippedAtLeastOnce,
+                                                  Supplier<ShadowRenderTargets> shadows) {
+        try (builder) {
+            customUniforms.assignTo(builder);
+            CommonUniforms.addDynamicUniforms(builder, FogMode.OFF);
+            addFinalTextures(builder, flipped, flippedAtLeastOnce, shadows);
+            P program = build.apply(builder);
+            ownedPrograms.add(program);
+            customUniforms.mapholderToPass(builder, program);
+            return program;
+        } catch (RuntimeException | Error failure) {
+            customUniforms.removePass(builder);
+            throw failure;
+        }
+    }
 
-		IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, noiseTexture);
-		IrisSamplers.addCompositeSamplers(customTextureSamplerInterceptor, renderTargets);
-
-		if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
-			IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null, pipeline != null && pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
-		}
-		if (IrisImages.hasShadowImages(builder)) {
-			IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
-		}
-
-		// TODO: Don't duplicate this with CompositeRenderer
-		centerDepthSampler.setUsage(builder.addDynamicSampler(centerDepthSampler::getCenterDepthTexture, "iris_centerDepthSmooth"));
-
-        Program build = builder.build();
-
-        this.customUniforms.mapholderToPass(builder, build);
-
-		return build;
-	}
-
-    private ComputeProgram buildPreRasterCompute(String name, String computeSource, IntSet flipped, IntSet flippedAtLeastOnceSnapshot, Supplier<ShadowRenderTargets> shadowTargetsSupplier) {
-		PatchedShaderPrinter.debugPatchedShaders(name + "_pre_compute", null, null, null, computeSource);
-		final ProgramBuilder builder;
-		try {
-			builder = ProgramBuilder.beginCompute(name + "_pre", computeSource, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
-		} catch (RuntimeException e) {
-			throw new RuntimeException("Pre-raster compute compilation failed for " + name, e);
-		}
-		final ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureIds, flippedAtLeastOnceSnapshot);
-
-		CommonUniforms.addDynamicUniforms(builder, FogMode.OFF);
-		this.customUniforms.assignTo(builder);
-
-		IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, () -> flipped, renderTargets, true, pipeline);
-		IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
-		IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, irisCustomTextures);
-
-		IrisImages.addRenderTargetImages(builder, () -> flipped, renderTargets);
-		IrisImages.addCustomImages(builder, customImages);
-
-		IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, noiseTexture);
-		IrisSamplers.addCompositeSamplers(customTextureSamplerInterceptor, renderTargets);
-
-		if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
-			IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null, pipeline != null && pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
-		}
-		if (IrisImages.hasShadowImages(builder)) {
-			IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
-		}
-
+    /** Raster and compute stages must resolve the same current scene for both colortex and colorimg. */
+    private void addFinalTextures(ProgramBuilder builder, IntSet flipped, IntSet flippedAtLeastOnce,
+                                  Supplier<ShadowRenderTargets> shadows) {
+        var samplers = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureIds, flippedAtLeastOnce);
+        IrisSamplers.addRenderTargetSamplers(samplers, () -> flipped, renderTargets, true, pipeline);
+        if (customImages != null) IrisSamplers.addCustomImages(samplers, customImages);
+        if (irisCustomTextures != null) IrisSamplers.addCustomTextures(samplers, irisCustomTextures);
+        IrisImages.addRenderTargetImages(builder, () -> flipped, renderTargets);
+        if (customImages != null) IrisImages.addCustomImages(builder, customImages);
+        IrisSamplers.addNoiseSampler(samplers, noiseTexture);
+        IrisSamplers.addCompositeSamplers(samplers, renderTargets);
+        if (IrisSamplers.hasShadowSamplers(samplers)) {
+            ShadowRenderTargets shadowTargets = shadows.get();
+            IrisSamplers.addShadowSamplers(samplers, shadowTargets, null,
+                pipeline != null && pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
+        }
+        if (IrisImages.hasShadowImages(builder)) {
+            IrisImages.addShadowColorImages(builder, shadows.get(), null);
+        }
         centerDepthSampler.setUsage(builder.addDynamicSampler(centerDepthSampler::getCenterDepthTexture, "iris_centerDepthSmooth"));
-		final ComputeProgram cp = builder.buildCompute();
-		this.customUniforms.mapholderToPass(builder, cp);
-		return cp;
-	}
-
-    private ComputeProgram[] createComputes(ComputeSource[] compute, IntSet flipped, IntSet flippedAtLeastOnceSnapshot, Supplier<ShadowRenderTargets> shadowTargetsSupplier) {
-		final ComputeProgram[] programs = new ComputeProgram[compute.length];
-		for (int i = 0; i < programs.length; i++) {
-			final ComputeSource source = compute[i];
-			if (source == null || !source.getSource().isPresent()) {
-				continue;
-			} else {
-				// TODO: Properly handle empty shaders
-				Objects.requireNonNull(flipped);
-				final ProgramBuilder builder;
-
-				try {
-					String transformed = TransformPatcher.patchCompute(source,
-						TextureStage.COMPOSITE_AND_FINAL, pipeline != null ? pipeline.getTextureMap() : null, renderTargets);
-					PatchedShaderPrinter.debugPatchedShaders(source.getName() + "_compute", null, null, null, transformed);
-					builder = ProgramBuilder.beginCompute(source.getName(), transformed, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
-				} catch (RuntimeException e) {
-					// TODO: Better error handling
-					throw new RuntimeException("Shader compilation failed!", e);
-				}
-
-                ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureIds, flippedAtLeastOnceSnapshot);
-
-                customUniforms.assignTo(builder);
-
-				CommonUniforms.addDynamicUniforms(builder, FogMode.OFF);
-				IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, () -> flipped, renderTargets, true, pipeline);
-				IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
-				IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, irisCustomTextures);
-
-				IrisImages.addRenderTargetImages(builder, () -> flipped, renderTargets);
-				IrisImages.addCustomImages(builder, customImages);
-
-				IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, noiseTexture);
-				IrisSamplers.addCompositeSamplers(customTextureSamplerInterceptor, renderTargets);
-
-				if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
-					IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null, pipeline != null && pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
-				}
-				if (IrisImages.hasShadowImages(builder)) {
-					IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
-				}
-
-				// TODO: Don't duplicate this with FinalPassRenderer
-				centerDepthSampler.setUsage(builder.addDynamicSampler(centerDepthSampler::getCenterDepthTexture, "iris_centerDepthSmooth"));
-
-				programs[i] = builder.buildCompute();
-
-                this.customUniforms.mapholderToPass(builder, programs[i]);
-
-				programs[i].setWorkGroupInfo(source.getWorkGroupRelative(), source.getWorkGroups(), null);
-			}
-		}
-
-
-		return programs;
-	}
+    }
 
     private static final class Pass {
         Program program;
-        ComputeProgram[] computes;
         @Nullable ComputeProgram preRasterCompute;
         @Nullable RwImageStoreExtractor.RwExtractMode preRasterMode;
         int preRasterTargetSizeLoc = PreRasterComputeDispatcher.LOC_UNRESOLVED;
@@ -609,17 +599,21 @@ public class FinalPassRenderer {
         @Nullable
         BlendModeOverride blendModeOverride;
         ObjectArrayList<BufferBlendOverride> bufferBlendOverrides = new ObjectArrayList<>();
-
-        private void destroy() {
-            this.program.destroy();
-            if (preRasterCompute != null) preRasterCompute.destroy();
-        }
     }
 
-	public void destroy() {
-		if (finalPass != null) {
-			finalPass.destroy();
-		}
-		colorHolder.destroy();
-	}
+    public void destroy() {
+        releaseResources();
+    }
+
+    private void releaseResources() {
+        for (GlResource program : ownedPrograms) {
+            customUniforms.removePass(program);
+            program.destroy();
+        }
+        ownedPrograms.clear();
+        for (SwapPass swap : swapPasses) renderTargets.destroyFramebuffer(swap.from);
+        swapPasses.clear();
+        if (baseline != null) renderTargets.destroyFramebuffer(baseline);
+        if (colorHolder != null) colorHolder.destroy();
+    }
 }

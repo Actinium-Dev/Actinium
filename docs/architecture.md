@@ -1,6 +1,6 @@
 # Actinium 架构说明
 
-最后更新：2026-12-07。
+最后更新于 2026 年 12 月 19 日。
 
 ## 概述
 
@@ -334,6 +334,44 @@ FFP 原生流式模型组使用 `PackedInstanceRecords` 直接记录最终 TEMPL
 
 GUI 在同一帧共用 scale 计算结果。格式码移除与倒置名称匹配沿用原版文本处理。各组构建、行为测试和实机对照见 [渲染优化验证记录](rendering-optimization-validation.md)。
 
+### 世界渲染扩展
+
+超分和帧生成分别由 `WorldRenderingApi`、`FrameGenerationApi` 注册与选择。渲染线程在
+`WorldPass.renderOuter()` 进入主显示目标的 pass 2 时应用选择。两者都停用时，世界直接绘制到
+原版目标。扩展要求桌面 OpenGL 3.0 或更高版本、可采样的颜色与深度附件。SDL GPU、OpenGL ES、
+立体色差和嵌套视图各自沿用原有绘制流程。
+
+`WorldFrameDispatch` 调用 `plan()` 选择输入尺寸。单独启用帧生成或超分选择
+`FramePlan.bypass()` 且仍需插帧时，世界目标保持原生尺寸。时序超分通过 `TemporalSession`
+接收历史失效通知，再选择投影抖动。检测到光影包的 `TAA`、`TEMPORAL_AA` 或
+`TEMPORAL_ANTIALIASING` 已启用时，时序 provider 必须通过
+`toleratesShaderPackTemporalAA()` 明确允许叠加时域滤波。
+
+Iris 通过 `WorldViewBridge` 读取当前世界目标。普通光影包在 final 后执行超分。光影包声明
+`actinium.temporal.scene` 且 provider 接受格式和颜色空间时，Actinium 在 final 前执行一次重建，
+Iris 用原生分辨率完成 final。原始 composite 附件仍用于下帧历史。原版后处理、Forge 世界叠加和
+界面使用原生目标。回调失败时记录错误、关闭失败会话，并尽可能用已有场景颜色完成本帧。
+
+### 运动矢量与帧生成
+
+`TemporalFrameInputs` 汇集光影包、外部数据源和内置渲染结果。相机重投影使用深度、逆矩阵以及
+双精度渲染原点差，天空只跟随方向变化。动态几何按对象和部件配对，在可见深度上写入运动。
+`RG16F` 矢量从当前帧指向上一帧，单位为输入像素，向右、向上为正。首帧与历史重置帧使用零矢量。
+Iris 手部随世界绘制，原版手部另有原生尺寸的运动、覆盖和深度图。
+
+`FrameGenerationDispatch` 在超分前调用 `prepare()`。原版后处理结束后，`PresentationImages`
+保存无 HUD 画面，在主 framebuffer 的 alpha 通道采集界面覆盖率，提取预乘 alpha 的 UI 后恢复原始
+alpha。生成器在 `generate()` 借用完整画面、无 HUD 画面和 UI，按显示顺序返回中间图像。
+`FramePacer` 将这些图像和真实帧安排在同一个限帧周期内。生成帧不推进游戏逻辑或帧历史。
+
+默认由 OpenGL 窗口交换缓冲区。Windows 上的 Outlands SDL 窗口还可通过
+`VulkanFrameGenerationSession` 选择独立 Vulkan 子窗口。Actinium 管理窗口、交换链与呈现，
+addon 管理 Vulkan 设备、跨 API 共享和算法资源。只有真实帧完成交换后，`WorldRenderFrames.displayed()`
+才提交相机、几何和生成器历史。界面复用世界背景、帧中断或跳过交换时清除连续性。
+
+[世界渲染扩展开发指南](world-rendering-extension.md) 列出接口时序、光影包声明、纹理归属、
+Vulkan 同步要求和验证场景。
+
 ## 根项目包详解（`com.dhj.actinium`）
 
 ### 顶层与生命周期
@@ -379,9 +417,11 @@ GUI 在同一帧共用 scale 计算结果。格式码移除与倒置名称匹配
 - **`compat/` 根**：`MixinReEntranceLockFix` —— late mixin 配置入队前的 re-entrance lock
   清理与类预加载修复。
 - **`compat/ccl/`**：`GlStateTrackerSnapshot` —— CCL 状态跟踪快照（配 `mixin/mod/ccl`）。
-- **DH 兼容**：Distant Horizons 自行完成 Actinium/Iris 集成（Iris 侧接管见 `shader` 子项目的
-  `net.coderbot.iris.compat.dh`）。Actinium 不注入 DH，也不持有 DH 的 Iris 访问器或延迟 LOD
-  开关（见 `docs/compat/dh.md`）。
+- **DH 兼容**由 `shader` 子项目的 `net.coderbot.iris.compat.dh` 通过 DH API 实现。
+  `DhRenderer` 在启用光影时请求延迟绘制透明 LOD，并在 DH API 7.3 及以上指定带偏移的顶点格式。
+  `LodRendererEvents` 在每次绘制前注册对应的地形程序和帧缓冲，清理时注销。
+  `IrisLodRenderProgram` 通过 `IDhApiShaderProgram` 绑定与顶点格式匹配的 VAO。
+  DH 负责上传顶点、绑定索引缓冲和发起绘制。兼容记录见 `docs/compat/dh.md`。
 - **`compat/farmersfuturedelight/`**：`FarmersFutureDelightCompat` —— 含水方块识别（`waterlogged`
   属性、`Material.WATER` 方块、水面模型类名）与 translucent 层判定，供 mesher 与
   `VintageBlockRenderer` 把含水方块的水面按水身份与 fluid 材质写出。

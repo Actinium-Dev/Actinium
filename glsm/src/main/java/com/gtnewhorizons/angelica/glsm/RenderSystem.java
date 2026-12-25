@@ -566,6 +566,14 @@ public class RenderSystem {
         GLSMBuffers.glBindBuffer(target, buffer);
     }
 
+    /** Fragment image stores need barriers even when the context lacks compute shaders. */
+    public static void imageMemoryBarrier(int barriers) {
+        GLStateManager.rejectExitCapture();
+        if (supportsImageLoadStore) {
+            RENDER_BACKEND.memoryBarrier(barriers);
+        }
+    }
+
     public static void memoryBarrier(int barriers) {
         GLStateManager.rejectExitCapture();
         if (supportsCompute) {
@@ -770,6 +778,11 @@ public class RenderSystem {
      */
     public static void initializeTextureStorageSupportForTesting(boolean supported) {
         supportsTextureStorage = supported;
+    }
+
+    /** Exercises fragment image barriers in the native GL fixture without the LWJGL 2 capabilities facade. */
+    public static void initializeImageLoadStoreSupportForTesting(boolean supported) {
+        supportsImageLoadStore = supported;
     }
 
     /** Supplies the live native context's buffer-storage capability to driver integration tests. */

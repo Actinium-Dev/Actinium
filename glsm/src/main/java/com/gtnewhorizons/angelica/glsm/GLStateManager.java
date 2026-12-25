@@ -108,6 +108,7 @@ import org.lwjgl.opengl.GLContext;
 import org.lwjgl.opengl.GLUtil;
 import org.lwjgl.opengl.KHRDebugCallback;
 import org.lwjgl.system.Callback;
+import org.lwjgl.util.vector.Quaternion;
 
 import java.io.PrintStream;
 import java.lang.invoke.MethodHandle;
@@ -701,23 +702,22 @@ public class GLStateManager {
     }
 
     static int getBoundTextureForGpuDiagnostics() {
-        if (!hasGpuCommandRecorder() || !isGpuDiagnosticCacheTrusted()) {
+        if (!isGpuDiagnosticCacheTrusted()) {
             return GpuCommandDiagnostics.UNKNOWN;
         }
         return getBoundTexture();
     }
 
-    /**
-     * Reports whether a recorder is installed, which is the precondition for every command-metadata value the upload
-     * paths compute. Skipping the probe when diagnostics are off also keeps them independent of the capability facade,
-     * which the SDL integration harness cannot load.
-     */
     private static boolean hasGpuCommandRecorder() {
         final GLSMInitConfig config = initConfig;
         return config != null && config.getGpuCommandRecorder() != null && config.getGpuCommandRecorder().isEnabled();
     }
 
     static boolean isGpuDiagnosticCacheTrusted() {
+        // The legacy capability lookup can initialize Display, which requires the host main-thread executor.
+        if (!hasGpuCommandRecorder()) {
+            return false;
+        }
         return GpuCommandDiagnostics.isCacheTrusted(
             isCachingEnabled(),
             BYPASS_CACHE,
@@ -1216,28 +1216,30 @@ public class GLStateManager {
     }
 
     static void issueBlendFunc(int srcRgb, int dstRgb, int srcAlpha, int dstAlpha) {
-        final boolean layer = GLSMBlend.isLayerBlending();
+        final boolean coverage = GLSMBlend.accumulatingCoverage();
+        final boolean preserve = coverage && GLSMBlend.preservesCoverage(srcRgb, dstRgb);
         RENDER_BACKEND.blendFuncSeparate(srcRgb, dstRgb,
-            emittedBlendSrcAlpha(layer, dstRgb, srcAlpha), emittedBlendDstAlpha(layer, dstRgb, dstAlpha));
+            emittedBlendSrcAlpha(coverage, preserve, srcAlpha), emittedBlendDstAlpha(coverage, preserve, dstAlpha));
     }
 
-    private static int emittedBlendSrcAlpha(boolean layer, int dstRgb, int srcAlpha) {
-        if (layer && dstRgb == GL11.GL_ONE) return GL11.GL_ZERO;
-        return layer || GLSMConfig.hudCacheOverride ? GL11.GL_ONE : srcAlpha;
+    private static int emittedBlendSrcAlpha(boolean coverage, boolean preserve, int srcAlpha) {
+        if (preserve) return GL11.GL_ZERO;
+        return coverage || GLSMConfig.hudCacheOverride ? GL11.GL_ONE : srcAlpha;
     }
 
-    private static int emittedBlendDstAlpha(boolean layer, int dstRgb, int dstAlpha) {
-        if (layer && dstRgb == GL11.GL_ONE) return GL11.GL_ONE;
-        return layer || GLSMConfig.hudCacheOverride ? GL11.GL_ONE_MINUS_SRC_ALPHA : dstAlpha;
+    private static int emittedBlendDstAlpha(boolean coverage, boolean preserve, int dstAlpha) {
+        if (preserve) return GL11.GL_ONE;
+        return coverage || GLSMConfig.hudCacheOverride ? GL11.GL_ONE_MINUS_SRC_ALPHA : dstAlpha;
     }
 
     static void postBlendFuncChange(int srcRgb, int dstRgb, int srcAlpha, int dstAlpha) {
         if (GLSMHooks.BLEND_FUNC_CHANGE.hasListeners()) {
-            final boolean layer = GLSMBlend.isLayerBlending();
+            final boolean coverage = GLSMBlend.accumulatingCoverage();
+            final boolean preserve = coverage && GLSMBlend.preservesCoverage(srcRgb, dstRgb);
             GLSMHooks.blendFuncChangeEvent.srcRgb = srcRgb;
             GLSMHooks.blendFuncChangeEvent.dstRgb = dstRgb;
-            GLSMHooks.blendFuncChangeEvent.srcAlpha = emittedBlendSrcAlpha(layer, dstRgb, srcAlpha);
-            GLSMHooks.blendFuncChangeEvent.dstAlpha = emittedBlendDstAlpha(layer, dstRgb, dstAlpha);
+            GLSMHooks.blendFuncChangeEvent.srcAlpha = emittedBlendSrcAlpha(coverage, preserve, srcAlpha);
+            GLSMHooks.blendFuncChangeEvent.dstAlpha = emittedBlendDstAlpha(coverage, preserve, dstAlpha);
             GLSMHooks.BLEND_FUNC_CHANGE.post(GLSMHooks.blendFuncChangeEvent);
         }
     }
@@ -2187,8 +2189,18 @@ public class GLStateManager {
             RENDER_BACKEND.updateDisplayFromWorkerThread(processMessages);
             return;
         }
+        var swap = DisplaySwap.take();
         if (processMessages) {
             RENDER_BACKEND.pumpDisplayMessages();
+        }
+        if (swap != null) {
+            long start = System.nanoTime();
+            if (swap.getAsBoolean()) {
+                long end = System.nanoTime();
+                RENDER_BACKEND.recordGate(end - start, end);
+                GLSMFramebuffer.armFirstClear();
+                return;
+            }
         }
         if (RENDER_BACKEND.handleSwapBuffers()) return;
         if (!RENDER_BACKEND.wantsDisplayUpdateGateTiming()) {
@@ -2494,7 +2506,7 @@ public class GLStateManager {
             }
         }
         if ((restore & StateSet.R_COLOR_MASK) != 0 && (changed & StateSet.R_COLOR_MASK) != 0 && !isDepthColorOverridden()) {
-            RENDER_BACKEND.colorMask(glCtx.colorMask.red, glCtx.colorMask.green, glCtx.colorMask.blue, glCtx.colorMask.alpha);
+            GLSMBlend.issueColorMask(glCtx.colorMask);
         }
         if ((restore & StateSet.R_CLEAR_COLOR) != 0 && (changed & StateSet.R_CLEAR_COLOR) != 0) {
             RENDER_BACKEND.clearColor(glCtx.clearColor.getRed(), glCtx.clearColor.getGreen(), glCtx.clearColor.getBlue(), glCtx.clearColor.getAlpha());
@@ -3423,21 +3435,21 @@ public class GLStateManager {
     public static void glBufferData(int target, long size, int usage) { GLSMBuffers.glBufferData(target, size, usage); }
     public static void glBufferData(int target, int[] data, int usage) { GLSMBuffers.glBufferData(target, data, usage); }
     public static void glBufferData(int target, float[] data, int usage) { GLSMBuffers.glBufferData(target, data, usage); }
-    public static void glBufferData(int target, java.nio.ByteBuffer data, int usage) { GLSMBuffers.glBufferData(target, data, usage); }
-    public static void glBufferData(int target, java.nio.ShortBuffer data, int usage) { GLSMBuffers.glBufferData(target, data, usage); }
-    public static void glBufferData(int target, java.nio.IntBuffer data, int usage) { GLSMBuffers.glBufferData(target, data, usage); }
-    public static void glBufferData(int target, java.nio.FloatBuffer data, int usage) { GLSMBuffers.glBufferData(target, data, usage); }
-    public static void glBufferData(int target, java.nio.DoubleBuffer data, int usage) { GLSMBuffers.glBufferData(target, data, usage); }
+    public static void glBufferData(int target, ByteBuffer data, int usage) { GLSMBuffers.glBufferData(target, data, usage); }
+    public static void glBufferData(int target, ShortBuffer data, int usage) { GLSMBuffers.glBufferData(target, data, usage); }
+    public static void glBufferData(int target, IntBuffer data, int usage) { GLSMBuffers.glBufferData(target, data, usage); }
+    public static void glBufferData(int target, FloatBuffer data, int usage) { GLSMBuffers.glBufferData(target, data, usage); }
+    public static void glBufferData(int target, DoubleBuffer data, int usage) { GLSMBuffers.glBufferData(target, data, usage); }
     public static void glBufferData(int target, LongBuffer data, int usage) { GLSMBuffers.glBufferData(target, data, usage); }
     public static void glBufferData(int target, short[] data, int usage) { GLSMBuffers.glBufferData(target, data, usage); }
     public static void glBufferData(int target, long[] data, int usage) { GLSMBuffers.glBufferData(target, data, usage); }
     public static void glBufferData(int target, double[] data, int usage) { GLSMBuffers.glBufferData(target, data, usage); }
             public static void nglBufferData(int target, long size, long data, int usage) { GLSMBuffers.nglBufferData(target, size, data, usage); }
-    public static void glBufferSubData(int target, long offset, java.nio.ByteBuffer data) { GLSMBuffers.glBufferSubData(target, offset, data); }
-    public static void glBufferSubData(int target, long offset, java.nio.ShortBuffer data) { GLSMBuffers.glBufferSubData(target, offset, data); }
-    public static void glBufferSubData(int target, long offset, java.nio.IntBuffer data) { GLSMBuffers.glBufferSubData(target, offset, data); }
-    public static void glBufferSubData(int target, long offset, java.nio.FloatBuffer data) { GLSMBuffers.glBufferSubData(target, offset, data); }
-    public static void glBufferSubData(int target, long offset, java.nio.DoubleBuffer data) { GLSMBuffers.glBufferSubData(target, offset, data); }
+    public static void glBufferSubData(int target, long offset, ByteBuffer data) { GLSMBuffers.glBufferSubData(target, offset, data); }
+    public static void glBufferSubData(int target, long offset, ShortBuffer data) { GLSMBuffers.glBufferSubData(target, offset, data); }
+    public static void glBufferSubData(int target, long offset, IntBuffer data) { GLSMBuffers.glBufferSubData(target, offset, data); }
+    public static void glBufferSubData(int target, long offset, FloatBuffer data) { GLSMBuffers.glBufferSubData(target, offset, data); }
+    public static void glBufferSubData(int target, long offset, DoubleBuffer data) { GLSMBuffers.glBufferSubData(target, offset, data); }
     public static void glBufferSubData(int target, long offset, LongBuffer data) { GLSMBuffers.glBufferSubData(target, offset, data); }
     public static void glBufferSubData(int target, long offset, short[] data) { GLSMBuffers.glBufferSubData(target, offset, data); }
     public static void glBufferSubData(int target, long offset, int[] data) { GLSMBuffers.glBufferSubData(target, offset, data); }
@@ -3452,11 +3464,11 @@ public class GLStateManager {
             public static ByteBuffer glMapBufferRange(int target, long offset, long length, int access, ByteBuffer old_buffer) { return GLSMBuffers.glMapBufferRange(target, offset, length, access, old_buffer); }
             public static long nglMapBuffer(int target, int access) { return GLSMBuffers.nglMapBuffer(target, access); }
             public static boolean glUnmapBuffer(int target) { return GLSMBuffers.glUnmapBuffer(target); }
-    public static void glGetBufferSubData(int target, long offset, java.nio.ByteBuffer data) { GLSMBuffers.glGetBufferSubData(target, offset, data); }
-    public static void glGetBufferSubData(int target, long offset, java.nio.ShortBuffer data) { GLSMBuffers.glGetBufferSubData(target, offset, data); }
-    public static void glGetBufferSubData(int target, long offset, java.nio.IntBuffer data) { GLSMBuffers.glGetBufferSubData(target, offset, data); }
-    public static void glGetBufferSubData(int target, long offset, java.nio.FloatBuffer data) { GLSMBuffers.glGetBufferSubData(target, offset, data); }
-    public static void glGetBufferSubData(int target, long offset, java.nio.DoubleBuffer data) { GLSMBuffers.glGetBufferSubData(target, offset, data); }
+    public static void glGetBufferSubData(int target, long offset, ByteBuffer data) { GLSMBuffers.glGetBufferSubData(target, offset, data); }
+    public static void glGetBufferSubData(int target, long offset, ShortBuffer data) { GLSMBuffers.glGetBufferSubData(target, offset, data); }
+    public static void glGetBufferSubData(int target, long offset, IntBuffer data) { GLSMBuffers.glGetBufferSubData(target, offset, data); }
+    public static void glGetBufferSubData(int target, long offset, FloatBuffer data) { GLSMBuffers.glGetBufferSubData(target, offset, data); }
+    public static void glGetBufferSubData(int target, long offset, DoubleBuffer data) { GLSMBuffers.glGetBufferSubData(target, offset, data); }
     public static void glGetBufferSubData(int target, long offset, LongBuffer data) { GLSMBuffers.glGetBufferSubData(target, offset, data); }
     public static void glGetBufferSubData(int target, long offset, short[] data) { GLSMBuffers.glGetBufferSubData(target, offset, data); }
     public static void glGetBufferSubData(int target, long offset, int[] data) { GLSMBuffers.glGetBufferSubData(target, offset, data); }
@@ -3469,7 +3481,7 @@ public class GLStateManager {
     public static void glGetBufferParameter(int target, int pname, IntBuffer params) { GLSMBuffers.glGetBufferParameter(target, pname, params); }
             public static void glGetBufferParameteriv(int target, int pname, IntBuffer params) { GLSMBuffers.glGetBufferParameteriv(target, pname, params); }
             public static void glGetBufferParameteriv(int target, int pname, int[] params) { GLSMBuffers.glGetBufferParameteriv(target, pname, params); }
-            public static void glBufferStorage(int target, java.nio.ByteBuffer data, int flags) { GLSMBuffers.glBufferStorage(target, data, flags); }
+            public static void glBufferStorage(int target, ByteBuffer data, int flags) { GLSMBuffers.glBufferStorage(target, data, flags); }
             public static void glBufferStorage(int target, long size, int flags) { GLSMBuffers.glBufferStorage(target, size, flags); }
             public static void glBufferStorage(int target, ShortBuffer data, int flags) { GLSMBuffers.glBufferStorage(target, data, flags); }
             public static void glBufferStorage(int target, IntBuffer data, int flags) { GLSMBuffers.glBufferStorage(target, data, flags); }
@@ -3538,7 +3550,7 @@ public class GLStateManager {
         bb.asDoubleBuffer().put(data);
         return bb;
     }
-    public static void glClearBufferSubData(int target, int internalFormat, long offset, long size, int format, int type, java.nio.ByteBuffer data) { GLSMBuffers.glClearBufferSubData(target, internalFormat, offset, size, format, type, data); }
+    public static void glClearBufferSubData(int target, int internalFormat, long offset, long size, int format, int type, ByteBuffer data) { GLSMBuffers.glClearBufferSubData(target, internalFormat, offset, size, format, type, data); }
     public static boolean glIsBuffer(int buffer) { return RENDER_BACKEND.isBuffer(buffer); }
     public static void glCopyBufferSubData(int readTarget, int writeTarget, long readOffset, long writeOffset, long size) { GLSMBuffers.glCopyBufferSubData(readTarget, writeTarget, readOffset, writeOffset, size); }
 
@@ -4412,7 +4424,7 @@ public class GLStateManager {
 
     public static void glRotatef(double angle, float x, float y, float z) { GLSMMatrices.glRotatef(angle, x, y, z); }
 
-    public static void glRotatef(org.lwjgl.util.vector.Quaternion quaternion) { GLSMMatrices.glRotatef(quaternion); }
+    public static void glRotatef(Quaternion quaternion) { GLSMMatrices.glRotatef(quaternion); }
 
     public static void glColor4f(float red, float green, float blue) { GLSMCurrentAttribs.glColor4f(red, green, blue); }
 

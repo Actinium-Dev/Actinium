@@ -15,6 +15,7 @@ import lombok.Getter;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
 import net.coderbot.iris.celeritas.CeleritasTerrainPipeline;
+import net.coderbot.iris.celeritas.IrisCeleritasShaderProvider;
 import net.coderbot.iris.debug.flight.GlFlightRecording;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
 import net.coderbot.iris.texture.pbr.PBRTextureManager;
@@ -89,6 +90,9 @@ public class PipelineManager {
 			Iris.beginFolderTracking(currentDimension);
 			try {
 				pipeline = pipelineFactory.apply(currentDimension);
+				if (ShaderProviderHolder.getProvider() instanceof IrisCeleritasShaderProvider provider) {
+					provider.prepareTerrainPrograms(pipeline);
+				}
 			} finally {
 				Iris.endFolderTracking();
 			}
@@ -126,6 +130,9 @@ public class PipelineManager {
 
 			GlFlightRecording.beginPipelineDestroy(dimensionName);
 			Iris.logger.info("Destroying idle pipeline for dimension '{}'", dimensionName);
+			if (ShaderProviderHolder.getProvider() instanceof IrisCeleritasShaderProvider provider) {
+				provider.deleteTerrainPrograms(entry.getValue());
+			}
 			resetTextureState();
 			entry.getValue().destroy();
 			MinecraftFramebufferHelper.restoreMainFramebuffer(true);
@@ -135,10 +142,7 @@ public class PipelineManager {
 		}
 	}
 
-	/**
-	 * Returns whether the given pipeline is still held by the per-dimension cache. The terrain
-	 * shader provider uses this to drop programs whose pipeline has been evicted or destroyed.
-	 */
+	/** Returns whether the given pipeline is still held by the per-dimension cache. */
 	public boolean isPipelineCached(WorldRenderingPipeline candidate) {
 		return pipelinesPerDimension.containsValue(candidate);
 	}

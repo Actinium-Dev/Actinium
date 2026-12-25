@@ -76,6 +76,10 @@ public class GlFramebuffer extends GlResource {
         }
 	}
 
+	public void noReadBuffer() {
+		RenderSystem.readBuffer(getGlId(), GL11.GL_NONE);
+	}
+
 	public void drawBuffers(int[] buffers) {
         try (MemoryStack stack = stackPush()) {
             final IntBuffer glBuffers = stack.mallocInt(buffers.length);

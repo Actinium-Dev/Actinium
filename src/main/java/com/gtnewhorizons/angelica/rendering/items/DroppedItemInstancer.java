@@ -6,11 +6,11 @@ import com.dhj.actinium.mixinterface.features.tesr.CustomHeldItemRenderer;
 import com.dhj.actinium.mixinterface.features.tesr.ItemRenderCalls;
 import com.dhj.actinium.render.FastLitItemDisplayListCache;
 import com.dhj.actinium.render.ItemVertexAlphaOverrides;
+import com.dhj.actinium.render.world.DynamicMotion;
 import com.dhj.actinium.resourcepack.item.ItemPackRendering;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
-import java.util.Map;
 import com.gtnewhorizon.gtnhlib.client.renderer.TessellatorManager;
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
@@ -47,22 +47,16 @@ import net.minecraftforge.common.ForgeModContainer;
 import org.lwjgl.opengl.GL11;
 
 import java.util.List;
+import java.util.Map;
 
 /** Shares baked item capture between dropped items and items held by world entities. */
 public final class DroppedItemInstancer {
-
-
-    /** The item was queued; the caller must not run the vanilla draw. */
+    /** Queued draws replace vanilla rendering. */
     public static final long SKIP = -2L;
-    /** The item was left to the vanilla draw, which has not run yet. */
+    /** The original draw supplies the item without a batch draw count. */
     public static final long RUN = -1L;
 
-    /**
-     * The colour {@code RenderItem.renderEffect} multiplies into the glint geometry, packed the way
-     * the instance layout stores colours. The method passes {@code -8372020}, which
-     * {@code ForgeHooksClient.putQuadColor} reads as {@code 0xAARRGGBB}, so the same channels packed
-     * as {@code 0xAABBGGRR} are {@code 0xFFCC4080}: red 0x80, green 0x40, blue 0xCC.
-     */
+    /** RenderItem.renderEffect supplies ARGB -8372020. Instances store the same channels in ABGR. */
     private static final int ITEM_GLINT_COLOR = 0xFFCC4080;
     private static final int CAPTURE_BYTES = 16 * 1024;
     private static final EnumFacing[] FACINGS = EnumFacing.VALUES;
@@ -74,6 +68,7 @@ public final class DroppedItemInstancer {
 
     private static int scopeDepth;
     private static final List<EntityItem> scopeEntities = new ObjectArrayList<>();
+    private static boolean itemMotionCaptured;
     private static final ObjectArrayList<DiagnosticFrame> diagnosticFrames = new ObjectArrayList<>();
     private static int diagnosticDepth;
 
@@ -149,21 +144,19 @@ public final class DroppedItemInstancer {
         return scopeDepth == 0 || AngelicaConfig.glintWorld();
     }
 
-    /** Starts the Iris glint scope when the current render effect is enabled. */
     public static void beginGlintScope() {
         if (shouldRenderEffect()) {
             GbufferPrograms.setupSpecialRenderCondition(SpecialCondition.GLINT);
         }
     }
 
-    /** Ends the Iris glint scope when the current render effect is enabled. */
     public static void endGlintScope() {
         if (shouldRenderEffect()) {
             GbufferPrograms.teardownSpecialRenderCondition();
         }
     }
 
-    /** Opens the scope used by RenderEntityItem. */
+    /** Restricts dropped-item instancing to RenderEntityItem calls. */
     public static void enterScope(EntityItem entity) {
         scopeDepth++;
         scopeEntities.add(entity);
@@ -173,7 +166,6 @@ public final class DroppedItemInstancer {
         enterScope(null);
     }
 
-    /** Closes the scope opened by {@link #enterScope}. */
     public static void exitScope() {
         if (scopeDepth > 0) {
             scopeDepth--;
@@ -181,11 +173,7 @@ public final class DroppedItemInstancer {
         }
     }
 
-    /**
-     * Reports why this render cannot be instanced.
-     *
-     * @return the reason, or {@code null} when the model itself is one the instancer accepts
-     */
+    /** Returns the reason for declining a draw, or {@code null} for an eligible model. */
     public static BailReason check(ItemStack stack, IBakedModel model) {
         if (scopeDepth == 0) {
             return BailReason.SCOPE;
@@ -193,19 +181,27 @@ public final class DroppedItemInstancer {
         return checkModel(stack, model);
     }
 
+    /** A sampled model must not contribute its immediate vertex stream a second time. */
+    public static boolean capturedItemMotion() {
+        return itemMotionCaptured;
+    }
+
     /** Queues a dropped item or executes its original draw with the entity batch ordered before it. */
     public static long renderItemPart(ItemQuadWriter writer, ItemColors colors, ItemStack stack, IBakedModel model,
                                       Runnable original) {
-        if (scopeDepth == 0) {
-            original.run();
-            return bail(BailReason.SCOPE, RUN);
-        }
-        final DiagnosticFrame diagnostic = beginDiagnosticFrame(stack, model);
+        final boolean previouslyCapturedMotion = itemMotionCaptured;
+        final DiagnosticFrame diagnostic = scopeDepth == 0 ? null : beginDiagnosticFrame(stack, model);
         try {
+            itemMotionCaptured = DynamicMotion.item(model);
+            if (scopeDepth == 0) {
+                original.run();
+                return bail(BailReason.SCOPE, RUN);
+            }
             final long drawnFrom = queueItem(writer, colors, stack, model, EntityMaterials.GLINT);
             if (drawnFrom != SKIP) drawItemFallback(original, drawnFrom, diagnostic);
             return drawnFrom;
         } finally {
+            itemMotionCaptured = previouslyCapturedMotion;
             endDiagnosticFrame(diagnostic);
         }
     }
@@ -224,7 +220,9 @@ public final class DroppedItemInstancer {
         final boolean custom = stack.getItem() instanceof CustomHeldItemRenderer;
         final long drawnFrom = custom ? GLSMDraws.drawCalls
             : queueItem(renderer, renderer.actinium$itemColors(), stack, model, EntityMaterials.ITEM_GLINT);
-        if (drawnFrom != SKIP) {
+        if (drawnFrom == SKIP) {
+            DynamicMotion.item(model);
+        } else {
             drawItemFallback(withHeldItemDiagnostics(original, stack, model, transform,
                 custom ? "requires_immediate" : "instancing_fallback", true), drawnFrom, null);
         }
@@ -398,7 +396,6 @@ public final class DroppedItemInstancer {
     }
 
     private static void clearDiagnosticFrame(DiagnosticFrame frame) {
-        if (frame == null) return;
         frame.entity = null;
         frame.stack = null;
         frame.model = null;
@@ -421,7 +418,6 @@ public final class DroppedItemInstancer {
         return mesh == null ? null : mesh.base;
     }
 
-    /** The cache entry of this render, capturing it when the render was not seen before. */
     private static ItemMesh mesh(ItemQuadWriter writer, ItemColors colors, ItemStack stack, IBakedModel model) {
         final ItemModelGeometry geometry = FastLitItemDisplayListCache.isStableModel(model)
             ? modelGeometry(model) : ItemModelGeometry.sample(model);

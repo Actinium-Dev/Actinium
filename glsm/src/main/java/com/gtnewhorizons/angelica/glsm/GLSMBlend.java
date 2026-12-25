@@ -160,7 +160,7 @@ public final class GLSMBlend {
                 ? List.of(mask.red, mask.green, mask.blue, mask.alpha) : null;
             if (red != ctx().colorMask.red || green != ctx().colorMask.green || blue != ctx().colorMask.blue || alpha != ctx().colorMask.alpha) ctx().invalidateModelDrawInputs();
             if (caching) mod(ctx().colorMask).setAll(red, green, blue, alpha);
-            RENDER_BACKEND.colorMask(red, green, blue, alpha);
+            issueColorMask(red, green, blue, alpha);
             if (previous != null) CaptureChanges.values("color_mask", previous, List.of(red, green, blue, alpha));
         }
     }
@@ -299,6 +299,59 @@ public final class GLSMBlend {
     /** Returns whether the current context accumulates translucency layer coverage. */
     public static boolean isLayerBlending() {
         return ctx().layerBlending;
+    }
+
+    /** Keeps HUD coverage on one framebuffer while nested targets use their own alpha semantics. */
+    public static void setCoverageFramebuffer(int framebuffer) {
+        GLContextState context = ctx();
+        if (context.coverageFramebuffer == framebuffer) return;
+        if (framebuffer == 0) {
+            try {
+                beforeUncapturedStateChange();
+            } finally {
+                // A failed deferred HUD draw must not affect later world frames.
+                changeCoverageFramebuffer(context, 0);
+            }
+        } else {
+            beforeUncapturedStateChange();
+            changeCoverageFramebuffer(context, framebuffer);
+        }
+    }
+
+    private static void changeCoverageFramebuffer(GLContextState context, int framebuffer) {
+        boolean previous = capturingUi(context);
+        context.coverageFramebuffer = framebuffer;
+        if (previous != capturingUi(context)) reissueCoverageState();
+    }
+
+    private static boolean capturingUi(GLContextState context) {
+        return context.coverageFramebuffer != 0 && context.coverageFramebuffer == context.drawFramebuffer;
+    }
+
+    static boolean accumulatingCoverage() {
+        GLContextState context = ctx();
+        return context.layerBlending || capturingUi(context);
+    }
+
+    /** A multiplicative vignette has opaque source alpha even where it leaves the scene untouched. */
+    static boolean preservesCoverage(int srcRgb, int dstRgb) {
+        return dstRgb == GL11.GL_ONE || srcRgb == GL11.GL_ZERO
+            && (dstRgb == GL11.GL_ONE_MINUS_SRC_COLOR || dstRgb == GL11.GL_SRC_COLOR) && capturingUi(ctx());
+    }
+
+    static void reissueCoverageState() {
+        reissueBlendFunc();
+        ColorMask mask = ctx().colorMask;
+        if (mask.alpha != (mask.red || mask.green || mask.blue)) issueColorMask(mask);
+    }
+
+    static void issueColorMask(ColorMask mask) {
+        issueColorMask(mask.red, mask.green, mask.blue, mask.alpha);
+    }
+
+    private static void issueColorMask(boolean red, boolean green, boolean blue, boolean alpha) {
+        // HUD coverage follows visible writes. Alpha-only clears must not obscure the whole scene.
+        RENDER_BACKEND.colorMask(red, green, blue, capturingUi(ctx()) ? red || green || blue : alpha);
     }
 
     private static void reissueBlendFunc() {
