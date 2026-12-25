@@ -8,10 +8,12 @@ import com.dhj.actinium.render.fps.FpsReducer;
 import com.dhj.actinium.render.fps.GuiWorldFrames;
 import com.dhj.actinium.render.frame.FramePacer;
 import com.dhj.actinium.render.iris.WorldRenderRecovery;
+import com.dhj.actinium.render.world.WorldRenderFrames;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.dhj.actinium.startup.SdlFrameLifecycle;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager;
+import com.gtnewhorizons.angelica.glsm.DisplaySwap;
 import com.gtnewhorizons.angelica.glsm.GLSMTextureLifetime;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.streaming.TessellatorStreamingDrawer;
@@ -33,6 +35,7 @@ import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import net.coderbot.iris.debug.flight.GlFlightStreamingSource;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.WorldClient;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -76,6 +79,7 @@ public class MixinMinecraft {
 
     @Inject(method = "runGameLoop", at = @At("HEAD"))
     private void beginRenderFrame(CallbackInfo ci) {
+        WorldRenderFrames.beginDisplayFrame();
         GuiWorldFrames.beginDisplayFrame();
         TesrLightCache.beginFrame();
         if (!actinium$displayListsChecked) {
@@ -89,6 +93,18 @@ public class MixinMinecraft {
         if (AngelicaConfig.entityShadowReplayEnabled()) {
             EntityShadowReplay.beginFrame();
         }
+    }
+
+    @Inject(method = "runGameLoop", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/renderer/EntityRenderer;updateCameraAndRender(FJ)V"))
+    private void actinium$identifyDisplayTarget(CallbackInfo ci) {
+        GuiWorldFrames.setDisplayTarget(((Minecraft) (Object) this).getFramebuffer());
+    }
+
+    @Inject(method = "runGameLoop", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/shader/Framebuffer;framebufferRender(II)V"))
+    private void actinium$presentGeneratedFrames(CallbackInfo ci) {
+        WorldRenderFrames.presentGenerated(((Minecraft) (Object) this).getFramebuffer());
     }
 
     @Inject(
@@ -134,13 +150,29 @@ public class MixinMinecraft {
     )
     private void actinium$finishDisplaySwap(CallbackInfo ci) {
         GlFlightRecording.endSwap();
+        WorldRenderFrames.displayed();
         GuiWorldFrames.displayed();
+    }
+
+    @Inject(method = "loadWorld(Lnet/minecraft/client/multiplayer/WorldClient;Ljava/lang/String;)V", at = @At("HEAD"))
+    private void actinium$discardWorldFrameOnWorldChange(WorldClient world, String loadingMessage, CallbackInfo ci) {
+        if (((Minecraft) (Object) this).world != world) {
+            try {
+                WorldRenderFrames.worldChanged();
+            } finally {
+                GuiWorldFrames.discard();
+            }
+        }
     }
 
     @Inject(method = "shutdownMinecraftApplet", at = @At("HEAD"))
     private void actinium$releaseWorldFrame(CallbackInfo ci) {
         celeritas$renderAheadManager.clear();
-        GuiWorldFrames.discard();
+        try {
+            WorldRenderFrames.shutdown();
+        } finally {
+            GuiWorldFrames.discard();
+        }
     }
 
     /**
@@ -177,7 +209,6 @@ public class MixinMinecraft {
             at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/Display;sync(I)V", remap = false)
     )
     private void actinium$skipVanillaFpsLimit(int fps, Operation<Void> original) {
-        // The pacer owns the cadence, so the vanilla limiter's sleep-and-yield loop is not called.
     }
 
     @WrapMethod(method = "runGameLoop")
@@ -207,6 +238,8 @@ public class MixinMinecraft {
                 try {
                     GlFlightRecording.endFrame();
                 } finally {
+                    if (!successful) WorldRenderFrames.skip();
+                    GuiWorldFrames.setDisplayTarget(null);
                     RenderFrames.end();
                 }
             }
@@ -233,9 +266,11 @@ public class MixinMinecraft {
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;updateDisplay()V"))
     private void actinium$profilePresentation(Minecraft minecraft, Operation<Void> original) {
         long token = RenderProfiling.beginCpu(ProfilePoint.PRESENT);
+        boolean armed = WorldRenderFrames.armDisplaySwap();
         try {
             original.call(minecraft);
         } finally {
+            if (armed) DisplaySwap.cancel();
             RenderProfiling.endCpu(token);
         }
     }

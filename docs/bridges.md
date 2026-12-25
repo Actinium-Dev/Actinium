@@ -19,6 +19,7 @@
 | `RuntimeOptionsBridge` | GTNHLib `renderer` | 直接内存访问开关 | `Actinium.onConstruct` | GTNHLib 内部 |
 | `IrisDebugOptions.Bridge` | shader `net.coderbot.iris.debug` | GL、纹理单元、传送门、PBR、云和性能等诊断开关，渲染功能选项与 `cycleAnimationsMode` | `Actinium.onConstruct` | shader |
 | `WorldRendererCompatBridge` | shader `net.coderbot.iris.celeritas` | 阴影 pass 的地形渲染面（绘制/视口/图脏/统计） | `Actinium.onConstruct` | shader |
+| `WorldViewBridge` | shader `net.coderbot.iris.rendertarget` | 当前世界 framebuffer、手部投影抖动与稳定裁剪投影 | `Actinium.onConstruct` | shader |
 | `InstancingSupportProvider` | shader `net.coderbot.iris.pipeline` | cube instancing 开关（决定 CUBE 变体是否可用） | `Actinium.onConstruct` | shader |
 | `EmbeddiumRuntimeOptions` | celeritas-common | chunk multi-draw 模式 | `Actinium.onConstruct` | celeritas |
 | `GLSMPerfDebugHooks` | glsm `debug` | 补充统计 provider、GUI 开关与监听 | `Actinium.onConstruct` | glsm、debugger |

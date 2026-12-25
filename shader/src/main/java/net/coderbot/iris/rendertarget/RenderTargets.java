@@ -4,8 +4,8 @@ import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import com.gtnewhorizons.angelica.glsm.GLDebug;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
-import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
@@ -19,19 +19,16 @@ import net.coderbot.iris.gl.texture.DepthBufferFormat;
 import net.coderbot.iris.gl.texture.DepthCopyStrategy;
 import net.coderbot.iris.shaderpack.PackDirectives;
 import net.coderbot.iris.shaderpack.PackRenderTargetDirectives;
+import net.minecraft.client.shader.Framebuffer;
 import org.joml.Vector2i;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 
 
 public class RenderTargets {
-	// When enabled, a failed framebuffer creation is retried once with fresh bindings (actinium.fbRetry)
 	private static final boolean FB_RETRY = Boolean.parseBoolean(System.getProperty("actinium.fbRetry", "true"));
 
-	// Advisory mode: a framebuffer that fails the driver's completeness check is used anyway.
-	// Forced by -Dactinium.advisoryFboStatus=true|false; otherwise follows the GUI option
-	// "Ignore Framebuffer Errors" (debug.ignoreFramebufferErrors). Intended for Android GL
-	// translation layers (e.g. MobileGlues) where the verdict can be a false negative.
+    // Some mobile GL translation layers report incomplete status for renderable attachments.
 	private static boolean loggedAdvisoryBypass;
 
 	private final RenderTarget[] targets;
@@ -52,13 +49,35 @@ public class RenderTargets {
 	private int cachedHeight;
 	@Getter
     private boolean fullClearRequired;
-	private boolean translucentDepthDirty;
-	private boolean handDepthDirty;
 	private boolean preTranslucentDepthCopied;
+    private boolean preHandDepthCopied;
+    private int finalSceneIndex = -1;
+    private int finalSceneTexture;
 
+	private Object depthOwner;
 	private int cachedDepthBufferVersion;
 
-    public RenderTargets(int width, int height, int depthTexture, int depthBufferVersion, DepthBufferFormat depthFormat, Int2ObjectMap<PackRenderTargetDirectives.RenderTargetSettings> renderTargets, PackDirectives packDirectives) {
+    public RenderTargets(Framebuffer target, PackDirectives packDirectives) {
+        this(target, target.framebufferWidth, target.framebufferHeight, ((IRenderTargetExt) target).iris$getDepthTextureId(),
+            ((IRenderTargetExt) target).iris$getDepthBufferVersion(), getDepthFormat(((IRenderTargetExt) target).iris$getDepthTextureId()),
+            packDirectives);
+    }
+
+    public RenderTargets(int width, int height, int depthTexture, int depthBufferVersion,
+                         DepthBufferFormat depthFormat, Int2ObjectMap<PackRenderTargetDirectives.RenderTargetSettings> renderTargets,
+                         PackDirectives packDirectives) {
+        this(null, width, height, depthTexture, depthBufferVersion, depthFormat, renderTargets, packDirectives);
+    }
+
+    RenderTargets(Object depthOwner, int width, int height, int depthTexture, int depthBufferVersion,
+                  DepthBufferFormat depthFormat, PackDirectives packDirectives) {
+        this(depthOwner, width, height, depthTexture, depthBufferVersion, depthFormat,
+            packDirectives.getRenderTargetDirectives().getRenderTargetSettings(), packDirectives);
+    }
+
+    private RenderTargets(Object depthOwner, int width, int height, int depthTexture, int depthBufferVersion,
+                          DepthBufferFormat depthFormat, Int2ObjectMap<PackRenderTargetDirectives.RenderTargetSettings> renderTargets,
+                          PackDirectives packDirectives) {
         targets = new RenderTarget[renderTargets.size()];
         boolean gles = RenderSystem.isGLES();
         var glesImageFormats = packDirectives.getGlesImageFormats();
@@ -90,25 +109,19 @@ public class RenderTargets {
 
 		this.cachedWidth = width;
 		this.cachedHeight = height;
+		this.depthOwner = depthOwner;
 		this.cachedDepthBufferVersion = depthBufferVersion;
 
         this.ownedFramebuffers = new ObjectArrayList<>();
 
 		fullClearRequired = true;
 
-		this.depthSourceFb = createFramebufferWritingToMain(new int[] {0});
-
+		// Depth copies use the full world extent even when colortex0 has a custom size.
+		this.depthSourceFb = createDepthFramebuffer(currentDepthTexture);
 		this.noTranslucents = new DepthTexture(width, height, currentDepthFormat);
 		this.noHand = new DepthTexture(width, height, currentDepthFormat);
-
-		this.noTranslucentsDestFb = createFramebufferWritingToMain(new int[] {0});
-		this.noTranslucentsDestFb.addDepthAttachment(this.noTranslucents.getTextureId());
-
-		this.noHandDestFb = createFramebufferWritingToMain(new int[] {0});
-		this.noHandDestFb.addDepthAttachment(this.noHand.getTextureId());
-
-		this.translucentDepthDirty = !RenderSystem.isGLES();
-		this.handDepthDirty = translucentDepthDirty;
+		this.noTranslucentsDestFb = createDepthFramebuffer(noTranslucents.getTextureId());
+		this.noHandDestFb = createDepthFramebuffer(noHand.getTextureId());
 	}
 
 	public void destroy() {
@@ -135,6 +148,26 @@ public class RenderTargets {
 		return targets[index];
 	}
 
+    /** Resolves sampler and image bindings without redirecting the pack's persistent history attachments. */
+    public int getColorTexture(int index, IntSet flipped) {
+        if (index == finalSceneIndex) return finalSceneTexture;
+        RenderTarget target = targets[index];
+        return flipped.contains(index) ? target.getAltTexture() : target.getMainTexture();
+    }
+
+    void setFinalScene(int index, int texture) {
+        finalSceneIndex = index;
+        finalSceneTexture = texture;
+    }
+
+    int depthBeforeHand() {
+        return preHandDepthCopied ? noHand.getTextureId() : 0;
+    }
+
+    int depthBeforeTranslucents() {
+        return preTranslucentDepthCopied ? noTranslucents.getTextureId() : 0;
+    }
+
 	public int getDepthTexture() {
 		return currentDepthTexture;
 	}
@@ -147,32 +180,47 @@ public class RenderTargets {
 		return noHand;
 	}
 
-    public boolean resizeIfNeeded(int newDepthBufferVersion, int newDepthTextureId, int newWidth, int newHeight, DepthBufferFormat newDepthFormat, PackDirectives packDirectives) {
+    public boolean resizeIfNeeded(Framebuffer target, PackDirectives packDirectives) {
+        IRenderTargetExt attachments = (IRenderTargetExt) target;
+        int depthTexture = attachments.iris$getDepthTextureId();
+        return resizeIfNeeded(target, attachments.iris$getDepthBufferVersion(), depthTexture,
+            target.framebufferWidth, target.framebufferHeight, getDepthFormat(depthTexture), packDirectives);
+    }
+
+    public boolean resizeIfNeeded(int newDepthBufferVersion, int newDepthTextureId, int newWidth, int newHeight,
+                                  DepthBufferFormat newDepthFormat, PackDirectives packDirectives) {
+        return resizeIfNeeded(depthOwner, newDepthBufferVersion, newDepthTextureId, newWidth, newHeight, newDepthFormat, packDirectives);
+    }
+
+    boolean resizeIfNeeded(Object newDepthOwner, int newDepthBufferVersion, int newDepthTextureId,
+                           int newWidth, int newHeight, DepthBufferFormat newDepthFormat, PackDirectives packDirectives) {
         boolean sizeChanged = newWidth != cachedWidth || newHeight != cachedHeight;
-        boolean formatChanged = newDepthFormat != currentDepthFormat;
-        boolean depthChanged = formatChanged || cachedDepthBufferVersion != newDepthBufferVersion
-            || currentDepthTexture != newDepthTextureId;
-        if (!depthChanged && !sizeChanged) return false;
+        boolean depthFormatChanged = newDepthFormat != currentDepthFormat;
+        boolean depthChanged = depthOwner != newDepthOwner || cachedDepthBufferVersion != newDepthBufferVersion
+            || currentDepthTexture != newDepthTextureId || depthFormatChanged;
 
         if (depthChanged) {
+            depthOwner = newDepthOwner;
+            cachedDepthBufferVersion = newDepthBufferVersion;
+            currentDepthTexture = newDepthTextureId;
             for (GlFramebuffer framebuffer : ownedFramebuffers) {
-                // DH reconnects its own depth texture on the next LOD pass.
-                if (framebuffer == noHandDestFb || framebuffer == noTranslucentsDestFb
-                    || framebuffer.isDepthAttachmentManagedExternally()) continue;
-                if (framebuffer.hasDepthAttachment()) framebuffer.addDepthAttachment(newDepthTextureId);
+                if (framebuffer != noHandDestFb && framebuffer != noTranslucentsDestFb
+                    && !framebuffer.isDepthAttachmentManagedExternally() && framebuffer.hasDepthAttachment()) {
+                    framebuffer.addDepthAttachment(newDepthTextureId);
+                }
             }
         }
 
-        if (formatChanged || sizeChanged) {
+        if (depthFormatChanged) {
+            currentDepthFormat = newDepthFormat;
+            copyStrategy = DepthCopyStrategy.fastest(newDepthFormat.isCombinedStencil());
+        }
+
+        if (depthFormatChanged || sizeChanged) {
             noTranslucents.resize(newWidth, newHeight, newDepthFormat);
             noHand.resize(newWidth, newHeight, newDepthFormat);
-            if (formatChanged) {
-                noTranslucentsDestFb.addDepthAttachment(noTranslucents.getTextureId());
-                noHandDestFb.addDepthAttachment(noHand.getTextureId());
-                copyStrategy = DepthCopyStrategy.fastest(newDepthFormat.isCombinedStencil());
-            }
-            translucentDepthDirty = !RenderSystem.isGLES();
-            handDepthDirty = translucentDepthDirty;
+            noTranslucentsDestFb.addDepthAttachment(noTranslucents.getTextureId());
+            noHandDestFb.addDepthAttachment(noHand.getTextureId());
         }
 
         if (sizeChanged) {
@@ -184,52 +232,48 @@ public class RenderTargets {
             fullClearRequired = true;
         }
 
-        currentDepthFormat = newDepthFormat;
-        currentDepthTexture = newDepthTextureId;
-        cachedDepthBufferVersion = newDepthBufferVersion;
-        preTranslucentDepthCopied = false;
+        if (depthChanged || sizeChanged) {
+            onLevelRenderStart();
+        }
+
         return sizeChanged;
+    }
+
+    private static DepthBufferFormat getDepthFormat(int depthTexture) {
+        return DepthBufferFormat.fromGlEnumOrDefault(TextureInfoCache.INSTANCE.getInfo(depthTexture).getInternalFormat());
+    }
+
+    private GlFramebuffer createDepthFramebuffer(int texture) {
+        GlFramebuffer framebuffer = new GlFramebuffer();
+        ownedFramebuffers.add(framebuffer);
+        framebuffer.addDepthAttachment(texture);
+        framebuffer.noDrawBuffers();
+        framebuffer.noReadBuffer();
+        return framebuffer;
     }
 
 	public void copyPreTranslucentDepth() {
 		if (preTranslucentDepthCopied) {
 			return;
 		}
-		preTranslucentDepthCopied = true;
+        copyStrategy.copy(depthSourceFb, currentDepthTexture, noTranslucentsDestFb, noTranslucents.getTextureId(), cachedWidth, cachedHeight);
+        preTranslucentDepthCopied = true;
+    }
 
-		if (translucentDepthDirty) {
-			translucentDepthDirty = false;
-			GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, noTranslucents.getTextureId());
-			depthSourceFb.bindAsReadBuffer();
-			RenderSystem.copyTexImage2D(GL11.GL_TEXTURE_2D, 0, currentDepthFormat.getGlInternalFormat(), 0, 0, cachedWidth, cachedHeight, 0);
-		} else {
-			copyStrategy.copy(depthSourceFb, getDepthTexture(), noTranslucentsDestFb, noTranslucents.getTextureId(), getCurrentWidth(), getCurrentHeight());
-		}
-	}
-
-	public void copyPreHandDepth() {
-		if (handDepthDirty) {
-			handDepthDirty = false;
-			GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, noHand.getTextureId());
-			depthSourceFb.bindAsReadBuffer();
-			RenderSystem.copyTexImage2D(GL11.GL_TEXTURE_2D, 0, currentDepthFormat.getGlInternalFormat(), 0, 0, cachedWidth, cachedHeight, 0);
-		} else {
-			copyStrategy.copy(depthSourceFb, getDepthTexture(), noHandDestFb, noHand.getTextureId(), getCurrentWidth(), getCurrentHeight());
-		}
-	}
+    public void copyPreHandDepth() {
+        if (preHandDepthCopied) return;
+        copyStrategy.copy(depthSourceFb, currentDepthTexture, noHandDestFb, noHand.getTextureId(), cachedWidth, cachedHeight);
+        preHandDepthCopied = true;
+    }
 
     public void onFullClear() {
 		fullClearRequired = false;
 	}
 
-	/**
-	 * Marks the start of one level render pass, the point where depthtex1 is allowed to be copied again. Bloom
-	 * compatibility layers re-enter {@code beginTranslucents} after translucent geometry is already in the depth
-	 * buffer; without this marker those repeats would replace the pre-translucent depth that shader packs use to
-	 * measure water thickness.
-	 */
+    /** Bloom may re-enter the translucent pass, so depthtex1 must retain the first copy for this view. */
 	public void onLevelRenderStart() {
 		preTranslucentDepthCopied = false;
+        preHandDepthCopied = false;
 	}
 
 	public GlFramebuffer createFramebufferWritingToMain(int[] drawBuffers) {
@@ -285,9 +329,7 @@ public class RenderTargets {
 			framebuffer = createColorFramebuffer(stageWritesToMain, drawBuffers);
 		}
 
-		// Distant Horizons owns the depth attachment of these framebuffers: its LOD pass
-		// re-attaches DH's own depth texture via DHCompatInternal.reconnectDHTextures, so
-		// window-depth rebuilds on resize must leave them alone.
+		// DH attaches its own depth texture before the opaque LOD pass.
 		framebuffer.setDepthAttachmentManagedExternally(true);
 		return framebuffer;
 	}
@@ -349,7 +391,6 @@ public class RenderTargets {
 			return framebuffer;
 		}
 
-		// Dump full diagnostics before failing: the raw exception alone hides the actual GL status.
 		final String diagnostics = describeFramebuffer(stageWritesToMain, drawBuffers, framebuffer);
 		Iris.logger.warn("Failed to create color framebuffer: status={} ({})\n{}",
 				String.format("0x%04X", status), GLDebug.getFramebufferStatusName(status), diagnostics);
@@ -368,8 +409,7 @@ public class RenderTargets {
 					+ String.format("0x%04X", status) + " (" + GLDebug.getFramebufferStatusName(status) + ")\n" + diagnostics);
 		}
 
-		// Self-heal: unbind everything and rebuild the framebuffer from scratch. Works around GL
-		// translation layers (e.g. MobileGlues) leaving stale framebuffer bindings behind.
+        // Mobile GL translation layers can retain stale framebuffer bindings.
 		GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
 
 		final GlFramebuffer retry = new GlFramebuffer();
@@ -395,7 +435,6 @@ public class RenderTargets {
     private void setupColorAttachments(GlFramebuffer framebuffer, IntSet stageWritesToMain, int[] drawBuffers) {
 		for (int i = 0; i < drawBuffers.length; i++) {
 			if (drawBuffers[i] >= getRenderTargetCount()) {
-				// TODO: This causes resource leaks, also we should really verify this in the shaderpack parser...
 				throw new IllegalStateException("Render target with index " + drawBuffers[i] + " is not supported, only "
 						+ getRenderTargetCount() + " render targets are supported.");
 			}
@@ -460,7 +499,8 @@ public class RenderTargets {
 
 		try {
 			return IrisDebugOptions.ignoreFramebufferErrors();
-		} catch (RuntimeException ignored) {
+		} catch (RuntimeException failure) {
+            Iris.logger.error("Could not read the framebuffer debugging option", failure);
 			return false;
 		}
 	}

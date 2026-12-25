@@ -15,7 +15,6 @@ import net.coderbot.iris.gl.state.StateUpdateNotifiers;
 import net.coderbot.iris.gl.texture.TextureAccess;
 import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
-import net.coderbot.iris.rendertarget.RenderTarget;
 import net.coderbot.iris.rendertarget.RenderTargets;
 import net.coderbot.iris.shaderpack.PackRenderTargetDirectives;
 import net.coderbot.iris.shaderpack.PackShadowDirectives;
@@ -32,20 +31,16 @@ public class IrisSamplers {
 
     public static final IntSet WORLD_RESERVED_TEXTURE_UNITS = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(new int[]{0, 1}));
 
-	// TODO: In composite programs, there shouldn't be any reserved textures.
-	// We need a way to restore these texture bindings.
     public static final IntSet COMPOSITE_RESERVED_TEXTURE_UNITS = IntSets.singleton(1);
 
 	private static GlSampler SHADOW_SAMPLER_NEAREST;
 	private static GlSampler SHADOW_SAMPLER_LINEAR;
 
 	private IrisSamplers() {
-		// no construction allowed
 	}
 
 	public static void initRenderer() {
 		if (!RenderSystem.supportsSamplerObjects()) {
-			// Leave as null - callers handle null gracefully
 			return;
 		}
 		SHADOW_SAMPLER_NEAREST = new GlSampler(false, false, true, true);
@@ -55,32 +50,18 @@ public class IrisSamplers {
     public static void addRenderTargetSamplers(SamplerHolder samplers, Supplier<IntSet> flipped,
 											   RenderTargets renderTargets, boolean isFullscreenPass,
 											   WorldRenderingPipeline pipeline) {
-		// colortex0,1,2,3 are only able to be sampled from fullscreen passes.
-		// Iris could lift this restriction, though I'm not sure if it could cause issues.
 		final int startIndex = isFullscreenPass ? 0 : 4;
 
 		for (int i = startIndex; i < renderTargets.getRenderTargetCount(); i++) {
 			final int index = i;
 
-			final IntSupplier texture = () -> {
-                final IntSet flippedBuffers = flipped.get();
-				final RenderTarget target = renderTargets.get(index);
-
-				if (flippedBuffers.contains(index)) {
-					return target.getAltTexture();
-				} else {
-					return target.getMainTexture();
-				}
-			};
+            final IntSupplier texture = () -> renderTargets.getColorTexture(index, flipped.get());
 
 			final String name = "colortex" + i;
-
-			// TODO: How do custom textures interact with aliases?
 
 			if (i < PackRenderTargetDirectives.LEGACY_RENDER_TARGETS.size()) {
 				final String legacyName = PackRenderTargetDirectives.LEGACY_RENDER_TARGETS.get(i);
 
-				// colortex0 is the default sampler in fullscreen passes
 				if (i == 0 && isFullscreenPass) {
 					samplers.addDefaultSampler(texture, name, legacyName);
 				} else {
@@ -91,7 +72,6 @@ public class IrisSamplers {
 			}
 		}
 
-		// Expose DH depth samplers using the same semantics as Angelica/Iris.
 		if (pipeline != null) {
 			samplers.addDynamicSampler(TextureType.TEXTURE_2D, () -> pipeline.getDHCompat().getDepthTex(), (GlSampler) null, "dhDepthTex", "dhDepthTex0");
 			samplers.addDynamicSampler(TextureType.TEXTURE_2D, () -> pipeline.getDHCompat().getDepthTexNoTranslucent(), (GlSampler) null, "dhDepthTex1");
@@ -103,9 +83,6 @@ public class IrisSamplers {
 	}
 
 	public static boolean hasShadowSamplers(SamplerHolder samplers) {
-		// TODO: Keep this up to date with the actual definitions.
-		// TODO: Don't query image presence using the sampler interface even though the current underlying implementation
-		//       is the same.
 		final ImmutableList.Builder<String> shadowSamplers = ImmutableList.<String>builder()
 			.add("shadowtex0", "shadowtex0HW", "shadowtex0DH", "shadowtex1", "shadowtex1HW", "shadowtex1DH", "shadow", "watershadow", "shadowcolor");
 
@@ -127,11 +104,9 @@ public class IrisSamplers {
         final IntSet flippedSnapshot = flipped == null ? null : ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flipped));
 		boolean usesShadows;
 
-		// TODO: figure this out from parsing the shader source code to be 100% compatible with the legacy
-		// shader packs that rely on this behavior.
+        // Legacy packs that sample watershadow expect shadow to select the second depth texture.
 		final boolean waterShadowEnabled = samplers.hasSampler("watershadow");
 
-		// If separateHardwareSamplers is true, we don't apply HW filtering to the main samplers
 		final GlSampler sampler0 = separateHardwareSamplers ? null : (shadowRenderTargets.isHardwareFiltered(0) ? (shadowRenderTargets.isLinearFiltered(0) ? SHADOW_SAMPLER_LINEAR : SHADOW_SAMPLER_NEAREST) : null);
 		final GlSampler sampler1 = separateHardwareSamplers ? null : (shadowRenderTargets.isHardwareFiltered(1) ? (shadowRenderTargets.isLinearFiltered(1) ? SHADOW_SAMPLER_LINEAR : SHADOW_SAMPLER_NEAREST) : null);
 
@@ -144,9 +119,7 @@ public class IrisSamplers {
 			usesShadows |= samplers.addDynamicSampler(TextureType.TEXTURE_2D, shadowRenderTargets.getDepthTextureNoTranslucents()::getTextureId, sampler1, "shadowtex1");
 		}
 
-		// Shadow color textures with flip support
         if (flippedSnapshot == null) {
-			// No flip tracking - use getColorTextureId which handles internal flip state
 			if (samplers.addDynamicSampler(() -> shadowRenderTargets.getColorTextureId(0), "shadowcolor")) {
 				shadowRenderTargets.createIfEmpty(0);
 			}
@@ -157,7 +130,6 @@ public class IrisSamplers {
 				}
 			}
 		} else {
-			// With flip tracking - check provided flipped set
             if (samplers.addDynamicSampler(() -> flippedSnapshot.contains(0) ? shadowRenderTargets.get(0).getAltTexture() : shadowRenderTargets.get(0).getMainTexture(), "shadowcolor")) {
 				shadowRenderTargets.createIfEmpty(0);
 			}
@@ -169,7 +141,6 @@ public class IrisSamplers {
 			}
 		}
 
-		// Hardware-filtered shadow samplers for separate HW sampler access
 		if (shadowRenderTargets.isHardwareFiltered(0) && separateHardwareSamplers) {
 			final GlSampler hwSampler0 = shadowRenderTargets.isLinearFiltered(0) ? SHADOW_SAMPLER_LINEAR : SHADOW_SAMPLER_NEAREST;
 			samplers.addDynamicSampler(TextureType.TEXTURE_2D, shadowRenderTargets.getDepthTexture()::getTextureId, hwSampler0, "shadowtex0HW");
@@ -191,7 +162,6 @@ public class IrisSamplers {
 		if (availability.texture) {
 			samplers.addExternalSampler(ALBEDO_TEXTURE_UNIT, "tex", "texture", "gtexture");
 		} else {
-			// TODO: Rebind unbound sampler IDs instead of hardcoding a list...
 			samplers.addDynamicSampler(whitePixel::getGlTextureId, "tex", "texture", "gtexture", "gcolor", "colortex0");
 		}
 
@@ -207,7 +177,6 @@ public class IrisSamplers {
 
 	public static void addWorldDepthSamplers(SamplerHolder samplers, RenderTargets renderTargets) {
 		samplers.addDynamicSampler(renderTargets::getDepthTexture, "depthtex0");
-		// TODO: Should depthtex2 be made available to gbuffer / shadow programs?
 		samplers.addDynamicSampler(renderTargets.getDepthTextureNoTranslucents()::getTextureId, "depthtex1");
 	}
 

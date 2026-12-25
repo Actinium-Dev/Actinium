@@ -61,6 +61,7 @@ import java.util.function.ObjIntConsumer;
  * values in here & the values parsed from shader source code.
  */
 public class ShaderProperties {
+    @Getter private TemporalDirectives temporalDirectives = TemporalDirectives.NONE;
 	@Getter private final CustomUniforms.Builder customUniforms = new CustomUniforms.Builder();
 	@Getter private CloudSetting cloudSetting = CloudSetting.DEFAULT;
 	@Getter private CloudSetting dhCloudSetting = CloudSetting.DEFAULT;
@@ -113,7 +114,6 @@ public class ShaderProperties {
     @Getter
     private List<String> sliderOptions = new ObjectArrayList<>();
 	@Getter private int fallbackTex = 0;
-	// TODO: private Map<String, String> optifineVersionRequirements;
 	@Getter private final Object2ObjectMap<String, AlphaTestOverride> alphaTestOverrides = new Object2ObjectOpenHashMap<>();
 	@Getter private final Object2ObjectMap<String, ViewportData> viewportScaleOverrides = new Object2ObjectOpenHashMap<>();
 	@Getter private final Object2ObjectMap<String, TextureScaleOverride> textureScaleOverrides = new Object2ObjectOpenHashMap<>();
@@ -177,6 +177,7 @@ public class ShaderProperties {
 		}
 
 		final Properties preprocessed = loadProperties(preprocessedContents);
+        temporalDirectives = TemporalDirectives.parse(preprocessed);
 		final Properties original = loadProperties(contents);
 		final RealtimeSettings realtime = shaderPackOptions.getRealtimeSettings();
 		// Only custom expressions can reference uniforms. Render state needs the option values at load time.
@@ -474,8 +475,6 @@ public class ShaderProperties {
             final String key = (String) keyObject;
             final String value = (String) valueObject;
 
-			// Defining "sliders" multiple times in the properties file will only result in
-			// the last definition being used, should be tested if behavior matches OptiFine
 			handleWhitespacedListDirective(key, value, "sliders", sliders -> sliderOptions = sliders);
 			handlePrefixedWhitespacedListDirective("profile.", key, value, profiles::put);
             handlePrefixedWhitespacedListDirective("profile2.", key, value, profiles2::put);

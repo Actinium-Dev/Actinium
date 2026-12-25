@@ -44,7 +44,7 @@ public class FixedFunctionWorldRenderingPipeline implements WorldRenderingPipeli
 	@Override
 	public void beginLevelRendering() {
 		// Use the default Minecraft framebuffer and ensure that no programs are in use
-        MinecraftFramebufferHelper.bindMainFramebuffer(true);
+        MinecraftFramebufferHelper.bindWorldFramebuffer(true);
 		GLSMPrograms.glUseProgram(0);
 	}
 

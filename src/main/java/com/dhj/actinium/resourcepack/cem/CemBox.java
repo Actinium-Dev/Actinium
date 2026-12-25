@@ -123,7 +123,9 @@ public final class CemBox extends ModelBox {
         }
     }
 
-    TexturedQuad[] spriteQuads(float scale) {
+    /** Returns pre-scaled sprite faces or null for a regular box whose vertices use the model scale. */
+    public TexturedQuad[] spriteQuads(float scale) {
+        if (!sprite) return null;
         if (scaledSprite != null && scale == spriteScale) {
             return scaledSprite;
         }

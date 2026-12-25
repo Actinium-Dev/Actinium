@@ -61,7 +61,7 @@ public final class CommonUniforms {
 	private static final Vector3d ZERO_VECTOR_3d = new Vector3d();
 	private static Material cameraMaterial = Material.AIR;
 
-	// Scratch vectors for push-notified suppliers -- GL thread only, never escapes
+    // Push notifications borrow these vectors only on the GL thread.
 	private static final Vector2i scratch2i = new Vector2i();
 	private static final Vector4i scratch4i = new Vector4i();
 
@@ -71,6 +71,9 @@ public final class CommonUniforms {
     public static void addNonDynamicUniforms(UniformHolder uniforms, IdMap idMap, PackDirectives directives, FrameUpdateNotifier updateNotifier) {
         CameraUniforms.addCameraUniforms(uniforms, updateNotifier);
         ViewportUniforms.addViewportUniforms(uniforms);
+        if (directives.getTemporalDirectives().scene() >= 0) {
+            ViewportUniforms.addSceneSizeUniforms(uniforms);
+        }
         WorldTimeUniforms.addWorldTimeUniforms(uniforms);
         SystemTimeUniforms.addSystemTimeUniforms(uniforms);
         BiomeUniforms.addBiomeUniforms(uniforms, idMap.usesLegacyBiomeIds());
@@ -87,7 +90,6 @@ public final class CommonUniforms {
         CommonUniforms.generalCommonUniforms(uniforms, updateNotifier, directives);
     }
 
-	// Needs to use a LocationalUniformHolder as we need it for the common uniforms
 	public static void addDynamicUniforms(DynamicUniformHolder uniforms, FogMode fogMode) {
         uniforms.uniform1i("actinium_CubePartBase", GpuModelDrawState::partBase,
             GpuModelDrawState::setPartBaseListener);
@@ -141,8 +143,8 @@ public final class CommonUniforms {
 		final SmoothedFloat worldTimeSmooth = new SmoothedFloat(20, 20, WorldTimeUniforms::getContinuousWorldTime, updateNotifier);
 
         uniforms
-            .uniform1f(ONCE, "darknessFactor", () -> 0.0F) // This is PER_FRAME in modern, it is an effect added by The Warden. We're just setting to 0 because 1.7.10 doesn't have it.
-            .uniform1f(ONCE, "darknessLightFactor", () -> 0.0F) // Warden darkness current light factor - 1.7.10 doesn't have it so hardcode to 0
+            .uniform1f(ONCE, "darknessFactor", () -> 0.0F)
+            .uniform1f(ONCE, "darknessLightFactor", () -> 0.0F)
 			.uniform1b(PER_FRAME, "hideGUI", () -> client.gameSettings.hideGUI)
 			.uniform1i(PER_FRAME, "isEyeInWater", CommonUniforms::isEyeInWater)
 			.uniform1f(PER_FRAME, "blindness", CommonUniforms::getBlindness)
@@ -165,12 +167,8 @@ public final class CommonUniforms {
             .uniform1b(PER_FRAME, "is_invisible", CommonUniforms::isInvisible)
             .uniform1b(PER_FRAME, "is_burning", CommonUniforms::isBurning)
             .uniform1b(PER_FRAME, "is_on_ground", CommonUniforms::isOnGround)
-			// TODO: Do we need to clamp this to avoid fullbright breaking shaders? Or should shaders be able to detect
-			//       that the player is trying to turn on fullbright?
 			.uniform1f(PER_FRAME, "screenBrightness", () -> client.gameSettings.gammaSetting)
 			.uniform1f(ONCE, "pi", () -> PI)
-			// just a dummy value for shaders where entityColor isn't supplied through a vertex attribute (and thus is
-			// not available) - suppresses warnings. See AttributeShaderTransformer for the actual entityColor code.
             .uniform1f(PER_TICK, "playerMood", CommonUniforms::getPlayerMood)
             .uniform1f(PER_TICK, "constantMood", CommonUniforms::getPlayerMood)
 			.uniform2i(PER_FRAME, "eyeBrightness", CommonUniforms::getEyeBrightness)
@@ -207,7 +205,6 @@ public final class CommonUniforms {
     }
 
     private static boolean isHurt() {
-        // Do not use isHurt, that's not what we want!
         return (client.player != null &&  client.player.hurtTime > 0);
     }
 
@@ -243,8 +240,6 @@ public final class CommonUniforms {
             final PotionEffect blindness = livingEntity.getActivePotionEffect(MobEffects.BLINDNESS);
 
 			if (blindness != null) {
-				// Guessing that this is what OF uses, based on how vanilla calculates the fog value in BackgroundRenderer
-				// TODO: Add this to ShaderDoc
 				return Math.clamp(0.0F, 1.0F, blindness.getDuration() / 20.0F);
 			}
 		}
@@ -272,7 +267,6 @@ public final class CommonUniforms {
         if (cameraEntity == null || client.world == null) {
 			return ZERO_VECTOR_2i;
 		}
-        // This is what ShadersMod did in 1.7.10
         final int eyeBrightness = cameraEntity.getBrightnessForRender();
         return new Vector2i((eyeBrightness & 0xffff), (eyeBrightness >> 16));
 
@@ -289,7 +283,6 @@ public final class CommonUniforms {
 
 			try {
 				if (nightVisionStrength > 0) {
-					// Just protecting against potential weird mod behavior
 					return Math.clamp(0.0F, 1.0F, nightVisionStrength);
 				}
 			} catch (NullPointerException e) {

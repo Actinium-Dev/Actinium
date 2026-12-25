@@ -1,21 +1,17 @@
 package com.dhj.actinium.mixin.features.iris;
 
 import com.dhj.actinium.compat.fluidlogged.FluidloggedCompat;
-import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
-import com.gtnewhorizons.angelica.glsm.profiling.RenderViewKind;
-import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
-import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
-
 import com.dhj.actinium.render.CloudRenderSettings;
 import com.dhj.actinium.render.GuiGlStateBoundary;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
 import com.dhj.actinium.render.RevoScreenEffectsGradient;
 import com.dhj.actinium.render.iris.IrisWeatherPass;
-import com.dhj.actinium.render.iris.WorldRenderRecovery;
 import com.dhj.actinium.render.terrain.ActiniumWorldRenderer;
 import com.dhj.actinium.render.LayeredWorldRendering;
 import com.dhj.actinium.render.translucency.TranslucencyLayers;
 import com.dhj.actinium.render.translucency.TranslucentLayer;
+import com.dhj.actinium.render.world.WorldPass;
+import com.dhj.actinium.render.world.WorldRenderFrames;
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.gtnewhorizons.angelica.glsm.GLSMFog;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
@@ -46,6 +42,7 @@ import net.coderbot.iris.uniforms.SystemTimeUniforms;
 import net.irisshaders.iris.api.v0.IrisApi;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.particle.ParticleManager;
+import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.EntityRenderer;
 import net.minecraft.client.renderer.ItemRenderer;
 import net.minecraft.client.renderer.RenderGlobal;
@@ -55,12 +52,12 @@ import net.minecraft.client.renderer.debug.DebugRenderer;
 import net.minecraft.client.renderer.entity.RenderManager;
 import net.minecraft.client.resources.IResourceManagerReloadListener;
 import net.minecraft.client.settings.GameSettings;
+import net.minecraft.client.shader.Framebuffer;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.util.BlockRenderLayer;
 import net.minecraft.util.math.MathHelper;
 import org.joml.Vector3d;
-import org.lwjgl.opengl.GL11;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -75,6 +72,9 @@ import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 
 @Mixin(EntityRenderer.class)
 public abstract class EntityRendererIrisMixin implements IResourceManagerReloadListener {
+    @Unique
+    private final WorldPass actinium$worldPass = new WorldPass();
+
     @Shadow
     public Minecraft mc;
 
@@ -97,50 +97,16 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
     }
 
     @WrapMethod(method = "renderWorldPass(IFJ)V")
-    private void actinium$guardRenderWorldPassRecursion(int pass, float partialTicks, long finishTimeNano, Operation<Void> original) {
-        long view = GpuTimings.beginView(RenderViewKind.WORLD);
-        long cpuToken = RenderProfiling.beginCpu(ProfilePoint.WORLD);
-        RenderWorldRecursionGuard.enter();
-        boolean outerPass = !RenderWorldRecursionGuard.isNested();
-        boolean layerFrame = outerPass && !this.mc.gameSettings.anaglyph;
-        long stageScope = IrisGlDebug.beginWorldPassTiming(pass);
-        boolean wireframe = false;
-        Throwable interrupted = null;
-        try {
-            if (layerFrame) {
-                TranslucencyLayers.INSTANCE.beginFrame();
-            }
-            if (outerPass) {
-                wireframe = Iris.shouldActivateWireframe() && this.mc.isSingleplayer();
-                if (wireframe) GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_LINE);
-                original.call(pass, partialTicks, finishTimeNano);
-            } else {
-                TranslucencyLayers.INSTANCE.renderNested(() -> original.call(pass, partialTicks, finishTimeNano));
-            }
-        } catch (Throwable failure) {
-            interrupted = failure;
-            if (outerPass) WorldRenderRecovery.abort(failure);
-            throw failure;
-        } finally {
-            try {
-                try {
-                    if (wireframe) WorldRenderRecovery.restoreFill(interrupted);
-                } finally {
-                    if (layerFrame) TranslucencyLayers.INSTANCE.endFrame();
-                }
-            } finally {
-                RenderWorldRecursionGuard.exit();
-                try {
-                    GpuTimings.endView(view);
-                } finally {
-                    try {
-                        IrisGlDebug.finishWorldPassTiming(stageScope);
-                    } finally {
-                        RenderProfiling.endCpu(cpuToken);
-                    }
-                }
-            }
-        }
+    private void actinium$renderWorldPass(int pass, float partialTicks, long finishTimeNano, Operation<Void> original) {
+        this.actinium$worldPass.render(this.mc, pass, partialTicks, () -> original.call(pass, partialTicks, finishTimeNano));
+    }
+
+    @WrapOperation(method = "renderWorldPass(IFJ)V", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/renderer/GlStateManager;viewport(IIII)V", ordinal = 0))
+    private void actinium$bindWorldTargetBeforeClear(int x, int y, int width, int height, Operation<Void> original) {
+        Framebuffer target = WorldPass.bindBeforeClear();
+        original.call(x, y, target == null ? width : target.framebufferWidth,
+            target == null ? height : target.framebufferHeight);
     }
 
     @Inject(
@@ -278,6 +244,7 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
     // Somnia rewrites the renderWorld call in updateCameraAndRender to SomniaUtil.renderWorld,
     // so anchor this stage to the first field write that follows the world render instead.
     private void actinium$checkAfterRenderWorld(float partialTicks, long nanoTime, CallbackInfo ci) {
+        WorldRenderFrames.captureHudless(this.mc.getFramebuffer());
         IrisGlDebug.markStage("entity-renderer:after-render-world");
     }
 
@@ -574,6 +541,7 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/RenderGlobal;drawBlockDamageTexture(Lnet/minecraft/client/renderer/Tessellator;Lnet/minecraft/client/renderer/BufferBuilder;Lnet/minecraft/entity/Entity;F)V", shift = At.Shift.AFTER)
     )
     private void actinium$checkAfterBlockDamage(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci) {
+        WorldRenderFrames.captureOpaque();
         IrisGlDebug.markStage("render-world-pass:" + pass + ":after-block-damage");
         IrisGlDebug.recordWorldPassStage("block-damage-to-lit-particles");
     }
@@ -652,11 +620,12 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         at = @At(value = "INVOKE", target = "Lnet/minecraftforge/client/ForgeHooksClient;dispatchRenderLast(Lnet/minecraft/client/renderer/RenderGlobal;F)V", remap = false)
     )
     private void actinium$finalizeIrisWorld(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci) {
-        if (RenderWorldRecursionGuard.isNested()) {
-            ActiniumWorldRenderer.drawPackOverlay(partialTicks, () -> this.setupFog(0, partialTicks));
-            return;
-        }
-        TranslucencyLayers.INSTANCE.composite();
+        this.actinium$worldPass.finish(() -> this.actinium$finishWorldRendering(partialTicks, pass),
+            () -> ActiniumWorldRenderer.drawPackOverlay(partialTicks, () -> this.setupFog(0, partialTicks)));
+    }
+
+    @Unique
+    private void actinium$finishWorldRendering(float partialTicks, int pass) {
         if (!Iris.enabled || !IrisApiV0Impl.INSTANCE.isShaderPackInUse()) {
             ActiniumWorldRenderer.drawPackOverlay(partialTicks, () -> this.setupFog(0, partialTicks));
             return;
@@ -885,7 +854,7 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         method = "renderWorldPass(IFJ)V",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/RenderGlobal;renderWorldBorder(Lnet/minecraft/entity/Entity;F)V")
     )
-    private void actinium$renderWorldBorder(RenderGlobal renderGlobal, net.minecraft.entity.Entity entity, float partialTicks) {
+    private void actinium$renderWorldBorder(RenderGlobal renderGlobal, Entity entity, float partialTicks) {
         if (RenderWorldRecursionGuard.isNested()) {
             renderGlobal.renderWorldBorder(entity, partialTicks);
             return;
@@ -949,7 +918,7 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         method = "renderWorldPass(IFJ)V",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/RenderGlobal;drawBlockDamageTexture(Lnet/minecraft/client/renderer/Tessellator;Lnet/minecraft/client/renderer/BufferBuilder;Lnet/minecraft/entity/Entity;F)V")
     )
-    private void actinium$renderBlockDamage(RenderGlobal renderGlobal, Tessellator tessellator, net.minecraft.client.renderer.BufferBuilder bufferBuilder, net.minecraft.entity.Entity entity, float partialTicks) {
+    private void actinium$renderBlockDamage(RenderGlobal renderGlobal, Tessellator tessellator, BufferBuilder bufferBuilder, Entity entity, float partialTicks) {
         if (RenderWorldRecursionGuard.isNested()) {
             renderGlobal.drawBlockDamageTexture(tessellator, bufferBuilder, entity, partialTicks);
             return;
@@ -967,6 +936,19 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         if (pipeline != null) {
             pipeline.setPhase(WorldRenderingPhase.NONE);
         }
+    }
+
+    @Inject(method = "renderHand(FI)V", at = @At(value = "INVOKE",
+        target = "Lnet/minecraftforge/client/ForgeHooksClient;renderFirstPersonHand(Lnet/minecraft/client/renderer/RenderGlobal;FI)Z",
+        remap = false))
+    private void actinium$beginNativeHand(CallbackInfo ci) {
+        WorldRenderFrames.beginNativeHand(this.mc.getFramebuffer());
+    }
+
+    @Inject(method = "renderHand(FI)V", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/renderer/GlStateManager;popMatrix()V", ordinal = 0))
+    private void actinium$endNativeHand(CallbackInfo ci) {
+        WorldRenderFrames.endNativeHand(this.mc.getFramebuffer());
     }
 
     @Redirect(

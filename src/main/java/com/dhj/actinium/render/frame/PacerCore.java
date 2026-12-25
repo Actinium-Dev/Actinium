@@ -3,6 +3,7 @@ package com.dhj.actinium.render.frame;
 import com.google.common.primitives.Longs;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 
+import java.util.function.BooleanSupplier;
 import java.util.function.LongConsumer;
 import java.util.function.LongSupplier;
 
@@ -49,6 +50,9 @@ final class PacerCore {
     private long pEffPrevNanos;
     private boolean havePEffPrev;
     private long frameStartNanos;
+    private int generatedFrames;
+    private long frameWaitNanos;
+    private long lastGeneratedSwapNanos;
     private long lastPresentCallNanos;
     private boolean havePresent;
     private long lastPresentIntervalNanos;
@@ -171,6 +175,9 @@ final class PacerCore {
         lastGpuWaitNanos = pendingGpuWaitNanos;
         pendingGpuWaitNanos = 0L;
 
+        final long expectedImages = generatedFrames + 1L;
+        generatedFrames = 0;
+        frameWaitNanos = 0;
         final long c = cadencePeriodNanos(capHz, refreshPeriodNanos, fifo);
         final boolean candidate = sample && vsyncOn && fifo && refreshPeriodNanos > 0L
             && sampleDuration > gateThresholdNanos(c);
@@ -217,11 +224,13 @@ final class PacerCore {
         }
         if (targetNanos - now > TARGET_RESET_PERIODS * c) targetNanos = now + c;
 
-        frameDriverPaced = driverPaced();
+        frameDriverPaced = driverPaces(expectedImages);
         frameProbing = probing;
         cpuHighNanos = Math.max(0L, Longs.max(cpuRing));
         marginNanos = clampMargin(MARGIN_BASE_NANOS + Longs.max(residualRing), c);
-        final long justInTime = targetNanos - cpuHighNanos - marginNanos;
+        // The addon supplies the new batch after rendering, so only the start estimate uses the previous batch.
+        final long firstImage = targetNanos - c + c / expectedImages;
+        final long justInTime = firstImage - cpuHighNanos - marginNanos;
         startDeadlineNanos = frameDriverPaced || frameAnchor ? now : justInTime;
 
         final long idleDeadline = frameDriverPaced || frameAnchor ? justInTime : startDeadlineNanos;
@@ -248,10 +257,47 @@ final class PacerCore {
         frameStartNanos = now;
     }
 
+    void presentGenerated(int index, int count, Runnable swap) {
+        tryPresentGenerated(index, count, () -> {
+            swap.run();
+            return true;
+        });
+    }
+
+    boolean tryPresentGenerated(int index, int count, BooleanSupplier swap) {
+        long start = clock.getAsLong();
+        long slot = start;
+        try {
+            if (cadenceNanos > 0 && !driverPaces(count + 1L) && !frameProbing && !frameAnchor) {
+                long previous = index == 0 ? targetNanos - cadenceNanos : lastGeneratedSwapNanos;
+                slot = previous + (targetNanos - previous) / (count + 1L - index);
+                waitForSlot(slot, start);
+            }
+            if (!swap.getAsBoolean()) return false;
+            generatedFrames++;
+            return true;
+        } finally {
+            long end = clock.getAsLong();
+            lastGeneratedSwapNanos = Math.max(slot, end);
+            frameWaitNanos += end - start;
+        }
+    }
+
+    private long waitForSlot(long slot, long now) {
+        // A blocking swap must reach the driver before the chosen refresh, including on divided cadences.
+        long lead = locked ? Math.min(marginNanos, refreshPeriodNanos / MARGIN_MAX_DIVISOR) : 0L;
+        long deadline = slot - lead;
+        if (deadline - now > PRESENT_SLOP_NANOS) {
+            now = sleeper.sleepUntil(deadline, now);
+            frameWakeLateNanos = Math.max(frameWakeLateNanos, now - deadline);
+        }
+        return now;
+    }
+
     long beforePresent(long now, long firstClearBlockNanos) {
         final long c = cadenceNanos;
         if (c > 0L) {
-            final long cpu = now - frameStartNanos - firstClearBlockNanos;
+            final long cpu = now - frameStartNanos - firstClearBlockNanos - frameWaitNanos;
             if (cpu <= c * STALL_MULTIPLE) {
                 cpuRing[cpuSlot] = Math.min(cpu, c);
                 cpuSlot = (cpuSlot + 1) % CPU_SLOTS;
@@ -261,12 +307,8 @@ final class PacerCore {
                 armProbe();
             }
 
-            if (!frameDriverPaced && !frameProbing && !frameAnchor) {
-                if (targetNanos - now > PRESENT_SLOP_NANOS) {
-                    now = sleeper.sleepUntil(targetNanos, now);
-                    final long late = now - targetNanos;
-                    if (late > frameWakeLateNanos) frameWakeLateNanos = late;
-                }
+            if (!driverPaces(generatedFrames + 1L) && !frameProbing && !frameAnchor) {
+                now = waitForSlot(targetNanos, now);
             }
             sleeper.noteFrame(slackNanos, frameWakeLateNanos);
         }
@@ -290,19 +332,21 @@ final class PacerCore {
     }
 
     boolean driverPaced() {
-        return locked && cadenceNanos > 0L && cadenceNanos == refreshPeriodNanos;
+        return frameDriverPaced;
     }
 
-    /** Returns the period the pacer is currently enforcing, or zero when the driver owns the cadence. */
+    private boolean driverPaces(long images) {
+        return locked && cadenceNanos > 0L && cadenceNanos <= images * refreshPeriodNanos;
+    }
+
+    /** Returns the real-frame period, or zero for an uncapped frame. */
     long activeCadenceNanos() {
         return cadenceNanos;
     }
 
-    /** Returns the longest CPU time seen in the recent window, used to schedule the next frame start. */
     long highCpuNanos() {
         return cpuHighNanos;
     }
-
 
     int effectiveCapHz() {
         return cadenceNanos == 0L ? 0 : RenderBackend.hzFromPeriod(cadenceNanos);
@@ -311,7 +355,6 @@ final class PacerCore {
     long marginNanos() {
         return marginNanos;
     }
-
 
     long slackNanos() {
         return slackNanos;

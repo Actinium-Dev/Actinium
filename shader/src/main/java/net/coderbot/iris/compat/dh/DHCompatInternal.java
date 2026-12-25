@@ -1,7 +1,9 @@
 package net.coderbot.iris.compat.dh;
 
-import com.gtnewhorizons.angelica.glsm.GLSMTextures;
-import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
+import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
+import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
+import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.seibel.distanthorizons.api.DhApi;
 import com.seibel.distanthorizons.api.interfaces.override.rendering.IDhApiGenericObjectShaderProgram;
 import net.coderbot.iris.Iris;
@@ -10,7 +12,6 @@ import net.coderbot.iris.gl.texture.DepthBufferFormat;
 import net.coderbot.iris.gl.texture.DepthCopyStrategy;
 import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
 import net.coderbot.iris.rendertarget.DepthTexture;
-import net.coderbot.iris.rendertarget.IRenderTargetExt;
 import net.coderbot.iris.shaderpack.CloudSetting;
 import net.coderbot.iris.shaderpack.ProgramSource;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
@@ -36,11 +37,14 @@ public class DHCompatInternal {
     private GlFramebuffer dhWaterFramebuffer;
     private GlFramebuffer dhShadowFramebuffer;
     private DhFrameBufferWrapper dhShadowFramebufferWrapper;
+    private GlFramebuffer depthSource;
     private DepthTexture depthTexNoTranslucent;
-    private boolean translucentDepthDirty;
+    private final DepthCopyStrategy depthCopy = DepthCopyStrategy.fastest(false);
     private int storedDepthTex = -1;
     private boolean incompatible = false;
-    private int cachedVersion;
+    private int depthWidth;
+    private int depthHeight;
+    private long depthGeneration;
 
     public DHCompatInternal(DeferredWorldRenderingPipeline pipeline, boolean dhShadowEnabled) {
         this.pipeline = pipeline;
@@ -54,10 +58,6 @@ public class DHCompatInternal {
             incompatible = true;
             return;
         }
-
-        cachedVersion = ((IRenderTargetExt) Minecraft.getMinecraft().getFramebuffer()).iris$getDepthBufferVersion();
-
-        createDepthTex(Minecraft.getMinecraft().getFramebuffer().framebufferWidth, Minecraft.getMinecraft().getFramebuffer().framebufferHeight);
 
         try {
             createPrograms(pipeline, dhShadowEnabled);
@@ -145,33 +145,48 @@ public class DHCompatInternal {
         return incompatible;
     }
 
-    public void reconnectDHTextures(int depthTex) {
-        if (((IRenderTargetExt) Minecraft.getMinecraft().getFramebuffer()).iris$getDepthBufferVersion() != cachedVersion) {
-            cachedVersion = ((IRenderTargetExt) Minecraft.getMinecraft().getFramebuffer()).iris$getDepthBufferVersion();
-            createDepthTex(Minecraft.getMinecraft().getFramebuffer().framebufferWidth, Minecraft.getMinecraft().getFramebuffer().framebufferHeight);
-            storedDepthTex = -1;
+    void prepareOpaqueDepth(int depthTex, int width, int height, long generation) {
+        if (depthTex <= 0 || width <= 0 || height <= 0) {
+            throw new IllegalStateException("DH reported an invalid depth texture or extent: " + depthTex + " at " + width + "x" + height);
         }
-        if (storedDepthTex != depthTex && dhTerrainFramebuffer != null) {
-            storedDepthTex = depthTex;
+        boolean resized = depthWidth != width || depthHeight != height;
+        if (resized) {
+            DepthTexture replacement = new DepthTexture(width, height, DepthBufferFormat.DEPTH32F);
+            if (depthTexNoTranslucent != null) {
+                depthTexNoTranslucent.destroy();
+            }
+            depthTexNoTranslucent = replacement;
+        }
+        if (depthSource == null) {
+            depthSource = new GlFramebuffer();
+            depthSource.noDrawBuffers();
+            depthSource.noReadBuffer();
+        }
+        if (resized || storedDepthTex != depthTex || depthGeneration != generation) {
+            depthSource.addDepthAttachmentBypass(depthTex);
             dhTerrainFramebuffer.addDepthAttachmentBypass(depthTex);
-            if (dhWaterFramebuffer != null) {
-                dhWaterFramebuffer.addDepthAttachmentBypass(depthTex);
+            dhWaterFramebuffer.addDepthAttachmentBypass(depthTex);
+            dhGenericFramebuffer.addDepthAttachmentBypass(depthTex);
+            if (!depthSource.isComplete()) {
+                throw new IllegalStateException("DH depth framebuffer is incomplete for texture " + depthTex);
             }
-            if (dhGenericFramebuffer != null) {
-                dhGenericFramebuffer.addDepthAttachmentBypass(depthTex);
-            }
+            storedDepthTex = depthTex;
+            depthWidth = width;
+            depthHeight = height;
+            depthGeneration = generation;
         }
-    }
-
-    public void createDepthTex(int width, int height) {
-        if (depthTexNoTranslucent != null) {
-            depthTexNoTranslucent.destroy();
-            depthTexNoTranslucent = null;
+        // Clear the whole DH extent even if the pack uses smaller color attachments.
+        depthSource.bindAsDrawBuffer();
+        GLSMAttribStack.glPushAttrib(GL11.GL_DEPTH_BUFFER_BIT | GL11.GL_SCISSOR_BIT);
+        try {
+            GLSMRasterizer.disableScissorTest();
+            GLSMDepthStencilAlpha.glDepthMask(true);
+            GLSMDepthStencilAlpha.glClearDepth(1.0);
+            GLSMFramebuffer.glClear(GL11.GL_DEPTH_BUFFER_BIT);
+        } finally {
+            GLSMAttribStack.glPopAttrib();
+            dhTerrainFramebuffer.bind();
         }
-
-        translucentDepthDirty = !RenderSystem.isGLES();
-
-        depthTexNoTranslucent = new DepthTexture(width, height, DepthBufferFormat.DEPTH32F);
     }
 
     public void clear() {
@@ -196,6 +211,10 @@ public class DHCompatInternal {
             genericShadowShader.free();
             genericShadowShader = null;
         }
+        if (depthSource != null) {
+            depthSource.destroy();
+            depthSource = null;
+        }
         if (depthTexNoTranslucent != null) {
             depthTexNoTranslucent.destroy();
             depthTexNoTranslucent = null;
@@ -206,7 +225,7 @@ public class DHCompatInternal {
         dhWaterFramebuffer = null;
         dhShadowFramebuffer = null;
         storedDepthTex = -1;
-        translucentDepthDirty = true;
+        depthWidth = depthHeight = 0;
 
         dhTerrainFramebufferWrapper = null;
         dhShadowFramebufferWrapper = null;
@@ -245,31 +264,8 @@ public class DHCompatInternal {
         return storedDepthTex;
     }
 
-    /**
-     * The Minecraft depth-buffer version this instance last rebuilt its depth copy for;
-     * compared against the live framebuffer version to spot missed resize refreshes.
-     */
-    public int getCachedDepthBufferVersion() {
-        return cachedVersion;
-    }
-
-    /**
-     * Whether the next translucent pass must reseed its depth copy from the DH terrain
-     * framebuffer instead of incrementally copying the stored DH depth texture.
-     */
-    public boolean isTranslucentDepthDirty() {
-        return translucentDepthDirty;
-    }
-
-    public void copyTranslucents(int width, int height) {
-        if (translucentDepthDirty) {
-            translucentDepthDirty = false;
-            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, depthTexNoTranslucent.getTextureId());
-            dhTerrainFramebuffer.bindAsReadBuffer();
-            GLSMTextures.glCopyTexImage2D(GL11.GL_TEXTURE_2D, 0, DepthBufferFormat.DEPTH32F.getGlInternalFormat(), 0, 0, width, height, 0);
-        } else {
-            DepthCopyStrategy.fastest(false).copy(dhTerrainFramebuffer, storedDepthTex, null, depthTexNoTranslucent.getTextureId(), width, height);
-        }
+    void copyOpaqueDepth() {
+        depthCopy.copy(depthSource, storedDepthTex, null, depthTexNoTranslucent.getTextureId(), depthWidth, depthHeight);
     }
 
     public GlFramebuffer getTranslucentFB() {
