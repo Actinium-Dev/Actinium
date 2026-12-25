@@ -63,6 +63,7 @@ import net.coderbot.iris.shadows.frustum.fallback.BoxCullingFrustum;
 import net.coderbot.iris.shadows.frustum.fallback.NonCullingFrustum;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.coderbot.iris.uniforms.CelestialUniforms;
+import net.coderbot.iris.uniforms.EntityIdHelper;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.WorldClient;
@@ -557,6 +558,16 @@ public class ShadowRenderer {
 		return tile.shouldRenderInPass(0) || tile.shouldRenderInPass(1);
 	}
 
+	static void collectLightning(List<Entity> weatherEffects, List<Entity> casters, double cameraX, double cameraY, double cameraZ) {
+		for (int i = 0; i < weatherEffects.size(); i++) {
+			Entity entity = weatherEffects.get(i);
+			if (EntityIdHelper.isLightningBolt(entity) && rendersInEitherPass(entity)
+					&& entity.isInRangeToRender3d(cameraX, cameraY, cameraZ)) {
+				casters.add(entity);
+			}
+		}
+	}
+
 	private void renderEntities(EntityRenderer levelRenderer, Frustum frustum, Object bufferSource, MatrixStack modelView, double cameraX, double cameraY, double cameraZ, float tickDelta) {
 		profiler.startSection("cull");
 
@@ -566,6 +577,7 @@ public class ShadowRenderer {
 		final EntityPlayer player = Minecraft.getMinecraft().player;
 		final RenderManager renderManager = Minecraft.getMinecraft().getRenderManager();
 
+		collectLightning(getLevel().weatherEffects, renderedEntitiesList, cameraX, cameraY, cameraZ);
 		for (Entity entity : getLevel().loadedEntityList) {
 			if (playerIsSpectator && entity == player) continue;
 			if (Rfp2Compat.isPlayerDummy(entity)) continue;

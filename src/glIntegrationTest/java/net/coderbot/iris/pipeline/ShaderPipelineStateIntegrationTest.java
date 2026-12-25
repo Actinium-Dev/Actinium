@@ -199,6 +199,45 @@ class ShaderPipelineStateIntegrationTest extends GLStateManagerIntegrationFixtur
     }
 
     @Test
+    void shadowLightningRestoresAlbedoAcrossBatchOverrides() {
+        var conditions = new DeferredWorldRenderingPipeline.PassConditions();
+        int unit = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+        int previous = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int entity = GLSMTextures.glGenTextures();
+        int white = GLSMTextures.glGenTextures();
+        int batched = GLSMTextures.glGenTextures();
+        try {
+            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, white);
+            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, entity);
+            conditions.setSpecialCondition(SpecialCondition.LIGHTNING, false, white);
+            assertEquals(entity, GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
+            conditions.setSpecialCondition(null, false, white);
+
+            conditions.setSpecialCondition(SpecialCondition.LIGHTNING, true, white);
+            assertEquals(white, GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
+            BatchStateGuard.suspend();
+            try {
+                conditions.setSpecialCondition(null, true, white);
+                GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, batched);
+                conditions.setSpecialCondition(SpecialCondition.LIGHTNING, true, white);
+                assertEquals(batched, GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
+            } finally {
+                BatchStateGuard.resume();
+            }
+            conditions.setSpecialCondition(null, true, white);
+            assertEquals(entity, GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
+            assertEquals(RenderCondition.SHADOW_ENTITIES, conditions.select(WorldRenderingPhase.ENTITIES, true));
+        } finally {
+            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, previous);
+            GLSMTextures.glActiveTexture(unit);
+            GLSMTextures.glDeleteTextures(white);
+            GLSMTextures.glDeleteTextures(entity);
+            GLSMTextures.glDeleteTextures(batched);
+        }
+    }
+
+    @Test
     void abortRestoresTheMainTargetWithoutReenteringAFailedFlush() {
         var conditions = new DeferredWorldRenderingPipeline.PassConditions();
         int color = GLSMFramebuffer.glGenRenderbuffers();
@@ -220,7 +259,7 @@ class ShaderPipelineStateIntegrationTest extends GLStateManagerIntegrationFixtur
             for (SpecialCondition override : new SpecialCondition[]{SpecialCondition.ENTITY_EYES, SpecialCondition.GLINT}) {
                 conditions.setDeclaredTranslucency(true);
                 assertEquals(RenderCondition.ENTITIES_TRANSLUCENT, conditions.select(WorldRenderingPhase.ENTITIES, false));
-                conditions.setSpecialCondition(override);
+                conditions.setSpecialCondition(override, false, 0);
                 assertEquals(override == SpecialCondition.ENTITY_EYES ? RenderCondition.ENTITY_EYES : RenderCondition.GLINT,
                     conditions.select(WorldRenderingPhase.SKY, false));
                 GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
