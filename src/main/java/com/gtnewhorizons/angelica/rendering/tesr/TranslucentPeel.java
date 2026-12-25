@@ -320,7 +320,7 @@ public final class TranslucentPeel {
         }
 
         boolean beginQueries(int peels) {
-            if (issued >= 0) return false;
+            if (issued >= 0 || !RenderSystem.supportsOcclusionQueries()) return false;
             for (int i = 0; i < queries.length; i++) {
                 if (queries[i] == 0) queries[i] = GLSMQueries.glGenQueries();
             }

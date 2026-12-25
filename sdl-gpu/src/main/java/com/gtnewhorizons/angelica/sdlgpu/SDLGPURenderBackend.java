@@ -16,8 +16,10 @@ import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
 import com.gtnewhorizons.angelica.glsm.backend.VertexWriteReplaySetup;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
+import com.gtnewhorizons.angelica.glsm.hooks.ShaderTransformPostProcessor;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import com.gtnewhorizons.angelica.glsm.texture.ProxyTexture;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import com.gtnewhorizons.angelica.glsm.texture.TextureStaging;
@@ -235,6 +237,18 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     private volatile boolean shutdown;
 
+    private final ShaderTransformPostProcessor shaderPrewarmer = new ShaderTransformPostProcessor() {
+        @Override
+        public void onTransformed(String source, ShaderType stage) {
+            if (!shutdown) ShaderManager.prewarmSpirv(source, stage.id);
+        }
+
+        @Override
+        public void clearCache() {
+            ShaderManager.clearPrewarmCache();
+        }
+    };
+
     private volatile OffscreenTarget splashTarget;
     private volatile boolean splashTeardownPending;
 
@@ -439,6 +453,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
 
         SDLHostHooks.installCapabilities(advertisedCapabilities());
+        if (GLSMHooks.postTransformProcessor == null) GLSMHooks.postTransformProcessor = shaderPrewarmer;
 
         LOG.info("SDLGPURenderBackend initialized: renderer={}, version={}", cachedRenderer, cachedVersion);
     }
@@ -586,6 +601,8 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void shutdown() {
         if (shutdown) return;
         shutdown = true;
+        if (GLSMHooks.postTransformProcessor == shaderPrewarmer) GLSMHooks.postTransformProcessor = null;
+        shaderPrewarmer.clearCache();
         stopFileDrop();
         if (presenter != null) presenter.drain();
         frameManager.destroyFinalTarget();
@@ -721,6 +738,18 @@ public class SDLGPURenderBackend extends RenderBackend {
     public boolean isSDLGPU() {
         return true;
     }
+
+    @Override public boolean isOpenGL() { return false; }
+    @Override public boolean requiresSpirvShaders() { return true; }
+    @Override public boolean requiresSamplerAliasDedup() { return true; }
+    @Override public boolean requiresLocalZeroInit() { return true; }
+    @Override public boolean requiresClipDistanceMask() { return true; }
+    @Override public boolean supportsGraphicsStageStorageWrites() { return false; }
+    @Override public boolean supportsIntegerTextureSampling() { return false; }
+    @Override public boolean supportsTessellationShaders() { return false; }
+    @Override public List<String> shaderPackMacros() { return List.of("IS_ANGELICA_SDLGPU"); }
+    @Override public boolean hidesMacOsFromShaderPacks() { return true; }
+    @Override public boolean prefersUnorderedBufferWrites() { return true; }
 
     @Override
     public InstanceUploadBuffer createInstanceUploadBuffer(int capacity) {

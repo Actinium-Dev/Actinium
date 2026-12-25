@@ -16,7 +16,6 @@ import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
-import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
@@ -710,7 +709,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             celeritasTerrainFuture, celeritasTranslucentFuture, celeritasShadowFuture, celeritasShadowTranslucentFuture,
             renderTargets, flippedAfterPrepare, flippedAfterTranslucent,
             celeritasShadowFb);
-        if (BackendManager.RENDER_BACKEND.isSDLGPU()) {
+        if (!RenderSystem.supportsGraphicsStageStorageWrites()) {
             shadowVoxelizationCompute = createShadowVoxelizationCompute();
             bindVoxelizationMatrixUniforms();
             if (shadowRenderer != null && shadowVoxelizationCompute != null) shadowRenderer.setUsesImages(true);
@@ -2891,7 +2890,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 Program.unbind();
             }
             Object key = selected == null || selected == program ? this : selected;
-            if (selected != null && !BackendManager.RENDER_BACKEND.isSDLGPU() && !GLStateManager.isForeignDraw()
+            if (selected != null && RenderSystem.isOpenGL() && !GLStateManager.isForeignDraw()
                 && GLSMPrograms.getActiveProgram() == selected.getProgramId()) {
                 customUniforms.pushForProgram(key);
             } else {
