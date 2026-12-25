@@ -16,7 +16,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.sdlgpu.device.MemoryStackWrapper;
-import com.gtnewhorizons.angelica.sdlgpu.util.MemoryAccess;
+import com.gtnewhorizons.angelica.spirv.util.MemoryAccess;
 import com.mitchej123.lwjgl.DebugMessageHandler;
 import com.mitchej123.lwjgl.DebugExtension;
 import com.mitchej123.lwjgl.GLExtension;

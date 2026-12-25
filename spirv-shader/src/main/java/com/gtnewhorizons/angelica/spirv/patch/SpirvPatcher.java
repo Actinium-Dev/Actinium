@@ -1,0 +1,240 @@
+package com.gtnewhorizons.angelica.spirv.patch;
+
+import com.gtnewhorizons.angelica.spirv.link.BindingAssignment;
+import com.gtnewhorizons.angelica.spirv.link.BindingPolicy;
+import com.gtnewhorizons.angelica.spirv.reflect.FsInput;
+import com.gtnewhorizons.angelica.spirv.reflect.SpirvReflector;
+import com.gtnewhorizons.angelica.spirv.reflect.StageReflection;
+import com.gtnewhorizons.angelica.spirv.reflect.VsInput;
+import com.gtnewhorizons.angelica.spirv.reflect.VsOutput;
+import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.util.spvc.Spv;
+import org.lwjgl.util.spvc.Spvc;
+
+import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+public final class SpirvPatcher {
+
+    private static final Logger LOG = LogManager.getLogger("Actinium-SPIRV");
+
+    private SpirvPatcher() {}
+
+    public static <M> M remap(ByteBuffer spirv, BindingPolicy<M> policy, int glShaderType) {
+        final BindingAssignment<M> assignment = SpirvReflector.withSpvc(spirv, null, (compiler, resources, stack) -> {
+            if (glShaderType == GL20.GL_FRAGMENT_SHADER) {
+                final IntOpenHashSet inactive = new IntOpenHashSet();
+                SpirvReflector.forEachResource(resources, Spvc.SPVC_RESOURCE_TYPE_STAGE_INPUT, stack, (index, input) -> inactive.add(input.id()));
+                if (!inactive.isEmpty()) {
+                    inactive.removeAll(SpirvReflector.activeStageInputs(compiler, stack));
+                    if (!inactive.isEmpty()) removeInactiveInputs(spirv, Spv.SpvExecutionModelFragment, inactive);
+                }
+            }
+            return policy.assign(compiler, resources, stack, glShaderType);
+        });
+        if (assignment == null) return policy.emptyMap();
+        if (!assignment.newSet().isEmpty()) {
+            patchSpirvDecorations(spirv.asIntBuffer(), assignment.newSet(), assignment.newBinding());
+        }
+        return assignment.map();
+    }
+
+    private static void patchSpirvDecorations(IntBuffer words, Int2IntOpenHashMap idToNewSet, Int2IntOpenHashMap idToNewBinding) {
+        final int wordCount = words.limit();
+        int i = SPIRV_HEADER_WORDS;
+        while (i < wordCount) {
+            final int word0 = words.get(i);
+            final int opcode = word0 & 0xFFFF;
+            final int instrLen = (word0 >>> 16) & 0xFFFF;
+            if (instrLen == 0) break; // malformed
+            if (opcode == Spv.SpvOpDecorate && instrLen >= 4) {
+                final int targetId = words.get(i + 1);
+                if (idToNewSet.containsKey(targetId)) {
+                    final int decoration = words.get(i + 2);
+                    if (decoration == Spv.SpvDecorationBinding) {
+                        words.put(i + 3, idToNewBinding.get(targetId));
+                    } else if (decoration == Spv.SpvDecorationDescriptorSet) {
+                        words.put(i + 3, idToNewSet.get(targetId));
+                    }
+                }
+            }
+            i += instrLen;
+        }
+    }
+
+    public static void applyVaryingMatch(ByteBuffer fragmentSpirv, StageReflection vs, StageReflection fs) {
+        if (vs.vsOutputs().isEmpty() || fs.fsInputs().isEmpty() || fragmentSpirv == null) return;
+        final Object2IntMap<String> vsOutLocs = new Object2IntOpenHashMap<>(vs.vsOutputs().size() * 2);
+        for (VsOutput o : vs.vsOutputs()) vsOutLocs.put(o.name(), o.originalLocation());
+        final IntBuffer fsBuf = fragmentSpirv.asIntBuffer();
+        for (FsInput fi : fs.fsInputs()) {
+            if (!vsOutLocs.containsKey(fi.name())) continue;
+            final int vsLoc = vsOutLocs.getInt(fi.name());
+            if (vsLoc == fi.originalLocation()) continue;
+            if (fsBuf.get(fi.binaryOffset()) != fi.originalLocation()) {
+                LOG.error("applyVaryingMatch: SPIR-V binary offset sanity check failed for '{}' (expected {}, got {})", fi.name(), fi.originalLocation(), fsBuf.get(fi.binaryOffset()));
+                continue;
+            }
+            fsBuf.put(fi.binaryOffset(), vsLoc);
+        }
+    }
+
+    public static int patchAttribLocations(ByteBuffer spirv, StageReflection vs, Object2IntMap<String> bindings,
+                                           int[] vecSizes, int[] baseTypes, String[] names, Object2IntMap<String> resolved) {
+        final List<VsInput> inputs = vs.vsInputs();
+        final int[] locations = new int[inputs.size()];
+        final IntArrayList unbound = new IntArrayList();
+        final IntOpenHashSet inactive = new IntOpenHashSet();
+        final IntBuffer words = spirv.asIntBuffer();
+        int occupied = 0;
+        long required = 0;
+        for (VsInput input : inputs) required += input.slots();
+        for (int i = 0; i < inputs.size(); i++) {
+            final VsInput input = inputs.get(i);
+            if (input.slots() == 0) {
+                inactive.add(words.get(input.binaryOffset() - 2));
+                continue;
+            }
+            final int location = input.explicit() ? input.originalLocation() : bindings.getOrDefault(input.name(), -1);
+            if (location == -1) {
+                unbound.add(i);
+                continue;
+            }
+            final int mask = slotMask(location, input.slots(), vecSizes.length);
+            if (mask == 0 || (occupied & mask) != 0) throw vertexLayoutError(inputs, bindings, required, vecSizes.length);
+            occupied |= mask;
+            locations[i] = location;
+        }
+        if (required > vecSizes.length || !unbound.isEmpty()
+            && !placeVertexInputs(inputs, unbound, 0, occupied, vecSizes.length, locations, new IntOpenHashSet())) {
+            throw vertexLayoutError(inputs, bindings, required, vecSizes.length);
+        }
+
+        Arrays.fill(vecSizes, 0);
+        Arrays.fill(baseTypes, 0);
+        if (names != null) Arrays.fill(names, null);
+        int mask = 0;
+        for (int i = 0; i < inputs.size(); i++) {
+            final VsInput input = inputs.get(i);
+            if (input.slots() == 0) continue;
+            final int location = locations[i];
+            final int end = location + input.slots();
+            words.put(input.binaryOffset(), location);
+            if (resolved != null) resolved.put(input.name(), location);
+            mask |= slotMask(location, input.slots(), vecSizes.length);
+            Arrays.fill(vecSizes, location, end, input.vecSize());
+            Arrays.fill(baseTypes, location, end, input.baseType());
+            if (names != null) Arrays.fill(names, location, end, input.name());
+        }
+        if (!inactive.isEmpty()) removeInactiveInputs(spirv, Spv.SpvExecutionModelVertex, inactive);
+        return mask;
+    }
+
+    private static int slotMask(int location, int slots, int limit) {
+        return location < 0 || slots > limit - location ? 0 : ((1 << slots) - 1) << location;
+    }
+
+    private static boolean placeVertexInputs(List<VsInput> inputs, IntArrayList unbound, int next, int occupied,
+                                             int limit, int[] locations, IntOpenHashSet visited) {
+        if (next == unbound.size()) return true;
+        if (!visited.add(occupied)) return false;
+        final int index = unbound.getInt(next);
+        final VsInput input = inputs.get(index);
+        for (int candidate = -1; candidate <= limit - input.slots(); candidate++) {
+            final int location = candidate < 0 ? input.originalLocation() : candidate;
+            if (candidate >= 0 && location == input.originalLocation()) continue;
+            final int mask = slotMask(location, input.slots(), limit);
+            if (mask == 0 || (occupied & mask) != 0) continue;
+            locations[index] = location;
+            if (placeVertexInputs(inputs, unbound, next + 1, occupied | mask, limit, locations, visited)) return true;
+        }
+        return false;
+    }
+
+    private static IllegalArgumentException vertexLayoutError(List<VsInput> inputs, Object2IntMap<String> bindings, long required, int limit) {
+        final List<String> active = new ArrayList<>();
+        for (VsInput input : inputs) {
+            if (input.slots() == 0) continue;
+            final int location = input.explicit() ? input.originalLocation() : bindings.getOrDefault(input.name(), -1);
+            active.add(input.name() + "[" + input.slots() + "]" + (location < 0 ? "" : " at " + location));
+        }
+        return new IllegalArgumentException("Cannot place active vertex inputs " + active + " (" + required + " slots required, " + limit + " available)");
+    }
+
+    // shaderc keeps unused declarations in the entry point, where they can alias a linked input.
+    private static void removeInactiveInputs(ByteBuffer spirv, int executionModel, IntOpenHashSet inactive) {
+        final IntBuffer words = spirv.asIntBuffer();
+        for (int offset = SPIRV_HEADER_WORDS; offset < words.limit(); ) {
+            final int instruction = words.get(offset);
+            final int end = offset + (instruction >>> 16);
+            if ((instruction & 0xffff) == Spv.SpvOpEntryPoint && words.get(offset + 1) == executionModel) {
+                int nameEnd = offset + 3;
+                while ((words.get(nameEnd) & 0xff000000) != 0) nameEnd++;
+                final int firstId = nameEnd + 1;
+                int dest = firstId;
+                for (int i = firstId; i < end; i++) {
+                    final int id = words.get(i);
+                    if (!inactive.contains(id)) words.put(dest++, id);
+                }
+                words.put(offset, ((dest - offset) << 16) | Spv.SpvOpEntryPoint);
+                words.position(dest).put(words.slice(end, words.limit() - end));
+                spirv.limit(words.position() * Integer.BYTES);
+                return;
+            }
+            offset = end;
+        }
+        throw new IllegalArgumentException("Missing SPIR-V entry point for execution model " + executionModel);
+    }
+
+    private static final int SPIRV_HEADER_WORDS = 5; // magic, version, generator, bound, schema
+
+    private static int nextInstruction(IntBuffer w, int i) {
+        final int len = w.get(i) >>> 16;
+        return len == 0 ? w.limit() : i + len;
+    }
+
+    public static boolean usesImageAtomics(ByteBuffer spirv) {
+        final IntBuffer w = spirv.asIntBuffer();
+        for (int i = SPIRV_HEADER_WORDS; i < w.limit(); i = nextInstruction(w, i)) {
+            if ((w.get(i) & 0xFFFF) == Spv.SpvOpImageTexelPointer) return true;
+        }
+        return false;
+    }
+
+    public static int[] parseLocalSize(ByteBuffer spirv) {
+        final IntBuffer w = spirv.asIntBuffer();
+        int lx = 1, ly = 1, lz = 1;
+        boolean foundLiteral = false;
+        boolean sawExecutionModeId = false;
+        for (int i = SPIRV_HEADER_WORDS; i < w.limit(); i = nextInstruction(w, i)) {
+            final int word0 = w.get(i);
+            final int opcode = word0 & 0xFFFF;
+            final int instrLen = word0 >>> 16;
+            if (opcode == Spv.SpvOpExecutionMode && instrLen >= 6) {
+                final int mode = w.get(i + 2);
+                if (mode == Spv.SpvExecutionModeLocalSize) {
+                    lx = w.get(i + 3);
+                    ly = w.get(i + 4);
+                    lz = w.get(i + 5);
+                    foundLiteral = true;
+                }
+            } else if (opcode == Spv.SpvOpExecutionModeId) {
+                sawExecutionModeId = true;
+            }
+        }
+        if (!foundLiteral && sawExecutionModeId) {
+            LOG.warn("SPIR-V uses OpExecutionModeId (spec-constant LocalSizeId); falling back to {{1,1,1}} - not supported by parseLocalSize");
+        }
+        return new int[] { lx, ly, lz };
+    }
+}

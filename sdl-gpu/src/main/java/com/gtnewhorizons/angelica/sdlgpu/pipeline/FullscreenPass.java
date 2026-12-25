@@ -3,7 +3,7 @@ package com.gtnewhorizons.angelica.sdlgpu.pipeline;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
-import com.gtnewhorizons.angelica.sdlgpu.util.MemoryAccess;
+import com.gtnewhorizons.angelica.spirv.util.MemoryAccess;
 import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.apache.logging.log4j.LogManager;

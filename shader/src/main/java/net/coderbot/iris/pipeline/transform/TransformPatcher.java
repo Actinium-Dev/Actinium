@@ -4,6 +4,9 @@ import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
+import com.gtnewhorizons.angelica.glsm.hooks.ShaderTransformPostProcessor;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import net.coderbot.iris.Iris;
@@ -238,6 +241,7 @@ public class TransformPatcher {
             }
             size = cache.size();
         }
+        if (!reused) prewarm(result);
         if (logCacheEvents) {
             final long transformNanos = System.nanoTime() - transformStart;
             Iris.logger.info("[ShaderTransformCache] {} {} transformMs={} cacheSize={}",
@@ -249,12 +253,28 @@ public class TransformPatcher {
     private static Map<PatchShaderType, String> finishWithoutCache(Map<PatchShaderType, String> transformed,
                                                                      CacheDomain domain, long transformStart, boolean logCacheEvents) {
         final Map<PatchShaderType, String> immutable = immutableResult(transformed);
+        prewarm(immutable);
         if (logCacheEvents) {
             final long transformNanos = System.nanoTime() - transformStart;
             Iris.logger.info("[ShaderTransformCache] {} uncached transformMs={}", domain.logLabel,
                 transformNanos / 1_000_000.0);
         }
         return immutable;
+    }
+
+    private static void prewarm(Map<PatchShaderType, String> stages) {
+        final ShaderTransformPostProcessor processor = GLSMHooks.postTransformProcessor;
+        if (processor == null) return;
+        // Formatting and image extraction change token offsets, so only the final source is valid here.
+        Runnable compile = () -> stages.forEach((type, source) ->
+            processor.onTransformed(source, ShaderType.valueOf(type.glShaderType.name())));
+        if (Iris.ShaderTransformExecutor.isOnWorker()) {
+            compile.run();
+        } else {
+            Iris.ShaderTransformExecutor.submitTracked(compile).whenComplete((unused, failure) -> {
+                if (failure != null) Iris.logger.error("Failed to prewarm shader pack stages", failure);
+            });
+        }
     }
 
     private static int cacheSize() {

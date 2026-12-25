@@ -9,7 +9,7 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.TextureTransfers;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.MovedSamplerCopies;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeImageAccess;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeImageAccess.Alias;
-import com.gtnewhorizons.angelica.sdlgpu.shader.SamplerOverflow;
+import com.gtnewhorizons.angelica.spirv.transform.SamplerOverflow;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.ProgramObject;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;

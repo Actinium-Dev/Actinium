@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
 import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
 import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileUtil;
 import com.gtnewhorizons.angelica.sdlgpu.shader.msl.MslCrossCompile;
+import com.gtnewhorizons.angelica.spirv.reflect.VsInput;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -81,11 +82,13 @@ class ClipZRemapTest {
         final String vertex = """
             #version 460 core
             uniform mat4 projection;
-            in vec3 position;
+            uniform bool enabled;
+            layout(location = 5) in vec3 position;
+            in vec3 offset;
             out float unrelated;
             void main() {
                 unrelated = position.x * position.y;
-                gl_Position = projection * vec4(position, 1.0);
+                gl_Position = projection * vec4(enabled ? position + offset : position, 1.0);
             }
             """;
         final int type = GL20.GL_VERTEX_SHADER;
@@ -122,6 +125,11 @@ class ClipZRemapTest {
                 assertNotNull(runtime);
                 assertNotNull(stage);
                 assertEquals(runtime.source(), stage.source());
+                assertEquals(Set.of("enabled"), runtime.boolUniforms());
+                assertEquals(runtime.boolUniforms(), stage.boolUniforms());
+                assertEquals(Set.of("position"), runtime.explicitVsInputs());
+                assertEquals(runtime.explicitVsInputs(), Set.copyOf(stage.reflection().vsInputs().stream()
+                    .filter(VsInput::explicit).map(VsInput::name).toList()));
                 checkPositionMath(ByteBuffer.wrap(stage.spirv()).order(ByteOrder.nativeOrder()).asIntBuffer(), precise);
                 assertNull(ShaderDiskCache.get(oldTransform), "Old clip transform key was reused");
                 assertNull(ShaderDiskCache.get(oldPrewarm), "Old prewarm key was reused");

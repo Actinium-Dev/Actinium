@@ -23,11 +23,13 @@ import com.gtnewhorizons.angelica.sdlgpu.sampler.MovedSamplerCopies;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerBinder;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.StorageBufferBinder;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.StorageTextureBinder;
-import com.gtnewhorizons.angelica.sdlgpu.shader.MatrixMarshal;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
-import com.gtnewhorizons.angelica.sdlgpu.shader.Std140Writer;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UniformStaging;
-import com.gtnewhorizons.angelica.sdlgpu.util.MemoryAccess;
+import com.gtnewhorizons.angelica.spirv.link.UniformMemberInfo;
+import com.gtnewhorizons.angelica.spirv.transform.PerFrameBlockInjector;
+import com.gtnewhorizons.angelica.spirv.uniform.MatrixMarshal;
+import com.gtnewhorizons.angelica.spirv.uniform.Std140Writer;
+import com.gtnewhorizons.angelica.spirv.util.MemoryAccess;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.sdl.SDL_FColor;
@@ -794,7 +796,7 @@ public final class PipelineApplier {
     }
 
     public void flushUniformBlocks(ContextState st) {
-        for (int b = 0; b < ShaderManager.BLOCK_COUNT; b++) {
+        for (int b = 0; b < PerFrameBlockInjector.BLOCK_COUNT; b++) {
             flushUniformBlock(st, b);
         }
         frameManager.endCopyPassIfActive();
@@ -809,7 +811,7 @@ public final class PipelineApplier {
             resourceManager.createBuffer(block.glId, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, size);
             block.allocSize = size;
 
-            st.boundSsboByIndex[ShaderManager.BLOCK_BINDINGS[b]] = block.glId;
+            st.boundSsboByIndex[PerFrameBlockInjector.BLOCK_BINDINGS[b]] = block.glId;
             st.ssboBindGen++;
 
             block.staging(size);
@@ -864,8 +866,8 @@ public final class PipelineApplier {
             && (existing == data || Arrays.equals(existing, data));
         us.uniformDataBySlot[location] = data;
         us.uniformValueHashBySlot[location] = valueKey;
-        for (int b = 0; b < ShaderManager.BLOCK_COUNT; b++) {
-            final ShaderManager.UniformMemberInfo info = prog.blockInfoBySlot[b][location];
+        for (int b = 0; b < PerFrameBlockInjector.BLOCK_COUNT; b++) {
+            final UniformMemberInfo info = prog.blockInfoBySlot[b][location];
             if (info == null) continue;
             final int words = info.wordsPerElement();
             if (words <= 0 || len < words) return;
@@ -881,7 +883,7 @@ public final class PipelineApplier {
             writeMember(st, prog, blockFb, prog.blockSize[b], info, data, location, false);
             block.cacheWrite(info.offset(), info.size(), blockKey);
             block.dirty = true;
-            if (RenderCaptures.wants(CaptureEvidence.STATE) && b == ShaderManager.BLOCK_PER_FRAME && block.flushedThisFrame) {
+            if (RenderCaptures.wants(CaptureEvidence.STATE) && b == PerFrameBlockInjector.BLOCK_PER_FRAME && block.flushedThisFrame) {
                 notePerFrameBlockDrift(prog, location);
             }
             return;
@@ -897,7 +899,7 @@ public final class PipelineApplier {
         final int len = prog.arrayLenBySlot[location];
         final int index = prog.arrayIndexBySlot[location];
         final int base = location - index;
-        final ShaderManager.UniformMemberInfo baseInfo = prog.memberInfo(base);
+        final UniformMemberInfo baseInfo = prog.memberInfo(base);
         final int floatsPerElement = baseInfo.wordsPerElement();
         final int count = Math.min(data.length / floatsPerElement, len - index);
         if (count <= 0) return;
@@ -926,8 +928,8 @@ public final class PipelineApplier {
         final long previousHash = us.uniformValueHashBySlot[base];
         us.uniformValueHashBySlot[base] = storageHash;
         boolean sharedBlockChanged = false;
-        for (int b = 0; b < ShaderManager.BLOCK_COUNT; b++) {
-            final ShaderManager.UniformMemberInfo blockBase = prog.blockInfoBySlot[b][base];
+        for (int b = 0; b < PerFrameBlockInjector.BLOCK_COUNT; b++) {
+            final UniformMemberInfo blockBase = prog.blockInfoBySlot[b][base];
             if (blockBase == null) continue;
             final ContextState.UniformBlockState block = st.uniformBlocks[b];
             if (prog.blockSize[b] > block.size) block.size = prog.blockSize[b];
@@ -945,7 +947,7 @@ public final class PipelineApplier {
             block.cacheWrite(offset, size, valueKey);
             sharedBlockChanged = true;
             block.dirty = true;
-            if (RenderCaptures.wants(CaptureEvidence.STATE) && b == ShaderManager.BLOCK_PER_FRAME && block.flushedThisFrame) {
+            if (RenderCaptures.wants(CaptureEvidence.STATE) && b == PerFrameBlockInjector.BLOCK_PER_FRAME && block.flushedThisFrame) {
                 notePerFrameBlockDrift(prog, base);
             }
         }
@@ -957,19 +959,19 @@ public final class PipelineApplier {
     }
 
     private void writeStages(ContextState st, ShaderManager.ProgramObject prog, UniformStaging us, int location, float[] data) {
-        final ShaderManager.UniformMemberInfo vs = prog.vsInfoBySlot[location];
+        final UniformMemberInfo vs = prog.vsInfoBySlot[location];
         if (vs != null && us.vsUniformFb != null) {
             writeMember(st, prog, us.vsUniformFb, prog.vertexUboSize, vs, data, location, true);
             us.vsUniformDirty = true;
         }
-        final ShaderManager.UniformMemberInfo fs = prog.fsInfoBySlot[location];
+        final UniformMemberInfo fs = prog.fsInfoBySlot[location];
         if (fs != null && us.fsUniformFb != null) {
             writeMember(st, prog, us.fsUniformFb, prog.fragmentUboSize, fs, data, location, false);
             us.fsUniformDirty = true;
         }
     }
 
-    private static long sharedUniformKey(ShaderManager.UniformMemberInfo info, long valueHash) {
+    private static long sharedUniformKey(UniformMemberInfo info, long valueHash) {
         final long layout = Hashing.fmix64(Hashing.packHiLo(info.arrayStride(), info.baseType()),
             Hashing.packHiLo(info.vectorSize(), info.columns()));
         return Hashing.fmix64(layout, valueHash);
@@ -997,7 +999,7 @@ public final class PipelineApplier {
         putUniform(st, location, out);
     }
 
-    private void writeMember(ContextState st, ShaderManager.ProgramObject prog, FloatBuffer ubo, int uboSize, ShaderManager.UniformMemberInfo info, float[] data, int loc, boolean isVs) {
+    private void writeMember(ContextState st, ShaderManager.ProgramObject prog, FloatBuffer ubo, int uboSize, UniformMemberInfo info, float[] data, int loc, boolean isVs) {
         final int floatsPerElement = info.wordsPerElement();
         if (floatsPerElement <= 0) return;
         final int srcCount = info.arrayStride() > 0

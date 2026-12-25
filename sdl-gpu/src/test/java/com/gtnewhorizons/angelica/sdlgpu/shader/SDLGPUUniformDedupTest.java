@@ -4,6 +4,13 @@ import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineApplier;
+import com.gtnewhorizons.angelica.spirv.link.ProgramLinker;
+import com.gtnewhorizons.angelica.spirv.link.UniformMemberInfo;
+import com.gtnewhorizons.angelica.spirv.reflect.BlockReflection;
+import com.gtnewhorizons.angelica.spirv.reflect.ResourceCounts;
+import com.gtnewhorizons.angelica.spirv.reflect.StageReflection;
+import com.gtnewhorizons.angelica.spirv.reflect.UboMember;
+import com.gtnewhorizons.angelica.spirv.transform.PerFrameBlockInjector;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,10 +45,10 @@ class SDLGPUUniformDedupTest {
         prog.fragmentUboSize = 16;
         prog.nextUniformLocation = 3;
         for (int i = 0; i < 3; i++) {
-            prog.vertexMemberInfo.put(i, new ShaderManager.UniformMemberInfo(
+            prog.vertexMemberInfo.put(i, new UniformMemberInfo(
                 i * 16, 16, 0, true, 4, 1, 0, 1));
         }
-        prog.fragmentMemberInfo.put(2, new ShaderManager.UniformMemberInfo(0, 16, 0, false, 4, 1, 0, 1));
+        prog.fragmentMemberInfo.put(2, new UniformMemberInfo(0, 16, 0, false, 4, 1, 0, 1));
         prog.buildUniformSlotArrays();
         st.boundProgramObj = prog;
         st.boundProgram = 1;
@@ -65,10 +72,10 @@ class SDLGPUUniformDedupTest {
         final ShaderManager manager = new ShaderManager(null);
         final int program = manager.createProgram();
         final ShaderManager.ProgramObject arrayProgram = manager.getProgram(program);
-        final ShaderManager.StageReflection reflection = reflection(32, List.of(
-            new ShaderManager.UboMember("weights", 0, 16, 16, 1, 1, Spvc.SPVC_BASETYPE_FP32, 1),
-            new ShaderManager.UboMember("exposure", 16, 4, 0, 1, 1, Spvc.SPVC_BASETYPE_FP32, 1)));
-        ShaderManager.applyUboMembers(arrayProgram, reflection, true);
+        final StageReflection reflection = reflection(32, List.of(
+            new UboMember("weights", 0, 16, 16, 1, 1, Spvc.SPVC_BASETYPE_FP32, 1),
+            new UboMember("exposure", 16, 4, 0, 1, 1, Spvc.SPVC_BASETYPE_FP32, 1)));
+        ProgramLinker.applyUboMembers(arrayProgram, reflection, true);
         arrayProgram.buildUniformSlotArrays();
         arrayProgram.linked = true;
 
@@ -102,11 +109,11 @@ class SDLGPUUniformDedupTest {
         final ShaderManager manager = new ShaderManager(null);
         final int program = manager.createProgram();
         final ShaderManager.ProgramObject arrayProgram = manager.getProgram(program);
-        final ShaderManager.StageReflection reflection = reflection(64, List.of(
-            new ShaderManager.UboMember("weights", 0, 48, 16, 1, 1, Spvc.SPVC_BASETYPE_FP32, 3),
-            new ShaderManager.UboMember("exposure", 48, 4, 0, 1, 1, Spvc.SPVC_BASETYPE_FP32, 1)));
-        ShaderManager.applyUboMembers(arrayProgram, reflection, true);
-        ShaderManager.applyUboMembers(arrayProgram, reflection, false);
+        final StageReflection reflection = reflection(64, List.of(
+            new UboMember("weights", 0, 48, 16, 1, 1, Spvc.SPVC_BASETYPE_FP32, 3),
+            new UboMember("exposure", 48, 4, 0, 1, 1, Spvc.SPVC_BASETYPE_FP32, 1)));
+        ProgramLinker.applyUboMembers(arrayProgram, reflection, true);
+        ProgramLinker.applyUboMembers(arrayProgram, reflection, false);
         arrayProgram.buildUniformSlotArrays();
         arrayProgram.linked = true;
         final int base = manager.getUniformLocation(program, "weights");
@@ -149,7 +156,7 @@ class SDLGPUUniformDedupTest {
     void elementWriteRestoresOtherElementsAfterAnotherProgramUpdatedTheSharedBlock() {
         final ShaderManager.ProgramObject first = programWithSharedArray();
         final ShaderManager.ProgramObject second = programWithSharedArray();
-        final ContextState.UniformBlockState block = st.uniformBlocks[ShaderManager.BLOCK_PER_PASS];
+        final ContextState.UniformBlockState block = st.uniformBlocks[PerFrameBlockInjector.BLOCK_PER_PASS];
         try {
             final float[] initial = {1, 2, 3, 4, 5, 6, 7, 8};
             st.boundProgramObj = first;
@@ -172,11 +179,11 @@ class SDLGPUUniformDedupTest {
 
     @Test
     void overlappingArrayAndScalarWritesInvalidateBothCachedValues() {
-        final ShaderManager.ProgramObject array = programWithSharedMember(new ShaderManager.UboMember(
+        final ShaderManager.ProgramObject array = programWithSharedMember(new UboMember(
             "weights", 0, 32, 16, 1, 1, Spvc.SPVC_BASETYPE_FP32, 2));
-        final ShaderManager.ProgramObject scalar = programWithSharedMember(new ShaderManager.UboMember(
+        final ShaderManager.ProgramObject scalar = programWithSharedMember(new UboMember(
             "exposure", 16, 4, 0, 1, 1, Spvc.SPVC_BASETYPE_FP32, 1));
-        final ContextState.UniformBlockState block = st.uniformBlocks[ShaderManager.BLOCK_PER_PASS];
+        final ContextState.UniformBlockState block = st.uniformBlocks[PerFrameBlockInjector.BLOCK_PER_PASS];
         try {
             st.boundProgramObj = array;
             applier.putUniform(st, 0, new float[]{1, 2});
@@ -269,27 +276,27 @@ class SDLGPUUniformDedupTest {
     }
 
     private static ShaderManager.ProgramObject programWithSharedArray() {
-        return programWithSharedMember(new ShaderManager.UboMember(
+        return programWithSharedMember(new UboMember(
             "colors", 0, 32, 16, 4, 1, Spvc.SPVC_BASETYPE_FP32, 2));
     }
 
-    private static ShaderManager.ProgramObject programWithSharedMember(ShaderManager.UboMember member) {
+    private static ShaderManager.ProgramObject programWithSharedMember(UboMember member) {
         final ShaderManager.ProgramObject program = new ShaderManager.ProgramObject();
-        final ShaderManager.BlockReflection[] blocks = ShaderManager.BlockReflection.emptyBlocks();
-        blocks[ShaderManager.BLOCK_PER_PASS] = new ShaderManager.BlockReflection(32,
-            ShaderManager.BLOCK_BINDINGS[ShaderManager.BLOCK_PER_PASS], List.of(member), true);
-        ShaderManager.applyBlockMembers(program, reflection(0, List.of(), blocks));
+        final BlockReflection[] blocks = BlockReflection.emptyBlocks();
+        blocks[PerFrameBlockInjector.BLOCK_PER_PASS] = new BlockReflection(32,
+            PerFrameBlockInjector.BLOCK_BINDINGS[PerFrameBlockInjector.BLOCK_PER_PASS], List.of(member), true);
+        ProgramLinker.applyBlockMembers(program, reflection(0, List.of(), blocks));
         program.buildUniformSlotArrays();
         return program;
     }
 
-    private static ShaderManager.StageReflection reflection(int size, List<ShaderManager.UboMember> members) {
-        return reflection(size, members, ShaderManager.BlockReflection.emptyBlocks());
+    private static StageReflection reflection(int size, List<UboMember> members) {
+        return reflection(size, members, BlockReflection.emptyBlocks());
     }
 
-    private static ShaderManager.StageReflection reflection(int size, List<ShaderManager.UboMember> members,
-        ShaderManager.BlockReflection[] blocks) {
-        return new ShaderManager.StageReflection(ShaderManager.ResourceCounts.EMPTY, List.of(), List.of(),
+    private static StageReflection reflection(int size, List<UboMember> members,
+        BlockReflection[] blocks) {
+        return new StageReflection(ResourceCounts.EMPTY, List.of(), List.of(),
             List.of(), List.of(), size, members, List.of(), List.of(), List.of(), -1, 0, 0, 0, 0, blocks);
     }
 

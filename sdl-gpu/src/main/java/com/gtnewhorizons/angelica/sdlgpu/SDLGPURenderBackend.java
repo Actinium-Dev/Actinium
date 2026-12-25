@@ -16,8 +16,10 @@ import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
 import com.gtnewhorizons.angelica.glsm.backend.VertexWriteReplaySetup;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
+import com.gtnewhorizons.angelica.glsm.hooks.ShaderTransformPostProcessor;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import com.gtnewhorizons.angelica.glsm.texture.ProxyTexture;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import com.gtnewhorizons.angelica.glsm.texture.TextureStaging;
@@ -80,12 +82,12 @@ import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerBinder;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SampledTextureViews;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.StorageBufferBinder;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.StorageTextureBinder;
-import com.gtnewhorizons.angelica.sdlgpu.shader.SamplerOverflow;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.splash.SplashDispatcher;
 import com.gtnewhorizons.angelica.sdlgpu.util.DebugLabels;
 import com.gtnewhorizons.angelica.sdlgpu.util.DebugMessageRelay;
 import com.gtnewhorizons.angelica.sdlgpu.util.ThreadRegistry;
+import com.gtnewhorizons.angelica.spirv.link.UniformMemberInfo;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
@@ -234,6 +236,18 @@ public class SDLGPURenderBackend extends RenderBackend {
     private TransferThread transferThread;
 
     private volatile boolean shutdown;
+
+    private final ShaderTransformPostProcessor shaderPrewarmer = new ShaderTransformPostProcessor() {
+        @Override
+        public void onTransformed(String source, ShaderType stage) {
+            if (!shutdown) ShaderManager.prewarmSpirv(source, stage.id);
+        }
+
+        @Override
+        public void clearCache() {
+            ShaderManager.clearPrewarmCache();
+        }
+    };
 
     private volatile OffscreenTarget splashTarget;
     private volatile boolean splashTeardownPending;
@@ -439,6 +453,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
 
         SDLHostHooks.installCapabilities(advertisedCapabilities());
+        if (GLSMHooks.postTransformProcessor == null) GLSMHooks.postTransformProcessor = shaderPrewarmer;
 
         LOG.info("SDLGPURenderBackend initialized: renderer={}, version={}", cachedRenderer, cachedVersion);
     }
@@ -586,6 +601,8 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void shutdown() {
         if (shutdown) return;
         shutdown = true;
+        if (GLSMHooks.postTransformProcessor == shaderPrewarmer) GLSMHooks.postTransformProcessor = null;
+        shaderPrewarmer.clearCache();
         stopFileDrop();
         if (presenter != null) presenter.drain();
         frameManager.destroyFinalTarget();
@@ -3281,7 +3298,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             if (prog.allSamplerNames.contains(name)) {
                 glType = GL20.GL_SAMPLER_2D;
             } else {
-                ShaderManager.UniformMemberInfo umi = prog.anyBlockMemberInfo(loc);
+                UniformMemberInfo umi = prog.anyBlockMemberInfo(loc);
                 if (umi == null) umi = prog.locationToMemberInfo.get(loc);
                 if (umi != null) {
                     glType = FormatMap.mapMemberInfoToGlType(umi);
@@ -5190,7 +5207,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         return switch (pname) {
             // Iris budgets unit assignments here; only 16 can be filtered, with up to 8 float 2D fetch-only samplers.
             case GL20.GL_MAX_TEXTURE_IMAGE_UNITS, GL20.GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS ->
-                SamplerOverflow.SAMPLER_SLOTS + SamplerOverflow.TEXTURE_SLOTS;
+                ContextState.MAX_SAMPLERS + ContextState.MAX_IMAGE_UNITS;
             case GL20.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS -> 32;
             case GL20.GL_MAX_VERTEX_ATTRIBS -> 16;
             case GL20.GL_MAX_DRAW_BUFFERS -> 8;

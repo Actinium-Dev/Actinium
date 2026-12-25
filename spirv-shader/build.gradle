@@ -1,0 +1,26 @@
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    api project(':glsm')
+    compileOnly "org.lwjgl:lwjgl-shaderc:${rootProject.ext.lwjglVersion}"
+    compileOnly "org.lwjgl:lwjgl-spvc:${rootProject.ext.lwjglVersion}"
+
+    testImplementation rootProject.ext.sharedMinecraftCompileClasspath(['lwjglx-'])
+    testImplementation 'org.junit.jupiter:junit-jupiter:6.0.3'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    testImplementation "org.lwjgl:lwjgl-shaderc:${rootProject.ext.lwjglVersion}"
+    testImplementation "org.lwjgl:lwjgl-spvc:${rootProject.ext.lwjglVersion}"
+    if (rootProject.ext.lwjglNativesClassifier != null) {
+        ['lwjgl', 'lwjgl-opengl', 'lwjgl-shaderc', 'lwjgl-spvc'].each { module ->
+            testRuntimeOnly "org.lwjgl:${module}:${rootProject.ext.lwjglVersion}:${rootProject.ext.lwjglNativesClassifier}"
+        }
+    }
+}
+
+tasks.named('test', Test) {
+    classpath = sourceSets.test.runtimeClasspath.filter { !it.name.startsWith('lwjglx-') }
+    useJUnitPlatform()
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+}
