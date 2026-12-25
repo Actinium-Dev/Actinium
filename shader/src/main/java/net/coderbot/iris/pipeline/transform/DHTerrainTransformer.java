@@ -221,6 +221,7 @@ public class DHTerrainTransformer {
         fragment.injectFunction("""
             vec4 dh_sampleTexture() {
                 vec2 size = vec2(textureSize(dhBlockAtlas, 0));
+                if (size.x <= 1.0) return vec4(1.0);
                 bool model = iris_dh.tile.z != 0u;
                 vec2 faceUv = model ? min(iris_dh.modelUv, vec2(0.999)) : dh_blockFaceUv();
                 vec2 uv = (iris_dhTileOrigin() + fract(faceUv) * 16.0) / size;
@@ -241,7 +242,7 @@ public class DHTerrainTransformer {
                 }
             }
             """);
-        fragment.injectFunction("bool dh_hasTexture() { return iris_dh.tile.x != 0u; }");
+        fragment.injectFunction("bool dh_hasTexture() { return iris_dh.tile.x != 0u && textureSize(dhBlockAtlas, 0).x > 1; }");
     }
 
     private static void addIfNotExists(Transformer transformer, String name, String code) {
