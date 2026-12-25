@@ -106,6 +106,7 @@ import net.coderbot.iris.shaderpack.ProgramSource;
 import net.coderbot.iris.shaderpack.loading.ProgramGroup;
 import net.coderbot.iris.shaderpack.loading.ProgramId;
 import net.coderbot.iris.shaderpack.materialmap.NamespacedId;
+import net.coderbot.iris.shaderpack.option.RealtimeSettings;
 import net.coderbot.iris.shaderpack.option.values.OptionValues;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
 import net.coderbot.iris.shadows.ShadowCompositeRenderer;
@@ -141,6 +142,7 @@ import org.lwjgl.opengl.GL43;
 import org.taumc.glsl.ShaderParser;
 import org.taumc.glsl.Transformer;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumMap;
@@ -461,7 +463,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         final ProgramBuildContext deferredBuildContext = new ProgramBuildContext(renderTargets, customTextureManager.getNoiseTexture(), updateNotifier, centerDepthSampler, shadowTargetsSupplier, customTextureManager.getCustomTextureIdMap(TextureStage.DEFERRED), customUniforms, customImages, customTextureManager.getIrisCustomTextures(), this);
         final ProgramBuildContext compositeBuildContext = new ProgramBuildContext(renderTargets, customTextureManager.getNoiseTexture(), updateNotifier, centerDepthSampler, shadowTargetsSupplier, customTextureManager.getCustomTextureIdMap(TextureStage.COMPOSITE_AND_FINAL), customUniforms, customImages, customTextureManager.getIrisCustomTextures(), this);
 
-        this.setup = createSetupComputes(programs.getSetup());
+        this.setup = Arrays.stream(createSetupComputes(programs.getSetup()))
+            .filter(Objects::nonNull).toArray(ComputeProgram[]::new);
 
         this.beginRenderer = new CompositeRenderer(programs.getBegin(), programs.getBeginCompute(), flipper, beginBuildContext, programs.getPackDirectives().getExplicitFlips("begin_pre"), null, "begin", TextureStage.BEGIN);
 
@@ -604,26 +607,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         this.clearPassesFull = ClearPassCreator.createClearPasses(renderTargets, true, programs.getPackDirectives().getRenderTargetDirectives());
         this.clearPasses = ClearPassCreator.createClearPasses(renderTargets, false, programs.getPackDirectives().getRenderTargetDirectives());
 
-        boolean hasSetup = false;
-        for (ComputeProgram program : setup) {
-            if (program != null) {
-                if (!hasSetup) {
-                    hasSetup = true;
-                    renderTargets.onFullClear();
-                    final Vector4f fogColor = new Vector4f(1.0F, 1.0F, 1.0F, 1.0F);
-                    clearPassesFull.forEach(clearPass -> clearPass.execute(fogColor));
-                }
-                if (!realtimeSettings.isEmpty()) {
-                    customUniforms.initializeSetupInputs(program, realtimeSettings);
-                }
-                program.use();
-                customUniforms.push(program);
-                program.dispatch(1, 1);
-            }
-        }
-        if (hasSetup) {
-            ComputeProgram.unbind();
-            RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+        if (setup.length != 0) {
+            clearRenderTargets(renderTargets, clearPassesFull, clearPasses, new Vector4f(1.0F),
+                () -> runSetupPrograms(realtimeSettings));
         }
 
         Supplier<IntSet> flipped = () -> isBeforeTranslucent ? flippedAfterPrepare : flippedAfterTranslucent;
@@ -1868,8 +1854,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		destroyPasses(table);
 		destroyInstancedVariants();
 
-		// Destroy the composite rendering pipeline
-		// This destroys all the loaded composite programs as well.
 		beginRenderer.destroy();
 		prepareRenderer.destroy();
 		compositeRenderer.destroy();
@@ -1877,13 +1861,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		finalPassRenderer.destroy();
 		centerDepthSampler.destroy();
 
-		if (setup != null) {
-			for (ComputeProgram compute : setup) {
-				if (compute != null) {
-					compute.destroy();
-				}
-			}
-		}
+        for (ComputeProgram compute : setup) {
+            compute.destroy();
+        }
 
 		if (shadowComputes != null) {
 			for (ComputeProgram compute : shadowComputes) {
@@ -1983,8 +1963,39 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         }
 	}
 
+    private void runSetupPrograms(RealtimeSettings settings) {
+        if (setup.length == 0) return;
+        try {
+            for (ComputeProgram program : setup) {
+                if (!settings.isEmpty()) {
+                    customUniforms.initializeSetupInputs(program, settings);
+                }
+                program.use();
+                customUniforms.push(program);
+                program.dispatch(1, 1);
+            }
+        } finally {
+            ComputeProgram.unbind();
+        }
+        RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT
+            | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+    }
+
+    static void clearRenderTargets(RenderTargets targets, List<ClearPass> full, List<ClearPass> frame,
+                                   Vector4f fogColor, Runnable setup) {
+        boolean fullClear = targets.isFullClearRequired();
+        for (ClearPass pass : fullClear ? full : frame) {
+            pass.execute(fogColor);
+        }
+        MinecraftFramebufferHelper.restoreWorldFramebuffer(true);
+        if (fullClear) {
+            // A full clear erases both sides, including the main texture that setup seeds for the first frame.
+            setup.run();
+            targets.onFullClear();
+        }
+    }
+
 	private void prepareRenderTargets() {
-		// Make sure we're using texture unit 0 for this.
 		GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
         final Framebuffer main = WorldViewBridge.framebuffer();
 
@@ -2010,86 +2021,59 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 			if (ssboHolder != null) {
 				ssboHolder.hasResizedScreen(main.framebufferWidth, main.framebufferHeight);
 			}
-
-			// Re-run setup computes after resize (SETUP dispatches with 1,1 workgroups)
-			boolean ranSetup = false;
-			for (ComputeProgram program : setup) {
-				if (program != null) {
-					ranSetup = true;
-					program.use();
-					customUniforms.push(program);
-					program.dispatch(1, 1);
-				}
-			}
-			if (ranSetup) {
-				ComputeProgram.unbind();
-				RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
-			}
 		}
 
-		final Vector4f emptyClearColor = new Vector4f(1.0F);
-
-		if (shadowRenderTargets != null) {
-			if (packDirectives.getShadowDirectives().isShadowEnabled() == OptionalBoolean.FALSE) {
-				if (shadowRenderTargets.isFullClearRequired()) {
-					shadowRenderTargets.onFullClear();
-					for (ClearPass clearPass : shadowClearPassesFull) {
-						clearPass.execute(emptyClearColor);
-					}
-				}
-			} else {
-				// Clear depth first, regardless of any color clearing.
-				shadowRenderTargets.getDepthSourceFb().bind();
-                GLSMFramebuffer.glClear(GL11.GL_DEPTH_BUFFER_BIT);
-                if (Minecraft.IS_RUNNING_ON_MAC) {
-                    GLSMQueries.glGetError();
-                }
-
-
-				ImmutableList<ClearPass> passes;
-
-				for (ComputeProgram computeProgram : shadowComputes) {
-					if (computeProgram != null) {
-                        computeProgram.use();
-                        this.customUniforms.push(computeProgram);
-						computeProgram.dispatch(shadowMapResolution, shadowMapResolution);
-					}
-				}
-
-				if (shadowRenderTargets.isFullClearRequired()) {
-					passes = shadowClearPassesFull;
-					shadowRenderTargets.onFullClear();
-				} else {
-					passes = shadowClearPasses;
-				}
-
-				for (ClearPass clearPass : passes) {
-					clearPass.execute(emptyClearColor);
-				}
-			}
-		}
-
-
-		final ImmutableList<ClearPass> passes;
-
-		if (renderTargets.isFullClearRequired()) {
-			renderTargets.onFullClear();
-			passes = clearPassesFull;
-		} else {
-			passes = clearPasses;
-		}
-
-		final Vector3d fogColor3 = GLStateManager.getFogColor();
-
-		// NB: The alpha value must be 1.0 here, or else you will get a bunch of bugs. Sildur's Vibrant Shaders
-		//     will give you pink reflections and other weirdness if this is zero.
+        final Vector3d fogColor3 = GLStateManager.getFogColor();
+        // Sildur's Vibrant Shaders needs opaque fog to avoid pink reflections.
         final Vector4f fogColor = new Vector4f((float) fogColor3.x, (float) fogColor3.y, (float) fogColor3.z, 1.0F);
-
-		for (ClearPass clearPass : passes) {
-			clearPass.execute(fogColor);
+        // A shadow compute can read the previous frame, or setup's output after a resize.
+        boolean initialize = setup.length != 0 && renderTargets.isFullClearRequired();
+        if (shadowRenderTargets != null && !initialize) prepareShadowTargets();
+        clearRenderTargets(renderTargets, clearPassesFull, clearPasses, fogColor,
+            () -> runSetupPrograms(RealtimeSettings.NONE));
+        if (shadowRenderTargets != null && initialize) {
+            prepareShadowTargets();
+            MinecraftFramebufferHelper.restoreWorldFramebuffer(true);
         }
+    }
 
-        MinecraftFramebufferHelper.restoreWorldFramebuffer(true);
+    private void prepareShadowTargets() {
+        final Vector4f emptyClearColor = new Vector4f(1.0F);
+        if (packDirectives.getShadowDirectives().isShadowEnabled() == OptionalBoolean.FALSE) {
+            if (shadowRenderTargets.isFullClearRequired()) {
+                shadowRenderTargets.onFullClear();
+                for (ClearPass clearPass : shadowClearPassesFull) {
+                    clearPass.execute(emptyClearColor);
+                }
+            }
+        } else {
+            shadowRenderTargets.getDepthSourceFb().bind();
+            GLSMFramebuffer.glClear(GL11.GL_DEPTH_BUFFER_BIT);
+            if (Minecraft.IS_RUNNING_ON_MAC) {
+                GLSMQueries.glGetError();
+            }
+
+            ImmutableList<ClearPass> passes;
+
+            for (ComputeProgram computeProgram : shadowComputes) {
+                if (computeProgram != null) {
+                    computeProgram.use();
+                    this.customUniforms.push(computeProgram);
+                    computeProgram.dispatch(shadowMapResolution, shadowMapResolution);
+                }
+            }
+
+            if (shadowRenderTargets.isFullClearRequired()) {
+                passes = shadowClearPassesFull;
+                shadowRenderTargets.onFullClear();
+            } else {
+                passes = shadowClearPasses;
+            }
+
+            for (ClearPass clearPass : passes) {
+                clearPass.execute(emptyClearColor);
+            }
+        }
     }
 
     public IntSet getFlippedBeforeShadow() {
@@ -2550,7 +2534,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         }
         CommonUniforms.addDynamicUniforms(builder, FogMode.PER_VERTEX);
         this.customUniforms.assignTo(builder);
-        final Supplier<IntSet> flipped = () -> flippedBeforeShadow;
+        final Supplier<IntSet> flipped = this::getFlippedDuringShadow;
         final TextureStage textureStage = TextureStage.GBUFFERS_AND_SHADOW;
         final ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor =
             ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(textureStage));
