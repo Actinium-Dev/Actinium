@@ -65,7 +65,7 @@ public class ShaderStorageBuffer {
 
 	void allocateFromFile(long size, Path shaders) throws IOException {
 		final int target = GL43.GL_SHADER_STORAGE_BUFFER;
-		if (!RENDER_BACKEND.isSDLGPU()) {
+		if (RENDER_BACKEND.isOpenGL()) {
 			final int limit = RENDER_BACKEND.getInteger(GL43.GL_MAX_SHADER_STORAGE_BLOCK_SIZE);
 			if (size > limit) {
 				throw new IOException("Storage requires " + size + " bytes but the device supports " + limit + " bytes per block");

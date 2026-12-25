@@ -46,7 +46,7 @@ public final class DepthEcho {
 
     /** Arms capture from the source draw framebuffer into the depth-only target. */
     public static void arm(int framebuffer, int source) {
-        if (RENDER_BACKEND.isSDLGPU()) return;
+        if (!RENDER_BACKEND.isOpenGL()) return;
         if (framebuffer == 0 || framebuffer == source) {
             throw new IllegalArgumentException("Depth echo requires a distinct non-default target framebuffer");
         }

@@ -2,7 +2,6 @@ package net.coderbot.iris.pipeline.transform;
 
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
-import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.ffp.ClipDistanceGlsl;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
@@ -187,7 +186,7 @@ public class CommonTransformer {
 	private static void injectClipDistances(Transformer root, AttributeParameters parameters) {
 		if (RenderSystem.hasClipCullDistance()) {
 			if (parameters.type == ShaderType.VERTEX) {
-				injectNativeClipPlanes(root, BackendManager.RENDER_BACKEND.isSDLGPU());
+				injectNativeClipPlanes(root, RenderSystem.requiresClipDistanceMask());
 			}
 			return;
 		}
@@ -204,11 +203,11 @@ public class CommonTransformer {
 		}
 	}
 
-	static void injectNativeClipPlanes(Transformer root, boolean sdlGpu) {
+	static void injectNativeClipPlanes(Transformer root, boolean requiresMask) {
 		root.injectVariable("uniform vec4 actinium_ClipPlane[8];");
-		if (sdlGpu) {
+		if (requiresMask) {
 			root.injectVariable("uniform int actinium_ClipPlaneMask;");
-			// SDL GPU consumes declared clip distances even when no user clip plane is enabled.
+			// Disabled distances must stay neutral even on an early return from main.
 			StringBuilder defaults = new StringBuilder("{ ");
 			StringBuilder clip = new StringBuilder("{ if (actinium_ClipPlaneMask != 0) { vec4 _cp_ep = iris_ModelViewMatrix * iris_Vertex; ");
 			for (int plane = 0; plane < 8; plane++) {

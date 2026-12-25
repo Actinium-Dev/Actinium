@@ -5,7 +5,12 @@ import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
+import net.coderbot.iris.gl.image.ImageInformation;
 import net.coderbot.iris.gl.shader.StandardMacros;
+import net.coderbot.iris.gl.texture.InternalTextureFormat;
+import net.coderbot.iris.gl.texture.PixelFormat;
+import net.coderbot.iris.gl.texture.PixelType;
+import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.pipeline.HandRenderer;
 import net.coderbot.iris.shaderpack.ShaderPackWorkarounds;
 import net.coderbot.iris.shaderpack.StringPair;
@@ -13,6 +18,7 @@ import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.include.IncludeGraph;
 import net.coderbot.iris.shaderpack.include.IncludeProcessor;
 import net.coderbot.iris.shaderpack.preprocessor.JcppProcessor;
+import net.coderbot.iris.shaderpack.texture.TextureStage;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -40,14 +46,116 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mockStatic;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 
 class SdlShaderTransformsTest {
     @AfterEach
     void clearImageCandidates() {
         SamplerToStorageImageRewriter.setActiveCandidates(Set.of());
+    }
+
+    @Test
+    void onlyUnsampleableIntegerImagesRequireStorageReads() {
+        var voxel = new ImageInformation("voxelImage", "voxelSampler", TextureType.TEXTURE_3D,
+            PixelFormat.RED_INTEGER, InternalTextureFormat.R32UI, PixelType.UNSIGNED_INT, 8, 8, 8, true, false, 0, 0);
+        var color = new ImageInformation("colorImage", "colorSampler", TextureType.TEXTURE_2D,
+            PixelFormat.RGBA, InternalTextureFormat.RGBA8, PixelType.UNSIGNED_BYTE, 8, 8, 1, true, false, 0, 0);
+        var images = List.of(voxel, color);
+        String source = """
+            #version 430 core
+            layout(local_size_x = 1) in;
+            uniform usampler3D voxelSampler;
+            layout(rgba32f) uniform image2D resultImage;
+            void main() { imageStore(resultImage, ivec2(0), vec4(texelFetch(voxelSampler, ivec3(0), 0))); }
+            """;
+        try (var capabilities = mockStatic(RenderSystem.class, CALLS_REAL_METHODS)) {
+            capabilities.when(RenderSystem::getMaxShaderSourceVersion).thenReturn(460);
+            capabilities.when(RenderSystem::supportsImageLoadStore).thenReturn(true);
+            SamplerToStorageImageRewriter.setActiveCandidates(SamplerToStorageImageRewriter.buildCandidates(images));
+            var sampled = TransformPatcher.patchCompute("voxel", source, TextureStage.SETUP, null);
+            assertEquals(GLSLLexer.USAMPLER3D, parse(sampled).findType("voxelSampler"));
+
+            capabilities.when(RenderSystem::supportsIntegerTextureSampling).thenReturn(false);
+            SamplerToStorageImageRewriter.setActiveCandidates(SamplerToStorageImageRewriter.buildCandidates(images));
+            assertEquals(Set.of(new SamplerToStorageImageRewriter.Candidate("voxelSampler", "voxelImage", "r32ui", 3, false)),
+                SamplerToStorageImageRewriter.activeCandidates());
+            var storage = TransformPatcher.patchCompute("voxel", source, TextureStage.SETUP, null);
+            assertEquals(GLSLLexer.UIMAGE3D, parse(storage).findType("voxelImage"));
+            capabilities.when(RenderSystem::supportsImageLoadStore).thenReturn(false);
+            var noImages = TransformPatcher.patchCompute("voxel", source, TextureStage.SETUP, null);
+            assertEquals(GLSLLexer.USAMPLER3D, parse(noImages).findType("voxelSampler"));
+        } finally {
+            TransformPatcher.clearCache();
+        }
+    }
+
+    @Test
+    void cachedGraphicsTransformsFollowIndependentBackendRequirements() {
+        String vertex = "#version 460 core\nvoid main() { gl_Position = vec4(0.0); }";
+        String fragment = """
+            #version 460 core
+            uniform sampler2D depthtex0;
+            uniform sampler2D gdepthtex;
+            layout(rgba32f) uniform image2D marks;
+            out vec4 color;
+            void main() {
+                vec4 sum;
+                sum += texture(depthtex0, vec2(0.0)) + texture(gdepthtex, vec2(1.0));
+                color = sum;
+                imageStore(marks, ivec2(gl_FragCoord.xy), vec4(1.0));
+            }
+            """;
+        try (var capabilities = mockStatic(RenderSystem.class, CALLS_REAL_METHODS)) {
+            capabilities.when(RenderSystem::getMaxShaderSourceVersion).thenReturn(460);
+            capabilities.when(RenderSystem::supportsImageLoadStore).thenReturn(true);
+            for (int flags = 0; flags < 8; flags++) {
+                boolean deduplicate = (flags & 1) != 0;
+                boolean initialize = (flags & 2) != 0;
+                boolean graphicsWrites = (flags & 4) != 0;
+                capabilities.when(RenderSystem::requiresSamplerAliasDedup).thenReturn(deduplicate);
+                capabilities.when(RenderSystem::requiresLocalZeroInit).thenReturn(initialize);
+                capabilities.when(RenderSystem::supportsGraphicsStageStorageWrites).thenReturn(graphicsWrites);
+
+                var stages = TransformPatcher.patchComposite(vertex, null, fragment);
+                assertSame(stages, TransformPatcher.patchComposite(vertex, null, fragment));
+                var tree = ShaderParser.parseShader(stages.get(PatchShaderType.FRAGMENT)).full();
+                assertEquals(!deduplicate, new Transformer(tree).hasVariable("gdepthtex"));
+                assertEquals(initialize, declarator(tree, "sum").initializer() != null);
+                assertEquals(graphicsWrites, calls(stages.get(PatchShaderType.FRAGMENT)).stream().anyMatch("imageStore"::equals));
+                assertEquals(graphicsWrites ? null : RwImageStoreExtractor.RwExtractMode.COMPOSITE_FSH,
+                    RwImageStoreExtractor.parseSentinel(stages.get(PatchShaderType.COMPUTE)));
+            }
+        } finally {
+            TransformPatcher.clearCache();
+        }
+    }
+
+    @Test
+    void computeLocalsFollowTheBackendAcrossCacheHits() {
+        String source = """
+            #version 430 core
+            layout(local_size_x = 1) in;
+            layout(rgba32f) uniform image2D target;
+            void main() { vec4 sum; imageStore(target, ivec2(0), sum); }
+            """;
+        try (var capabilities = mockStatic(RenderSystem.class, CALLS_REAL_METHODS)) {
+            capabilities.when(RenderSystem::getMaxShaderSourceVersion).thenReturn(460);
+            capabilities.when(RenderSystem::requiresLocalZeroInit).thenReturn(false);
+            var plain = TransformPatcher.patchCompute("sum", source, TextureStage.SETUP, null);
+            assertNull(declarator(ShaderParser.parseShader(plain).full(), "sum").initializer());
+            capabilities.when(RenderSystem::requiresLocalZeroInit).thenReturn(true);
+            var initialized = TransformPatcher.patchCompute("sum", source, TextureStage.SETUP, null);
+            assertEquals("vec4(0)", declarator(ShaderParser.parseShader(initialized).full(), "sum").initializer().getText());
+            capabilities.when(RenderSystem::requiresLocalZeroInit).thenReturn(false);
+            assertSame(plain, TransformPatcher.patchCompute("sum", source, TextureStage.SETUP, null));
+        } finally {
+            TransformPatcher.clearCache();
+        }
     }
 
     @ParameterizedTest
