@@ -1,13 +1,18 @@
 package com.gtnewhorizons.angelica.glsm.backend;
 
-import org.lwjgl.glfw.GLFWVidMode;
 import org.lwjgl.glfw.GLFW;
+import org.lwjgl.glfw.GLFWVidMode;
+import org.lwjgl.input.Keyboard;
+import org.lwjgl.input.Mouse;
 import org.lwjgl.opengl.Display;
+import org.lwjgl.system.Platform;
 
 import java.util.List;
 
 /** GLFW window operations used by the existing LWJGL runtime. */
 public final class GlfwWindowBackend implements WindowBackend {
+    private final WindowEventQueue events = new WindowEventQueue();
+
     @Override
     public long currentContextHandle() {
         return GLFW.glfwGetCurrentContext();
@@ -56,6 +61,34 @@ public final class GlfwWindowBackend implements WindowBackend {
 
     @Override
     public void pumpMessages() {
+        events.clear();
+        Display.processMessages();
+    }
+
+    @Override
+    public void beforePresent(boolean processMessages) {
+        events.clear();
+        if (!processMessages) return;
+        Display.processMessages();
+        if (Platform.get() == Platform.WINDOWS && activeGameWindow()) {
+            events.record(Display.getWindow(), Display.getWidth(), Display.getHeight(), System.nanoTime());
+        }
+    }
+
+    private static boolean activeGameWindow() {
+        return Display.getWindow() != 0L && Display.isActive() && Display.isVisible()
+                && Mouse.isGrabbed() && !Display.wasResized();
+    }
+
+    @Override
+    public void pumpAfterPresent() {
+        // PeekMessage can dispatch sent messages synchronously. Recheck focus and size after the peek.
+        if (events.take(System.nanoTime()) && WindowEventQueue.empty() && activeGameWindow()
+                && events.matches(Display.getWindow(), Display.getWidth(), Display.getHeight())) {
+            Keyboard.poll();
+            Mouse.poll();
+            return;
+        }
         Display.processMessages();
     }
 }

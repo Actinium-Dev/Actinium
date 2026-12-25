@@ -42,7 +42,13 @@ public final class FramePacer {
         @Override public int displayGeneration() { return RENDER_BACKEND.displayGeneration(); }
         @Override public void awaitPresent() { RENDER_BACKEND.awaitPresent(); }
         @Override public void readGateSample(GateSample out) { RENDER_BACKEND.readGateSample(out); }
-        @Override public void pumpDisplayMessages() { GLStateManager.pumpDisplayMessages(); }
+        @Override public void pumpDisplayMessages() {
+            if (core.effectiveCapHz() == 0 && effectiveVSyncMode() == VSyncMode.OFF) {
+                RENDER_BACKEND.pumpAfterPresent();
+            } else {
+                GLStateManager.pumpDisplayMessages();
+            }
+        }
         @Override public void parkNanos(long nanos) { RENDER_BACKEND.parkNanos(nanos); }
         @Override public long nanoTime() { return System.nanoTime(); }
     }

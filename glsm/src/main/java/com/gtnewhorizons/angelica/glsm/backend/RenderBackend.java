@@ -397,6 +397,16 @@ public abstract class RenderBackend {
         WindowBackends.get().pumpMessages();
     }
 
+    /** Called on the main thread before a regular window swap, including updates that skip event processing. */
+    public void beforePresent(boolean processMessages) {
+        if (processMessages) pumpDisplayMessages();
+    }
+
+    /** Polls input after an uncapped swap. Backends without a cheaper second poll dispatch as usual. */
+    public void pumpAfterPresent() {
+        pumpDisplayMessages();
+    }
+
     private boolean presentSuppressed;
 
     /** Prevents presentation while intermediate passes still need the current frame. */
