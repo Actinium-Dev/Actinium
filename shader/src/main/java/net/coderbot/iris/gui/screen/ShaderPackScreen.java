@@ -10,6 +10,7 @@ import net.coderbot.iris.Iris;
 import net.coderbot.iris.config.IrisConfig;
 import net.coderbot.iris.gui.GuiUtil;
 import net.coderbot.iris.gui.NavigationController;
+import net.coderbot.iris.gui.ShaderLoadFailure;
 import net.coderbot.iris.gui.element.ShaderPackOptionList;
 import net.coderbot.iris.gui.element.ShaderPackSelectionList;
 import net.coderbot.iris.gui.element.shaderselection.ShaderPackEntry;
@@ -697,7 +698,7 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
         } catch (IOException e) {
             Iris.logger.error("Failed to apply shader pack selection", e);
             refreshForChangedPack();
-            displayNotification(I18n.format("options.iris.shaderPackSelection.applyFailed"));
+            this.mc.displayGuiScreen(ShaderLoadFailure.screenOver(this));
             return false;
         }
 

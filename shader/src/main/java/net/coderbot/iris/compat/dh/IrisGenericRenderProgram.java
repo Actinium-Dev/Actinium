@@ -19,11 +19,10 @@ import com.seibel.distanthorizons.api.objects.render.DhApiRenderableBoxGroupShad
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
 import net.coderbot.iris.gl.blending.BufferBlendOverride;
+import net.coderbot.iris.gl.program.ProgramBuilder;
 import net.coderbot.iris.gl.program.ProgramImages;
 import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.program.ProgramUniforms;
-import net.coderbot.iris.gl.shader.GlShader;
-import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.gl.state.FogMode;
 import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
 import net.coderbot.iris.pipeline.PatchedShaderPrinter;
@@ -43,7 +42,6 @@ import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
-import org.lwjgl.opengl.GL20;
 
 import java.nio.FloatBuffer;
 import java.util.List;
@@ -79,57 +77,17 @@ public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgra
 
     private IrisGenericRenderProgram(String name, boolean isShadowPass, boolean translucent, BlendModeOverride override, BufferBlendOverride[] bufferBlendOverrides, String vertex, String tessControl, String tessEval, String geometry, String fragment, CustomUniforms customUniforms, DeferredWorldRenderingPipeline pipeline, ProgramSource source) {
         shadow = isShadowPass;
-        id = GLSMPrograms.glCreateProgram();
-
-        GLSMPrograms.glBindAttribLocation(this.id, 0, "vPosition");
-        GLSMPrograms.glBindAttribLocation(this.id, 1, "iris_color");
-        GLSMPrograms.glBindAttribLocation(this.id, 2, "aScale");
-        GLSMPrograms.glBindAttribLocation(this.id, 3, "aTranslateChunk");
-        GLSMPrograms.glBindAttribLocation(this.id, 4, "aTranslateSubChunk");
-        GLSMPrograms.glBindAttribLocation(this.id, 5, "aMaterial");
-
+        id = ProgramBuilder.compileGraphics(source.getName(), null, vertex, geometry, tessControl, tessEval, fragment,
+            GLSMPrograms::glShaderSource, program -> {
+                GLSMPrograms.glBindAttribLocation(program, 0, "vPosition");
+                GLSMPrograms.glBindAttribLocation(program, 1, "iris_color");
+                GLSMPrograms.glBindAttribLocation(program, 2, "aScale");
+                GLSMPrograms.glBindAttribLocation(program, 3, "aTranslateChunk");
+                GLSMPrograms.glBindAttribLocation(program, 4, "aTranslateSubChunk");
+                GLSMPrograms.glBindAttribLocation(program, 5, "aMaterial");
+            });
         this.bufferBlendOverrides = bufferBlendOverrides;
-
-        GlShader vert = new GlShader(ShaderType.VERTEX, name + ".vsh", vertex);
-        GLSMPrograms.glAttachShader(id, vert.getHandle());
-
-        GlShader tessCont = null;
-        if (tessControl != null) {
-            tessCont = new GlShader(ShaderType.TESSELATION_CONTROL, name + ".tcs", tessControl);
-            GLSMPrograms.glAttachShader(id, tessCont.getHandle());
-        }
-
-        GlShader tessE = null;
-        if (tessEval != null) {
-            tessE = new GlShader(ShaderType.TESSELATION_EVAL, name + ".tes", tessEval);
-            GLSMPrograms.glAttachShader(id, tessE.getHandle());
-        }
-
-        GlShader geom = null;
-        if (geometry != null) {
-            geom = new GlShader(ShaderType.GEOMETRY, name + ".gsh", geometry);
-            GLSMPrograms.glAttachShader(id, geom.getHandle());
-        }
-
-        GlShader frag = new GlShader(ShaderType.FRAGMENT, name + ".fsh", fragment);
-        GLSMPrograms.glAttachShader(id, frag.getHandle());
-
-        GLSMPrograms.glLinkProgram(this.id);
-        int status = GLSMPrograms.glGetProgrami(this.id, GL20.GL_LINK_STATUS);
-        if (status != 1) {
-            String message = "Shader link error in Iris DH program! Details: " + GLSMPrograms.glGetProgramInfoLog(this.id, 9999);
-            this.free();
-            throw new RuntimeException(message);
-        } else {
-            GLSMPrograms.glUseProgram(this.id);
-        }
-
-        vert.destroy();
-        frag.destroy();
-
-        if (tessCont != null) tessCont.destroy();
-        if (tessE != null) tessE.destroy();
-        if (geom != null) geom.destroy();
+        GLSMPrograms.glUseProgram(id);
 
         blend = override;
         ProgramUniforms.Builder uniformBuilder = ProgramUniforms.builder(name, id);

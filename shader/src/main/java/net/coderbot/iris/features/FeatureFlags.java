@@ -6,6 +6,7 @@ import net.minecraft.client.resources.I18n;
 import org.apache.commons.lang3.text.WordUtils;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.function.BooleanSupplier;
 
 public enum FeatureFlags {
@@ -59,7 +60,7 @@ public enum FeatureFlags {
 	}
 
 	public String getHumanReadableName() {
-		return WordUtils.capitalize(name().replace("_", " ").toLowerCase());
+		return WordUtils.capitalize(name().replace("_", " ").toLowerCase(Locale.ROOT));
 	}
 
 	public boolean isUsable() {
@@ -71,12 +72,19 @@ public enum FeatureFlags {
 		return flag == UNKNOWN || !flag.isUsable();
 	}
 
+	public static List<String> missingFeatures(List<String> required) {
+		return required.stream().filter(FeatureFlags::isInvalid).map(name -> {
+			FeatureFlags flag = getValue(name);
+			return flag == UNKNOWN ? name : flag.getHumanReadableName();
+		}).toList();
+	}
+
 	public static FeatureFlags getValue(String value) {
 		if (value.equalsIgnoreCase("TESSELATION_SHADERS")) {
 			value = "TESSELLATION_SHADERS";
 		}
 		try {
-			return FeatureFlags.valueOf(value.toUpperCase(java.util.Locale.US));
+			return FeatureFlags.valueOf(value.toUpperCase(Locale.US));
 		} catch (IllegalArgumentException e) {
 			return FeatureFlags.UNKNOWN;
 		}

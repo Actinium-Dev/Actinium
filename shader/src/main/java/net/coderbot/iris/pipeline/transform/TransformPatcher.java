@@ -9,6 +9,8 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
 import net.coderbot.iris.gl.image.ImageInformation;
+import net.coderbot.iris.gl.shader.ShaderCompileException;
+import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.helpers.Tri;
@@ -24,6 +26,7 @@ import net.coderbot.iris.shaderpack.ComputeSource;
 import net.coderbot.iris.shaderpack.ProgramSet;
 import net.coderbot.iris.shaderpack.ProgramSource;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
 import java.util.EnumMap;
@@ -146,11 +149,11 @@ public class TransformPatcher {
     }
 
     private static Map<PatchShaderType, String> transform(String vertex, String geometry, String tessControl, String tessEval, String fragment, Parameters parameters) {
-        return transform(vertex, geometry, tessControl, tessEval, fragment, parameters, Map.of());
+        return transform(null, vertex, geometry, tessControl, tessEval, fragment, parameters, Map.of());
     }
 
     private static Map<PatchShaderType, String> transform(ProgramSource source, Parameters parameters) {
-        return transform(source.getVertexSource().orElse(null), source.getGeometrySource().orElse(null),
+        return transform(source.getName(), source.getVertexSource().orElse(null), source.getGeometrySource().orElse(null),
             source.getTessControlSource().orElse(null), source.getTessEvalSource().orElse(null), source.getFragmentSource().orElse(null),
             parameters, glesImageFormats(source.getParent()));
     }
@@ -159,7 +162,7 @@ public class TransformPatcher {
         return RenderSystem.isGLES() && programs != null ? programs.getPackDirectives().getGlesImageFormats() : Map.of();
     }
 
-    private static Map<PatchShaderType, String> transform(String vertex, String geometry, String tessControl, String tessEval,
+    private static Map<PatchShaderType, String> transform(@Nullable String name, String vertex, String geometry, String tessControl, String tessEval,
                                                          String fragment, Parameters parameters, Map<String, InternalTextureFormat> glesImageFormats) {
         if (vertex == null && geometry == null && tessControl == null && tessEval == null && fragment == null) {
             return null;
@@ -175,7 +178,7 @@ public class TransformPatcher {
         }
 
         final long transformStart = logCacheEvents ? System.nanoTime() : 0L;
-        final Map<PatchShaderType, String> transformed = ShaderTransformer.transform(vertex, geometry, tessControl, tessEval,
+        final Map<PatchShaderType, String> transformed = ShaderTransformer.transform(name, vertex, geometry, tessControl, tessEval,
             fragment, parameters, glesImageFormats);
         if (!useCache) {
             return finishWithoutCache(transformed, CacheDomain.GRAPHICS, transformStart, logCacheEvents);
@@ -309,7 +312,7 @@ public class TransformPatcher {
     }
 
     public static Map<PatchShaderType, String> patchCeleritasTerrain(ProgramSource source, boolean chunkFade) {
-        return transform(source.getVertexSource().orElse(null), source.getGeometrySource().orElse(null), null, null,
+        return transform(source.getName(), source.getVertexSource().orElse(null), source.getGeometrySource().orElse(null), null, null,
             source.getFragmentSource().orElse(null), new CeleritasTerrainParameters(Patch.CELERITAS_TERRAIN, chunkFade), glesImageFormats(source.getParent()));
     }
 
@@ -330,8 +333,8 @@ public class TransformPatcher {
     public static Map<PatchShaderType, String> patchDHTerrain(
         String name, String vertex, String tessControl, String tessEval, String geometry, String fragment,
         Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap) {
-        return transform(vertex, geometry, tessControl, tessEval, fragment,
-            new DHParameters(Patch.DH_TERRAIN, textureMap));
+        return transform(name, vertex, geometry, tessControl, tessEval, fragment,
+            new DHParameters(Patch.DH_TERRAIN, textureMap), Map.of());
     }
 
     public static Map<PatchShaderType, String> patchDHTerrain(ProgramSource source,
@@ -343,9 +346,8 @@ public class TransformPatcher {
     public static Map<PatchShaderType, String> patchDHGeneric(
         String name, String vertex, String tessControl, String tessEval, String geometry, String fragment,
         Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap) {
-        return transform(vertex, geometry, tessControl, tessEval, fragment,
-            new DHParameters(Patch.DH_GENERIC, textureMap));
-
+        return transform(name, vertex, geometry, tessControl, tessEval, fragment,
+            new DHParameters(Patch.DH_GENERIC, textureMap), Map.of());
     }
 
     public static Map<PatchShaderType, String> patchDHGeneric(ProgramSource source,
@@ -393,8 +395,12 @@ public class TransformPatcher {
     static String patchCompute(String name, String compute, TextureStage stage,
                                Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap,
                                Map<String, InternalTextureFormat> colorImageFormats) {
-        Map<PatchShaderType, String> result = transformCompute(compute, new ComputeParameters(Patch.COMPUTE, stage, textureMap, colorImageFormats));
-        return result != null ? result.get(PatchShaderType.COMPUTE) : null;
+        try {
+            Map<PatchShaderType, String> result = transformCompute(compute, new ComputeParameters(Patch.COMPUTE, stage, textureMap, colorImageFormats));
+            return result != null ? result.get(PatchShaderType.COMPUTE) : null;
+        } catch (RuntimeException e) {
+            throw ShaderCompileException.wrap(ShaderType.COMPUTE.fileName(name), e);
+        }
     }
 
     public static void clearCache() {

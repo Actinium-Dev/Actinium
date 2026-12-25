@@ -3,9 +3,11 @@ package net.coderbot.iris.pipeline.transform;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import net.coderbot.iris.gl.shader.ShaderCompileException;
 import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.helpers.Tri;
 import net.coderbot.iris.pipeline.transform.parameter.ComputeParameters;
+import net.coderbot.iris.shaderpack.ProgramSource;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -131,6 +133,38 @@ class TransformPatcherCacheTest {
         assertNotNull(computeShadow);
         assertTrue(computePrepare.contains("prepareTexture"), computePrepare);
         assertTrue(computeShadow.contains("shadowTexture"), computeShadow);
+    }
+
+    @Test
+    void failedGraphicsTransformsIdentifyTheStageEvenWhenTheSourcesMatch() {
+        var composite = new ProgramSource("composite1", VERTEX, null, null, null, "void main() {}", null, null, null);
+        var terrain = new ProgramSource("gbuffers_terrain", VERTEX, null, null, null, "void main() {}", null, null, null);
+        ShaderCompileException compositeFailure = assertThrows(ShaderCompileException.class,
+            () -> TransformPatcher.patchComposite(composite, TextureStage.COMPOSITE_AND_FINAL, null));
+        ShaderCompileException terrainFailure = assertThrows(ShaderCompileException.class,
+            () -> TransformPatcher.patchCeleritasTerrain(terrain, false));
+
+        assertEquals("composite1.fsh", compositeFailure.getFile());
+        assertEquals("gbuffers_terrain.fsh", terrainFailure.getFile());
+        assertEquals(compositeFailure.getCause().getMessage(), terrainFailure.getCause().getMessage());
+    }
+
+    @Test
+    void dhTransformReportsTheInputStageBeforeLinking() {
+        ShaderCompileException failure = assertThrows(ShaderCompileException.class,
+            () -> TransformPatcher.patchDHTerrain("dh_terrain", "void main() {}", null, null, null, FRAGMENT, null));
+
+        assertEquals("dh_terrain.vsh", failure.getFile());
+        assertTrue(failure.getCause() instanceof IllegalArgumentException);
+    }
+
+    @Test
+    void failedComputeTransformIdentifiesTheShaderAndKeepsTheParserFailure() {
+        ShaderCompileException failure = assertThrows(ShaderCompileException.class,
+            () -> TransformPatcher.patchCompute("shadowcomp_a", "void main() {}", TextureStage.SHADOWCOMP, null));
+
+        assertEquals("shadowcomp_a.csh", failure.getFile());
+        assertTrue(failure.getCause() instanceof IllegalArgumentException);
     }
 
     @Test

@@ -14,6 +14,8 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.KHRDebug;
 
+import java.util.function.IntConsumer;
+
 public class ProgramCreator {
 
 	private static final Logger LOGGER = LogManager.getLogger("ProgramCreator");
@@ -47,7 +49,13 @@ public class ProgramCreator {
 	public static int load(String name, ProgramBinaryCache.Key cacheKey) {
 		final int program = ProgramBinaryCache.load(cacheKey);
 		if (program != 0) {
-			GLDebug.nameObject(KHRDebug.GL_PROGRAM, program, name);
+			try {
+				GLDebug.nameObject(KHRDebug.GL_PROGRAM, program, name);
+			} catch (RuntimeException | Error failure) {
+				GLSMPrograms.glDeleteProgram(program);
+				if (failure instanceof RuntimeException error) throw ShaderCompileException.wrap(name, error);
+				throw failure;
+			}
 		}
 		return program;
 	}
@@ -57,11 +65,21 @@ public class ProgramCreator {
 	}
 
 	public static int create(String name, @Nullable ProgramBinaryCache.Key cacheKey, GlShader... shaders) {
-		int program = GLSMPrograms.glCreateProgram();
+        return createWithBindings(name, cacheKey, ProgramCreator::bindDefaultAttributes, shaders);
+    }
+
+    public static void bindDefaultAttributes(int program) {
+        for (AttributeBinding binding : ATTRIBUTE_BINDINGS) {
+            RenderSystem.bindAttributeLocation(program, binding.location(), binding.name());
+        }
+    }
+
+    public static int createWithBindings(String name, @Nullable ProgramBinaryCache.Key cacheKey,
+                                         IntConsumer bindAttributes, GlShader... shaders) {
+        int program = 0;
         try {
-            for (AttributeBinding binding : ATTRIBUTE_BINDINGS) {
-                RenderSystem.bindAttributeLocation(program, binding.location(), binding.name());
-            }
+            program = GLSMPrograms.glCreateProgram();
+            bindAttributes.accept(program);
             for (GlShader shader : shaders) GLSMPrograms.glAttachShader(program, shader.getHandle());
             GLSMPrograms.glLinkProgram(program);
             GLDebug.nameObject(KHRDebug.GL_PROGRAM, program, name);
@@ -69,12 +87,13 @@ public class ProgramCreator {
             String log = RenderSystem.getProgramInfoLog(program);
             if (!log.isEmpty()) LOGGER.warn("Program link log for {}: {}", name, log);
             if (GLSMPrograms.glGetProgrami(program, GL20.GL_LINK_STATUS) != GL11.GL_TRUE) {
-                throw new IllegalStateException("Shader program linking failed for " + name + ": " + log);
+                throw new ShaderCompileException(name, log);
             }
             if (cacheKey != null) ProgramBinaryCache.save(cacheKey, program);
             return program;
         } catch (RuntimeException | Error failure) {
-            GLSMPrograms.glDeleteProgram(program);
+            if (program != 0) GLSMPrograms.glDeleteProgram(program);
+            if (failure instanceof RuntimeException error) throw ShaderCompileException.wrap(name, error);
             throw failure;
         }
 	}

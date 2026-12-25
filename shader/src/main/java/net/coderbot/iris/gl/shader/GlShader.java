@@ -13,6 +13,7 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.KHRDebug;
 
 import java.util.Locale;
+import java.util.function.BiConsumer;
 
 public class GlShader extends GlResource {
     private static final Logger LOGGER = LogManager.getLogger("GlShader");
@@ -20,26 +21,31 @@ public class GlShader extends GlResource {
     private final String name;
 
     public GlShader(ShaderType type, String name, String src) {
-    	super(createShader(type, name, src));
+        this(type, name, src, GLSMPrograms::glShaderSource);
+    }
 
+    public GlShader(ShaderType type, String name, String src, BiConsumer<Integer, String> uploadSource) {
+        super(createShader(type, name, src, uploadSource));
         this.name = name;
     }
 
-    private static int createShader(ShaderType type, String name, String src) {
-        final int handle = GLSMPrograms.glCreateShader(type.id);
+    private static int createShader(ShaderType type, String name, String src, BiConsumer<Integer, String> uploadSource) {
+        int handle = 0;
         try {
-            GLSMPrograms.glShaderSource(handle, src);
+            handle = GLSMPrograms.glCreateShader(type.id);
+            uploadSource.accept(handle, src);
             GLSMPrograms.glCompileShader(handle);
             GLDebug.nameObject(KHRDebug.GL_SHADER, handle, name + "(" + type.name().toLowerCase(Locale.ROOT) + ")");
 
             final String log = RenderSystem.getShaderInfoLog(handle);
             if (!log.isEmpty()) LOGGER.warn("Shader compilation log for {}: {}", name, log);
             if (GLSMPrograms.glGetShaderi(handle, GL20.GL_COMPILE_STATUS) != GL11.GL_TRUE) {
-                throw new IllegalStateException("Shader compilation failed for " + name + ": " + log);
+                throw new ShaderCompileException(name, log);
             }
             return handle;
         } catch (RuntimeException | Error failure) {
-            GLSMPrograms.glDeleteShader(handle);
+            if (handle != 0) GLSMPrograms.glDeleteShader(handle);
+            if (failure instanceof RuntimeException error) throw ShaderCompileException.wrap(name, error);
             throw failure;
         }
     }
