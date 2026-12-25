@@ -8,6 +8,7 @@ import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL20;
 
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.beforeUncapturedStateChange;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ctx;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.disableAlphaTest;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.disableBlend;
@@ -31,6 +32,7 @@ import static com.gtnewhorizons.angelica.glsm.GLStateManager.enableLighting;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.enableRescaleNormal;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.enableScissorTest;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.enableTexture;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.isCachingEnabled;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.shouldBypassCache;
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
@@ -225,7 +227,7 @@ public final class GLSMEnable {
         return switch (cap) {
             case GL11.GL_ALPHA_TEST -> ctx().alphaTest.isEnabled();
             case GL11.GL_AUTO_NORMAL -> ctx().autoNormalState.isEnabled();
-            case GL11.GL_BLEND -> ctx().blendMode.isEnabled();
+            case GL11.GL_BLEND -> isBufferBlendEnabled(ctx(), 0);
             case GL11.GL_COLOR_MATERIAL -> ctx().colorMaterial.isEnabled();
             case GL11.GL_COLOR_LOGIC_OP -> ctx().colorLogicOpState.isEnabled();
             case GL14.GL_COLOR_SUM -> ctx().colorSumState.isEnabled();
@@ -296,26 +298,51 @@ public final class GLSMEnable {
 
     public static boolean glIsEnabledi(int cap, int index) {
         GLStateManager.rejectExitCapture();
+        final GLContextState glCtx = ctx();
+        if (cap == GL11.GL_BLEND && !shouldBypassCache() && GLSMBlend.validDrawBufferIndex(glCtx, index)
+            && glCtx.blendMode.isStateKnown()) {
+            return isBufferBlendEnabled(glCtx, index);
+        }
         return RENDER_BACKEND.isEnabledIndexed(cap, index);
     }
 
+    static boolean isBufferBlendEnabled(GLContextState glCtx, int index) {
+        final Boolean indexed = glCtx.bufferBlendEnables.get(index);
+        return indexed == null ? glCtx.blendMode.isEnabled() : indexed;
+    }
+
     public static void glEnablei(int cap, int index) {
-        rejectExitCapture();
-        RENDER_BACKEND.enablei(cap, index);
-        markIndexedCapUnknown(cap);
+        setIndexedEnabled(cap, index, true);
     }
 
     public static void glDisablei(int cap, int index) {
-        rejectExitCapture();
-        RENDER_BACKEND.disablei(cap, index);
-        markIndexedCapUnknown(cap);
+        setIndexedEnabled(cap, index, false);
     }
 
-    private static void markIndexedCapUnknown(int cap) {
-        if (cap == GL11.GL_BLEND) {
-            ctx().blendMode.setUnknownState();
+    private static void setIndexedEnabled(int cap, int index, boolean enabled) {
+        rejectExitCapture();
+        if (cap == GL11.GL_BLEND && isCachingEnabled()) {
+            final GLContextState glCtx = ctx();
+            if (GLSMBlend.validDrawBufferIndex(glCtx, index) && !Boolean.valueOf(enabled).equals(glCtx.bufferBlendEnables.get(index))) {
+                beforeUncapturedStateChange();
+                glCtx.bufferBlendEnables.set(index, enabled);
+            }
         } else if (cap == GL11.GL_SCISSOR_TEST) {
             ctx().scissorTest.setUnknownState();
         }
+        issueIndexedEnable(cap, index, enabled);
+    }
+
+    static void replayBufferBlendEnables(GLContextState glCtx) {
+        if (!glCtx.bufferBlendEnables.hasOverrides()) return;
+        for (var iterator = glCtx.bufferBlendEnables.entries().fastIterator(); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            issueIndexedEnable(GL11.GL_BLEND, entry.getIntKey(), entry.getValue());
+        }
+    }
+
+    private static void issueIndexedEnable(int cap, int index, boolean enabled) {
+        if (enabled) RENDER_BACKEND.enablei(cap, index);
+        else RENDER_BACKEND.disablei(cap, index);
     }
 }
