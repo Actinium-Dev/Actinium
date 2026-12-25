@@ -503,8 +503,18 @@ public final class Lwjgl2GLRenderBackend extends RenderBackend {
     }
 
     @Override
+    public void texImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, long pixelBufferOffset) {
+        GL11.glTexImage1D(target, level, internalFormat, width, border, format, type, pixelBufferOffset);
+    }
+
+    @Override
     public void texImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, ByteBuffer pixels) {
         GL12.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels);
+    }
+
+    @Override
+    public void texImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, long pixelBufferOffset) {
+        GL12.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixelBufferOffset);
     }
 
     @Override
@@ -518,6 +528,11 @@ public final class Lwjgl2GLRenderBackend extends RenderBackend {
     }
 
     @Override
+    public void texSubImage1D(int target, int level, int xoffset, int width, int format, int type, long pboOffset) {
+        GL11.glTexSubImage1D(target, level, xoffset, width, format, type, pboOffset);
+    }
+
+    @Override
     public void texSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, long pboOffset) {
         GL11.glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pboOffset);
     }
@@ -526,6 +541,11 @@ public final class Lwjgl2GLRenderBackend extends RenderBackend {
     public void texSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type,
             ByteBuffer pixels) {
         GL12.glTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels);
+    }
+
+    @Override
+    public void texSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type, long pboOffset) {
+        GL12.glTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pboOffset);
     }
 
     @Override

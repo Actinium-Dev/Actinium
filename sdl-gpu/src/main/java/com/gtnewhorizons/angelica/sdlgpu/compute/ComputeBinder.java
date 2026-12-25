@@ -404,6 +404,9 @@ public final class ComputeBinder implements ComputeDispatchSink {
     }
 
     void prepareTexture(ContextState st, int texture) {
+        if (texture != 0 && FBOClearTracker.hasPendingClears(st)) {
+            imageClears.materializePendingClearForTexture(st, resourceManager.getTextureHandle(texture));
+        }
         samplerBinder.prepareTexture(st, texture);
     }
 

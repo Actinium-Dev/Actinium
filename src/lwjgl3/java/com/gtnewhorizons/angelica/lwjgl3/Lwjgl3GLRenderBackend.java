@@ -688,10 +688,24 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     }
 
     @Override
+    public void texImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, long pixelBufferOffset) {
+        if (recordProxy(target, level, internalFormat, width, 1, 1)) return;
+        if (gles != null) GlesPixelTransfer.texImage2D(GL11C.GL_TEXTURE_2D, level, internalFormat, width, 1, border, format, type, pixelBufferOffset);
+        else GL11C.glTexImage1D(target, level, internalFormat, width, border, format, type, pixelBufferOffset);
+    }
+
+    @Override
     public void texImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, ByteBuffer pixels) {
         if (recordProxy(target, level, internalFormat, width, height, depth)) return;
         if (gles != null) GlesPixelTransfer.texImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels);
         else GL12C.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels);
+    }
+
+    @Override
+    public void texImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, long pixelBufferOffset) {
+        if (recordProxy(target, level, internalFormat, width, height, depth)) return;
+        if (gles != null) GlesPixelTransfer.texImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixelBufferOffset);
+        else GL12C.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixelBufferOffset);
     }
 
     @Override
@@ -708,6 +722,12 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     }
 
     @Override
+    public void texSubImage1D(int target, int level, int xoffset, int width, int format, int type, long pboOffset) {
+        if (gles != null) GlesPixelTransfer.texSubImage2D(GL11C.GL_TEXTURE_2D, level, xoffset, 0, width, 1, format, type, pboOffset);
+        else GL11C.glTexSubImage1D(target, level, xoffset, width, format, type, pboOffset);
+    }
+
+    @Override
     public void texSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, long pboOffset) {
         if (gles != null) GlesPixelTransfer.texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pboOffset);
         else GL11C.glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pboOffset);
@@ -718,6 +738,12 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
             ByteBuffer pixels) {
         if (gles != null) GlesPixelTransfer.texSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels);
         else GL12C.glTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels);
+    }
+
+    @Override
+    public void texSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type, long pboOffset) {
+        if (gles != null) GlesPixelTransfer.texSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pboOffset);
+        else GL12C.glTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pboOffset);
     }
 
     @Override

@@ -21,6 +21,7 @@ import com.gtnewhorizons.angelica.sdlgpu.util.ThreadRegistry;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.lwjgl.opengl.GL30;
@@ -86,6 +87,11 @@ public final class FrameManager {
 
     private boolean submitTracked(FrameState f, long cb) {
         interruptComputeBatch(f);
+        if (cb == f.commandBuffer) {
+            if (f.requiredTextureUploadSeq != 0) resourceManager.awaitTextureUpload(f.requiredTextureUploadSeq);
+            f.requiredTextureUploadSeq = 0;
+            f.textureUses.clear();
+        }
         if (!f.wantFenceOnNextSubmit) return Submits.submit(cb);
         f.wantFenceOnNextSubmit = false;
         if (f.lastAcquiredFence != 0) device.fenceReleaser().release(f.lastAcquiredFence);
@@ -218,6 +224,7 @@ public final class FrameManager {
             throw new RuntimeException("Failed to acquire GPU command buffer: " + SDLError.SDL_GetError());
         }
 
+        f.textureUploadSeqs.clear();
         f.swapchainUnavailable = false;
         f.presentedThisFrame = false;
 
@@ -1027,6 +1034,9 @@ public final class FrameManager {
         public final long[] uniformBlockBytesThisFrame = new long[2];
         public final int[] passEndCauseCountsThisFrame = new int[PASS_END_CAUSE_COUNT];
         public final UploadArena arena = new UploadArena();
+        public final LongOpenHashSet textureUses = new LongOpenHashSet();
+        public final Long2LongOpenHashMap textureUploadSeqs = new Long2LongOpenHashMap();
+        public long requiredTextureUploadSeq;
         public final LongArrayList pendingTexHandles = new LongArrayList();
         public final IntArrayList pendingTexX = new IntArrayList();
         public final IntArrayList pendingTexY = new IntArrayList();

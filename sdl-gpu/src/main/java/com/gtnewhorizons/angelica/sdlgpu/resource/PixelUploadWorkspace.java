@@ -13,9 +13,18 @@ public final class PixelUploadWorkspace implements IntFunction<NumericBuffer>, A
     private final NumericBuffer inputView = NumericKernels.buffer();
     private final NumericBuffer destinationView = NumericKernels.buffer();
     private ByteBuffer storage;
+    private ByteBuffer unpack;
 
     /** Creates an empty workspace; native storage is allocated only when conversion needs an output. */
     public PixelUploadWorkspace() {}
+
+    /** Pixel unpack input must survive conversions that resize the output buffer. */
+    public ByteBuffer unpackBuffer(int bytes) {
+        if (unpack == null || unpack.capacity() < bytes) {
+            unpack = MemoryUtilities.memRealloc(unpack, bytes);
+        }
+        return unpack.clear().limit(bytes);
+    }
 
     /** Borrows the result until the next conversion; uploads must copy it before that next call. */
     public ByteBuffer prepare(int format, int type, int destinationFormat, ByteBuffer source, int width, int height,
@@ -27,11 +36,36 @@ public final class PixelUploadWorkspace implements IntFunction<NumericBuffer>, A
     /** Uses the GL internal format to discard alpha when the SDL allocation has an extra channel. */
     public ByteBuffer prepare(int format, int type, ResourceManager.TextureMeta meta, ByteBuffer source,
         int width, int height, int depth, boolean volume, ContextState.PixelStoreState store) {
-        if (source != null && ColorUpload.supports(meta.sdlFormat())) {
+        if (source == null) return null;
+        if (ColorUpload.supports(meta.sdlFormat(), format, type, store)) {
             return ColorUpload.convert(format, type, meta.sdlFormat(), meta.glFormat(),
                 source, width, height, depth, volume, store, this);
         }
-        return prepare(format, type, meta.sdlFormat(), source, width, Math.multiplyExact(height, depth), store);
+        final int rows = Math.multiplyExact(height, depth);
+        if (!volume || store == null || (store.unpackSkipImages == 0 && (store.unpackImageHeight == 0 || store.unpackImageHeight == height))) {
+            return prepare(format, type, meta.sdlFormat(), source, width, rows, store);
+        }
+        // The row converter expects adjacent slices. Compact padded images before format conversion.
+        if (source.remaining() < PixelOps.unpackedBytes(width, height, depth, format, type, true, store)) {
+            throw new IllegalArgumentException("Pixel unpack layout exceeds source buffer");
+        }
+        final int pixel = PixelOps.glPixelSize(format, type);
+        final int rowBytes = Math.multiplyExact(width, pixel);
+        final int stride = PixelOps.alignedRowStride(store.unpackRowLength > 0 ? store.unpackRowLength : width, pixel, store.unpackAlignment);
+        final long sliceBytes = (long) stride * (store.unpackImageHeight > 0 ? store.unpackImageHeight : height);
+        final int start = source.position() + store.unpackSkipRows * stride + store.unpackSkipPixels * pixel;
+        final ByteBuffer packed = MemoryUtilities.memAlloc(Math.multiplyExact(rowBytes, rows));
+        ByteBuffer converted = null;
+        try {
+            for (int z = 0; z < depth; z++) {
+                final int offset = Math.toIntExact(start + (store.unpackSkipImages + (long) z) * sliceBytes);
+                NumericKernels.pixels().copyRows(source, offset, stride, packed, z * height * rowBytes, rowBytes, height);
+            }
+            converted = prepare(format, type, meta.sdlFormat(), packed, width, rows, null);
+            return converted;
+        } finally {
+            if (converted != packed) MemoryUtilities.memFree(packed);
+        }
     }
 
     /** Supplies reusable destination memory after the pixel converter determines its exact output size. */
@@ -58,5 +92,7 @@ public final class PixelUploadWorkspace implements IntFunction<NumericBuffer>, A
         destinationView.clear();
         MemoryUtilities.memFree(storage);
         storage = null;
+        MemoryUtilities.memFree(unpack);
+        unpack = null;
     }
 }

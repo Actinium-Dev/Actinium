@@ -108,6 +108,7 @@ final class ComputeImageBindings {
             final long handle = resources.ensureTextureUsage(id, required);
             if (handle == 0 || (resources.getTextureMeta(id).usage() & required) != required)
                 throw new IllegalArgumentException("Texture " + id + " cannot supply compute usage 0x" + Integer.toHexString(required));
+            resources.markTextureUsed(handle);
         }
         for (int i = 0; i < readers.length; i++) {
             if (SamplerOverflow.isMoved(map.roStorageTextureNames()[i])) {

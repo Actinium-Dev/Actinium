@@ -59,6 +59,26 @@ public final class FBOClearTracker {
         }
     }
 
+    public static void movePendingClears(ContextState st, long oldHandle, long newHandle) {
+        boolean moved = false;
+        if (st.pendingColorTextures.remove(oldHandle)) {
+            st.pendingColorTextures.add(newHandle);
+            st.pendingColorValues.put(newHandle, st.pendingColorValues.remove(oldHandle));
+            moved = true;
+        }
+        if (st.pendingDepthTextures.remove(oldHandle)) {
+            st.pendingDepthTextures.add(newHandle);
+            st.pendingDepthValues.put(newHandle, st.pendingDepthValues.remove(oldHandle));
+            moved = true;
+        }
+        if (st.pendingStencilTextures.remove(oldHandle)) {
+            st.pendingStencilTextures.add(newHandle);
+            st.pendingStencilValues.put(newHandle, st.pendingStencilValues.remove(oldHandle));
+            moved = true;
+        }
+        if (moved) st.pendingMutationGen++;
+    }
+
     public static boolean fboHasPendingClear(ContextState st, FboState fbo) {
         if (fbo.depthTexture != 0
             && (st.pendingDepthTextures.contains(fbo.depthTexture) || st.pendingStencilTextures.contains(fbo.depthTexture))) {
@@ -79,8 +99,12 @@ public final class FBOClearTracker {
         st.lastFlushedPendingMutationGen = st.pendingMutationGen;
     }
 
+    public static boolean hasPendingClears(ContextState st) {
+        return !st.pendingColorTextures.isEmpty() || !st.pendingDepthTextures.isEmpty() || !st.pendingStencilTextures.isEmpty();
+    }
+
     public void flushPendingClearsForBoundSamplers(ContextState st) {
-        if (st.pendingColorTextures.isEmpty() && st.pendingDepthTextures.isEmpty() && st.pendingStencilTextures.isEmpty()) return;
+        if (!hasPendingClears(st)) return;
 
         if (st.lastFlushedSamplerBindGen == st.samplerBindGen && st.lastFlushedProgram == st.boundProgram && st.lastFlushedPendingMutationGen == st.pendingMutationGen) {
             return;
@@ -96,54 +120,55 @@ public final class FBOClearTracker {
             return;
         }
 
-        final LongArrayList colorHandles = st.samplerFlushColorHandles;
-        final IntArrayList colorGlIds = st.samplerFlushColorGlIds;
-        final LongArrayList depthHandles = st.samplerFlushDepthHandles;
-        final IntArrayList depthGlIds = st.samplerFlushDepthGlIds;
-        colorHandles.clear();
-        colorGlIds.clear();
-        depthHandles.clear();
-        depthGlIds.clear();
-
-        final int fragSamplers = Math.min(prog.fragmentResources.numSamplers(), ContextState.MAX_SAMPLERS);
-        collectSamplerFlush(st, SamplerLookup.resolvedUnits(prog, true), fragSamplers, colorHandles, colorGlIds, depthHandles, depthGlIds);
-
-        final int vertSamplers = Math.min(prog.vertexResources.numSamplers(), ContextState.MAX_SAMPLERS);
-        collectSamplerFlush(st, SamplerLookup.resolvedUnits(prog, false), vertSamplers, colorHandles, colorGlIds, depthHandles, depthGlIds);
-
-        if (prog.hasReadMovedSamplers) {
-            final int[] fragMoved = SamplerLookup.movedSamplerUnits(prog, true);
-            collectSamplerFlush(st, fragMoved, fragMoved.length, colorHandles, colorGlIds, depthHandles, depthGlIds);
-            final int[] vertMoved = SamplerLookup.movedSamplerUnits(prog, false);
-            collectSamplerFlush(st, vertMoved, vertMoved.length, colorHandles, colorGlIds, depthHandles, depthGlIds);
-        }
-
-        if (!colorHandles.isEmpty() || !depthHandles.isEmpty()) {
-            materializeFlush(st, colorHandles, colorGlIds, depthHandles, depthGlIds);
+        if (collectBoundSamplerClears(st, prog)) {
+            if (frameManager.isRenderPassActive()) {
+                frameManager.endRenderPassIfActive(FrameManager.PASS_END_CLEAR);
+                // A vertex replay may consume clears or promote textures while the pass ends.
+                collectBoundSamplerClears(st, prog);
+            }
+            materializeFlush(st);
         }
         snapshotFlushGenerations(st);
     }
 
-    private void collectSamplerFlush(ContextState st, int[] samplerUnits, int samplerCount, LongArrayList colorHandles, IntArrayList colorGlIds, LongArrayList depthHandles, IntArrayList depthGlIds) {
-        for (int i = 0; i < samplerCount; i++) {
-            final int glTexId = st.boundTexture(samplerUnits[i]);
-            if (glTexId == 0) continue;
-            final long handle = resourceManager.getTextureHandle(glTexId);
-            if (handle == 0) continue;
-            if (st.pendingColorTextures.remove(handle)) {
-                colorHandles.add(handle);
-                colorGlIds.add(glTexId);
-            } else if (st.pendingDepthTextures.contains(handle) || st.pendingStencilTextures.contains(handle)) {
-                depthHandles.add(handle);
-                depthGlIds.add(glTexId);
-            }
+    private boolean collectBoundSamplerClears(ContextState st, ShaderManager.ProgramObject prog) {
+        st.samplerFlushColorHandles.clear();
+        st.samplerFlushColorGlIds.clear();
+        st.samplerFlushDepthHandles.clear();
+        collectStageClears(st, prog, true);
+        collectStageClears(st, prog, false);
+        return !st.samplerFlushColorHandles.isEmpty() || !st.samplerFlushDepthHandles.isEmpty();
+    }
+
+    private void collectStageClears(ContextState st, ShaderManager.ProgramObject prog, boolean fragment) {
+        final int[] units = SamplerLookup.resolvedUnits(prog, fragment);
+        for (int i = 0; i < Math.min(units.length, ContextState.MAX_SAMPLERS); i++) {
+            collectPendingClear(st, st.boundTexture(units[i]));
+        }
+        final int count = (fragment ? prog.fragmentImageNames : prog.vertexImageNames).size();
+        for (int i = 0; i < count; i++) {
+            collectPendingClear(st, SamplerLookup.imageSlotTexture(st, prog, fragment, i));
         }
     }
 
-    private void materializeFlush(ContextState st, LongArrayList colorHandles, IntArrayList colorGlIds, LongArrayList depthHandles, IntArrayList depthGlIds) {
-        frameManager.endRenderPassIfActive(FrameManager.PASS_END_CLEAR);
+    private void collectPendingClear(ContextState st, int glId) {
+        if (glId == 0) return;
+        final long handle = resourceManager.getTextureHandle(glId);
+        if (st.pendingColorTextures.contains(handle) && !st.samplerFlushColorHandles.contains(handle)) {
+            st.samplerFlushColorHandles.add(handle);
+            st.samplerFlushColorGlIds.add(glId);
+        } else if ((st.pendingDepthTextures.contains(handle) || st.pendingStencilTextures.contains(handle))
+            && !st.samplerFlushDepthHandles.contains(handle)) {
+            st.samplerFlushDepthHandles.add(handle);
+        }
+    }
 
+    private void materializeFlush(ContextState st) {
+        final LongArrayList colorHandles = st.samplerFlushColorHandles;
+        final IntArrayList colorGlIds = st.samplerFlushColorGlIds;
+        final LongArrayList depthHandles = st.samplerFlushDepthHandles;
         final int n = colorHandles.size();
+        for (int i = 0; i < n; i++) st.pendingColorTextures.remove(colorHandles.getLong(i));
         boolean[] consumed = null;
         if (n > 0) {
             if (st.materializeFlushConsumed.length < n) st.materializeFlushConsumed = new boolean[Math.max(n, st.materializeFlushConsumed.length * 2)];
@@ -233,6 +258,20 @@ public final class FBOClearTracker {
         resourceManager.markTextureContentDefined(destTex);
     }
 
+    /** A deferred upload would execute before the clear in the current command buffer. */
+    public boolean resolvePendingClearBeforeUpload(ContextState st, long handle, ResourceManager.TextureMeta meta, int level, int x, int y, int w, int h) {
+        if (!isClearPending(st, handle) || frameManager.getCommandBuffer() == 0) return false;
+        frameManager.endRenderPassIfActive(FrameManager.PASS_END_COPY);
+        if (!discardPendingClearIfFullyCovered(st, handle, x, y, level, w, h, meta, false)) {
+            materializePendingClearForTexture(st, handle);
+        }
+        return true;
+    }
+
+    private static boolean isClearPending(ContextState st, long handle) {
+        return st.pendingColorTextures.contains(handle) || st.pendingDepthTextures.contains(handle) || st.pendingStencilTextures.contains(handle);
+    }
+
     public void materializePendingClearForRead(ContextState st, FrameManager.FrameState f, long texture) {
         if (texture == 0L || !f.frameActive) return;
         if (texture == frameManager.getFbo0Texture()) {
@@ -245,18 +284,17 @@ public final class FBOClearTracker {
     }
 
     public void materializePendingClearForTexture(ContextState st, long handle) {
-        if (handle == 0) return;
+        if (handle == 0 || !isClearPending(st, handle)) return;
+        frameManager.endRenderPassIfActive(FrameManager.PASS_END_CLEAR);
         final boolean depthPending = st.pendingDepthTextures.remove(handle);
         final boolean stencilPending = st.pendingStencilTextures.remove(handle);
         if (depthPending || stencilPending) {
-            frameManager.endRenderPassIfActive(FrameManager.PASS_END_CLEAR);
             emitDepthStencilClearPass(st, handle, depthPending, stencilPending, true);
             st.pendingMutationGen++;
             return;
         }
         if (st.pendingColorTextures.remove(handle)) {
             final float[] color = st.pendingColorValues.remove(handle);
-            frameManager.endRenderPassIfActive(FrameManager.PASS_END_CLEAR);
             try (var stack = MemoryStack.stackPush()) {
                 final SDL_GPUColorTargetInfo.Buffer targets = SDL_GPUColorTargetInfo.calloc(1, stack);
                 putColorClear(targets.get(0).address(), handle, 0, color != null ? color[0] : 0f, color != null ? color[1] : 0f, color != null ? color[2] : 0f, color != null ? color[3] : 0f);
@@ -273,12 +311,9 @@ public final class FBOClearTracker {
     public void materializePendingClearsForMipTargets(ContextState st, FboState fbo) {
         for (int db : fbo.drawBuffers) {
             if (db < 0 || db >= ContextState.MAX_COLOR_ATTACHMENTS || fbo.colorLevels[db] == 0) continue;
-            final long tex = fbo.colorTextures[db];
-            if (tex != 0 && st.pendingColorTextures.contains(tex)) materializePendingClearForTexture(st, tex);
+            materializePendingClearForTexture(st, fbo.colorTextures[db]);
         }
-        if (fbo.depthLevel != 0 && fbo.depthTexture != 0 && (st.pendingDepthTextures.contains(fbo.depthTexture) || st.pendingStencilTextures.contains(fbo.depthTexture))) {
-            materializePendingClearForTexture(st, fbo.depthTexture);
-        }
+        if (fbo.depthLevel != 0) materializePendingClearForTexture(st, fbo.depthTexture);
     }
 
     public void clearColorLevel(long handle, int level, float r, float g, float b, float a) {
@@ -333,7 +368,8 @@ public final class FBOClearTracker {
     }
 
     public void materializeAllPendingClears(ContextState st) {
-        if (st.pendingColorTextures.isEmpty() && st.pendingDepthTextures.isEmpty() && st.pendingStencilTextures.isEmpty()) return;
+        if (!hasPendingClears(st)) return;
+        frameManager.endRenderPassIfActive(FrameManager.PASS_END_CLEAR);
         final LongArrayList handles = st.samplerFlushColorHandles;
         handles.clear();
         handles.addAll(st.pendingColorTextures);

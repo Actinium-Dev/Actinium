@@ -59,6 +59,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.IntPredicate;
 import java.util.function.LongConsumer;
 import java.util.function.Supplier;
 
@@ -205,7 +206,7 @@ public final class ResourceManager {
     private final Int2ObjectOpenHashMap<TextureSamplerState> texSamplerStates = new Int2ObjectOpenHashMap<>();
     private final Int2ObjectOpenHashMap<TextureSamplerState> samplerObjectStates = new Int2ObjectOpenHashMap<>();
     private final Int2ObjectOpenHashMap<FboState> fboStates = new Int2ObjectOpenHashMap<>();
-    private final Int2ObjectOpenHashMap<ByteBuffer> pboStagingData = new Int2ObjectOpenHashMap<>();
+    private final Int2ObjectOpenHashMap<PboStaging> pboStagingData = new Int2ObjectOpenHashMap<>();
 
     private final SamplerCache samplerCache = new SamplerCache();
 
@@ -221,7 +222,17 @@ public final class ResourceManager {
     public void markFboAttachment(int glId) { fboAttachedGlIds.add(glId); }
     public boolean isFboAttachment(int glId) { return fboAttachedGlIds.contains(glId); }
 
-    public boolean shouldDeferTextureUpload(ContextState st, int glId) { return st.deferUploads && !isFboAttachment(glId); }
+    private IntPredicate pendingTextureUses = id -> false;
+
+    public void setPendingTextureUses(IntPredicate usesTexture) {
+        pendingTextureUses = usesTexture;
+    }
+
+    /** Transfer commands run before the current command buffer, including its captured vertex draws. */
+    public boolean shouldDeferTextureUpload(ContextState st, int glId, long handle) {
+        return st.deferUploads && !isFboAttachment(glId) && !frameManager.frame().textureUses.contains(handle)
+            && !pendingTextureUses.test(glId);
+    }
 
     private int preferredD24 = SDL_GPU_TEXTUREFORMAT_D24_UNORM;
     private int preferredD24S8 = SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
@@ -548,7 +559,24 @@ public final class ResourceManager {
         return version == null ? 0 : version.get();
     }
 
+    public void markTextureUsed(long handle) {
+        final FrameManager.FrameState frame = frameManager.frame();
+        if (handle == 0 || frame.commandBuffer == 0 || !frame.textureUses.add(handle)) return;
+        // Automatic mid-frame submits can precede the usual end-of-frame transfer flush.
+        frame.requiredTextureUploadSeq = Math.max(frame.requiredTextureUploadSeq, frame.textureUploadSeqs.remove(handle));
+    }
+
+    public void awaitTextureUpload(long seq) {
+        final TransferThread tt = transferThread;
+        if (tt != null) tt.awaitSubmittedUpTo(seq);
+    }
+
     public void markTextureWritten(long handle) {
+        markTextureUsed(handle);
+        bumpTextureVersion(handle);
+    }
+
+    private void bumpTextureVersion(long handle) {
         final AtomicLong version = textureWriteVersions.get(handle);
         if (version == null) return;
         version.incrementAndGet();
@@ -643,8 +671,8 @@ public final class ResourceManager {
                         if (meta != null) {
                             fbo.colorFormats[i] = meta.sdlFormat();
                             if (i == 0) {
-                                fbo.width = meta.width();
-                                fbo.height = meta.height();
+                                fbo.width = PixelOps.mipLevelSize(meta.width(), fbo.colorLevels[0]);
+                                fbo.height = PixelOps.mipLevelSize(meta.height(), fbo.colorLevels[0]);
                             }
                         }
                     }
@@ -690,6 +718,8 @@ public final class ResourceManager {
     }
 
     public long ensureTextureUsage(int glId, int requiredUsage) {
+        final TextureMeta current = getTextureMeta(glId);
+        if (current != null && (current.usage & requiredUsage) != requiredUsage) beforeTextureReplaced();
         final TextureMeta meta;
         final long oldHandle;
         if (fastRead()) {
@@ -732,14 +762,15 @@ public final class ResourceManager {
             return oldHandle;
         }
 
-        releaseTextureDeferred(oldHandle);
-        refreshTextureReferences(glId);
+        textureHandleMoved(glId, oldHandle, newHandle);
         LOG.debug("Recreated texture {} with usage 0x{} -> 0x{} ({}x{})", glId,
             Integer.toHexString(meta.usage), Integer.toHexString(newUsage), meta.width, meta.height);
         return newHandle;
     }
 
     public boolean ensureTextureLevels(int glId, int levels) {
+        final TextureMeta current = getTextureMeta(glId);
+        if (current != null && current.levels < levels) beforeTextureReplaced();
         final TextureMeta meta;
         final long oldHandle;
         if (fastRead()) {
@@ -768,10 +799,17 @@ public final class ResourceManager {
             return false;
         }
 
-        releaseTextureDeferred(oldHandle);
-        refreshTextureReferences(glId);
+        textureHandleMoved(glId, oldHandle, newHandle);
         LOG.debug("Recreated texture {} with levels {} -> {} ({}x{})", glId, meta.levels, levels, meta.width, meta.height);
         return true;
+    }
+
+    private void textureHandleMoved(int glId, long oldHandle, long newHandle) {
+        markTextureContentUndefined(oldHandle);
+        final TextureHandleMoved listener = textureHandleMovedListener;
+        if (listener != null) listener.moved(oldHandle, newHandle);
+        releaseTextureDeferred(oldHandle);
+        refreshTextureReferences(glId);
     }
 
     public boolean copyAllMips(long srcTex, long dstTex, int glTarget, int width, int height, int depth, int levels) {
@@ -779,6 +817,7 @@ public final class ResourceManager {
         if (cp == 0) return false;
         flushBatchedUploads(cp);
         copyMipRange(cp, srcTex, 0, dstTex, 0, glTarget, width, height, depth, levels);
+        markTextureUsed(srcTex);
         if (isTextureContentDefined(srcTex)) markTextureContentDefined(dstTex);
         markTextureWritten(dstTex);
         return true;
@@ -1008,7 +1047,7 @@ public final class ResourceManager {
     private volatile long lastTextureUploadSeq;
 
     public void deleteBuffer(int glId) {
-        final ByteBuffer droppedPboStaging;
+        final PboStaging droppedPboStaging;
         final ByteBuffer droppedPlainStaging;
         final PersistentMapping droppedPm;
         final boolean hadEboShadow;
@@ -1038,7 +1077,7 @@ public final class ResourceManager {
         }
         if (hadEboShadow) invalidateSplitCacheFor(glId);
         if (droppedPboStaging != null) {
-            memFree(droppedPboStaging);
+            memFree(droppedPboStaging.bytes());
         }
         if (droppedPlainStaging != null) {
             memFree(droppedPlainStaging);
@@ -1092,6 +1131,19 @@ public final class ResourceManager {
 
     public void setTextureReleaseListener(LongConsumer listener) {
         textureReleaseListener = listener;
+    }
+
+    /** Keeps deferred clears attached to the texture whose storage was copied. */
+    @FunctionalInterface
+    public interface TextureHandleMoved {
+        /** Transfers pending state before the old handle is released. */
+        void moved(long oldHandle, long newHandle);
+    }
+
+    private TextureHandleMoved textureHandleMovedListener;
+
+    public void setTextureHandleMovedListener(TextureHandleMoved listener) {
+        textureHandleMovedListener = listener;
     }
 
     private void notifyTextureReleased(long handle) {
@@ -1714,13 +1766,41 @@ public final class ResourceManager {
         } finally { rLock.unlock(); }
     }
 
-    public ByteBuffer putPboStaging(int bufferGlId, ByteBuffer buf) {
-        wLock.lock();
-        try { return pboStagingData.put(bufferGlId, buf); } finally { wLock.unlock(); }
+    /** A mapped range starts at its buffer offset. Only bytes below the limit belong to the current write. */
+    public record PboStaging(long offset, ByteBuffer bytes) {
+        boolean covers(long start, int length) {
+            return start >= offset && length >= 0 && start - offset <= bytes.limit() - length;
+        }
     }
-    public ByteBuffer getPboStaging(int bufferGlId) {
+
+    public boolean readPboStaging(int glId, long offset, ByteBuffer destination) {
         rLock.lock();
-        try { return pboStagingData.get(bufferGlId); } finally { rLock.unlock(); }
+        try {
+            final PboStaging staging = pboStagingData.get(glId);
+            final int length = destination.remaining();
+            if (staging == null || !staging.covers(offset, length)) return false;
+            destination.put(staging.bytes().slice((int) (offset - staging.offset()), length));
+            return true;
+        } finally { rLock.unlock(); }
+    }
+
+    public void putPboStaging(int glId, long offset, ByteBuffer bytes) {
+        wLock.lock();
+        try {
+            final PboStaging old = pboStagingData.put(glId, new PboStaging(offset, bytes));
+            if (old != null && old.bytes() != bytes) memFree(old.bytes());
+        } finally { wLock.unlock(); }
+    }
+
+    public PboStaging takePboStaging(int glId) {
+        if (fastRead() && !pboStagingData.containsKey(glId)) return null;
+        wLock.lock();
+        try { return pboStagingData.remove(glId); } finally { wLock.unlock(); }
+    }
+
+    public void dropPboStaging(int glId) {
+        final PboStaging staging = takePboStaging(glId);
+        if (staging != null) memFree(staging.bytes());
     }
 
     public static final int[] XFER_BUCKET_SIZES = { 4096, 16384, 65536, 262144, 1048576, 4194304 };
@@ -2330,8 +2410,9 @@ public final class ResourceManager {
         final long seq = TransferThread.nextSeq();
         st.frameHighestEnqueuedSeq = seq;
         lastTextureUploadSeq = seq;
+        frameManager.frame().textureUploadSeqs.put(tex, seq);
         markTextureContentDefined(tex);
-        markTextureWritten(tex);
+        bumpTextureVersion(tex);
         tt.enqueue(TransferThread.TextureRegionUpload.acquire(xfer, tex, x, y, w, h, level, size, seq));
         tt.wake();
     }
@@ -3094,7 +3175,7 @@ public final class ResourceManager {
         for (ByteBuffer bb : indirectShadows.values()) memFree(bb);
         indirectShadows.clear();
         arrayShadowWanted.clear();
-        for (ByteBuffer bb : pboStagingData.values()) memFree(bb);
+        for (PboStaging staging : pboStagingData.values()) memFree(staging.bytes());
         pboStagingData.clear();
         for (var iterator = FastutilIterators.fastIterator(persistentMappings); iterator.hasNext(); ) {
             var e = iterator.next();
