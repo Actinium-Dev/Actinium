@@ -150,6 +150,36 @@ class ChunkUploadTraceGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void emptyAndSingleResultBatchesKeepTheSameUploadAndDiscardSemantics() {
+        TestSections sections = new TestSections(commands, configuration);
+        try {
+            sections.uploadChunks();
+            assertTrue(EVENTS.isEmpty());
+
+            var section = new RenderSection(region, 0, 0, 0);
+            var valid = enqueue(sections, section, 5);
+            sections.uploadChunks();
+            assertEquals(5, section.getLastBuiltFrame());
+            assertFalse(valid.hasProfileTask());
+
+            var stale = enqueue(sections, section, 4);
+            sections.uploadChunks();
+            assertEquals(5, section.getLastBuiltFrame());
+            assertFalse(stale.hasProfileTask());
+
+            var disposed = new RenderSection(region, 1, 0, 0);
+            disposed.delete();
+            var discarded = enqueue(sections, disposed, 6);
+            sections.uploadChunks();
+            assertFalse(discarded.hasProfileTask());
+            assertEquals(1, count(TaskEvent.Stage.UPLOAD_SUBMITTED));
+            assertEquals(1, count(TaskEvent.Stage.DISCARDED_STALE));
+            assertEquals(1, count(TaskEvent.Stage.DISCARDED_DISPOSED));
+            assertEquals(0, count(TaskEvent.Stage.DISCARDED_ABORTED));
+        } finally { sections.destroy(); }
+    }
+
+    @Test
     void sectionFilteringReportsDisposedStaleAndSupersededResults() {
         TestSections sections = new TestSections(commands, configuration);
         try {
