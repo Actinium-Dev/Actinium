@@ -27,6 +27,7 @@ import java.util.function.Function;
 
 public class ProgramSet {
 	private final PackDirectives packDirectives;
+	private final ShaderProperties shaderProperties;
 
 	private final ProgramSource shadow;
 	private final ProgramSource shadowWater;
@@ -84,6 +85,7 @@ public class ProgramSet {
 	public ProgramSet(AbsolutePackPath directory, Function<AbsolutePackPath, String> sourceProvider,
 					  ShaderProperties shaderProperties, ShaderPack pack) {
 		this.packDirectives = new PackDirectives(PackRenderTargetDirectives.BASELINE_SUPPORTED_RENDER_TARGETS, shaderProperties);
+		this.shaderProperties = shaderProperties;
 		this.pack = pack;
 		Set<String> imageUniforms = new HashSet<>();
 		if (RenderSystem.isGLES()) {
@@ -641,6 +643,6 @@ public class ProgramSet {
 			return null;
 		}
 
-		return new ComputeSource(program, computeSource, programSet);
+		return new ComputeSource(program, computeSource, programSet, programSet.shaderProperties);
 	}
 }

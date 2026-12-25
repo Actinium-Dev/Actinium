@@ -13,9 +13,18 @@ public final class PixelUploadWorkspace implements IntFunction<NumericBuffer>, A
     private final NumericBuffer inputView = NumericKernels.buffer();
     private final NumericBuffer destinationView = NumericKernels.buffer();
     private ByteBuffer storage;
+    private ByteBuffer unpack;
 
     /** Creates an empty workspace; native storage is allocated only when conversion needs an output. */
     public PixelUploadWorkspace() {}
+
+    /** Pixel unpack input must survive conversions that resize the output buffer. */
+    public ByteBuffer unpackBuffer(int bytes) {
+        if (unpack == null || unpack.capacity() < bytes) {
+            unpack = MemoryUtilities.memRealloc(unpack, bytes);
+        }
+        return unpack.clear().limit(bytes);
+    }
 
     /** Borrows the result until the next conversion; uploads must copy it before that next call. */
     public ByteBuffer prepare(int format, int type, int destinationFormat, ByteBuffer source, int width, int height,
@@ -58,5 +67,7 @@ public final class PixelUploadWorkspace implements IntFunction<NumericBuffer>, A
         destinationView.clear();
         MemoryUtilities.memFree(storage);
         storage = null;
+        MemoryUtilities.memFree(unpack);
+        unpack = null;
     }
 }

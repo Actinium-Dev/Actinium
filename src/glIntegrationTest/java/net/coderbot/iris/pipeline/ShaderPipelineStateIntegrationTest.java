@@ -174,7 +174,7 @@ class ShaderPipelineStateIntegrationTest extends GLStateManagerIntegrationFixtur
         // actual pass loop, after the quad has acquired the projection and model-view stacks.
         CompositeRenderer composite = new CompositeRenderer(new ProgramSource[]{null},
             new ComputeSource[][]{new ComputeSource[0]}, new BufferFlipper(),
-            new ProgramBuildContext(null, null, null, null, null, null, null, null, null, null),
+            new ProgramBuildContext(null, null, null, null, null, null, null, null, null, null, null),
             new Int2BooleanOpenHashMap(), null, "interrupted", null);
         assertTrue(composite.hasPasses());
         GLStateManager.enableDepthTest();

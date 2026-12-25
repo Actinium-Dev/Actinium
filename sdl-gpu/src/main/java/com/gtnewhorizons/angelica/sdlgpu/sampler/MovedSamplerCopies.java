@@ -68,36 +68,36 @@ public final class MovedSamplerCopies {
     public void prepare(ContextState st, FrameState f, boolean keepsOpenPass) {
         if (!device.isVulkan()) return;
         final ShaderManager.ProgramObject prog = st.boundProgramObj;
-        if (prog == null || !prog.linked || !prog.hasReadMovedSamplers) return;
-        final int[] vertexUnits = SamplerLookup.movedSamplerUnits(prog, false);
-        final int[] fragmentUnits = SamplerLookup.movedSamplerUnits(prog, true);
+        if (prog == null || !prog.linked || (!prog.hasReadMovedSamplers && prog.allImageNames.isEmpty())) return;
         final long writeGen = resourceManager.textureWriteGeneration();
         if (keepsOpenPass && st.lastPreparedMovedSamplerPass == f.renderPassGeneration
             && st.lastPreparedMovedSamplerProgram == prog
-            && st.lastPreparedMovedSamplerUnitsGen == prog.samplerUnitsGeneration
             && st.lastPreparedMovedSamplerWriteGen == writeGen
-            && bindingsMatch(st, vertexUnits, st.lastPreparedVertexMovedSamplerTextures)
-            && bindingsMatch(st, fragmentUnits, st.lastPreparedFragmentMovedSamplerTextures)) return;
+            && bindingsMatch(st, prog, false, st.lastPreparedVertexMovedSamplerTextures)
+            && bindingsMatch(st, prog, true, st.lastPreparedFragmentMovedSamplerTextures)
+            && st.lastPreparedMovedSamplerUnitsGen == prog.samplerUnitsGeneration) return;
         synchronized (this) {
-            if (!refresh(st, f, vertexUnits, fragmentUnits, keepsOpenPass)) return;
+            if (!refresh(st, f, prog, keepsOpenPass)) return;
         }
         st.lastPreparedMovedSamplerProgram = prog;
-        snapshotBindings(st, vertexUnits, st.lastPreparedVertexMovedSamplerTextures);
-        snapshotBindings(st, fragmentUnits, st.lastPreparedFragmentMovedSamplerTextures);
+        snapshotBindings(st, prog, false, st.lastPreparedVertexMovedSamplerTextures);
+        snapshotBindings(st, prog, true, st.lastPreparedFragmentMovedSamplerTextures);
         st.lastPreparedMovedSamplerUnitsGen = prog.samplerUnitsGeneration;
         st.lastPreparedMovedSamplerWriteGen = writeGen;
         st.lastPreparedMovedSamplerPass = f.renderPassGeneration;
     }
 
-    private static boolean bindingsMatch(ContextState st, int[] units, int[] textures) {
-        for (int i = 0; i < units.length; i++) {
-            if (textures[i] != st.boundTexture(units[i])) return false;
+    private static boolean bindingsMatch(ContextState st, ShaderManager.ProgramObject prog, boolean fragment, int[] textures) {
+        final int count = (fragment ? prog.fragmentImageNames : prog.vertexImageNames).size();
+        for (int i = 0; i < count; i++) {
+            if (textures[i] != SamplerLookup.imageSlotTexture(st, prog, fragment, i)) return false;
         }
         return true;
     }
 
-    private static void snapshotBindings(ContextState st, int[] units, int[] textures) {
-        for (int i = 0; i < units.length; i++) textures[i] = st.boundTexture(units[i]);
+    private static void snapshotBindings(ContextState st, ShaderManager.ProgramObject prog, boolean fragment, int[] textures) {
+        final int count = (fragment ? prog.fragmentImageNames : prog.vertexImageNames).size();
+        for (int i = 0; i < count; i++) textures[i] = SamplerLookup.imageSlotTexture(st, prog, fragment, i);
     }
 
     public synchronized long prepareComputeTexture(ContextState st, int texture, FBOClearTracker clears) {
@@ -120,10 +120,10 @@ public final class MovedSamplerCopies {
         return copy.texture;
     }
 
-    private boolean refresh(ContextState st, FrameState f, int[] vertexUnits, int[] fragmentUnits, boolean keepsOpenPass) {
+    private boolean refresh(ContextState st, FrameState f, ShaderManager.ProgramObject prog, boolean keepsOpenPass) {
         stale.clear();
-        collectStale(st, f, vertexUnits, keepsOpenPass);
-        collectStale(st, f, fragmentUnits, keepsOpenPass);
+        collectStale(st, f, prog, false, keepsOpenPass);
+        collectStale(st, f, prog, true, keepsOpenPass);
         final var staleSize = stale.size();
         final var staleArray = stale.elements();
         for (int i = 0; i < staleSize; i++) {
@@ -146,13 +146,14 @@ public final class MovedSamplerCopies {
         return refreshed;
     }
 
-    private void collectStale(ContextState st, FrameState f, int[] units, boolean keepsOpenPass) {
-        for (int unit : units) {
-            final int glTexId = st.boundTexture(unit);
+    private void collectStale(ContextState st, FrameState f, ShaderManager.ProgramObject prog, boolean fragment, boolean keepsOpenPass) {
+        final boolean[] moved = fragment ? prog.fragmentImageIsMovedSampler : prog.vertexImageIsMovedSampler;
+        for (int slot = 0; slot < moved.length; slot++) {
+            final int glTexId = SamplerLookup.imageSlotTexture(st, prog, fragment, slot);
             if (glTexId == 0) continue;
-            final ResourceManager.TextureMeta meta = views.sampledMeta(glTexId);
+            final ResourceManager.TextureMeta meta = moved[slot] ? views.sampledMeta(glTexId) : resourceManager.getTextureMeta(glTexId);
             if (!readThroughCopy(meta)) continue;
-            final long source = views.handle(glTexId);
+            final long source = moved[slot] ? views.handle(glTexId) : resourceManager.getTextureHandle(glTexId);
             if (source == 0 || stale.contains(source)) continue;
             final Copy copy = copyFor(source, meta);
             if (copy == null) continue;
@@ -187,7 +188,7 @@ public final class MovedSamplerCopies {
         }
         if (texture == 0) {
             bySource.remove(source);
-            LOG.error("SDL_GPU cannot make a read-only texture-slot copy of format 0x{} (GL target 0x{}); samplers moved off the 16 sampler slots read black from it",
+            LOG.error("SDL_GPU cannot create a storage read copy of format 0x{} (GL target 0x{})",
                 Integer.toHexString(meta.sdlFormat()), Integer.toHexString(meta.glTarget()));
             return null;
         }
@@ -197,8 +198,8 @@ public final class MovedSamplerCopies {
         return copy;
     }
 
-    public long textureFor(long source, int glTexId) {
-        source = views.handle(glTexId);
+    public long textureFor(long source, int glTexId, boolean movedSampler) {
+        if (movedSampler) source = views.handle(glTexId);
         if (!device.isVulkan()) return source;
         synchronized (this) {
             final Copy copy = bySource.get(source);

@@ -40,7 +40,6 @@ import net.coderbot.iris.rendertarget.WorldViewBridge;
 import net.coderbot.iris.samplers.IrisImages;
 import net.coderbot.iris.samplers.IrisSamplers;
 import net.coderbot.iris.shaderpack.ComputeSource;
-import net.coderbot.iris.shaderpack.FilledIndirectPointer;
 import net.coderbot.iris.shaderpack.PackDirectives;
 import net.coderbot.iris.shaderpack.PackRenderTargetDirectives;
 import net.coderbot.iris.shaderpack.ProgramDirectives;
@@ -377,14 +376,9 @@ public class ShadowCompositeRenderer {
 
                 IrisImages.addCustomImages(builder, irisCustomImages);
                 IrisSamplers.addCustomImages(customTextureSamplerInterceptor, irisCustomImages);
-                programs[i] = builder.buildCompute();
+                programs[i] = builder.buildCompute(source, ssboHolder);
 
                 this.customUniforms.mapholderToPass(builder, programs[i]);
-
-                programs[i].setWorkGroupInfo(
-                        source.getWorkGroupRelative(),
-                        source.getWorkGroups(),
-                        ssboHolder != null ? FilledIndirectPointer.basedOff(ssboHolder, source.getIndirectPointer()) : null);
             }
         }
 

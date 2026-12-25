@@ -456,10 +456,10 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
         PatchedShaderPrinter.resetPrintState();
 
-        final ProgramBuildContext beginBuildContext = new ProgramBuildContext(renderTargets, customTextureManager.getNoiseTexture(), updateNotifier, centerDepthSampler, shadowTargetsSupplier, customTextureManager.getCustomTextureIdMap(TextureStage.BEGIN), customUniforms, customImages, customTextureManager.getIrisCustomTextures(), this);
-        final ProgramBuildContext prepareBuildContext = new ProgramBuildContext(renderTargets, customTextureManager.getNoiseTexture(), updateNotifier, centerDepthSampler, shadowTargetsSupplier, customTextureManager.getCustomTextureIdMap(TextureStage.PREPARE), customUniforms, customImages, customTextureManager.getIrisCustomTextures(), this);
-        final ProgramBuildContext deferredBuildContext = new ProgramBuildContext(renderTargets, customTextureManager.getNoiseTexture(), updateNotifier, centerDepthSampler, shadowTargetsSupplier, customTextureManager.getCustomTextureIdMap(TextureStage.DEFERRED), customUniforms, customImages, customTextureManager.getIrisCustomTextures(), this);
-        final ProgramBuildContext compositeBuildContext = new ProgramBuildContext(renderTargets, customTextureManager.getNoiseTexture(), updateNotifier, centerDepthSampler, shadowTargetsSupplier, customTextureManager.getCustomTextureIdMap(TextureStage.COMPOSITE_AND_FINAL), customUniforms, customImages, customTextureManager.getIrisCustomTextures(), this);
+        final ProgramBuildContext beginBuildContext = programBuildContext(TextureStage.BEGIN);
+        final ProgramBuildContext prepareBuildContext = programBuildContext(TextureStage.PREPARE);
+        final ProgramBuildContext deferredBuildContext = programBuildContext(TextureStage.DEFERRED);
+        final ProgramBuildContext compositeBuildContext = programBuildContext(TextureStage.COMPOSITE_AND_FINAL);
 
         this.setup = createSetupComputes(programs.getSetup());
 
@@ -643,7 +643,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, customTextureManager.getIrisCustomTextures());
 
             if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
-                IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, Objects.requireNonNull(shadowRenderTargets), null, true);
+                IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, Objects.requireNonNull(shadowRenderTargets), null, hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
             }
 
             return builder.build();
@@ -678,7 +678,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
             // Only initialize these samplers if the shadow map renderer exists. Otherwise, this program shouldn't be used at all?
             if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
-                IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, Objects.requireNonNull(shadowRenderTargets), null, true);
+                IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, Objects.requireNonNull(shadowRenderTargets), null, hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
             }
 
             return builder.build();
@@ -1804,7 +1804,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             }
 
             if (shadowRenderTargets != null) {
-                IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowRenderTargets, null, true);
+                IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowRenderTargets, null, hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
             }
         }
         if (IrisImages.hasShadowImages(images)) {
@@ -1975,7 +1975,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         IrisImages.addCustomImages(images, customImages);
 
         if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
-            IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null, true);
+            IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null, hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
         }
 
         if (isShadowPass || IrisImages.hasShadowImages(images)) {
@@ -2560,9 +2560,12 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
         IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
         IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, customTextureManager.getIrisCustomTextures());
-        if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor) && shadowRenderTargets != null) {
-            IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowRenderTargets, null, true);
-            IrisImages.addShadowColorImages(builder, shadowRenderTargets, null);
+        if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
+            IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null,
+                hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
+        }
+        if (IrisImages.hasShadowImages(builder)) {
+            IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
         }
         customImages.stream()
                     .sorted(Comparator.comparing(GlImage::getName))
@@ -2571,6 +2574,12 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         voxelizationLayout = new ChunkVoxelizationLayout(program.getProgramId(), src);
         this.customUniforms.mapholderToPass(builder, program);
         return program;
+    }
+
+    private ProgramBuildContext programBuildContext(TextureStage stage) {
+        return new ProgramBuildContext(renderTargets, customTextureManager.getNoiseTexture(), updateNotifier,
+            centerDepthSampler, shadowTargetsSupplier, customTextureManager.getCustomTextureIdMap(stage),
+            customUniforms, customImages, customTextureManager.getIrisCustomTextures(), this, ssboHolder);
     }
 
     private ComputeProgram[] createShadowComputes(ComputeSource[] compute) {
@@ -2615,9 +2624,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, customTextureManager.getIrisCustomTextures());
 
                 if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
-                    if (shadowRenderTargets != null) {
-                        IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowRenderTargets, null, true);
-                    }
+                    IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null,
+                        hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
                 }
                 if (IrisImages.hasShadowImages(builder)) {
                     IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
@@ -2625,11 +2633,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
                 IrisImages.addCustomImages(builder, customImages);
 
-                programs[i] = builder.buildCompute();
+                programs[i] = builder.buildCompute(source, ssboHolder);
 
                 this.customUniforms.mapholderToPass(builder, programs[i]);
-
-                programs[i].setWorkGroupInfo(source.getWorkGroupRelative(), source.getWorkGroups(), null);
             }
         }
 
@@ -2675,19 +2681,16 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 IrisSamplers.addCompositeSamplers(customTextureSamplerInterceptor, renderTargets);
 
                 if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
-                    if (shadowRenderTargets != null) {
-                        IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowRenderTargets, null, true);
-                    }
+                    IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null,
+                        hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
                 }
                 if (IrisImages.hasShadowImages(builder)) {
                     IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
                 }
 
-                programs[i] = builder.buildCompute();
+                programs[i] = builder.buildCompute(source, ssboHolder);
 
                 this.customUniforms.mapholderToPass(builder, programs[i]);
-
-                programs[i].setWorkGroupInfo(source.getWorkGroupRelative(), source.getWorkGroups(), null);
             }
         }
 

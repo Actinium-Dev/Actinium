@@ -36,8 +36,6 @@ public class ShadowRenderTargets {
 
 	private boolean fullClearRequired;
 	private boolean translucentDepthDirty;
-	private final boolean[] hardwareFiltered;
-	private final boolean[] linearFiltered;
 	private final InternalTextureFormat[] formats;
 	private final IntList buffersToBeCleared;
 
@@ -49,19 +47,12 @@ public class ShadowRenderTargets {
 		targets = new RenderTarget[size];
 		formats = new InternalTextureFormat[size];
 		flipped = new boolean[size];
-		hardwareFiltered = new boolean[shadowDirectives.getDepthSamplingSettings().size()];
-		linearFiltered = new boolean[shadowDirectives.getDepthSamplingSettings().size()];
 		buffersToBeCleared = new IntArrayList();
 
 		this.mainDepth = new DepthTexture(resolution, resolution, DepthBufferFormat.DEPTH);
 		this.noTranslucents = new DepthTexture(resolution, resolution, DepthBufferFormat.DEPTH);
 
         this.ownedFramebuffers = new ObjectArrayList<>();
-
-		for (int i = 0; i < shadowDirectives.getDepthSamplingSettings().size(); i++) {
-			this.hardwareFiltered[i] = shadowDirectives.getDepthSamplingSettings().get(i).getHardwareFiltering();
-			this.linearFiltered[i] = !shadowDirectives.getDepthSamplingSettings().get(i).getNearest();
-		}
 
 		fullClearRequired = true;
 
@@ -341,12 +332,8 @@ public class ShadowRenderTargets {
 		return isFlipped(i) ? target.getAltTexture() : target.getMainTexture();
 	}
 
-	public boolean isHardwareFiltered(int i) {
-		return hardwareFiltered[i];
-	}
-
-	public boolean isLinearFiltered(int i) {
-		return linearFiltered[i];
+	public PackShadowDirectives.DepthSamplingSettings getDepthSamplingSettings(int index) {
+		return shadowDirectives.getDepthSamplingSettings().get(index);
 	}
 
 	public int getNumColorTextures() {
