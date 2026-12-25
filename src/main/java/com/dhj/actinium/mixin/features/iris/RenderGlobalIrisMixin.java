@@ -2,10 +2,11 @@ package com.dhj.actinium.mixin.features.iris;
 
 import com.dhj.actinium.render.CloudRenderSettings;
 import com.dhj.actinium.render.iris.EntityOutlinePass;
+import com.dhj.actinium.render.world.WorldRenderFrames;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import net.coderbot.iris.Iris;
-import net.coderbot.iris.layer.GbufferPrograms;
+import net.coderbot.iris.gbuffer_overrides.state.RenderTargetStateListener;
 import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
@@ -29,6 +30,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.Slice;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -50,11 +52,20 @@ public class RenderGlobalIrisMixin {
         target = "Lnet/minecraft/client/shader/Framebuffer;framebufferClear()V"))
     private void actinium$beginEntityOutlinePass(Entity viewer, ICamera camera, float partialTicks, CallbackInfo ci) {
         if (actinium$getPipeline() instanceof DeferredWorldRenderingPipeline pipeline && pipeline.shouldOverrideShaders()) {
-            this.actinium$entityOutlinePass.begin(pipeline.getRenderTargetStateListener(), () -> {
+            this.actinium$entityOutlinePass.beginFramebuffer(pipeline.getRenderTargetStateListener(), () -> {
                 this.renderManager.setRenderOutlines(false);
                 pipeline.restoreActivePass();
             });
+        } else if (WorldRenderFrames.active()) {
+            this.actinium$entityOutlinePass.beginFramebuffer(RenderTargetStateListener.NOP,
+                () -> this.renderManager.setRenderOutlines(false));
         }
+    }
+
+    @ModifyArg(method = "renderEntities", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/shader/Framebuffer;bindFramebuffer(Z)V", ordinal = 0), index = 0)
+    private boolean actinium$useOutlineViewport(boolean setViewport) {
+        return setViewport || this.actinium$entityOutlinePass.isActive();
     }
 
     @Inject(method = "renderEntities",

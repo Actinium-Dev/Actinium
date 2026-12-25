@@ -8,6 +8,7 @@ import com.dhj.actinium.mixinterface.features.iris.RenderManagerRendererAccess;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
 import com.dhj.actinium.render.entity.EntityLighting;
 import com.dhj.actinium.render.entity.EntityRendererSelection;
+import com.dhj.actinium.render.world.DynamicMotion;
 import com.gtnewhorizons.angelica.rendering.DeferredEntityOverlay;
 import com.gtnewhorizons.angelica.rendering.items.DroppedItemInstancer;
 import net.coderbot.iris.apiimpl.IrisApiV0Impl;
@@ -129,6 +130,8 @@ public final class EntityRenderCalls {
     private static void render(Draw draw, RenderManager manager, Render<Entity> renderer, Entity entity,
                                 double x, double y, double z, float yaw, float partialTicks, boolean outlines) {
         ModelPartBatcher.INSTANCE.invalidateModelSubmission();
+        final boolean model = !outlines && (draw == Draw.MODEL || draw == Draw.MULTIPASS);
+        final int motion = DynamicMotion.beginObject(model ? entity : null);
         if (drawDepth++ == 0) outerEntityModel = draw == Draw.MODEL && !outlines && entity != null;
         try (CaptureScope ignored = MinecraftRenderCaptures.entity(entity, renderer, switch (draw) {
             case MODEL -> "entity_model";
@@ -162,6 +165,7 @@ public final class EntityRenderCalls {
             }
         } finally {
             if (--drawDepth == 0) outerEntityModel = false;
+            DynamicMotion.endObject(motion);
             ModelPartBatcher.INSTANCE.invalidateModelSubmission();
         }
     }

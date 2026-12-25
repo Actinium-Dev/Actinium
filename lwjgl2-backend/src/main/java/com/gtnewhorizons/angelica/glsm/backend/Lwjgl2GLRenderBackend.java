@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.backend;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.streaming.GlGpuCubeInstancesImpl;
@@ -1444,11 +1445,22 @@ public final class Lwjgl2GLRenderBackend extends RenderBackend {
 
     @Override
     public int getTextureParameteri(int texture, int target, int pname) {
+        if (pname == GL45.GL_TEXTURE_TARGET) return queryTextureTarget(texture, target, Lwjgl2GLRenderBackend::readTextureTarget);
         return ARBDirectStateAccess.glGetTextureParameteri(texture, pname);
+    }
+
+    // LWJGL 2's scalar getter reuses a buffer whose previous value survives a rejected query.
+    private static int readTextureTarget(int texture, int pname) {
+        try (var stack = MemoryStack.stackPush()) {
+            IntBuffer result = stack.callocInt(1);
+            ARBDirectStateAccess.glGetTextureParameter(texture, pname, result);
+            return result.get(0);
+        }
     }
 
     @Override
     public float getTextureParameterf(int texture, int target, int pname) {
+        if (pname == GL45.GL_TEXTURE_TARGET) return getTextureParameteri(texture, target, pname);
         return ARBDirectStateAccess.glGetTextureParameterf(texture, pname);
     }
 
@@ -1614,9 +1626,10 @@ public final class Lwjgl2GLRenderBackend extends RenderBackend {
 
     @Override
     public void bindImageTexture(int unit, int texture, int level, boolean layered, int layer, int access, int format) {
-        if (GLStateManager.capabilities.OpenGL42 || GLStateManager.capabilities.GL_ARB_shader_image_load_store) {
+        ContextCapabilities current = GLContext.getCapabilities();
+        if (current.OpenGL42 || current.GL_ARB_shader_image_load_store) {
             GL42.glBindImageTexture(unit, texture, level, layered, layer, access, format);
-        } else if (GLStateManager.capabilities.GL_EXT_shader_image_load_store) {
+        } else if (current.GL_EXT_shader_image_load_store) {
             EXTShaderImageLoadStore.glBindImageTextureEXT(unit, texture, level, layered, layer, access, format);
         } else {
             GLStateManager.LOGGER.warn("glBindImageTexture ignored: no image load/store support");
@@ -1625,7 +1638,12 @@ public final class Lwjgl2GLRenderBackend extends RenderBackend {
 
     @Override
     public void memoryBarrier(int barriers) {
-        GL42.glMemoryBarrier(barriers);
+        ContextCapabilities current = GLContext.getCapabilities();
+        if (!current.OpenGL42 && !current.GL_ARB_shader_image_load_store && current.GL_EXT_shader_image_load_store) {
+            EXTShaderImageLoadStore.glMemoryBarrierEXT(barriers);
+        } else {
+            GL42.glMemoryBarrier(barriers);
+        }
     }
 
     @Override

@@ -784,6 +784,7 @@ dependencies {
     glIntegrationTestImplementation "org.lwjgl:lwjgl:${lwjglVersion}"
     glIntegrationTestImplementation "org.lwjgl:lwjgl-sdl:${lwjglVersion}"
     glIntegrationTestImplementation "org.lwjgl:lwjgl-glfw:${lwjglVersion}"
+    glIntegrationTestImplementation "org.lwjgl:lwjgl-vulkan:${lwjglVersion}"
     glIntegrationTestImplementation 'org.junit.platform:junit-platform-launcher'
     glIntegrationTestRuntimeOnly 'org.apache.logging.log4j:log4j-core:2.24.3'
     if (glIntegrationLwjglNatives != null) {
@@ -890,6 +891,20 @@ def glsmRedirectAgentJar = tasks.register('glsmRedirectAgentJar', Jar) {
     }
 }
 
+tasks.register('worldRenderingClientProbeJar', Jar) {
+    group = 'verification'
+    description = 'Builds a separate client fixture for inspecting real world, motion and HUD images.'
+    dependsOn tasks.named('glIntegrationTestClasses')
+    archiveFileName.set('Actinium-world-rendering-probe.jar')
+    destinationDirectory.set(layout.buildDirectory.dir('verification'))
+    from(sourceSets.glIntegrationTest.output) {
+        include 'com/dhj/actinium/test/world/WorldRenderingClientProbe*.class'
+        include 'com/dhj/actinium/test/world/WorldProbeImages.class'
+        include 'com/dhj/actinium/test/world/WorldProbeImages$*.class'
+    }
+    manifest.attributes('ModType': 'FML')
+}
+
 tasks.register('softwareVertexClientProbeJar', ShadowJar) {
     group = 'verification'
     description = 'Builds the opt-in software vertex probe mod for an isolated client instance.'
@@ -946,6 +961,20 @@ def verifyDistributedJar = tasks.register('verifyDistributedJar') {
             'com/dhj/actinium/render/dynamiclights/DynamicLights.class',
             'assets/celeritasdynamiclights/dynamiclights/item/torch.json',
             'com/dhj/actinium/Actinium.class',
+            'com/dhj/actinium/api/render/framegeneration/FrameGenerationApi.class',
+            'com/dhj/actinium/api/render/framegeneration/VulkanDevice.class',
+            'com/dhj/actinium/api/render/framegeneration/VulkanFrameGenerationSession.class',
+            'com/dhj/actinium/api/render/world/MotionVectorFrame.class',
+            'com/dhj/actinium/api/render/world/TemporalInputs.class',
+            'com/dhj/actinium/render/world/vulkan/VulkanSwapchain.class',
+            'assets/actinium/shaders/fullscreen.vert',
+            'assets/actinium/shaders/camera_motion.frag',
+            'assets/actinium/shaders/dynamic_motion.vert',
+            'assets/actinium/shaders/dynamic_motion.frag',
+            'assets/actinium/shaders/motion_layers.frag',
+            'assets/actinium/shaders/native_hand.frag',
+            'assets/actinium/shaders/temporal_masks.frag',
+            'assets/actinium/shaders/extract_ui.frag',
             'org/taumc/celeritas/core/CeleritasLoadingPlugin.class',
             'com/gtnewhorizons/angelica/glsm/GLStateManager.class',
             'com/gtnewhorizons/angelica/glsm/backend/Lwjgl2GLRenderBackend.class',
@@ -984,6 +1013,9 @@ def verifyDistributedJar = tasks.register('verifyDistributedJar') {
         // provided to third-party mods by the nested ContainedDeps jar instead.
         if (!archive.matching { include 'org/joml/**/*.class' }.isEmpty()) {
             throw new GradleException('Distributed mod jar leaks plain org.joml classes into the jar body')
+        }
+        if (!archive.matching { include 'org/lwjgl/vulkan/**', '**/lwjgl-vulkan*.jar' }.isEmpty()) {
+            throw new GradleException('The presentation addon must supply the LWJGL Vulkan bindings')
         }
 
         def manifest = new java.util.jar.JarFile(shadowOutput.get().asFile).withCloseable {

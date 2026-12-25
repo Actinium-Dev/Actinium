@@ -54,8 +54,6 @@ import net.coderbot.iris.shadows.ShadowRenderTargets;
 import net.coderbot.iris.uniforms.CommonUniforms;
 import net.coderbot.iris.uniforms.FrameUpdateNotifier;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.shader.Framebuffer;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
@@ -354,11 +352,10 @@ public class CompositeRenderer {
                     for (ComputeProgram computeProgram : renderPass.computes) {
                         if (computeProgram != null) {
                             ranCompute = true;
-                            final Framebuffer main = Minecraft.getMinecraft().getFramebuffer();
                             computeProgram.use();
                             ShaderRenderCaptures.program("compute", computeProgram.getProgramId());
                             this.customUniforms.push(computeProgram);
-                            computeProgram.dispatch(main.framebufferWidth, main.framebufferHeight);
+                            computeProgram.dispatch(renderTargets.getCurrentWidth(), renderTargets.getCurrentHeight());
                         }
                     }
 
@@ -420,7 +417,7 @@ public class CompositeRenderer {
         });
 
         IrisGlDebug.check("composite:end");
-        MinecraftFramebufferHelper.bindMainFramebuffer(true);
+        MinecraftFramebufferHelper.bindWorldFramebuffer(true);
         IrisGlDebug.check("composite:restore-main");
 		ProgramUniforms.clearActiveUniforms();
 		ProgramSamplers.clearActiveSamplers();

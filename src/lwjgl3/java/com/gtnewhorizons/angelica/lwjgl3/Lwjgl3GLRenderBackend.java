@@ -23,6 +23,7 @@ import org.lwjgl.opengl.ARBPolygonOffsetClamp;
 import org.lwjgl.opengl.DrawableGL;
 import org.lwjgl.opengl.EXTDirectStateAccess;
 import org.lwjgl.opengl.EXTPolygonOffsetClamp;
+import org.lwjgl.opengl.EXTShaderImageLoadStore;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.opengl.GL11C;
@@ -1943,11 +1944,13 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public int getTextureParameteri(int texture, int target, int pname) {
+        if (pname == GL45C.GL_TEXTURE_TARGET) return queryTextureTarget(texture, target, GL45C::glGetTextureParameteri);
         return GL45C.glGetTextureParameteri(texture, pname);
     }
 
     @Override
     public float getTextureParameterf(int texture, int target, int pname) {
+        if (pname == GL45C.GL_TEXTURE_TARGET) return getTextureParameteri(texture, target, pname);
         return GL45C.glGetTextureParameterf(texture, pname);
     }
 
@@ -2212,6 +2215,8 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     public void bindImageTexture(int unit, int texture, int level, boolean layered, int layer, int access, int format) {
         if (gles != null) {
             JNI.callV(unit, texture, level, layered, layer, access, texture == 0 ? GL11C.GL_RGBA8 : format, gles.bindImageTexture);
+        } else if (usesExtImages()) {
+            EXTShaderImageLoadStore.glBindImageTextureEXT(unit, texture, level, layered, layer, access, format);
         } else {
             GL42C.glBindImageTexture(unit, texture, level, layered, layer, access, format);
         }
@@ -2219,8 +2224,18 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public void memoryBarrier(int barriers) {
-        if (gles != null) JNI.callV(barriers, gles.memoryBarrier);
-        else GL42C.glMemoryBarrier(barriers);
+        if (gles != null) {
+            JNI.callV(barriers, gles.memoryBarrier);
+        } else if (usesExtImages()) {
+            EXTShaderImageLoadStore.glMemoryBarrierEXT(barriers);
+        } else {
+            GL42C.glMemoryBarrier(barriers);
+        }
+    }
+
+    private static boolean usesExtImages() {
+        GLCapabilities current = GL.getCapabilities();
+        return !current.OpenGL42 && !current.GL_ARB_shader_image_load_store && current.GL_EXT_shader_image_load_store;
     }
 
     @Override

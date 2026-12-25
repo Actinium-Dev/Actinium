@@ -57,26 +57,25 @@ public class ProgramCreator {
 	}
 
 	public static int create(String name, @Nullable ProgramBinaryCache.Key cacheKey, GlShader... shaders) {
-		final int program = GLSMPrograms.glCreateProgram();
-		try {
-			for (AttributeBinding binding : ATTRIBUTE_BINDINGS) {
-				RenderSystem.bindAttributeLocation(program, binding.location(), binding.name());
-			}
-			for (GlShader shader : shaders) GLSMPrograms.glAttachShader(program, shader.getHandle());
-			GLSMPrograms.glLinkProgram(program);
-			GLDebug.nameObject(KHRDebug.GL_PROGRAM, program, name);
-			for (GlShader shader : shaders) RenderSystem.detachShader(program, shader.getHandle());
-
-			final String log = RenderSystem.getProgramInfoLog(program);
-			if (!log.isEmpty()) LOGGER.warn("Program link log for {}: {}", name, log);
-			if (GLSMPrograms.glGetProgrami(program, GL20.GL_LINK_STATUS) != GL11.GL_TRUE) {
-				throw new IllegalStateException("Shader program linking failed for " + name + ": " + log);
-			}
-			if (cacheKey != null) ProgramBinaryCache.save(cacheKey, program);
-			return program;
-		} catch (RuntimeException | Error failure) {
-			GLSMPrograms.glDeleteProgram(program);
-			throw failure;
-		}
+		int program = GLSMPrograms.glCreateProgram();
+        try {
+            for (AttributeBinding binding : ATTRIBUTE_BINDINGS) {
+                RenderSystem.bindAttributeLocation(program, binding.location(), binding.name());
+            }
+            for (GlShader shader : shaders) GLSMPrograms.glAttachShader(program, shader.getHandle());
+            GLSMPrograms.glLinkProgram(program);
+            GLDebug.nameObject(KHRDebug.GL_PROGRAM, program, name);
+            for (GlShader shader : shaders) RenderSystem.detachShader(program, shader.getHandle());
+            String log = RenderSystem.getProgramInfoLog(program);
+            if (!log.isEmpty()) LOGGER.warn("Program link log for {}: {}", name, log);
+            if (GLSMPrograms.glGetProgrami(program, GL20.GL_LINK_STATUS) != GL11.GL_TRUE) {
+                throw new IllegalStateException("Shader program linking failed for " + name + ": " + log);
+            }
+            if (cacheKey != null) ProgramBinaryCache.save(cacheKey, program);
+            return program;
+        } catch (RuntimeException | Error failure) {
+            GLSMPrograms.glDeleteProgram(program);
+            throw failure;
+        }
 	}
 }

@@ -1,6 +1,7 @@
 package com.dhj.actinium.resourcepack.cem;
 
 import com.dhj.actinium.mixinterface.features.iris.ModelRenderState;
+import com.dhj.actinium.render.world.DynamicMotion;
 import com.dhj.actinium.resourcepack.entity.IndependentEmissiveDraw;
 import com.dhj.actinium.resourcepack.entity.ResourcePackEntities;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
@@ -74,6 +75,7 @@ public final class CemDraw {
     }
 
     private static void geometry(ModelRenderer model, float scale) {
+        if (DynamicMotion.tracking()) DynamicMotion.model(model, scale, GLSMMatrices.getModelViewMatrix());
         if (!model.cubeList.isEmpty() && (IndependentEmissiveDraw.active() || !ModelPartBatcher.isBatchingActive()
                 || !ModelPartBatcher.partDraw(model, scale, null))) {
             long before = GLSMDraws.drawCalls;

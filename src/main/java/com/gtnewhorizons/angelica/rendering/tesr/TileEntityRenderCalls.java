@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
 import com.dhj.actinium.debug.MinecraftRenderCaptures;
+import com.dhj.actinium.render.world.DynamicMotion;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import com.dhj.actinium.mixinterface.features.iris.BeaconRendererAccess;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
@@ -36,6 +37,7 @@ public final class TileEntityRenderCalls {
                               double x, double y, double z, float partialTicks, int destroyStage, float alpha) {
         ModelPartBatcher.INSTANCE.invalidateModelSubmission();
         final boolean shadow = ShadowFastTesr.beginBlockEntity(tile);
+        int motion = DynamicMotion.beginObject(tile);
         Throwable failure = null;
         try (CaptureScope ignored = MinecraftRenderCaptures.blockEntity(tile, renderer, "block_entity")) {
             TesrBrackets.renderTileEntity(renderer, tile, x, y, z, partialTicks, destroyStage, alpha);
@@ -45,6 +47,7 @@ public final class TileEntityRenderCalls {
             try {
                 ShadowFastTesr.endBlockEntity(shadow, failure);
             } finally {
+                DynamicMotion.endObject(motion);
                 ModelPartBatcher.INSTANCE.invalidateModelSubmission();
             }
         }
@@ -56,12 +59,15 @@ public final class TileEntityRenderCalls {
                                   int destroyStage, float alpha, BufferBuilder buffer) {
         ModelPartBatcher.INSTANCE.invalidateModelSubmission();
         final boolean shadow = ShadowFastTesr.beginBlockEntity(tile);
+        int motion = DynamicMotion.beginObject(tile);
         Throwable failure = null;
         try (CaptureScope ignored = MinecraftRenderCaptures.blockEntity(tile, renderer, "block_entity_fast")) {
             if (shadow) {
                 ShadowFastTesr.render(dispatcher, renderer, tile, x, y, z, partialTicks, destroyStage, alpha);
             } else {
+                int first = motion == 0 ? 0 : buffer.getVertexCount();
                 TesrGlowReplay.drawFast(renderer, tile, x, y, z, partialTicks, destroyStage, alpha, buffer);
+                if (motion != 0) DynamicMotion.vertices(buffer, first);
             }
         } catch (Throwable thrown) {
             failure = thrown;
@@ -69,6 +75,7 @@ public final class TileEntityRenderCalls {
             try {
                 ShadowFastTesr.endBlockEntity(shadow, failure);
             } finally {
+                DynamicMotion.endObject(motion);
                 ModelPartBatcher.INSTANCE.invalidateModelSubmission();
             }
         }

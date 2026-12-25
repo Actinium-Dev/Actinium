@@ -14,6 +14,7 @@ import com.gtnewhorizons.angelica.glsm.streaming.GlSoftwareVertexTransformsImpl;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuModelDrawState;
 import com.gtnewhorizons.angelica.glsm.streaming.PersistentStreamingBuffer;
 import com.gtnewhorizons.angelica.glsm.texture.TextureStaging;
+import com.gtnewhorizons.angelica.glsm.texture.TextureTargets;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.ATIMeminfo;
 import org.lwjgl.opengl.GL11;
@@ -26,11 +27,14 @@ import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
+import org.lwjgl.opengl.GL45;
 import org.lwjgl.opengl.GL46;
+import org.lwjgl.opengl.KHRNoError;
 import org.lwjgl.opengl.NVXGPUMemoryInfo;
 
 import java.io.DataInputStream;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.nio.DoubleBuffer;
 import java.nio.FloatBuffer;
@@ -40,6 +44,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.IntBinaryOperator;
 import java.util.function.ObjLongConsumer;
 import java.util.function.Predicate;
 
@@ -50,6 +55,8 @@ public abstract class RenderBackend {
 
     /** Maximum queued frames shared by presentation and transient resource pools. */
     public static final int MAX_FRAMES_IN_FLIGHT = 3;
+
+    private volatile WeakReference<Object> bindingProbeContext = new WeakReference<>(null);
 
     /** Backends without a memory query use the shader loader's 4 GiB budget. */
     public long availableVideoMemoryBytes() {
@@ -1079,6 +1086,50 @@ public abstract class RenderBackend {
     public abstract int getTextureParameteri(int texture, int target, int pname);
     public abstract float getTextureParameterf(int texture, int target, int pname);
     public abstract int getTextureLevelParameteri(int texture, int level, int pname);
+
+    /** Intel Arc can reject GL_TEXTURE_TARGET even when other DSA queries work. */
+    protected final int queryTextureTarget(int texture, int target, IntBinaryOperator getParameter) {
+        Object context = GLStateManager.getBoundContextToken();
+        if (context != null && bindingProbeContext.refersTo(context)) {
+            return probeTextureTarget(texture, target);
+        }
+        int actual = getParameter.applyAsInt(texture, GL45.GL_TEXTURE_TARGET);
+        if (actual != 0) return actual;
+        int error = getError();
+        if (error == GL11.GL_NO_ERROR) return 0;
+        if (error != GL11.GL_INVALID_ENUM) {
+            GLStateManager.LOGGER.warn("GL_TEXTURE_TARGET query failed with GL error 0x{}", Integer.toHexString(error));
+            return 0;
+        }
+        if ((getInteger(GL30.GL_CONTEXT_FLAGS) & KHRNoError.GL_CONTEXT_FLAG_NO_ERROR_BIT_KHR) != 0) return 0;
+        int verified = probeTextureTarget(texture, target);
+        if (verified != 0 && context != null) {
+            bindingProbeContext = new WeakReference<>(context);
+            GLStateManager.LOGGER.warn("Driver rejected GL_TEXTURE_TARGET, verifying texture targets by binding on this context");
+        }
+        return verified;
+    }
+
+    /** A target mismatch leaves the old binding in place, even if both images have identical storage. */
+    private int probeTextureTarget(int texture, int target) {
+        if (!isTexture(texture)) return 0;
+        target = TextureTargets.bindingTarget(target);
+        int binding = TextureTargets.bindingQuery(target);
+        if (binding == GL11.GL_TEXTURE_BINDING_2D && target != GL11.GL_TEXTURE_2D) return 0;
+        int previous = getInteger(binding);
+        if (previous == texture) return target;
+        try {
+            bindTexture(target, texture);
+            if (getInteger(binding) == texture) return target;
+            int error = getError();
+            if (error != GL11.GL_INVALID_OPERATION) {
+                GLStateManager.LOGGER.warn("Texture target probe failed with GL error 0x{}", Integer.toHexString(error));
+            }
+            return 0;
+        } finally {
+            bindTexture(target, previous);
+        }
+    }
 
     public abstract void textureSubImage3D(int texture, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type, ByteBuffer pixels);
     public abstract void compressedTextureSubImage3D(int texture, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, ByteBuffer pixels);

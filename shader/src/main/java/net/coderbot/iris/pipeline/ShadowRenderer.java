@@ -50,6 +50,7 @@ import net.coderbot.iris.shaderpack.PackShadowDirectives;
 import net.coderbot.iris.shaderpack.ProgramSource;
 import net.coderbot.iris.shaderpack.ShadowCullState;
 import net.coderbot.iris.shadow.ShadowMatrices;
+import net.coderbot.iris.rendertarget.WorldViewBridge;
 import net.coderbot.iris.shadows.CullingDataCache;
 import net.coderbot.iris.shadows.ShadowCompositeRenderer;
 import net.coderbot.iris.shadows.ShadowRenderTargets;
@@ -403,8 +404,8 @@ public class ShadowRenderer {
 
 			cullingInfo = hasSafeZone ? "Safe Zone Frustum Culling enabled" : "Advanced Occlusion Culling enabled";
 
-			Matrix4fc projView = shouldRenderDH && DHCompat.hasRenderingEnabled()
-				? DHCompat.getProjection() : CapturedRenderingState.INSTANCE.getGbufferProjection();
+			Matrix4fc stable = WorldViewBridge.stableProjection(new Matrix4f(CapturedRenderingState.INSTANCE.getGbufferProjection()));
+			Matrix4fc projView = shouldRenderDH && DHCompat.hasRenderingEnabled() ? DHCompat.getStableProjection(stable) : stable;
 
 			if (hasSafeZone) {
 				BoxCuller distanceCuller = new BoxCuller(halfPlaneLength * renderMultiplier);
@@ -533,12 +534,12 @@ public class ShadowRenderer {
 		}
 	}
 
-	private static void restoreMainTarget() {
+	private static void restoreWorldTarget() {
 		try {
-			MinecraftFramebufferHelper.restoreMainFramebuffer(false);
+			MinecraftFramebufferHelper.restoreWorldFramebuffer(false);
 		} finally {
-			Minecraft mc = Minecraft.getMinecraft();
-			GLSMRasterizer.glViewport(0, 0, mc.displayWidth, mc.displayHeight);
+			var target = WorldViewBridge.framebuffer();
+			GLSMRasterizer.glViewport(0, 0, target.framebufferWidth, target.framebufferHeight);
 		}
 	}
 
@@ -1088,7 +1089,7 @@ public class ShadowRenderer {
 
 					profiler.endStartSection("terrain");
 
-					glState.setup(targets.getDepthSourceFb(), resolution, PROJECTION, ShadowRenderer::restoreMainTarget);
+					glState.setup(targets.getDepthSourceFb(), resolution, PROJECTION, ShadowRenderer::restoreWorldTarget);
 
 					drawShadowLayers(levelRenderer, renderingPipeline, celeritasRenderer, modelView,
 						entityX, entityY, entityZ, perfDebugEnabled);
@@ -1124,6 +1125,7 @@ public class ShadowRenderer {
 				try {
 					compositeRenderer.renderAll();
 				} finally {
+					restoreWorldTarget();
 					if (perfDebugEnabled) {
 						GLSMPerfDebug.end(GLSMPerfDebug.Stage.SHADOW_COMPOSITE, compositeStart);
 					}

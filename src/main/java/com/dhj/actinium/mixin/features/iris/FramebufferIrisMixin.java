@@ -1,8 +1,10 @@
 package com.dhj.actinium.mixin.features.iris;
 
 import com.dhj.actinium.render.translucency.TranslucencyLayers;
+import com.dhj.actinium.render.world.WorldPass;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
-import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.coderbot.iris.apiimpl.IrisApiV0Impl;
 import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
@@ -39,6 +41,9 @@ public class FramebufferIrisMixin implements IRenderTargetExt {
 
     @Unique
     private int actinium$depthTextureId = -1;
+
+    @Unique
+    private boolean actinium$clearingNewAttachments;
 
     @Shadow
     public boolean useDepth;
@@ -90,14 +95,21 @@ public class FramebufferIrisMixin implements IRenderTargetExt {
     }
 
     @Inject(method = "bindFramebuffer(Z)V", at = @At("HEAD"), cancellable = true)
-    private void actinium$bindOpenTranslucencyLayer(boolean setViewport, CallbackInfo ci) {
-        if (TranslucencyLayers.INSTANCE.redirectsMainBind()
-                && (Object) this == Minecraft.getMinecraft().getFramebuffer()) {
-            TranslucencyLayers.INSTANCE.bindOpenLayer();
-            if (setViewport) {
-                GLSMRasterizer.glViewport(0, 0, this.framebufferWidth, this.framebufferHeight);
-            }
+    private void actinium$bindWorldDrawTarget(boolean setViewport, CallbackInfo ci) {
+        if (!actinium$clearingNewAttachments && WorldPass.redirectMainBind((Framebuffer) (Object) this, setViewport)) {
             ci.cancel();
+        }
+    }
+
+    @WrapOperation(method = "createFramebuffer(II)V", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/shader/Framebuffer;framebufferClear()V", ordinal = 1))
+    private void actinium$clearNewAttachments(Framebuffer target, Operation<Void> original) {
+        boolean previous = actinium$clearingNewAttachments;
+        actinium$clearingNewAttachments = true;
+        try {
+            original.call(target);
+        } finally {
+            actinium$clearingNewAttachments = previous;
         }
     }
 

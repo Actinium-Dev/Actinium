@@ -1,0 +1,17 @@
+{
+  "required": true,
+  "minVersion": "0.8.5",
+  "compatibilityLevel": "JAVA_21",
+  "package": "com.dhj.actinium.mixin",
+  "mixins": [
+    "features.iris.ActiveRenderInfoIrisMixin",
+    "features.iris.ClippingHelperProjectionMixin",
+    "features.iris.EntityRendererIrisMixin",
+    "features.iris.EntityRendererProjectionMixin",
+    "features.iris.FramebufferIrisMixin",
+    "features.iris.ItemRendererIrisMixin",
+    "vintage.core.MixinMinecraft",
+    "vintage.core.frustum.MixinClippingHelperImpl"
+  ],
+  "injectors": {"defaultRequire": 1}
+}

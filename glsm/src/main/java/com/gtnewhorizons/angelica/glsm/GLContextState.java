@@ -187,6 +187,8 @@ public class GLContextState {
     public int maxBoundImageUnit = 0;
     public final BlendStateStack blendState = member(new BlendStateStack(StackIdAllocator.nextId()));
     boolean layerBlending;
+    /** Accumulate UI coverage only on this draw framebuffer. Zero disables capture. */
+    int coverageFramebuffer;
     public final BooleanStateStack blendMode = track(new BooleanStateStack(GL11.GL_BLEND));
     public final BlendState vanillaBlendBefore = new BlendState();
     public final BlendState vanillaBlendAfter = new BlendState();

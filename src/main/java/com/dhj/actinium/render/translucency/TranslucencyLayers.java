@@ -1,6 +1,9 @@
 package com.dhj.actinium.render.translucency;
 
+import com.dhj.actinium.compat.ichunutil.PortalRenderState;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
+import com.dhj.actinium.render.world.WorldFramebuffer;
+import com.dhj.actinium.render.world.WorldRenderFrames;
 import com.gtnewhorizons.angelica.glsm.DepthEcho;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
@@ -59,11 +62,19 @@ public final class TranslucencyLayers {
 
     public static final TranslucencyLayers INSTANCE = new TranslucencyLayers(new MinecraftTarget(), TranslucencyLayers::supportsLayeredPipeline);
 
+    /** Supplies the current world attachments, including any optional temporal mask outputs. */
     interface MainTarget {
+        /** Opaque scene from which each layer inherits depth. */
         int framebuffer();
+        /** Destination sharing the scene attachments during the final layer blend. */
+        default int compositeFramebuffer() { return framebuffer(); }
+        /** Sampleable scene depth. */
         int depthTexture();
+        /** Width of the active scene in pixels. */
         int width();
+        /** Height of the active scene in pixels. */
         int height();
+        /** Generation used to identify replacement depth storage. */
         int depthVersion();
     }
 
@@ -88,6 +99,7 @@ public final class TranslucencyLayers {
     private boolean savedAlphaMask;
     private boolean savedLayerBlending;
     private boolean captureSuspended;
+    private Framebuffer nestedWorldTarget;
 
     private final ObjectList<TerrainScope> terrainScopes = new ObjectArrayList<>();
     private final TextureBindings splitBinding = new TextureBindings(1);
@@ -95,8 +107,7 @@ public final class TranslucencyLayers {
     private boolean behindDrawn;
     private boolean replayingGlows;
 
-    private CompositeProgram program;
-    private CompositeProgram behindProgram;
+    private final CompositeProgram[] composites = new CompositeProgram[4];
     private GlProgram<Object> glowMergeProgram;
     private int vao;
     private StateSet prepareState;
@@ -164,6 +175,7 @@ public final class TranslucencyLayers {
                 prepareGlowDepth(target);
             }
             target.framebuffer.bind();
+            GLSMRasterizer.glViewport(0, 0, width, height);
             GLSMBlend.setLayerBlending(true);
             restoreAlphaMask(true);
             if (layer == TranslucentLayer.BLOCK_ENTITIES) {
@@ -215,13 +227,14 @@ public final class TranslucencyLayers {
         return isCurrentFrame() && open != null;
     }
 
-    public void bindOpenLayer() {
+    public void bindOpenLayer(boolean setViewport) {
         if (!redirectsMainBind()) throw new IllegalStateException("No translucency layer is open for this view");
         (replayingGlows ? glowDepth : layers[open.ordinal()]).framebuffer.bind();
+        if (setViewport) GLSMRasterizer.glViewport(0, 0, width, height);
     }
 
     public int openFramebuffer() {
-        return open != null ? layers[open.ordinal()].framebuffer.getId() : 0;
+        return redirectsMainBind() ? (replayingGlows ? glowDepth : layers[open.ordinal()]).framebuffer.getId() : 0;
     }
 
     public boolean isOpenLayer(TranslucentLayer layer) {
@@ -254,39 +267,81 @@ public final class TranslucencyLayers {
         }
     }
 
-    /** Keeps recursive world renders outside the outer view's capture. */
-    public void renderNested(Runnable draw) {
+    /** Runs a nested view with its own bindings and restores the outer view afterwards. */
+    public void renderNested(Framebuffer outerWorldTarget, Runnable draw) {
         if (replayingGlows) return;
-        if (open == null || captureSuspended) {
-            draw.run();
+        if (RENDER_BACKEND.isSDLGPU() || !RENDER_BACKEND.hasContextOnThread()) {
+            RenderWorldRecursionGuard.enter();
+            try {
+                draw.run();
+            } finally {
+                RenderWorldRecursionGuard.exit();
+            }
             return;
         }
         BatchStateGuard.beforeChange();
-        final int layerFramebuffer = layers[open.ordinal()].framebuffer.getId();
         final int previousDraw = GLSMFramebuffer.getDrawFramebuffer();
         final int previousRead = GLSMFramebuffer.getReadFramebuffer();
+        final int previousProgram = GLSMPrograms.getActiveProgram();
         final int[] viewport = new int[4];
         GLSMQueries.glGetInteger(GL11.GL_VIEWPORT, viewport);
         final boolean previousAlphaMask = GLSMBlend.getColorMask().alpha;
         final boolean previousLayerBlending = GLSMBlend.isLayerBlending();
-        captureSuspended = true;
+        final boolean suspendCapture = open != null && !captureSuspended;
+        final Framebuffer previousNestedTarget = nestedWorldTarget;
+        RenderWorldRecursionGuard.enter();
         try {
-            bindFramebuffers(previousDraw == layerFramebuffer ? savedDraw : previousDraw,
-                previousRead == layerFramebuffer ? savedRead : previousRead);
-            restoreAlphaMask(savedAlphaMask);
-            GLSMBlend.setLayerBlending(savedLayerBlending);
+            if (suspendCapture) {
+                captureSuspended = true;
+                final int layerFramebuffer = layers[open.ordinal()].framebuffer.getId();
+                bindFramebuffers(previousDraw == layerFramebuffer ? savedDraw : previousDraw,
+                    previousRead == layerFramebuffer ? savedRead : previousRead);
+                restoreAlphaMask(savedAlphaMask);
+                GLSMBlend.setLayerBlending(savedLayerBlending);
+            }
+            Framebuffer enclosingWorld = outerWorldTarget == null ? previousNestedTarget : outerWorldTarget;
+            nestedWorldTarget = null;
+            if (enclosingWorld != null && isWorldDrawBound(enclosingWorld)) {
+                if (PortalRenderState.isRenderingPortal()) {
+                    // The portal mask lives in the enclosing target's stencil attachment.
+                    nestedWorldTarget = enclosingWorld;
+                } else {
+                    WorldFramebuffer.bindNative(Minecraft.getMinecraft().getFramebuffer(), true);
+                }
+            }
             draw.run();
         } finally {
             try {
-                BatchStateGuard.beforeChange();
-                bindFramebuffers(previousDraw, previousRead);
-                GLSMRasterizer.glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
-                restoreAlphaMask(previousAlphaMask);
-                GLSMBlend.setLayerBlending(previousLayerBlending);
+                try {
+                    BatchStateGuard.beforeChange();
+                } finally {
+                    bindFramebuffers(previousDraw, previousRead);
+                    GLSMPrograms.glUseProgram(previousProgram);
+                    GLSMRasterizer.glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+                    restoreAlphaMask(previousAlphaMask);
+                    GLSMBlend.setLayerBlending(previousLayerBlending);
+                }
             } finally {
-                captureSuspended = false;
+                if (suspendCapture) captureSuspended = false;
+                nestedWorldTarget = previousNestedTarget;
+                RenderWorldRecursionGuard.exit();
             }
         }
+    }
+
+    /** Returns the scaled viewport owner when a stencil portal shares the enclosing target. */
+    public Framebuffer nestedWorldTarget() {
+        return nestedWorldTarget;
+    }
+
+    private static boolean isWorldDrawBound(Framebuffer world) {
+        int draw = GLSMFramebuffer.getDrawFramebuffer();
+        if (draw == world.framebufferObject) return true;
+        if (draw == 0 || !(world instanceof IRenderTargetExt ext)) return false;
+        return GLSMFramebuffer.glGetFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER,
+            GL30.GL_DEPTH_ATTACHMENT, GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE) == GL11.GL_TEXTURE
+            && GLSMFramebuffer.glGetFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER,
+                GL30.GL_DEPTH_ATTACHMENT, GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME) == ext.iris$getDepthTextureId();
     }
 
     /** Sets the uniforms on the bound terrain program, even when this terrain draw uses the main framebuffer. */
@@ -382,9 +437,10 @@ public final class TranslucencyLayers {
 
     private void prepareComposite() {
         final Target snapshot = depthSnapshot();
-        final CompositeProgram composite = compositeProgram(behindDrawn);
+        final int destination = main.compositeFramebuffer();
+        final CompositeProgram composite = compositeProgram(behindDrawn, destination != targetFramebuffer);
         blit(targetFramebuffer, snapshot.framebuffer.getId(), GL11.GL_DEPTH_BUFFER_BIT);
-        GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, targetFramebuffer);
+        GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, destination);
         GLSMBlend.enableBlend();
         GLSMBlend.glBlendEquation(GL14.GL_FUNC_ADD);
         GLSMBlend.tryBlendFuncSeparate(GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ZERO, GL11.GL_ONE);
@@ -464,26 +520,26 @@ public final class TranslucencyLayers {
     public void destroy() {
         endFrame();
         destroyTargets();
-        if (program != null) program.program.delete();
-        if (behindProgram != null) behindProgram.program.delete();
+        for (int i = 0; i < composites.length; i++) {
+            if (composites[i] != null) composites[i].program.delete();
+            composites[i] = null;
+        }
         if (glowMergeProgram != null) glowMergeProgram.delete();
         if (vao != 0) GLSMVertexInput.glDeleteVertexArrays(vao);
-        program = null;
-        behindProgram = null;
         glowMergeProgram = null;
         vao = 0;
     }
 
-    private CompositeProgram compositeProgram(boolean behind) {
-        if (behind) {
-            if (behindProgram == null) {
-                behindProgram = new CompositeProgram("angelica:translucency_composite_behind",
-                    ShaderConstants.builder().add("TERRAIN_BEHIND").build());
-            }
-            return behindProgram;
+    private CompositeProgram compositeProgram(boolean behind, boolean masks) {
+        int variant = (behind ? 1 : 0) | (masks ? 2 : 0);
+        if (composites[variant] == null) {
+            var defines = ShaderConstants.builder();
+            if (behind) defines.add("TERRAIN_BEHIND");
+            if (masks) defines.add("TEMPORAL_MASKS");
+            String name = "angelica:translucency_composite" + (behind ? "_behind" : "") + (masks ? "_masks" : "");
+            composites[variant] = new CompositeProgram(name, defines.build());
         }
-        if (program == null) program = new CompositeProgram("angelica:translucency_composite", ShaderConstants.EMPTY);
-        return program;
+        return composites[variant];
     }
 
     private void prepare(Target target) {
@@ -738,10 +794,11 @@ public final class TranslucencyLayers {
 
     private static final class MinecraftTarget implements MainTarget {
         private static Framebuffer fb() {
-            return Minecraft.getMinecraft().getFramebuffer();
+            return WorldRenderFrames.target();
         }
 
         @Override public int framebuffer() { return fb() == null ? 0 : fb().framebufferObject; }
+        @Override public int compositeFramebuffer() { return WorldRenderFrames.layeredFramebuffer(framebuffer()); }
         @Override public int depthTexture() { return fb() instanceof IRenderTargetExt target ? target.iris$getDepthTextureId() : 0; }
         @Override public int width() { return fb().framebufferWidth; }
         @Override public int height() { return fb().framebufferHeight; }

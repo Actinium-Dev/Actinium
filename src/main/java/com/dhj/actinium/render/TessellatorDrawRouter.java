@@ -1,6 +1,7 @@
 package com.dhj.actinium.render;
 
 import com.dhj.actinium.compat.batch.pulsar.PulsarBatchCompatibility;
+import com.dhj.actinium.render.world.DynamicMotion;
 import com.dhj.actinium.resourcepack.entity.IndependentEmissiveDraw;
 import com.gtnewhorizon.gtnhlib.client.renderer.TessellatorManager;
 import com.gtnewhorizons.angelica.client.rendering.DeferredDrawBatcher;
@@ -14,14 +15,7 @@ import com.gtnewhorizons.angelica.rendering.tesr.ModelPartBatcher;
 import com.gtnewhorizons.angelica.rendering.tesr.ShadowTesrDraws;
 import net.minecraft.client.renderer.BufferBuilder;
 
-/**
- * Routes one {@code Tessellator.draw()} call to the path that owns the vertices it holds.
- *
- * <p>The routes are exclusive: whichever one takes the draw also resets the builder, so the caller
- * must skip vanilla's upload.</p>
- *
- * A batch must receive an open builder because it consumes the vertices itself.
- */
+/** A handled draw consumes the open builder and suppresses vanilla's upload. */
 public final class TessellatorDrawRouter {
 
     private TessellatorDrawRouter() {
@@ -37,6 +31,7 @@ public final class TessellatorDrawRouter {
         if (ShadowTesrDraws.isForgeBatch(buffer) && !DisplayListManager.isRecording()) {
             return upload(buffer);
         }
+        DynamicMotion.vertices(buffer, 0);
         if (IndependentEmissiveDraw.drawBuffer(buffer)) return true;
         if (DeferredDrawBatcher.capture(buffer)) {
             return true;
