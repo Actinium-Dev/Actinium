@@ -9,6 +9,7 @@ import com.mojang.authlib.properties.PropertyMap;
 import net.coderbot.iris.gl.sampler.SamplerBinding;
 import net.coderbot.iris.gl.state.StateUpdateNotifiers;
 import net.coderbot.iris.gl.texture.TextureType;
+import net.coderbot.iris.texture.format.LabPBRTextureFormat;
 import net.coderbot.iris.texture.pbr.loader.PBRTextureLoaderRegistry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.main.GameConfiguration;
@@ -177,6 +178,25 @@ class PBRTextureManagerGLTest extends GLStateManagerIntegrationFixture {
             binding.removeListener();
             GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
         }
+    }
+
+    @Test
+    void labPbrSpecularRetainsMipmapsOnlyWhenTheOriginalFilterUsesThem() {
+        final TestTexture specular = texture();
+        final int id = specular.getGlTextureId();
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, id);
+        final var format = new LabPBRTextureFormat("lab-pbr", "1.3");
+
+        RenderSystem.texParameteri(id, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR_MIPMAP_LINEAR);
+        format.setupTextureParameters(PBRType.SPECULAR, specular);
+        assertEquals(GL11.GL_NEAREST_MIPMAP_NEAREST, GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER));
+        assertEquals(GL11.GL_NEAREST, GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER));
+
+        RenderSystem.texParameteri(id, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+        RenderSystem.texParameteri(id, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+        format.setupTextureParameters(PBRType.SPECULAR, specular);
+        assertEquals(GL11.GL_NEAREST, GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER));
+        assertEquals(GL11.GL_NEAREST, GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER));
     }
 
     private TestTexture texture() {

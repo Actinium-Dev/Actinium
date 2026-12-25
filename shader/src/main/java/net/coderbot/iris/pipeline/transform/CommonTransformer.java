@@ -4,6 +4,7 @@ import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.ffp.ClipDistanceGlsl;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import net.coderbot.iris.gl.shader.ShaderType;
@@ -69,13 +70,35 @@ public class CommonTransformer {
 			root.rename("texture", "gtexture");
 		}
 
-		if (root.hasVariable("actinium_renamed_texture")) {
-			root.rename("actinium_renamed_texture", "gtexture");
-		}
-
-		if (root.containsCall("gcolor") && root.hasVariable("gcolor")) {
-			root.rename("gcolor", "gtexture");
-		}
+		final String legacyTexture = "actinium_renamed_texture";
+		final boolean[] renameTexture = {root.hasVariable(legacyTexture)};
+		final boolean[] renameGcolor = {root.containsCall("gcolor") && root.hasVariable("gcolor")};
+		root.mutateTree(tree -> {
+			final var target = findGlobalSampler(tree, "gtexture");
+			final var texture = findGlobalSampler(tree, legacyTexture);
+			final var color = findGlobalSampler(tree, "gcolor");
+			renameTexture[0] &= texture != null;
+			renameGcolor[0] &= color != null;
+			if (hasLocalDeclaration(tree, "gtexture") || hasLocalDeclaration(tree, legacyTexture)
+				|| hasLocalDeclaration(tree, "gcolor")) {
+				renameTexture[0] = false;
+				renameGcolor[0] = false;
+				return;
+			}
+			if (target != null) {
+				if (texture != null) renameTexture[0] &= removeMatchingSampler(tree, legacyTexture, target);
+				if (color != null) renameGcolor[0] &= removeMatchingSampler(tree, "gcolor", target);
+			} else if (renameTexture[0] && renameGcolor[0]) {
+				if (texture.type().equals(color.type())) {
+					GlslAstHelpers.removeGlobalDeclarator(texture.external(), texture.list(), texture.variable());
+				} else {
+					renameTexture[0] = false;
+					renameGcolor[0] = false;
+				}
+			}
+		});
+		if (renameTexture[0]) root.rename(legacyTexture, "gtexture");
+		if (renameGcolor[0]) root.rename("gcolor", "gtexture");
 
 		root.rename("gl_Fog", "iris_Fog");
 		root.injectVariable("uniform float iris_FogDensity;");
@@ -94,6 +117,60 @@ public class CommonTransformer {
 			injectClipDistances(root, attributes);
 		}
 	}
+
+	private static boolean removeMatchingSampler(GLSLParser.Translation_unitContext tree, String name, GlobalSampler retained) {
+		if (retained == null) return false;
+		final var alias = findGlobalSampler(tree, name);
+		if (alias != null && retained.type().equals(alias.type())) {
+			GlslAstHelpers.removeGlobalDeclarator(alias.external(), alias.list(), alias.variable());
+			return true;
+		}
+		return false;
+	}
+
+	private static boolean hasLocalDeclaration(GLSLParser.Translation_unitContext tree, String name) {
+		for (var declaration : GlslAstHelpers.collectAll(tree, GLSLParser.Init_declarator_listContext.class)) {
+			final var external = GlslAstHelpers.enclosingOfType(declaration, GLSLParser.External_declarationContext.class);
+			if (external != null && external.declaration() != null
+				&& external.declaration().init_declarator_list() == declaration) continue;
+			for (var variable : ShaderIndex.declarators(declaration)) {
+				if (name.equals(variable.IDENTIFIER().getText())) return true;
+			}
+		}
+		for (var function : GlslAstHelpers.collectAll(tree, GLSLParser.Function_prototypeContext.class)) {
+			final var parameters = function.function_parameters();
+			if (parameters == null) continue;
+			for (var parameter : parameters.parameter_declaration()) {
+				final var declarator = parameter.parameter_declarator();
+				if (declarator != null && declarator.IDENTIFIER() != null
+					&& name.equals(declarator.IDENTIFIER().getText())) return true;
+			}
+		}
+		return false;
+	}
+
+	private static GlobalSampler findGlobalSampler(GLSLParser.Translation_unitContext tree, String name) {
+		for (var external : tree.external_declaration()) {
+			final var declaration = external.declaration();
+			if (declaration == null || declaration.init_declarator_list() == null) continue;
+			final var list = declaration.init_declarator_list();
+			final var type = list.single_declaration().fully_specified_type();
+			if (!ShaderIndex.hasStorageQualifier(type.type_qualifier(), "uniform")) continue;
+			final String typeName = type.type_specifier().getText();
+			if (!typeName.startsWith("sampler") && !typeName.startsWith("isampler") && !typeName.startsWith("usampler")) continue;
+			if (type.type_specifier().array_specifier() != null) continue;
+			for (var variable : ShaderIndex.declarators(list)) {
+				if (variable.array_specifier() == null && name.equals(variable.IDENTIFIER().getText())) {
+					return new GlobalSampler(external, list, variable, typeName);
+				}
+			}
+		}
+		return null;
+	}
+
+	private record GlobalSampler(GLSLParser.External_declarationContext external,
+	                             GLSLParser.Init_declarator_listContext list,
+	                             GLSLParser.Typeless_declarationContext variable, String type) {}
 
 	private static final String EMULATED_VERTEX_CLIP = buildEmulatedVertexClip();
 

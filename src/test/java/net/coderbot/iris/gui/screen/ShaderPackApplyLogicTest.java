@@ -64,6 +64,15 @@ class ShaderPackApplyLogicTest {
     }
 
     @Test
+    void removingTheLastPackStillLetsTheUserTurnShadersOff() {
+        assertTrue(ShaderPackApplyLogic.canToggleShaders(true, false));
+        assertTrue(ShaderPackApplyLogic.shouldReloadOnApply(
+            "RemovedPack", "RemovedPack", false, true, true, false, false, false));
+        assertFalse(ShaderPackApplyLogic.canToggleShaders(false, false));
+        assertTrue(ShaderPackApplyLogic.canToggleShaders(false, true));
+    }
+
+    @Test
     void disabledWithoutASelectionDoesNotReload() {
         assertFalse(ShaderPackApplyLogic.shouldReloadOnApply(
             null, null, false, false, true, false, false, false));

@@ -1,5 +1,6 @@
 package net.coderbot.iris.pipeline.transform;
 
+import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedGlslHelpers;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
 import com.gtnewhorizons.angelica.glsm.ffp.ProjectedShadowGlsl;
@@ -132,6 +133,7 @@ class AttributeTransformer {
 
 			transformer.rename("gl_MultiTexCoord0", "iris_MultiTexCoord0");
 			transformer.rename("gl_MultiTexCoord1", "iris_MultiTexCoord1");
+			GlslTransformUtils.replaceUnusedMultiTexCoords(transformer, 4);
 
 			if (!instancedVertex || weatherVertex) {
 				patchIntegerEntityInput(transformer);
