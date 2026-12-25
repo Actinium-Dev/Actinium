@@ -4,6 +4,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.primitives.Ints;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
+import com.gtnewhorizons.angelica.glsm.DisplayListManager;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
@@ -81,6 +82,7 @@ import net.coderbot.iris.helpers.Tri;
 import net.coderbot.iris.layer.GbufferPrograms;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
+import net.coderbot.iris.pipeline.transform.parameter.AttributeParameters.LineMode;
 import net.coderbot.iris.postprocess.BufferFlipper;
 import net.coderbot.iris.postprocess.CenterDepthSampler;
 import net.coderbot.iris.postprocess.CompositeRenderer;
@@ -203,6 +205,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         ProgramId.Shadow, ProgramId.ShadowWater, ProgramId.ShadowEntities, ProgramId.ShadowBlock,
         ProgramId.ArmorGlint, ProgramId.SpiderEyes
     };
+    private static final InputAvailability LINE_INPUTS = InputAvailability.of(false, false);
     private static final InputAvailability SHADOW_INPUTS = new InputAvailability(true, true);
     private static final InputAvailability[] SHADOW_INPUTS_ONLY = { SHADOW_INPUTS };
     private static final ProgramId[] PARTICLE_PROGRAM_IDS = {
@@ -262,6 +265,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	private int programBeforeModOverride = -1;
 	private boolean matchingBlend;
 	private boolean drivingProgram;
+    @Nullable private final Pass linePass;
+    private final LineMode lineMode;
+    @Nullable private LineDrawState lineDrawState;
 	private boolean linkingVariant;
 	private boolean switchingClipProgram;
 
@@ -559,6 +565,14 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 }
             });
         });
+        final ProgramSource lineSource = resolver.resolveNullable(ProgramId.Line);
+        lineMode = programs.get(ProgramId.Line).isPresent() ? LineMode.PACK : LineMode.WIDE;
+        if (lineSource == null) {
+            linePass = null;
+        } else {
+            linePass = createPassInner(null, lineSource.getDirectives(), false, ProgramId.Line);
+            linePass.setVariantSource(lineSource, LINE_INPUTS, LINE_INPUTS, false);
+        }
         if (shadowRenderTargets == null && shadowDirectives.isShadowEnabled() == OptionalBoolean.TRUE) {
             shadowRenderTargets = new ShadowRenderTargets(this, shadowMapResolution, shadowDirectives);
         }
@@ -793,7 +807,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         final Object2ObjectMap<Pair<String, InputAvailability>, CompletableFuture<Map<PatchShaderType, String>>> futures = new Object2ObjectOpenHashMap<>();
         final Set<String> processedSourceNames = new ObjectOpenHashSet<>();
         for (ProgramId id : ids) {
-            if (id.getGroup() == ProgramGroup.Dh) continue;
+            if (id.getGroup() == ProgramGroup.Dh || id == ProgramId.Line) continue;
             ProgramSource source = resolver.resolveNullable(id);
             if (source == null || !processedSourceNames.add(source.getName())) continue;
 
@@ -1456,7 +1470,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
      * Identifies the program binds internal to a variant build or a clip-only switch.
      */
     public boolean isBindingProgramVariant() {
-        return linkingVariant || switchingClipProgram;
+        return linkingVariant || switchingClipProgram || lineDrawState != null;
     }
 
     public int getActivePassProgramId() {
@@ -1747,6 +1761,81 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         programMatch.runUnrecorded(bindPass, pass);
     }
 
+    public boolean bindLineProgram() {
+        if (lineDrawState != null || !isRenderingWorld || isRenderingFullScreenPass || isPostChain
+            || (!isMainBound && !isRenderingShadow) || selectionOwnedElsewhere()
+            || DisplayListManager.isRecording() || activeInstancing != Instancing.NONE) {
+            return false;
+        }
+        final int requestedProgram = GLSMPrograms.getActiveProgram();
+        final Pass previous = current;
+        if (previous == null || previous.liveProgram == null
+            || (requestedProgram != 0 && requestedProgram != previous.liveProgram.getProgramId())) {
+            return false;
+        }
+        final Pass target = isRenderingShadow ? table.match(RenderCondition.SHADOW, SHADOW_INPUTS)
+            : linePass != null ? linePass : previous;
+        if (target == null || target.variantSource == null) return false;
+        final LineProgram variant = target.lineProgram(isRenderingShadow ? LineMode.WIDE : lineMode);
+        if (variant == null) return false;
+
+        final var viewport = GLSMRasterizer.getViewportState();
+        lineDrawState = new LineDrawState(previous, requestedProgram, GLSMFramebuffer.getReadFramebuffer(),
+            GLSMFramebuffer.getDrawFramebuffer(), viewport.x, viewport.y, viewport.width, viewport.height);
+        try {
+            programMatch.runUnrecorded(() -> {
+                if (target != previous) {
+                    previous.stopUsing();
+                    current = target;
+                }
+                target.use(variant);
+                final var targetViewport = GLSMRasterizer.getViewportState();
+                if (variant.width() >= 0) {
+                    RenderSystem.uniform1f(variant.width(), GLSMRasterizer.getLineState().getWidth());
+                }
+                if (variant.screenSize() >= 0) {
+                    RenderSystem.uniform2f(variant.screenSize(), targetViewport.width, targetViewport.height);
+                }
+            });
+            return true;
+        } catch (RuntimeException | Error e) {
+            try {
+                restoreAfterLines();
+            } catch (RuntimeException | Error restoreFailure) {
+                e.addSuppressed(restoreFailure);
+            }
+            throw e;
+        }
+    }
+
+    public void restoreAfterLines() {
+        final LineDrawState state = lineDrawState;
+        if (state == null) return;
+        try {
+            programMatch.runUnrecorded(() -> {
+                try {
+                    if (current != state.pass()) {
+                        current.stopUsing();
+                        current = state.pass();
+                    }
+                    current.use();
+                } finally {
+                    if (state.program() == 0) Program.unbind();
+                    GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, state.readFramebuffer());
+                    GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, state.drawFramebuffer());
+                    GLSMRasterizer.glViewport(state.x(), state.y(), state.width(), state.height());
+                }
+            });
+        } finally {
+            lineDrawState = null;
+        }
+    }
+
+    private record LineDrawState(Pass pass, int program, int readFramebuffer, int drawFramebuffer,
+                                 int x, int y, int width, int height) {}
+
+    private record LineProgram(Program program, int width, int screenSize) {}
+
 	/**
 	 * Resolves every variant the pack can produce, once. The full-compile path calls this so the
 	 * binaries are written to the pack cache; the batch host calls it before it opens a batch, when
@@ -1820,7 +1909,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         instancedVariantPrograms.destroyAll();
     }
 
-    private Pass createPassInner(Program program, ProgramDirectives programDirectives, boolean shadow, ProgramId id) {
+    private Pass createPassInner(@Nullable Program program, ProgramDirectives programDirectives, boolean shadow, ProgramId id) {
         GlFramebuffer framebufferBeforeTranslucents;
         GlFramebuffer framebufferAfterTranslucents;
 
@@ -1866,6 +1955,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 		FullScreenQuadRenderer.clearLocCache();
 		destroyPasses(table);
+        if (linePass != null) linePass.destroy();
 		destroyInstancedVariants();
 
 		// Destroy the composite rendering pipeline
@@ -2824,6 +2914,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         private boolean variantShadow;
         private Program boundBaseProgram;
         private Program liveProgram;
+        private LineProgram[] linePrograms;
+        private int lineProgramsAttempted;
 
         private Pass(@Nullable Program program, GlFramebuffer framebufferBeforeTranslucents, GlFramebuffer framebufferAfterTranslucents,
                      @Nullable AlphaTestOverride alphaTestOverride, @Nullable BlendModeOverride blendModeOverride, @Nullable List<BufferBlendOverride> bufferBlendOverrides, boolean shadowViewport) {
@@ -2838,6 +2930,10 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         }
 
         public void use() {
+            use(null);
+        }
+
+        private void use(@Nullable LineProgram lines) {
             DepthColorStorage.unlockDepthColor();
 
             if (isBeforeTranslucent) {
@@ -2878,7 +2974,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 }
             }
 
-            bind(selectProgram(activeInstancing));
+            bind(lines != null ? lines.program() : selectProgram(activeInstancing));
         }
 
         private void bind(@Nullable Program selected) {
@@ -2958,7 +3054,45 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             return clippedVariants[index] != null ? clippedVariants[index] : plain;
         }
 
+        @Nullable
+        LineProgram lineProgram(LineMode mode) {
+            final String vertexSource = variantSource.getVertexSource().orElse("");
+            if (mode == LineMode.WIDE && (vertexSource.contains("imageStore(")
+                || vertexSource.contains("atomic") || vertexSource.contains("buffer "))) {
+                Iris.logger.warn("Skipping wide-line shader {} because its vertex stage has side effects", variantSource.getName());
+                return null;
+            }
+            final boolean clipped = GLSMRasterizer.clipEmulationActive();
+            final int index = clipped ? 1 : 0;
+            final int bit = 1 << index;
+            if ((lineProgramsAttempted & bit) == 0) {
+                lineProgramsAttempted |= bit;
+                if (linePrograms == null) linePrograms = new LineProgram[2];
+                final String name = variantSource.getName() + "_line_quads" + (clipped ? "_clipped" : "");
+                try {
+                    final var transformed = TransformPatcher.patchLine(variantSource, variantAvailability, clipped, mode);
+                    final Program variant = linkVariant(name, transformed, variantAvailability, variantShadow);
+                    if (variant.getActiveImages() != 0) {
+                        variant.destroy();
+                        Iris.logger.warn("Skipping line shader {} because it uses image bindings", variantSource.getName());
+                        return null;
+                    }
+                    final int id = variant.getProgramId();
+                    linePrograms[index] = new LineProgram(variant, GLSMPrograms.glGetUniformLocation(id, "iris_LineWidth"),
+                        GLSMPrograms.glGetUniformLocation(id, "iris_ScreenSize"));
+                } catch (RuntimeException e) {
+                    Iris.logger.warn("Could not build the line quad program {}", name, e);
+                }
+            }
+            return linePrograms[index];
+        }
+
         public void destroy() {
+            if (linePrograms != null) {
+                for (LineProgram line : linePrograms) {
+                    if (line != null) line.program().destroy();
+                }
+            }
             if (this.program != null) {
                 this.program.destroy();
             }

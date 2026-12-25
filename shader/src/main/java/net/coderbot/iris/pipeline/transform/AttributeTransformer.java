@@ -7,6 +7,7 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.coderbot.iris.gl.shader.ProgramCreator;
 import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.pipeline.transform.parameter.AttributeParameters;
+import net.coderbot.iris.pipeline.transform.parameter.AttributeParameters.LineMode;
 import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLLexer;
 
@@ -33,7 +34,13 @@ class AttributeTransformer {
 		}
 		EntityPatcher.patchOverlayColor(transformer, parameters);
 
+		if (parameters.lineMode != LineMode.NONE) {
+			mapLineInputs(transformer, parameters.type == ShaderType.VERTEX);
+		}
 		transformCore(transformer, parameters);
+		if (parameters.lineMode == LineMode.WIDE && parameters.type == ShaderType.VERTEX) {
+			widenLines(transformer);
+		}
 	}
 
 	private static void transformCore(Transformer transformer, AttributeParameters parameters) {
@@ -65,7 +72,12 @@ class AttributeTransformer {
 				transformer.injectVariable("uniform vec4 iris_ColorModulator;");
 				transformer.replaceExpression("gl_Color", "(iris_Color * iris_ColorModulator)");
 			} else {
-				transformer.injectVariable("layout(location = 0) in vec4 iris_Vertex;");
+				if (parameters.lineMode == LineMode.WIDE) {
+					transformer.injectVariable("layout(location = 0) in vec4 iris_LineVertex;");
+					transformer.injectVariable("vec4 iris_Vertex;");
+				} else {
+					transformer.injectVariable("layout(location = 0) in vec4 iris_Vertex;");
+				}
 				// The cube layout carries its own texture net; the per-instance head replaces the lightmap.
 				if (templateAtlasVertex) {
 					transformer.injectVariable("layout(location = 2) in vec4 iris_TemplateTexCoord;");
@@ -78,7 +90,12 @@ class AttributeTransformer {
 				transformer.injectVariable(instancedVertex
 					? "vec4 iris_MultiTexCoord1;"
 					: "layout(location = 3) in vec4 iris_MultiTexCoord1;");
-				transformer.injectVariable("layout(location = 4) in vec3 iris_Normal;");
+				if (parameters.lineMode == LineMode.WIDE) {
+					transformer.injectVariable("layout(location = 4) in vec3 iris_LineDirection;");
+					transformer.injectVariable("const vec3 iris_Normal = vec3(0.0, 0.0, 1.0);");
+				} else {
+					transformer.injectVariable("layout(location = 4) in vec3 iris_Normal;");
+				}
 				if (instancedVertex) {
 					transformer.injectVariable("layout(location = 1) in vec4 iris_Color;");
 					transformer.injectVariable("uniform vec4 iris_ColorModulator;");
@@ -171,6 +188,57 @@ class AttributeTransformer {
 				transformer.prependMain(init.toString());
 			}
 		}
+	}
+
+	private static void mapLineInputs(Transformer transformer, boolean vertex) {
+		final var uniforms = transformer.findQualifiers(GLSLLexer.UNIFORM);
+		Map.of("modelViewMatrix", "gl_ModelViewMatrix", "modelViewMatrixInverse", "gl_ModelViewMatrixInverse",
+			"projectionMatrix", "gl_ProjectionMatrix", "projectionMatrixInverse", "gl_ProjectionMatrixInverse",
+			"normalMatrix", "gl_NormalMatrix", "textureMatrix", "gl_TextureMatrix[0]").forEach((name, builtin) -> {
+				if (uniforms.containsKey(name)) {
+					transformer.removeVariable(name);
+					transformer.replaceExpression(name, builtin);
+				}
+			});
+		if (!vertex) return;
+		final var inputs = transformer.findQualifiers(GLSLLexer.IN);
+		final var attributes = transformer.findQualifiers(GLSLLexer.ATTRIBUTE);
+		final String light = transformer.findType("vaUV2") == GLSLLexer.IVEC2
+			? "ivec2(gl_MultiTexCoord1.xy)" : "gl_MultiTexCoord1.xy";
+		final String overlay = transformer.findType("vaUV1") == GLSLLexer.IVEC2 ? "ivec2(0, 10)" : "vec2(0.0, 10.0)";
+		Map.of("vaPosition", "gl_Vertex.xyz", "vaColor", "gl_Color", "vaNormal", "gl_Normal",
+			"vaUV0", "gl_MultiTexCoord0.xy", "vaUV1", overlay, "vaUV2", light).forEach((name, builtin) -> {
+				if (inputs.containsKey(name) || attributes.containsKey(name)) {
+					transformer.removeVariable(name);
+					transformer.replaceExpression(name, builtin);
+				}
+			});
+	}
+
+	private static void widenLines(Transformer transformer) {
+		transformer.injectVariable("uniform float iris_LineWidth;");
+		transformer.injectVariable("uniform vec2 iris_ScreenSize;");
+		transformer.rename("main", "irisLineMain");
+		transformer.injectAtEnd("""
+			void main() {
+			    iris_Vertex = iris_LineVertex + vec4(iris_LineDirection, 0.0);
+			    gl_Position = vec4(0.0);
+			    irisLineMain();
+			    vec4 ahead = gl_Position;
+			    iris_Vertex = iris_LineVertex;
+			    gl_Position = vec4(0.0);
+			    irisLineMain();
+			    // The numerator of the projected direction avoids dividing by w at the camera plane.
+			    vec2 direction = (ahead.xy * gl_Position.w - gl_Position.xy * ahead.w) * iris_ScreenSize;
+			    float lengthSquared = dot(direction, direction);
+			    if (lengthSquared > 0.0) {
+			        vec2 offset = vec2(-direction.y, direction.x) * inversesqrt(lengthSquared);
+			        if (offset.x < 0.0) offset = -offset;
+			        if ((gl_VertexID & 1) != 0) offset = -offset;
+			        gl_Position.xy += offset * iris_LineWidth / iris_ScreenSize * gl_Position.w;
+			    }
+			}
+			""");
 	}
 
 	private static void patchIntegerEntityInput(Transformer transformer) {

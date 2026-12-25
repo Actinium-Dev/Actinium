@@ -1,6 +1,18 @@
 package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
+import com.gtnewhorizons.angelica.glsm.hooks.LineDrawHandler;
+import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
+import net.coderbot.iris.gl.shader.GlShader;
+import net.coderbot.iris.gl.shader.ProgramCreator;
+import net.coderbot.iris.gl.shader.ShaderType;
+import net.coderbot.iris.pipeline.transform.PatchShaderType;
+import net.coderbot.iris.pipeline.transform.TransformTestSupport;
+import net.coderbot.iris.pipeline.transform.TransformPatcher;
+import net.coderbot.iris.pipeline.transform.parameter.AttributeParameters.LineMode;
+import net.coderbot.iris.shaderpack.ProgramSource;
+import net.coderbot.iris.shaderpack.ShaderProperties;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -10,11 +22,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
 import java.nio.ShortBuffer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -121,6 +135,147 @@ class DisplayListReplayIntegrationTest extends GLStateManagerIntegrationFixture 
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = { GL11.GL_LINES, GL11.GL_LINE_STRIP, GL11.GL_LINE_LOOP })
+    void directAndRecordedLinesUseThePackDirectionAttribute(int mode) {
+        final int pack = compileLineProgram(LineMode.PACK);
+        final LineDrawHandler previous = GLSMHooks.lineDrawHandler;
+        final boolean previousEmulation = GLStateManager.wideLineEmulationEnabled;
+        GLStateManager.wideLineEmulationEnabled = false;
+        GLSMHooks.lineDrawHandler = lineProgram(pack);
+        try {
+            GLSMDraws.glNewList(list, GL11.GL_COMPILE);
+            GLSMDraws.glBegin(mode);
+            GLSMDraws.glVertex2f(-0.75f, 0);
+            GLSMDraws.glVertex2f(0.75f, 0);
+            if (mode != GL11.GL_LINES) GLSMDraws.glVertex2f(0.75f, 0.75f);
+            GLSMDraws.glEnd();
+            GLSMDraws.glEndList();
+
+            bindLineVertices(-0.75f, 0, 0.75f, 0, 0.75f, 0.75f);
+            GLSMEnable.glEnable(GL11.GL_CULL_FACE);
+            clear();
+            GLSMDraws.glDrawArrays(mode, 0, mode == GL11.GL_LINES ? 2 : 3);
+            assertEquals(0xFF00FFFF, centerPixel());
+            assertEquals(0, GLSMPrograms.getActiveProgram());
+            assertTrue(GLSMEnable.glIsEnabled(GL11.GL_CULL_FACE));
+            assertCallerVertexArray();
+
+            clear();
+            GLSMDraws.glCallList(list);
+            assertEquals(0xFF00FFFF, centerPixel());
+            assertEquals(0, GLSMPrograms.getActiveProgram());
+            assertTrue(GLSMEnable.glIsEnabled(GL11.GL_CULL_FACE));
+            assertCallerVertexArray();
+            assertEquals(vbo, GLSMBuffers.getBoundVBO());
+        } finally {
+            GLSMEnable.glDisable(GL11.GL_CULL_FACE);
+            GLSMHooks.lineDrawHandler = previous;
+            GLStateManager.wideLineEmulationEnabled = previousEmulation;
+            GLSMPrograms.glDeleteProgram(pack);
+        }
+    }
+
+    @Test
+    void multiDrawWidensEachRangeOfTheFallbackShaderIndependently() {
+        final int pack = compileLineProgram(LineMode.WIDE);
+        final LineDrawHandler previous = GLSMHooks.lineDrawHandler;
+        GLSMHooks.lineDrawHandler = lineProgram(pack);
+        try {
+            bindLineVertices(-0.9f, 0, -0.3f, 0, 0.3f, 0, 0.9f, 0);
+            final IntBuffer firsts = BufferUtils.createIntBuffer(3).put(new int[] { 99, 0, 2 }).flip().position(1);
+            final IntBuffer counts = BufferUtils.createIntBuffer(3).put(new int[] { 99, 2, 2 }).flip().position(1);
+            clear();
+            GLSMDraws.glMultiDrawArrays(GL11.GL_LINE_STRIP, firsts, counts);
+            assertEquals(0xFF00FFFF, pixel(WINDOW_WIDTH / 4, WINDOW_HEIGHT / 2 + 2));
+            assertEquals(0x000000FF, centerPixel());
+            assertEquals(0xFF00FFFF, pixel(3 * WINDOW_WIDTH / 4, WINDOW_HEIGHT / 2 + 2));
+            assertEquals(1, firsts.position());
+            assertEquals(1, counts.position());
+            assertEquals(0, GLSMPrograms.getActiveProgram());
+            assertCallerVertexArray();
+        } finally {
+            GLSMHooks.lineDrawHandler = previous;
+            GLSMPrograms.glDeleteProgram(pack);
+        }
+    }
+
+    private void bindLineVertices(float... positions) {
+        vbo = GLSMBuffers.glGenBuffers();
+        GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
+        GLSMBuffers.glBufferData(GL15.GL_ARRAY_BUFFER, floats(positions), GL15.GL_STATIC_DRAW);
+        GLSMVertexInput.glVertexPointer(2, GL11.GL_FLOAT, 0, 0L);
+        GLSMVertexInput.glEnableClientState(GL11.GL_VERTEX_ARRAY);
+    }
+
+    private static LineDrawHandler lineProgram(int program) {
+        final int width = GLSMPrograms.glGetUniformLocation(program, "iris_LineWidth");
+        final int screen = GLSMPrograms.glGetUniformLocation(program, "iris_ScreenSize");
+        return new LineDrawHandler() {
+            @Override
+            public boolean bindLineProgram() {
+                if (DisplayListManager.isRecording() || GLSMPrograms.getActiveProgram() != 0) return false;
+                GLSMPrograms.glUseProgram(program);
+                if (width >= 0) RenderSystem.uniform1f(width, 8);
+                if (screen >= 0) RenderSystem.uniform2f(screen, WINDOW_WIDTH, WINDOW_HEIGHT);
+                return true;
+            }
+
+            @Override
+            public void restoreProgram() {
+                GLSMPrograms.glUseProgram(0);
+            }
+        };
+    }
+
+    private static int compileLineProgram(LineMode mode) {
+        final int previousGlslVersion = TransformTestSupport.pinGlslVersion(330);
+        try {
+        final String vertex = mode == LineMode.PACK ? """
+            #version 150 core
+            in vec3 vaPosition;
+            in vec3 vaNormal;
+            out float direction;
+            void main() {
+                direction = vaNormal.x;
+                float side = (gl_VertexID & 1) == 0 ? 0.1 : -0.1;
+                gl_Position = vec4(vaPosition + vec3(0.0, side, 0.0), 1.0);
+            }
+            """ : """
+            #version 120
+            varying float direction;
+            void main() {
+                direction = 1.0;
+                gl_Position = gl_Vertex;
+            }
+            """;
+        final String fragment = """
+            #version 150 core
+            in float direction;
+            out vec4 color;
+            void main() {
+                color = vec4(direction > 0.9 ? 1.0 : 0.0, 0.0, 1.0, 1.0);
+            }
+            """;
+        final ProgramSource source = new ProgramSource("line-test", vertex, null, null, null, fragment,
+            null, null, null);
+        final var stages = TransformPatcher.patchLine(source, InputAvailability.of(false, false), false, mode);
+        final GlShader vs = new GlShader(ShaderType.VERTEX, "line-test-vs", stages.get(PatchShaderType.VERTEX));
+        try {
+            final GlShader fs = new GlShader(ShaderType.FRAGMENT, "line-test-fs", stages.get(PatchShaderType.FRAGMENT));
+            try {
+                return ProgramCreator.create("line-test", vs, fs);
+            } finally {
+                fs.destroy();
+            }
+        } finally {
+            vs.destroy();
+        }
+        } finally {
+            TransformTestSupport.restoreGlslVersion(previousGlslVersion);
+        }
+    }
+
     private void assertCallerVertexArray() {
         assertEquals(vao, GLSMVertexInput.getBoundVAO(), "GLSM VAO binding");
         assertEquals(vao, GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING), "driver VAO binding");
@@ -176,8 +331,12 @@ class DisplayListReplayIntegrationTest extends GLStateManagerIntegrationFixture 
     }
 
     private static int centerPixel() {
+        return pixel(WINDOW_WIDTH / 2, WINDOW_HEIGHT / 2);
+    }
+
+    private static int pixel(int x, int y) {
         ByteBuffer pixel = BufferUtils.createByteBuffer(Integer.BYTES);
-        GLSMFramebuffer.glReadPixels(WINDOW_WIDTH / 2, WINDOW_HEIGHT / 2, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixel);
+        GLSMFramebuffer.glReadPixels(x, y, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixel);
         return pixel.order(ByteOrder.BIG_ENDIAN).getInt(0);
     }
 
