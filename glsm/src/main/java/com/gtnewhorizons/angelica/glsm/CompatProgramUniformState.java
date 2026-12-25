@@ -19,7 +19,6 @@ final class CompatProgramUniformState extends GenerationTrackedState {
     private static final int CLIP_PLANE = 6;
 
     private final int[] locations;
-    private volatile boolean valid = true;
 
     CompatProgramUniformState(int[] locations) {
         super(7);
@@ -30,20 +29,11 @@ final class CompatProgramUniformState extends GenerationTrackedState {
         return locations;
     }
 
-    boolean isValid() {
-        return valid;
-    }
-
-    void invalidate() {
-        valid = false;
-    }
-
     boolean needsModelViewUpload(int generation) {
         return needsUpload(MODEL_VIEW, generation);
     }
 
     void markModelViewUploaded(int generation) {
-        if (!valid) return;
         markUploaded(MODEL_VIEW, generation);
     }
 
@@ -52,7 +42,6 @@ final class CompatProgramUniformState extends GenerationTrackedState {
     }
 
     void markProjectionUploaded(int generation) {
-        if (!valid) return;
         markUploaded(PROJECTION, generation);
     }
 
@@ -61,7 +50,6 @@ final class CompatProgramUniformState extends GenerationTrackedState {
     }
 
     void markTextureMatrixUploaded(int generation) {
-        if (!valid) return;
         markUploaded(TEXTURE_MATRIX, generation);
     }
 
@@ -70,7 +58,6 @@ final class CompatProgramUniformState extends GenerationTrackedState {
     }
 
     void markFragmentUploaded(int generation) {
-        if (!valid) return;
         markUploaded(FRAGMENT, generation);
     }
 
@@ -79,7 +66,6 @@ final class CompatProgramUniformState extends GenerationTrackedState {
     }
 
     void markColorUploaded(int generation) {
-        if (!valid) return;
         markUploaded(COLOR, generation);
     }
 
@@ -88,7 +74,6 @@ final class CompatProgramUniformState extends GenerationTrackedState {
     }
 
     void markLightingUploaded(int generation) {
-        if (!valid) return;
         markUploaded(LIGHTING, generation);
     }
 
@@ -97,7 +82,6 @@ final class CompatProgramUniformState extends GenerationTrackedState {
     }
 
     void markClipPlaneUploaded(int generation) {
-        if (!valid) return;
         markUploaded(CLIP_PLANE, generation);
     }
 }

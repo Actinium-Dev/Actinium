@@ -427,6 +427,11 @@ public final class VertexWriteReplayer {
             this.setup = setup;
         }
 
+        /** Location and value caches belong to the executable that resolved them. */
+        public Replay forRelink() {
+            return new Replay(setup);
+        }
+
         IntSupplier[] images() {
             return setup.images();
         }

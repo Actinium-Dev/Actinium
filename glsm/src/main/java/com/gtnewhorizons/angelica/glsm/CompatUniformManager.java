@@ -122,33 +122,42 @@ public class CompatUniformManager {
     }
 
     public static void onLinkProgram(int program, long linkEpoch) {
-        if (RENDER_BACKEND.getProgrami(program, GL20.GL_LINK_STATUS) != GL11.GL_TRUE) {
+        boolean linked = RENDER_BACKEND.getProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_TRUE;
+        CompatProgramUniformState state = null;
+        if (linked) {
+            int[] locs = new int[LOC_COUNT];
+            for (int i = 0; i < LOC_COUNT; i++) {
+                locs[i] = RENDER_BACKEND.getUniformLocation(program, UNIFORM_NAMES[i]);
+            }
+            state = programStates.storeLinkedProgram(program, linkEpoch, locs);
+            if (state != null) {
+                GLStateManager.LOGGER.debug("CompatUniformManager: program {} has compat uniforms", program);
+            }
+        } else {
             GLStateManager.LOGGER.warn("CompatUniformManager: not caching uniforms for unsuccessfully linked program {}", program);
-            return;
         }
 
-        int[] locs = new int[LOC_COUNT];
-        for (int i = 0; i < LOC_COUNT; i++) {
-            locs[i] = RENDER_BACKEND.getUniformLocation(program, UNIFORM_NAMES[i]);
-        }
-
-        if (programStates.storeLinkedProgram(program, linkEpoch, locs)) {
-            GLStateManager.LOGGER.debug("CompatUniformManager: program {} has compat uniforms", program);
+        GLContextState current = GLStateManager.isCachingEnabled() ? GLStateManager.ctx() : null;
+        for (GLContextState context : GLStateManager.registeredContexts) {
+            if (context.activeProgram != program) continue;
+            if (linked && context == current) context.boundCompatUniforms = state;
+            context.programRelinked = linked && context != current;
         }
     }
 
-    public static void onUseProgram(int program) {
-        if (program == 0) return;
-        if (!GLStateManager.isCachingEnabled()) {
-            // SharedDrawable does not keep GLStateManager's source cache current.
-            return;
-        }
+    static void onBindProgram(int program) {
+        GLContextState context = GLStateManager.ctx();
+        context.boundCompatUniforms = program == 0 ? null : programStates.get(program);
+        context.programRelinked = false;
+    }
 
-        CompatProgramUniformState state = programStates.get(program);
-        if (state == null || !state.isValid()) return;
+    public static void onUseProgram(int program) {
+        if (program == 0 || !GLStateManager.isCachingEnabled()) return;
+        GLContextState context = GLStateManager.ctx();
+        CompatProgramUniformState state = context.boundCompatUniforms;
+        if (state == null || context.activeProgram != program) return;
 
         int[] locs = state.getLocations();
-        // Uniform values are program-local, so each category is tracked per linked program on the cache-owning context.
         final int mvGen = GLStateManager.getMvGeneration();
         final int projGen = GLStateManager.getProjGeneration();
         final int texMatGen = GLStateManager.getTexMatrixGeneration();
@@ -156,7 +165,6 @@ public class CompatUniformManager {
         final boolean projChanged = state.needsProjectionUpload(projGen);
         final boolean texMatChanged = state.needsTextureMatrixUpload(texMatGen);
         if (mvChanged || projChanged || texMatChanged) {
-            if (!state.isValid()) return;
             uploadMatrices(locs, mvChanged, projChanged, texMatChanged);
             if (mvChanged) state.markModelViewUploaded(mvGen);
             if (projChanged) state.markProjectionUploaded(projGen);
@@ -166,7 +174,6 @@ public class CompatUniformManager {
         final int fragGen = GLStateManager.getFragmentGeneration();
         final boolean fragmentChanged = state.needsFragmentUpload(fragGen);
         if (fragmentChanged) {
-            if (!state.isValid()) return;
             uploadFragmentUniforms(locs);
             state.markFragmentUploaded(fragGen);
         }
@@ -174,7 +181,6 @@ public class CompatUniformManager {
         final int colorGen = GLStateManager.getColorGeneration();
         final boolean colorChanged = state.needsColorUpload(colorGen);
         if (colorChanged) {
-            if (!state.isValid()) return;
             uploadCurrentColor(locs);
             state.markColorUploaded(colorGen);
         }
@@ -182,7 +188,6 @@ public class CompatUniformManager {
         final int litGen = GLStateManager.getLightingGeneration();
         final boolean lightingChanged = state.needsLightingUpload(litGen);
         if (lightingChanged) {
-            if (!state.isValid()) return;
             if (locs[LOC_SCENE_COLOR] != -1) uploadSceneColor(locs);
             uploadLightSources(locs);
             uploadMaterial(locs);
@@ -195,7 +200,6 @@ public class CompatUniformManager {
             final int cpGen = GLStateManager.getClipPlaneGeneration();
             final boolean clipPlaneChanged = state.needsClipPlaneUpload(cpGen);
             if (clipPlaneChanged) {
-                if (!state.isValid()) return;
                 uploadClipPlanes(locs);
                 state.markClipPlaneUploaded(cpGen);
             }
@@ -208,21 +212,9 @@ public class CompatUniformManager {
             return;
         }
 
-        final int program = GLStateManager.getActiveProgram();
-        if (program == 0) {
-            return;
-        }
-
-        CompatProgramUniformState state = programStates.get(program);
-        if (state == null || !state.isValid()) {
-            return;
-        }
-
-        int[] locs = state.getLocations();
-        if (!state.isValid()) {
-            return;
-        }
-        uploadMatrices(locs, true, true, true);
+        CompatProgramUniformState state = GLStateManager.ctx().boundCompatUniforms;
+        if (state == null) return;
+        uploadMatrices(state.getLocations(), true, true, true);
         state.markModelViewUploaded(GLStateManager.getMvGeneration());
         state.markProjectionUploaded(GLStateManager.getProjGeneration());
         state.markTextureMatrixUploaded(GLStateManager.getTexMatrixGeneration());
@@ -234,7 +226,6 @@ public class CompatUniformManager {
         final UploadBuffers buffers = UPLOAD_BUFFERS.get();
 
         if (mvChanged) {
-            // ModelView
             if (locs[LOC_MODELVIEW] != -1 || locs[LOC_IRIS_MODELVIEW] != -1) {
                 mv.get(buffers.mat4Buf);
                 if (locs[LOC_MODELVIEW] != -1) {
@@ -245,14 +236,12 @@ public class CompatUniformManager {
                 }
             }
 
-            // ModelView Inverse
             if (locs[LOC_MODELVIEW_INVERSE] != -1) {
                 mv.invert(buffers.scratchMatrix);
                 buffers.scratchMatrix.get(buffers.mat4Buf);
                 RENDER_BACKEND.uniformMatrix4(locs[LOC_MODELVIEW_INVERSE], false, buffers.mat4Buf);
             }
 
-            // Normal Matrix (inverse-transpose of upper-left 3x3 of ModelView)
             // A shader may read gl_NormalScale without ever using gl_NormalMatrix.
             final boolean uploadNormalMatrix = locs[LOC_NORMAL] != -1 || locs[LOC_IRIS_NORMAL] != -1;
             if (uploadNormalMatrix || locs[LOC_NORMAL_SCALE] != -1) {
@@ -274,7 +263,6 @@ public class CompatUniformManager {
         }
 
         if (projChanged) {
-            // Projection
             if (locs[LOC_PROJECTION] != -1 || locs[LOC_IRIS_PROJECTION] != -1) {
                 proj.get(buffers.mat4Buf);
                 if (locs[LOC_PROJECTION] != -1) {
@@ -285,7 +273,6 @@ public class CompatUniformManager {
                 }
             }
 
-            // Projection Inverse
             if (locs[LOC_PROJECTION_INVERSE] != -1) {
                 proj.invert(buffers.scratchMatrix);
                 buffers.scratchMatrix.get(buffers.mat4Buf);
@@ -294,18 +281,16 @@ public class CompatUniformManager {
         }
 
         if (texMatChanged) {
-            // Iris lightmap texture matrix (constant)
+            // Iris uses a constant lightmap transform while legacy shaders read texture unit 1.
             if (locs[LOC_IRIS_LIGHTMAP_TEXTURE_MATRIX] != -1) {
                 RENDER_BACKEND.uniformMatrix4(locs[LOC_IRIS_LIGHTMAP_TEXTURE_MATRIX], false, buffers.lightmapMatrixBuf);
             }
 
-            // actinium_LightmapTextureMatrix — actual GLSM texture unit 1 matrix (set by enableLightmap())
             if (locs[LOC_LIGHTMAP_TEXTURE_MATRIX] != -1) {
                 GLStateManager.getTextures().getTextureUnitMatrix(1).get(buffers.mat4Buf);
                 RENDER_BACKEND.uniformMatrix4(locs[LOC_LIGHTMAP_TEXTURE_MATRIX], false, buffers.mat4Buf);
             }
 
-            // iris_TextureMatrix — texture unit 0 matrix (animated by glints, etc.)
             if (locs[LOC_IRIS_TEXTURE_MATRIX] != -1) {
                 GLStateManager.getTextures().getTextureUnitMatrix(0).get(buffers.mat4Buf);
                 RENDER_BACKEND.uniformMatrix4(locs[LOC_IRIS_TEXTURE_MATRIX], false, buffers.mat4Buf);
@@ -314,7 +299,6 @@ public class CompatUniformManager {
     }
 
     private static void uploadFragmentUniforms(int[] locs) {
-        // Fog uniforms
         FogStateStack fog = GLStateManager.getFogState();
         FloatBuffer vec4Buf = UPLOAD_BUFFERS.get().vec4Buf;
         if (locs[LOC_FOG_DENSITY] != -1) {
@@ -333,7 +317,6 @@ public class CompatUniformManager {
             RENDER_BACKEND.uniform4(locs[LOC_FOG_COLOR], vec4Buf);
         }
 
-        // Alpha test reference — core profile replacement for GL_ALPHA_TEST
         // Return -1.0f for ALWAYS or disabled so `alpha <= ref` never discards.
         if (locs[LOC_ALPHA_TEST_REF] != -1) {
             final float ref;

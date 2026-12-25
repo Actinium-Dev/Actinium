@@ -49,7 +49,7 @@ class NativeGeometryDispatchTest {
         shaders = new ShaderManager(device);
         shaders.setUniformReleaseListener(state::releaseUniformStaging);
         uniforms = new PipelineApplier(frames, resources, shaders, null, null, null, null, null, null, null);
-        var compute = new ComputeBinder(frames, resources, shaders, new SamplerBinder(device, resources, shaders));
+        var compute = new ComputeBinder(frames, resources, shaders, new SamplerBinder(device, resources));
         dispatcher = new GeometryDispatcher(frames, resources, shaders, uniforms, compute);
         dispatcher.setBufferReadback(this::readBuffer);
         frames.beginFrame();
