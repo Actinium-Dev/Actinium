@@ -97,16 +97,17 @@ abstract class MipSamplingFixture {
         return id;
     }
 
-    private void attach(int program, int stage, String source) {
+    int attach(int program, int stage, String source) {
         int shader = backend.createShader(stage);
         backend.shaderSource(shader, source);
         backend.compileShader(shader);
         assertEquals(GL11.GL_TRUE, backend.getShaderi(shader, GL20.GL_COMPILE_STATUS), () -> backend.getShaderInfoLog(shader, 4096));
         backend.attachShader(program, shader);
         backend.deleteShader(shader);
+        return shader;
     }
 
-    private void use(int program) {
+    void use(int program) {
         programs.add(program);
         backend.linkProgram(program);
         assertEquals(GL11.GL_TRUE, backend.getProgrami(program, GL20.GL_LINK_STATUS), () -> backend.getProgramInfoLog(program, 4096));
@@ -177,12 +178,16 @@ abstract class MipSamplingFixture {
             }
         }
         backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, attachment, TARGET, 0, 0);
+        colorTarget();
+        backend.bindTexture(TARGET, id);
+        return id;
+    }
+
+    void colorTarget() {
         backend.drawBuffers(GL30.GL_COLOR_ATTACHMENT0);
         int target = texture(TARGET);
         backend.texStorage2D(TARGET, 1, GL30.GL_RGBA32F, 2, 1);
         backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, TARGET, target, 0);
-        backend.bindTexture(TARGET, id);
-        return id;
     }
 
     void assertMipRange(Stage stage, String samplerType, float base, float last, float physicalZero) {

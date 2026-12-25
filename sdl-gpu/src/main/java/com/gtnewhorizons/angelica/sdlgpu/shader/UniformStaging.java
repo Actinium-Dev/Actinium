@@ -1,6 +1,8 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
+import com.gtnewhorizons.angelica.sdlgpu.pipeline.Hashing;
+
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 
@@ -36,6 +38,29 @@ public final class UniformStaging {
         }
         uniformDataBySlot = new float[prog.uniformSlotCount][];
         uniformValueHashBySlot = new long[prog.uniformSlotCount];
+        for (var entry : prog.uniformDefaults.entrySet()) {
+            applyDefault(prog, prog.nameToLocation.getInt(entry.getKey()), entry.getValue());
+        }
+    }
+
+    private void applyDefault(ShaderManager.ProgramObject prog, int slot, int[] words) {
+        if (slot < 0 || slot >= prog.uniformSlotCount || prog.anyBlockMemberInfo(slot) != null) return;
+        final var info = prog.memberInfo(slot);
+        if (info == null || words.length != info.wordsPerElement() * info.arrayLen()) return;
+        final float[] data = new float[words.length];
+        for (int i = 0; i < words.length; i++) data[i] = Float.intBitsToFloat(words[i]);
+        uniformDataBySlot[slot] = data;
+        if (info.arrayStride() > 0) {
+            long hash = Hashing.emptyUniformArray(info.arrayLen());
+            for (int i = 0; i < words.length; i++) hash ^= Hashing.arrayHashTerm(i, words[i]);
+            uniformValueHashBySlot[slot] = hash;
+        } else {
+            uniformValueHashBySlot[slot] = Hashing.uniformValue(data);
+        }
+        final var vs = prog.vsInfoBySlot[slot];
+        final var fs = prog.fsInfoBySlot[slot];
+        if (vs != null) Std140Writer.write(vsUniformFb, vs, data, vs.arrayLen());
+        if (fs != null) Std140Writer.write(fsUniformFb, fs, data, fs.arrayLen());
     }
 
     public void free() {
