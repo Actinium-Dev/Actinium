@@ -25,8 +25,7 @@ public final class SamplerLookup {
             return movedSamplerUnits(prog, fragment)[slot];
         }
         final String name = (fragment ? prog.fragmentImageNames : prog.vertexImageNames).get(slot);
-        final int[] bindings = (fragment ? prog.fragmentGraphicsBindingMap : prog.vertexGraphicsBindingMap).roStorageTextureGlSlots();
-        return prog.imageTextureUnits.getOrDefault(name, slot < bindings.length ? bindings[slot] : 0);
+        return prog.imageTextureUnits.getOrDefault(name, 0);
     }
 
     public static int imageSlotTexture(ContextState st, ShaderManager.ProgramObject prog, boolean fragment, int slot) {
