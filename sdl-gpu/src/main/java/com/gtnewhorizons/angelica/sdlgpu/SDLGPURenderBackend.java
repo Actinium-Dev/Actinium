@@ -117,9 +117,11 @@ import org.lwjgl.sdl.SDL_GPUBufferLocation;
 import org.lwjgl.sdl.SDL_GPUTextureLocation;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.Pointer;
+import org.lwjgl.util.spvc.Spvc;
 
 import java.io.DataInputStream;
 import java.io.IOException;
+import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.DoubleBuffer;
 import java.nio.FloatBuffer;
@@ -301,10 +303,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     private void releaseUniformStagingAllThreads(ShaderManager.ProgramObject prog) {
         for (ContextState st : registeredStates.snapshot()) {
             st.releaseUniformStaging(prog);
-            if (st.boundProgramObj == prog) {
-                st.lastPushedCbVs = 0;
-                st.lastPushedCbFs = 0;
-            }
         }
     }
 
@@ -3373,6 +3371,59 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public int getUniformLocation(int program, ByteBuffer name) {
         return shaderManager.getUniformLocation(program, MemoryUtilities.memASCII(name));
+    }
+
+    @Override
+    public void getUniformfv(int program, int location, FloatBuffer params) {
+        readUniform(program, location, params);
+    }
+
+    @Override
+    public void getUniformiv(int program, int location, IntBuffer params) {
+        readUniform(program, location, params);
+    }
+
+    private void readUniform(int program, int location, Buffer params) {
+        final var prog = shaderManager.getProgram(program);
+        if (prog == null || !prog.linked || location < 0 || location >= prog.uniformSlotCount || !params.hasRemaining()) return;
+        final int kind = prog.locationKind[location];
+        if (kind != ShaderManager.ProgramObject.LOCATION_KIND_PLAIN) {
+            final String name = prog.locationName[location];
+            final int unit = kind == ShaderManager.ProgramObject.LOCATION_KIND_SAMPLER
+                ? prog.samplerTextureUnits.getInt(name) : prog.imageTextureUnits.getInt(name);
+            putUniformComponent(params, 0, Math.max(0, unit));
+            return;
+        }
+        final var info = prog.memberInfo(location);
+        if (info == null) return;
+        final int index = prog.arrayIndexBySlot[location];
+        final int base = location - index;
+        final float[] data = s().uniformStaging(prog).uniformDataBySlot[base];
+        final int count = Math.min(params.remaining(), info.vectorSize() * info.columns());
+        final boolean bool = prog.boolUniforms.contains(prog.locationName[base]);
+        final int start = index * info.wordsPerElement();
+        for (int i = 0; i < count; i++) {
+            final int offset = start + (info.baseType() == Spvc.SPVC_BASETYPE_FP64 ? 2 * i : i);
+            final float raw = data != null && offset < data.length ? data[offset] : 0f;
+            final int bits = Float.floatToRawIntBits(raw);
+            final double value = switch (info.baseType()) {
+                case Spvc.SPVC_BASETYPE_FP32 -> raw;
+                case Spvc.SPVC_BASETYPE_FP64 -> {
+                    final int high = data != null && offset + 1 < data.length ? Float.floatToRawIntBits(data[offset + 1]) : 0;
+                    yield Double.longBitsToDouble((long) high << 32 | Integer.toUnsignedLong(bits));
+                }
+                case Spvc.SPVC_BASETYPE_UINT32 -> bool ? (bits == 0 ? 0 : 1) : Integer.toUnsignedLong(bits);
+                case Spvc.SPVC_BASETYPE_BOOLEAN -> bits == 0 ? 0 : 1;
+                default -> bits;
+            };
+            putUniformComponent(params, i, value);
+        }
+    }
+
+    private static void putUniformComponent(Buffer params, int component, double value) {
+        final int index = params.position() + component;
+        if (params instanceof FloatBuffer floats) floats.put(index, (float) value);
+        else ((IntBuffer) params).put(index, (int) (long) Math.copySign(Math.floor(Math.abs(value) + 0.5), value));
     }
 
     @Override
