@@ -1,10 +1,6 @@
 package com.gtnewhorizons.angelica.config;
 
-/**
- * Core profile versions the client may request, plus the resolution rule that snaps a requested
- * version down to a supported one. {@link #AUTO} hands the probe back to the descending scan over
- * the platform ceiling.
- */
+/** Explicit ES requests use a separate configuration value outside the desktop version range. */
 public enum GLVersionChoice {
     AUTO(0),
     GL33(33),
@@ -14,7 +10,8 @@ public enum GLVersionChoice {
     GL43(43),
     GL44(44),
     GL45(45),
-    GL46(46);
+    GL46(46),
+    GLES32(-2);
 
     /**
      * Shared declaration-order values; callers must not modify this array.
@@ -30,13 +27,14 @@ public enum GLVersionChoice {
     public int version() { return version; }
 
     public String label() {
-        return version / 10 + "." + version % 10;
+        return this == GLES32 ? "OpenGL ES 3.2" : version / 10 + "." + version % 10;
     }
 
     public static GLVersionChoice of(int version, int ceiling) {
+        if (version == GLES32.version) return GLES32;
         GLVersionChoice best = AUTO;
         for (final GLVersionChoice choice : VALUES) {
-            if (choice.version != 0 && choice.version <= version && choice.version <= ceiling) best = choice;
+            if (choice.version > 0 && choice.version <= version && choice.version <= ceiling) best = choice;
         }
         return best;
     }

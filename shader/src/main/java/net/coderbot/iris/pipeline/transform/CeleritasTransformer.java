@@ -1,6 +1,8 @@
 package net.coderbot.iris.pipeline.transform;
 
+import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import net.coderbot.iris.pipeline.transform.parameter.CeleritasTerrainParameters;
 import net.coderbot.iris.pipeline.transform.parameter.Parameters;
 import org.taumc.glsl.Transformer;
 
@@ -28,6 +30,14 @@ class CeleritasTransformer {
     public static void transformVertex(Transformer transformer, Parameters parameters) {
         transformer.injectVariable("uniform vec3 u_RegionOffset;");
         transformer.injectVariable("vec4 iris_LightTexCoord;");
+        final boolean readsFade = CoreTransformHelper.takeChunkFadeInput(transformer);
+        final boolean fades = readsFade && ((CeleritasTerrainParameters) parameters).chunkFade;
+        if (fades) {
+            transformer.injectVariable("uniform vec4 iris_ChunkFade[" + (RenderRegion.REGION_SIZE / 4) + "];");
+            transformer.injectVariable("float mc_chunkFade;");
+        } else if (readsFade) {
+            transformer.injectVariable("const float mc_chunkFade = 1.0;");
+        }
         transformer.injectFunction("vec4 iris_ftransform() { return gl_ModelViewProjectionMatrix * _celeritas_getVertexPosition(); }");
         transformer.injectFunction(
             "vec4 _celeritas_getVertexPosition() { " +
@@ -35,8 +45,9 @@ class CeleritasTransformer {
         transformer.injectFunction(
             "void _celeritas_init() { " +
             "_vert_init(); " +
-            "iris_LightTexCoord = vec4(vec2(_vert_tex_light_coord), 0.0, 1.0); }");
-        transformer.prependMain("_celeritas_init();");
+            "iris_LightTexCoord = vec4(vec2(_vert_tex_light_coord), 0.0, 1.0); " +
+            (fades ? "mc_chunkFade = iris_ChunkFade[_draw_id >> 2u][_draw_id & 3u]; " : "") + "}");
+        if (!fades) transformer.prependMain("_celeritas_init();");
         transformShared(transformer, parameters);
 
         final Map<String, String> vertexReplacements = new Object2ObjectOpenHashMap<>();

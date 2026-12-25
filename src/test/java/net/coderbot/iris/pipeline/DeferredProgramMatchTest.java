@@ -11,6 +11,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -146,6 +147,21 @@ class DeferredProgramMatchTest {
 
         assertEquals(List.of("recording=false"), events);
         assertEquals(List.of("pause", "resume"), this.displayLists.events);
+    }
+
+    @Test
+    void failedPassTransitionResumesRecordingBeforeTheNextPass() {
+        this.displayLists.recording = true;
+        List<String> events = new ArrayList<>();
+        assertThrows(IllegalArgumentException.class, () -> this.match.runUnrecorded(pass -> {
+            assertFalse(this.displayLists.recording);
+            events.add(pass);
+            throw new IllegalArgumentException(pass);
+        }, "failed"));
+        assertTrue(this.displayLists.recording);
+        this.match.runUnrecorded(events::add, "next");
+        assertEquals(List.of("failed", "next"), events);
+        assertEquals(List.of("pause", "resume", "pause", "resume"), this.displayLists.events);
     }
 
     @Test

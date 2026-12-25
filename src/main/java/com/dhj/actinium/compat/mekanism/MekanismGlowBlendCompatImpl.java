@@ -1,68 +1,50 @@
 package com.dhj.actinium.compat.mekanism;
 
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.states.BlendState;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectList;
 import net.coderbot.iris.apiimpl.IrisApiV0Impl;
 import net.coderbot.iris.gl.blending.BlendModeStorage;
 import org.lwjgl.opengl.GL11;
 
 /** Applies Mekanism's deferred alpha blend only while its glow geometry is being rendered. */
 final class MekanismGlowBlendCompatImpl implements MekanismGlowBlendCompat {
-    private static final ThreadLocal<ObjectList<BlendScope>> ACTIVE_SCOPES = new ThreadLocal<>();
+    private final ThreadLocal<BlendStack> scopes = ThreadLocal.withInitial(BlendStack::new);
 
     @Override
     public void begin() {
-        ObjectList<BlendScope> activeScopes = ACTIVE_SCOPES.get();
-        boolean nested = activeScopes != null && !activeScopes.isEmpty();
-        BlendState requestedBlend = new BlendState();
-        BlendModeStorage.FUNC_LAYER.readVanilla(requestedBlend);
-        boolean shaderPackInUse = IrisApiV0Impl.INSTANCE.isShaderPackInUse();
-        boolean blendLocked = BlendModeStorage.isBlendLocked();
-        boolean deferredBlendEnabled = BlendModeStorage.ENABLE_LAYER.getVanilla();
-        boolean alphaBlendRequested = isMekanismAlphaBlend(requestedBlend);
-        // The saved vanilla blend remains authoritative after BlendModeStorage's dirty flag clears.
-        boolean applyOverride = shaderPackInUse
-            && blendLocked
-            && deferredBlendEnabled
-            && alphaBlendRequested;
+        begin(IrisApiV0Impl.INSTANCE.isShaderPackInUse());
+    }
 
-        if (!applyOverride) {
-            if (nested) {
-                activeScopes.add(BlendScope.inactive());
-            }
-            return;
+    void begin(boolean shaderPackInUse) {
+        BlendStack stack = scopes.get();
+        boolean applyOverride = shaderPackInUse && BlendModeStorage.isBlendLocked()
+            && BlendModeStorage.ENABLE_LAYER.getVanilla();
+        if (applyOverride) {
+            // The saved vanilla function remains authoritative after the dirty flag clears.
+            BlendModeStorage.FUNC_LAYER.readVanilla(stack.requested);
+            applyOverride = isMekanismAlphaBlend(stack.requested);
         }
+        if (!applyOverride && stack.active == null) return;
 
-        BlendState shaderBlend = GLStateManager.getBlendState().copy();
-        boolean shaderBlendEnabled = GLStateManager.getBlendMode().isEnabled();
-        BlendModeStorage.overrideBlend(requestedBlend);
-
-        if (activeScopes == null) {
-            activeScopes = new ObjectArrayList<>();
-            ACTIVE_SCOPES.set(activeScopes);
+        // Reuse only the outer snapshot. A nested glow must never overwrite its parent.
+        BlendScope scope = stack.active == null ? stack.outer : new BlendScope(stack.active);
+        scope.overrideApplied = applyOverride;
+        if (applyOverride) {
+            scope.shaderBlend.apply(stack.requested);
         }
-        activeScopes.add(new BlendScope(shaderBlendEnabled, shaderBlend));
+        stack.active = scope;
     }
 
     @Override
     public void end() {
-        ObjectList<BlendScope> activeScopes = ACTIVE_SCOPES.get();
-        if (activeScopes == null || activeScopes.isEmpty()) {
-            return;
-        }
-
-        BlendScope scope = activeScopes.remove(activeScopes.size() - 1);
+        BlendStack stack = scopes.get();
+        BlendScope scope = stack.active;
+        if (scope == null) return;
         try {
             if (scope.overrideApplied) {
-                BlendModeStorage.restoreBlend();
-                BlendModeStorage.overrideBlend(scope.shaderBlendEnabled ? scope.shaderBlend : null);
+                scope.shaderBlend.restore();
             }
         } finally {
-            if (activeScopes.isEmpty()) {
-                ACTIVE_SCOPES.remove();
-            }
+            stack.active = scope.parent;
         }
     }
 
@@ -76,25 +58,19 @@ final class MekanismGlowBlendCompatImpl implements MekanismGlowBlendCompat {
         return usesSourceAlpha && (usesStandardAlphaFactors || usesSeparateAlphaFactors);
     }
 
+    private static final class BlendStack {
+        final BlendState requested = new BlendState();
+        final BlendScope outer = new BlendScope(null);
+        BlendScope active;
+    }
+
     private static final class BlendScope {
-        private final boolean overrideApplied;
-        private final boolean shaderBlendEnabled;
-        private final BlendState shaderBlend;
+        final BlendScope parent;
+        final BlendModeStorage.TemporaryBlend shaderBlend = new BlendModeStorage.TemporaryBlend();
+        boolean overrideApplied;
 
-        private BlendScope(boolean shaderBlendEnabled, BlendState shaderBlend) {
-            this.overrideApplied = true;
-            this.shaderBlendEnabled = shaderBlendEnabled;
-            this.shaderBlend = shaderBlend;
-        }
-
-        private BlendScope() {
-            this.overrideApplied = false;
-            this.shaderBlendEnabled = false;
-            this.shaderBlend = null;
-        }
-
-        private static BlendScope inactive() {
-            return new BlendScope();
+        BlendScope(BlendScope parent) {
+            this.parent = parent;
         }
     }
 }

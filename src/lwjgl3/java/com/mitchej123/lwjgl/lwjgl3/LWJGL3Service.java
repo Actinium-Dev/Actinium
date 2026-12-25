@@ -1,12 +1,18 @@
 package com.mitchej123.lwjgl.lwjgl3;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
+import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
+import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.lwjgl3.IndirectMultidraw;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.lwjgl.PointerBuffer;
 import org.lwjgl.opengl.*;
 import org.lwjgl.system.APIUtil;
-import org.lwjgl.system.MemoryUtil;
+import org.lwjgl.system.JNI;
 import org.lwjgl.system.Pointer;
 import com.mitchej123.lwjgl.DebugMessageHandler;
 import com.mitchej123.lwjgl.GLExtension;
@@ -26,13 +32,15 @@ public record LWJGL3Service(
         VAOMode vaoMode,
         TimerQueryMode timerQueryMode,
         DebugMode debugMode,
-        VertexAttribIMode vertexAttribIMode) implements LWJGLService {
+        VertexAttribIMode vertexAttribIMode,
+        boolean gles) implements LWJGLService {
     private static final Logger LOGGER = LogManager.getLogger("Celeritas/LWJGL3Service");
     private static final LWJGL3DebugSupport debugSupport = new LWJGL3DebugSupport();
 
     @Override
     public boolean isOpenGLVersionSupported(int major, int minor) {
         GLCapabilities caps = GL.getCapabilities();
+        if (gles) return major == 3 && minor >= 0 && minor <= 2;
         return switch (major * 10 + minor) {
             case 11 -> caps.OpenGL11;
             case 12 -> caps.OpenGL12;
@@ -125,7 +133,8 @@ public record LWJGL3Service(
 
     @Override
     public void glBufferStorage(int target, long size, int flags) {
-        GL44C.glBufferStorage(target, size, flags);
+        if (gles) GLSMBuffers.glBufferStorage(target, size, flags);
+        else GL44C.glBufferStorage(target, size, flags);
     }
 
     @Override
@@ -135,12 +144,12 @@ public record LWJGL3Service(
 
     @Override
     public long nglMapBuffer(int target, int access) {
-        return GL15C.nglMapBuffer(target, access);
+        return gles ? GLSMBuffers.nglMapBuffer(target, access) : GL15C.nglMapBuffer(target, access);
     }
 
     @Override
     public ByteBuffer glMapBuffer(int target, int access) {
-        return GL15C.glMapBuffer(target, access, null);
+        return gles ? GLSMBuffers.glMapBuffer(target, access, null) : GL15C.glMapBuffer(target, access, null);
     }
 
     @Override
@@ -177,18 +186,18 @@ public record LWJGL3Service(
         APPLE {
             @Override public int gen() {
                 try (org.lwjgl.system.MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
-                    java.nio.IntBuffer buf = stack.callocInt(1);
-                    org.lwjgl.system.JNI.callPV(1, MemoryUtil.memAddress(buf), glGenVertexArraysAPPLE);
+                    IntBuffer buf = stack.callocInt(1);
+                    JNI.callPV(1, MemoryUtilities.memAddress(buf), glGenVertexArraysAPPLE);
                     return buf.get(0);
                 }
             }
             @Override public void delete(int array) {
                 try (org.lwjgl.system.MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
-                    java.nio.IntBuffer buf = stack.ints(array);
-                    org.lwjgl.system.JNI.callPV(1, MemoryUtil.memAddress(buf), glDeleteVertexArraysAPPLE);
+                    IntBuffer buf = stack.ints(array);
+                    JNI.callPV(1, MemoryUtilities.memAddress(buf), glDeleteVertexArraysAPPLE);
                 }
             }
-            @Override public void bind(int array) { org.lwjgl.system.JNI.callV(array, glBindVertexArrayAPPLE); }
+            @Override public void bind(int array) { JNI.callV(array, glBindVertexArrayAPPLE); }
         },
         NONE {
             @Override public int gen() { throw new UnsupportedOperationException("VAO not supported"); }
@@ -213,9 +222,11 @@ public record LWJGL3Service(
     public static LWJGL3Service create() {
         GLCapabilities caps = GL.getCapabilities();
 
+        String version = GL11C.glGetString(GL11C.GL_VERSION);
+        boolean gles = version != null && version.startsWith("OpenGL ES ");
         VAOMode vaoMode;
 
-        if (caps.OpenGL30) {
+        if (gles || caps.OpenGL30) {
             vaoMode = VAOMode.CORE;
         } else if (caps.GL_ARB_vertex_array_object) {
             vaoMode = VAOMode.ARB;
@@ -245,7 +256,7 @@ public record LWJGL3Service(
         }
 
         VertexAttribIMode vertexAttribIMode;
-        if (caps.OpenGL30) {
+        if (gles || caps.OpenGL30) {
             vertexAttribIMode = VertexAttribIMode.CORE;
         } else if (caps.GL_EXT_gpu_shader4) {
             vertexAttribIMode = VertexAttribIMode.EXT;
@@ -253,7 +264,7 @@ public record LWJGL3Service(
             vertexAttribIMode = VertexAttribIMode.NONE;
         }
 
-        return new LWJGL3Service(vaoMode, timerQueryMode, debugMode, vertexAttribIMode);
+        return new LWJGL3Service(vaoMode, timerQueryMode, debugMode, vertexAttribIMode, gles);
     }
 
     @Override
@@ -297,20 +308,25 @@ public record LWJGL3Service(
 
     @Override
     public void glShaderSource(int shader, CharSequence source) {
-        GL20C.glShaderSource(shader, source);
+        if (gles) GLSMPrograms.glShaderSource(shader, source);
+        else GL20C.glShaderSource(shader, source);
     }
 
     @Override
     public void glShaderSourceSafe(int shader, CharSequence source) {
-        // AMD driver workaround: pass null for string length to force null-terminator reliance.
-        // Some AMD drivers don't receive or interpret the length correctly, resulting in an
-        // access violation when the driver tries to read past the string memory.
+        if (gles) {
+            GLSMPrograms.glShaderSource(shader, source);
+            return;
+        }
+        // AMD drivers require a NUL-terminated string and a null length pointer here.
         try (org.lwjgl.system.MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
-            java.nio.ByteBuffer sourceBuffer = MemoryUtil.memUTF8(source, true);
-            org.lwjgl.PointerBuffer pointers = stack.mallocPointer(1);
-            pointers.put(sourceBuffer);
-            GL20C.nglShaderSource(shader, 1, pointers.address0(), 0);
-            org.lwjgl.system.APIUtil.apiArrayFree(pointers.address0(), 1);
+            ByteBuffer sourceBuffer = MemoryUtilities.memUTF8(source, true);
+            try {
+                PointerBuffer pointers = stack.pointers(sourceBuffer);
+                GL20C.nglShaderSource(shader, 1, pointers.address0(), 0);
+            } finally {
+                MemoryUtilities.memFree(sourceBuffer);
+            }
         }
     }
 
@@ -337,7 +353,7 @@ public record LWJGL3Service(
 
     @Override
     public int glCreateProgram() {
-        return GL20C.glCreateProgram();
+        return gles ? GLSMPrograms.glCreateProgram() : GL20C.glCreateProgram();
     }
 
     @Override
@@ -347,7 +363,8 @@ public record LWJGL3Service(
 
     @Override
     public void glLinkProgram(int program) {
-        GL20C.glLinkProgram(program);
+        if (gles) GLSMPrograms.glLinkProgram(program);
+        else GL20C.glLinkProgram(program);
     }
 
     @Override
@@ -362,12 +379,14 @@ public record LWJGL3Service(
 
     @Override
     public void glUseProgram(int program) {
-        GL20C.glUseProgram(program);
+        if (gles) GLSMPrograms.glUseProgram(program);
+        else GL20C.glUseProgram(program);
     }
 
     @Override
     public void glDeleteProgram(int program) {
-        GL20C.glDeleteProgram(program);
+        if (gles) GLSMPrograms.glDeleteProgram(program);
+        else GL20C.glDeleteProgram(program);
     }
 
     @Override
@@ -377,7 +396,8 @@ public record LWJGL3Service(
 
     @Override
     public void glBindFragDataLocation(int program, int colorNumber, CharSequence name) {
-        GL30C.glBindFragDataLocation(program, colorNumber, name);
+        if (gles) GLSMPrograms.glBindFragDataLocation(program, colorNumber, name);
+        else GL30C.glBindFragDataLocation(program, colorNumber, name);
     }
 
     @Override
@@ -467,7 +487,8 @@ public record LWJGL3Service(
 
     @Override
     public void glMultiDrawElementsBaseVertex(int mode, long pCount, int type, long pIndices, int drawcount, long pBaseVertex) {
-        GL32C.nglMultiDrawElementsBaseVertex(mode, pCount, type, pIndices, drawcount, pBaseVertex);
+        if (gles) GLSMDraws.glMultiDrawElementsBaseVertex(mode, pCount, type, pIndices, drawcount, pBaseVertex);
+        else GL32C.nglMultiDrawElementsBaseVertex(mode, pCount, type, pIndices, drawcount, pBaseVertex);
     }
 
     @Override
@@ -625,7 +646,8 @@ public record LWJGL3Service(
 
     @Override
     public void glBindImageTexture(int unit, int texture, int level, boolean layered, int layer, int access, int format) {
-        GL42C.glBindImageTexture(unit, texture, level, layered, layer, access, format);
+        if (gles) GLSMTextures.glBindImageTexture(unit, texture, level, layered, layer, access, format);
+        else GL42C.glBindImageTexture(unit, texture, level, layered, layer, access, format);
     }
 
     @Override
@@ -710,12 +732,14 @@ public record LWJGL3Service(
 
     @Override
     public void glMatrixMode(int mode) {
-        GL11.glMatrixMode(mode);
+        if (gles) GLSMMatrices.glMatrixMode(mode);
+        else GL11.glMatrixMode(mode);
     }
 
     @Override
     public void glLoadMatrixf(FloatBuffer m) {
-        GL11.glLoadMatrixf(m);
+        if (gles) GLSMMatrices.glLoadMatrix(m);
+        else GL11.glLoadMatrixf(m);
     }
 
     @Override
@@ -750,156 +774,141 @@ public record LWJGL3Service(
 
     @Override
     public long nmemAlloc(long size) {
-        return MemoryUtil.nmemAlloc(size);
+        return MemoryUtilities.nmemAlloc(size);
     }
 
     @Override
     public long nmemCalloc(long count, long size) {
-        return MemoryUtil.nmemCalloc(count, size);
+        return MemoryUtilities.nmemCalloc(count, size);
     }
 
     @Override
     public long nmemAlignedAlloc(long alignment, long size) {
-        return MemoryUtil.nmemAlignedAlloc(alignment, size);
+        return MemoryUtilities.nmemAlignedAlloc(alignment, size);
     }
 
     @Override
     public long nmemRealloc(long ptr, long size) {
-        return MemoryUtil.nmemRealloc(ptr, size);
+        return MemoryUtilities.nmemRealloc(ptr, size);
     }
 
     @Override
     public void nmemFree(long ptr) {
-        MemoryUtil.nmemFree(ptr);
+        MemoryUtilities.nmemFree(ptr);
     }
 
     @Override
     public void nmemAlignedFree(long ptr) {
-        MemoryUtil.nmemAlignedFree(ptr);
+        MemoryUtilities.nmemAlignedFree(ptr);
     }
 
     @Override
     public ByteBuffer memAlloc(int size) {
-        return MemoryUtil.memAlloc(size);
+        return MemoryUtilities.memAlloc(size);
     }
 
     @Override
     public ByteBuffer memCalloc(int size) {
-        return MemoryUtil.memCalloc(size);
+        return MemoryUtilities.memCalloc(size);
     }
 
     @Override
     public ByteBuffer memRealloc(ByteBuffer buffer, int size) {
-        return MemoryUtil.memRealloc(buffer, size);
+        return MemoryUtilities.memRealloc(buffer, size);
     }
 
     @Override
     public void memFree(Buffer buffer) {
-        MemoryUtil.memFree(buffer);
+        MemoryUtilities.memFree(buffer);
     }
 
     @Override
     public ByteBuffer memByteBuffer(long address, int capacity) {
-        return MemoryUtil.memByteBuffer(address, capacity);
+        return MemoryUtilities.memByteBuffer(address, capacity);
     }
 
     @Override
     public long memAddress(Buffer buffer) {
-        return MemoryUtil.memAddress(buffer);
+        return MemoryUtilities.memAddress(buffer);
     }
 
     @Override
     public long memAddress(Buffer buffer, int position) {
-        // Generic Buffer doesn't have a positioned memAddress in LWJGL3, compute manually
-        // Get base address and add position offset based on element size
-        long base = MemoryUtil.memAddress(buffer);
-        int elementSize;
-        if (buffer instanceof java.nio.ByteBuffer) {
-            elementSize = 1;
-        } else if (buffer instanceof java.nio.ShortBuffer || buffer instanceof java.nio.CharBuffer) {
-            elementSize = 2;
-        } else if (buffer instanceof java.nio.IntBuffer || buffer instanceof java.nio.FloatBuffer) {
-            elementSize = 4;
-        } else if (buffer instanceof java.nio.LongBuffer || buffer instanceof java.nio.DoubleBuffer) {
-            elementSize = 8;
-        } else {
-            throw new IllegalArgumentException("Unsupported buffer type: " + buffer.getClass());
-        }
-        return base + ((long) position * elementSize);
+        return MemoryUtilities.memAddress(buffer, position);
     }
 
     @Override
     public void memSet(long address, int value, long bytes) {
-        MemoryUtil.memSet(address, value, bytes);
+        MemoryUtilities.memSet(address, value, bytes);
     }
 
     @Override
     public void memCopy(long src, long dst, long bytes) {
-        MemoryUtil.memCopy(src, dst, bytes);
+        MemoryUtilities.memCopy(src, dst, bytes);
     }
 
     @Override
     public void memPutByte(long address, byte value) {
-        MemoryUtil.memPutByte(address, value);
+        MemoryUtilities.memPutByte(address, value);
     }
 
     @Override
     public void memPutShort(long address, short value) {
-        MemoryUtil.memPutShort(address, value);
+        MemoryUtilities.memPutShort(address, value);
     }
 
     @Override
     public void memPutInt(long address, int value) {
-        MemoryUtil.memPutInt(address, value);
+        MemoryUtilities.memPutInt(address, value);
     }
 
     @Override
     public void memPutFloat(long address, float value) {
-        MemoryUtil.memPutFloat(address, value);
+        MemoryUtilities.memPutFloat(address, value);
     }
 
     @Override
     public void memPutLong(long address, long value) {
-        MemoryUtil.memPutLong(address, value);
+        MemoryUtilities.memPutLong(address, value);
     }
 
     @Override
     public void memPutAddress(long address, long value) {
-        MemoryUtil.memPutAddress(address, value);
+        MemoryUtilities.memPutAddress(address, value);
     }
 
     @Override
     public byte memGetByte(long address) {
-        return MemoryUtil.memGetByte(address);
+        return MemoryUtilities.memGetByte(address);
     }
 
     @Override
     public short memGetShort(long address) {
-        return MemoryUtil.memGetShort(address);
+        return MemoryUtilities.memGetShort(address);
     }
 
     @Override
     public int memGetInt(long address) {
-        return MemoryUtil.memGetInt(address);
+        return MemoryUtilities.memGetInt(address);
     }
 
     @Override
     public float memGetFloat(long address) {
-        return MemoryUtil.memGetFloat(address);
+        return MemoryUtilities.memGetFloat(address);
     }
 
     @Override
     public long memGetLong(long address) {
-        return MemoryUtil.memGetLong(address);
+        return MemoryUtilities.memGetLong(address);
     }
 
     @Override
     public long memGetAddress(long address) {
-        return MemoryUtil.memGetAddress(address);
+        return MemoryUtilities.memGetAddress(address);
     }
 
     @Override
     public ByteBuffer memSlice(ByteBuffer buffer, int offset, int capacity) {
-        return MemoryUtil.memSlice(buffer, offset, capacity);
+        return MemoryUtilities.memSlice(buffer, offset, capacity);
     }
 }

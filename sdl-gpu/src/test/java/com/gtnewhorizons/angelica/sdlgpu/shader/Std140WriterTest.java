@@ -1,10 +1,10 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.util.spvc.Spvc;
 
 import java.nio.FloatBuffer;
@@ -26,18 +26,18 @@ class Std140WriterTest {
             ubo.put(0, 17f).put(1, 23f).put(4, 29f).put(5, 31f);
             final ShaderManager.UniformMemberInfo info = new ShaderManager.UniformMemberInfo(8, 8, 0, true, 1, 1, Spvc.SPVC_BASETYPE_FP64, 1);
             Std140Writer.write(ubo, info, words, 1);
-            assertEquals(expected, MemoryUtil.memGetDouble(MemoryUtil.memAddress(ubo) + 8));
+            assertEquals(expected, MemoryUtilities.memGetDouble(MemoryUtilities.memAddress(ubo) + 8));
             assertEquals(17f, ubo.get(0));
             assertEquals(23f, ubo.get(1));
             assertEquals(29f, ubo.get(4));
             assertEquals(31f, ubo.get(5));
         } finally {
-            MemoryUtil.memFree(ubo);
+            MemoryUtilities.memFree(ubo);
         }
     }
 
     private static FloatBuffer outBuf(int floats) {
-        return MemoryUtil.memCallocFloat(floats);
+        return MemoryUtilities.memCallocFloat(floats);
     }
 
     private static ShaderManager.UniformMemberInfo single(int byteOffset, int byteSize, int vectorSize, int columns) {
@@ -77,7 +77,7 @@ class Std140WriterTest {
             Std140Writer.write(ubo, single(byteOffset, vectorSize * 4, vectorSize, 1), values, 1);
             for (int i = 0; i < expectedUbo.length; i++) assertEq(expectedUbo[i], ubo.get(i), "[" + i + "]");
         } finally {
-            MemoryUtil.memFree(ubo);
+            MemoryUtilities.memFree(ubo);
         }
     }
 
@@ -120,7 +120,7 @@ class Std140WriterTest {
             Std140Writer.write(ubo, info, src, srcCount);
             for (int i = 0; i < expectedUbo.length; i++) assertEq(expectedUbo[i], ubo.get(i), "[" + i + "]");
         } finally {
-            MemoryUtil.memFree(ubo);
+            MemoryUtilities.memFree(ubo);
         }
     }
 
@@ -136,7 +136,7 @@ class Std140WriterTest {
             assertEq(3f, ubo.get(10));
             assertEq(-7f, ubo.get(11), "preserved (vec3 leaves 4th lane untouched)");
         } finally {
-            MemoryUtil.memFree(ubo);
+            MemoryUtilities.memFree(ubo);
         }
     }
 
@@ -149,7 +149,7 @@ class Std140WriterTest {
                     new ShaderManager.UniformMemberInfo(0, 4, 0, true, /*vec*/ 0, /*cols*/ 0, FP32, 1),
                     new float[]{1f}, 1);
             } finally {
-                MemoryUtil.memFree(ubo);
+                MemoryUtilities.memFree(ubo);
             }
         });
     }
@@ -178,7 +178,7 @@ class Std140WriterTest {
             assertEq(0.7707f, ubo.get(b + 10), "c2.z");
             assertEq(0f,      ubo.get(b + 11), "c2.pad");
         } finally {
-            MemoryUtil.memFree(ubo);
+            MemoryUtilities.memFree(ubo);
         }
     }
 }

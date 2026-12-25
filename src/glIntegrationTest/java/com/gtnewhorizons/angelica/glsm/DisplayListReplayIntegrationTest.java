@@ -20,7 +20,7 @@ import java.nio.ShortBuffer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class DisplayListReplayIntegrationTest extends OutlandsDisplayFixture {
+class DisplayListReplayIntegrationTest extends GLStateManagerIntegrationFixture {
     private int list;
     private int vao;
     private int ebo;
@@ -30,6 +30,7 @@ class DisplayListReplayIntegrationTest extends OutlandsDisplayFixture {
     @BeforeAll
     static void configureGlsm() {
         installDefaultGlsmConfig();
+        initializeDisplaySupport();
         routeVertexFormats(true);
     }
 

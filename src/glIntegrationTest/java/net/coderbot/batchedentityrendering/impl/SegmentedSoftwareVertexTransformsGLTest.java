@@ -1,5 +1,6 @@
 package net.coderbot.batchedentityrendering.impl;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizon.gtnhlib.client.renderer.cel.model.quad.ModelQuad;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
@@ -40,7 +41,6 @@ import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL31;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
@@ -439,9 +439,9 @@ class SegmentedSoftwareVertexTransformsGLTest extends GLStateManagerIntegrationF
                                 int vertexCount, int vertsPerPrim, long dstAddr, int dstStride) {
             for (int vertex = 0; vertex < vertexCount; vertex++) {
                 final long target = dstAddr + (long) vertex * dstStride;
-                MemoryUtil.memPutFloat(target, 0.5F);
-                MemoryUtil.memPutFloat(target + 4, 0.5F);
-                MemoryUtil.memPutInt(target + 8, 0);
+                MemoryUtilities.memPutFloat(target, 0.5F);
+                MemoryUtilities.memPutFloat(target + 4, 0.5F);
+                MemoryUtilities.memPutInt(target + 8, 0);
             }
         }
     }

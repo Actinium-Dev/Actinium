@@ -1,17 +1,18 @@
 package com.dhj.actinium.render;
 
+import com.dhj.actinium.compat.ichunutil.PortalRenderState;
+import net.minecraft.client.renderer.culling.ICamera;
+
+import java.util.function.BooleanSupplier;
+
 /**
- * Counts nested {@code EntityRenderer.renderWorldPass} invocations on the render thread. The Iris
- * integration in {@code EntityRendererIrisMixin} may only run on the outermost pass: a nested pass
- * would observe a swapped {@code Minecraft.world} and switch the active pipeline mid-pass,
- * corrupting the outer pass that is still rendering. BetterPortals Refitted renders portal views
- * as sequential sibling {@code renderWorld} calls (never nested) and is served by
- * {@code PipelineManager}'s per-dimension pipeline cache; this guard is the defensive net for mods
- * that truly recurse {@code renderWorldPass}. Minecraft renders on a single thread, so a plain
- * counter is sufficient.
+ * Tracks the render thread's world pass depth and BetterPortals dependency renders.
+ * Iris prepares separate pipelines for sequential views and keeps the parent's pipeline during recursive calls.
  */
 public final class RenderWorldRecursionGuard {
     private static int depth;
+    private static int portalSubviewDepth;
+    private static ICamera unculledCamera;
     private static long worldPassId;
 
     private RenderWorldRecursionGuard() {
@@ -37,7 +38,9 @@ public final class RenderWorldRecursionGuard {
         if (depth == 0) {
             throw new IllegalStateException("renderWorldPass exit without a matching enter");
         }
-        depth--;
+        if (--depth == 0) {
+            unculledCamera = null;
+        }
     }
 
     /**
@@ -46,6 +49,48 @@ public final class RenderWorldRecursionGuard {
      */
     public static boolean isNested() {
         return depth > 1;
+    }
+
+    /** Runs BetterPortals' dependent views even when they enter renderWorldPass at depth one. */
+    public static void renderPortalSubviews(Runnable render) {
+        portalSubviewDepth++;
+        try {
+            render.run();
+        } finally {
+            portalSubviewDepth--;
+        }
+    }
+
+    /** Identifies the main view among sequential and recursive world passes. */
+    public static boolean isMainView() {
+        return depth == 1 && portalSubviewDepth == 0 && !PortalRenderState.isRenderingPortal();
+    }
+
+    /** Applies the main view's shader pack setting to the camera supplied by this pass. */
+    public static void bypassFrustumFor(ICamera camera) {
+        unculledCamera = camera;
+    }
+
+    public static boolean bypassesFrustumCulling() {
+        return unculledCamera != null && isMainView();
+    }
+
+    public static boolean bypassesFrustumCulling(ICamera camera) {
+        return unculledCamera == camera && bypassesFrustumCulling();
+    }
+
+    /** Restores the camera's original clipping for a query required by vanilla renderer rules. */
+    public static boolean testWithFrustumCulling(ICamera camera, BooleanSupplier test) {
+        if (!bypassesFrustumCulling(camera)) {
+            return test.getAsBoolean();
+        }
+
+        unculledCamera = null;
+        try {
+            return test.getAsBoolean();
+        } finally {
+            unculledCamera = camera;
+        }
     }
 
     /** Identifies the active outer view, or returns zero outside it and during nested views. */

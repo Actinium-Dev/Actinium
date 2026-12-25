@@ -63,11 +63,24 @@ public class RenderTargets {
             packDirectives);
     }
 
+    public RenderTargets(int width, int height, int depthTexture, int depthBufferVersion,
+                         DepthBufferFormat depthFormat, Int2ObjectMap<PackRenderTargetDirectives.RenderTargetSettings> renderTargets,
+                         PackDirectives packDirectives) {
+        this(null, width, height, depthTexture, depthBufferVersion, depthFormat, renderTargets, packDirectives);
+    }
+
     RenderTargets(Object depthOwner, int width, int height, int depthTexture, int depthBufferVersion,
                   DepthBufferFormat depthFormat, PackDirectives packDirectives) {
-        Int2ObjectMap<PackRenderTargetDirectives.RenderTargetSettings> renderTargets =
-            packDirectives.getRenderTargetDirectives().getRenderTargetSettings();
+        this(depthOwner, width, height, depthTexture, depthBufferVersion, depthFormat,
+            packDirectives.getRenderTargetDirectives().getRenderTargetSettings(), packDirectives);
+    }
+
+    private RenderTargets(Object depthOwner, int width, int height, int depthTexture, int depthBufferVersion,
+                          DepthBufferFormat depthFormat, Int2ObjectMap<PackRenderTargetDirectives.RenderTargetSettings> renderTargets,
+                          PackDirectives packDirectives) {
         targets = new RenderTarget[renderTargets.size()];
+        boolean gles = RenderSystem.isGLES();
+        var glesImageFormats = packDirectives.getGlesImageFormats();
 
         for (var iterator = FastutilIterators.fastIterator(renderTargets); iterator.hasNext(); ) {
             var entry = iterator.next();
@@ -75,13 +88,19 @@ public class RenderTargets {
             PackRenderTargetDirectives.RenderTargetSettings settings = entry.getValue();
 			Vector2i dimensions = packDirectives.getTextureScaleOverride(index, width, height);
 			var requestedFormat = settings.getInternalFormat();
-			var actualFormat = requestedFormat.getColorRenderableFallback();
+			var imageFormat = gles ? glesImageFormats.get("colorimg" + index) : null;
+			var target = RenderTarget.builder().setDimensions(dimensions.x, dimensions.y);
+			if (imageFormat != null) {
+				target.setGlesImageFormat(imageFormat);
+			} else {
+				var renderableFormat = requestedFormat.getColorRenderableFallback();
+				target.setInternalFormat(renderableFormat).setPixelFormat(renderableFormat.getPixelFormat());
+			}
+			targets[index] = target.build();
+			var actualFormat = targets[index].getInternalFormat();
 			if (actualFormat != requestedFormat) {
 				Iris.logger.info("Render target {} using fallback format {} (requested {})", index, actualFormat, requestedFormat);
 			}
-			targets[index] = RenderTarget.builder().setDimensions(dimensions.x, dimensions.y)
-					.setInternalFormat(actualFormat)
-					.setPixelFormat(actualFormat.getPixelFormat()).build();
 			Iris.logger.info("Render target colortex{}: format={} (gl=0x{}) size={}x{}", index, actualFormat, Integer.toHexString(actualFormat.getGlFormat()), dimensions.x, dimensions.y);
         }
 		this.currentDepthTexture = depthTexture;
@@ -103,7 +122,6 @@ public class RenderTargets {
 		this.noHand = new DepthTexture(width, height, currentDepthFormat);
 		this.noTranslucentsDestFb = createDepthFramebuffer(noTranslucents.getTextureId());
 		this.noHandDestFb = createDepthFramebuffer(noHand.getTextureId());
-
 	}
 
 	public void destroy() {
@@ -169,6 +187,11 @@ public class RenderTargets {
             target.framebufferWidth, target.framebufferHeight, getDepthFormat(depthTexture), packDirectives);
     }
 
+    public boolean resizeIfNeeded(int newDepthBufferVersion, int newDepthTextureId, int newWidth, int newHeight,
+                                  DepthBufferFormat newDepthFormat, PackDirectives packDirectives) {
+        return resizeIfNeeded(depthOwner, newDepthBufferVersion, newDepthTextureId, newWidth, newHeight, newDepthFormat, packDirectives);
+    }
+
     boolean resizeIfNeeded(Object newDepthOwner, int newDepthBufferVersion, int newDepthTextureId,
                            int newWidth, int newHeight, DepthBufferFormat newDepthFormat, PackDirectives packDirectives) {
         boolean sizeChanged = newWidth != cachedWidth || newHeight != cachedHeight;
@@ -201,13 +224,11 @@ public class RenderTargets {
         }
 
         if (sizeChanged) {
+            for (int i = 0; i < targets.length; i++) {
+                targets[i].resize(packDirectives.getTextureScaleOverride(i, newWidth, newHeight), ownedFramebuffers);
+            }
             cachedWidth = newWidth;
             cachedHeight = newHeight;
-
-            for (int i = 0; i < targets.length; i++) {
-                targets[i].resize(packDirectives.getTextureScaleOverride(i, newWidth, newHeight));
-            }
-
             fullClearRequired = true;
         }
 

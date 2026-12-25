@@ -8,7 +8,13 @@ import org.spongepowered.asm.launch.MixinTweaker;
 
 import java.util.Map;
 
-public final class ResourceReloadTweaker extends MixinTweaker {
+public class ResourceReloadTweaker extends MixinTweaker {
+    public static final class Mesh extends ResourceReloadTweaker {
+        @Override public String getLaunchTarget() {
+            return "com.dhj.actinium.resourcepack.ctm.MissingSpriteMeshProbe";
+        }
+    }
+
     static {
         FMLLaunchHandler.setSide(Side.CLIENT);
         Launch.blackboard.put("forgeLaunchArgs", Map.of());

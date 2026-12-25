@@ -13,16 +13,28 @@ import net.minecraft.util.BlockRenderLayer;
  * dispatcher's model call.</p>
  */
 public class ChunkBufferBuilder extends BufferBuilder {
+    // BufferBuilder's constructor takes an int count. Its growth quantum is in bytes.
+    private static final int INITIAL_BYTES = 64 * 1024;
+
     private final VintageChunkBuildContext context;
     private final BlockRenderLayer layer;
     private boolean forceVanillaRendering;
     private boolean allowRenderPassOptimization = true;
     private boolean fastModelRender;
 
+    ChunkBufferBuilder(VintageChunkBuildContext context, BlockRenderLayer layer) {
+        this(INITIAL_BYTES / Integer.BYTES, context, layer);
+    }
+
     public ChunkBufferBuilder(int bufferSize, VintageChunkBuildContext context, BlockRenderLayer layer) {
         super(bufferSize);
         this.context = context;
         this.layer = layer;
+    }
+
+    /** Round additional bytes to the current capacity for small layers and to the vanilla quantum for large ones. */
+    public static int growthIncrement(int capacityBytes, int originalIncrement) {
+        return Math.min(originalIncrement, Math.max(INITIAL_BYTES, capacityBytes));
     }
 
     public VintageChunkBuildContext getContext() {

@@ -7,6 +7,7 @@ import com.dhj.actinium.render.EndPortalCompositeRenderer;
 import com.dhj.actinium.render.fps.FpsReducer;
 import com.dhj.actinium.render.fps.GuiWorldFrames;
 import com.dhj.actinium.render.frame.FramePacer;
+import com.dhj.actinium.render.iris.WorldRenderRecovery;
 import com.dhj.actinium.render.world.WorldRenderFrames;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.dhj.actinium.startup.SdlFrameLifecycle;
@@ -22,7 +23,6 @@ import com.gtnewhorizons.angelica.rendering.tesr.EntityShadowReplay;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrLightCache;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.mitchej123.lwjgl.LWJGLServiceProvider;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling;
 import dhj.embeddedt.embeddium.impl.render.frame.RenderAheadManager;
 import net.coderbot.iris.debug.flight.GlFlightRecording;
@@ -93,11 +93,6 @@ public class MixinMinecraft {
         if (AngelicaConfig.entityShadowReplayEnabled()) {
             EntityShadowReplay.beginFrame();
         }
-        final int limit = supportsCpuRenderAhead()
-            ? WorldRenderFrames.renderAheadLimit(ActiniumRuntime.options().advanced.cpuRenderAheadLimit) : 0;
-        if (limit > 0) {
-            FramePacer.awaitRenderAhead(celeritas$renderAheadManager, limit);
-        }
     }
 
     @Inject(method = "runGameLoop", at = @At(value = "INVOKE",
@@ -123,9 +118,7 @@ public class MixinMinecraft {
     private void endStreamingFrame(CallbackInfo ci) {
         GLSMTextureLifetime.onFrameEnd();
         ShaderManager.endFrame();
-        if (supportsCpuRenderAhead() && ActiniumRuntime.options().advanced.cpuRenderAheadLimit > 0) {
-            celeritas$renderAheadManager.endFrame();
-        }
+        FramePacer.recordRenderAhead((Minecraft) (Object) this, celeritas$renderAheadManager);
         GlFlightRecording.beginStreamingSync(GlFlightStreamingSource.TESSELLATOR);
         TessellatorStreamingDrawer.endFrame();
         GlFlightRecording.endStreamingSync(GlFlightStreamingSource.TESSELLATOR);
@@ -174,6 +167,7 @@ public class MixinMinecraft {
 
     @Inject(method = "shutdownMinecraftApplet", at = @At("HEAD"))
     private void actinium$releaseWorldFrame(CallbackInfo ci) {
+        celeritas$renderAheadManager.clear();
         try {
             WorldRenderFrames.shutdown();
         } finally {
@@ -197,7 +191,7 @@ public class MixinMinecraft {
             FpsReducer.evaluateFrame();
             final int userCap = minecraft.isFramerateLimitBelowMax() ? minecraft.getLimitFramerate() : 0;
             final int capHz = FpsReducer.effectiveCap(userCap, minecraft.world == null && minecraft.currentScreen != null);
-            FramePacer.endFrame(capHz, null);
+            FramePacer.endFrame(capHz, celeritas$renderAheadManager.pendingWait());
             if (!FramePacer.pacedLastFrame()) {
                 original.call();
             }
@@ -215,11 +209,11 @@ public class MixinMinecraft {
             at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/Display;sync(I)V", remap = false)
     )
     private void actinium$skipVanillaFpsLimit(int fps, Operation<Void> original) {
-        // The pacer owns the cadence, so the vanilla limiter's sleep-and-yield loop is not called.
     }
 
     @WrapMethod(method = "runGameLoop")
     private void actinium$recordRenderFrame(Operation<Void> original) {
+        final int modelViewDepth = WorldRenderRecovery.modelViewDepth();
         RenderFrames.begin();
         long cpuToken = 0;
         boolean successful = false;
@@ -228,6 +222,9 @@ public class MixinMinecraft {
             cpuToken = RenderProfiling.beginCpu(ProfilePoint.FRAME);
             original.call();
             successful = true;
+        } catch (Throwable failure) {
+            WorldRenderRecovery.restoreFrameModelView(modelViewDepth, failure);
+            throw failure;
         } finally {
             try {
                 try {
@@ -286,10 +283,5 @@ public class MixinMinecraft {
     @Inject(method = "shutdownMinecraftApplet", at = @At("RETURN"))
     private void actinium$shutdownPerformanceIndicator(CallbackInfo ci) {
         PerformanceIndicators.shutdown();
-    }
-
-    @Unique
-    private static boolean supportsCpuRenderAhead() {
-        return LWJGLServiceProvider.LWJGL.isOpenGLVersionSupported(3, 2);
     }
 }

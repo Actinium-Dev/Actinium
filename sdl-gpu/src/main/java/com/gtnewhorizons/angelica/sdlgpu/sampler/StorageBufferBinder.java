@@ -7,7 +7,6 @@ import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.PointerBuffer;
-import org.lwjgl.system.MemoryUtil;
 
 import static org.lwjgl.sdl.SDLGPU.nSDL_BindGPUFragmentStorageBuffers;
 import static org.lwjgl.sdl.SDLGPU.nSDL_BindGPUVertexStorageBuffers;
@@ -84,10 +83,10 @@ public final class StorageBufferBinder {
         if (anyChanged) {
             if (RenderProfiling.isEnabled()) st.ssboBinds++;
             if (fragment) {
-                nSDL_BindGPUFragmentStorageBuffers(renderPass, 0, MemoryUtil.memAddress(ptrs), count);
+                nSDL_BindGPUFragmentStorageBuffers(renderPass, 0, ptrs.address(), count);
                 st.lastFragStorageBufProgram = st.boundProgram;
             } else {
-                nSDL_BindGPUVertexStorageBuffers(renderPass, 0, MemoryUtil.memAddress(ptrs), count);
+                nSDL_BindGPUVertexStorageBuffers(renderPass, 0, ptrs.address(), count);
                 st.lastVertStorageBufProgram = st.boundProgram;
             }
         }
@@ -105,10 +104,10 @@ public final class StorageBufferBinder {
         }
         if (RenderProfiling.isEnabled()) st.ssboBinds++;
         if (fragment) {
-            nSDL_BindGPUFragmentStorageBuffers(renderPass, 0, MemoryUtil.memAddress(ptrs), count);
+            nSDL_BindGPUFragmentStorageBuffers(renderPass, 0, ptrs.address(), count);
             st.lastFragStorageBufProgram = 0;
         } else {
-            nSDL_BindGPUVertexStorageBuffers(renderPass, 0, MemoryUtil.memAddress(ptrs), count);
+            nSDL_BindGPUVertexStorageBuffers(renderPass, 0, ptrs.address(), count);
             st.lastVertStorageBufProgram = 0;
         }
     }

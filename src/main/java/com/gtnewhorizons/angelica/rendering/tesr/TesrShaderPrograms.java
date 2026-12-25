@@ -191,10 +191,12 @@ public final class TesrShaderPrograms {
         int fragment = 0;
         int program = 0;
         try {
-            vertex = compile(entry, variant, GL20.GL_VERTEX_SHADER, TesrShaderPrelude.vertex(instanced) + TesrShaderPrelude.stripVersion(name, vertexBody));
-            if (vertex == 0) return;
-            fragment = compile(entry, variant, GL20.GL_FRAGMENT_SHADER, TesrShaderPrelude.fragment() + TesrShaderPrelude.stripVersion(name, fragmentBody));
-            if (fragment == 0) return;
+            vertex = GLSMPrograms.glCreateShader(GL20.GL_VERTEX_SHADER);
+            final String vertexSrc = TesrShaderPrelude.vertex(instanced) + TesrShaderPrelude.stripVersion(name, vertexBody);
+            if (!compile(entry, variant, vertex, "vertex", vertexSrc)) return;
+            fragment = GLSMPrograms.glCreateShader(GL20.GL_FRAGMENT_SHADER);
+            final String fragmentSrc = TesrShaderPrelude.fragment() + TesrShaderPrelude.stripVersion(name, fragmentBody);
+            if (!compile(entry, variant, fragment, "fragment", fragmentSrc)) return;
             program = GLSMPrograms.glCreateProgram();
             GLSMPrograms.glAttachShader(program, vertex);
             GLSMPrograms.glAttachShader(program, fragment);
@@ -227,14 +229,12 @@ public final class TesrShaderPrograms {
         }
     }
 
-    private static int compile(Entry entry, Variant variant, int type, String source) {
-        final int shader = GLSMPrograms.glCreateShader(type);
+    private static boolean compile(Entry entry, Variant variant, int shader, String stage, String source) {
         GLSMPrograms.glShaderSource(shader, source);
         GLSMPrograms.glCompileShader(shader);
-        if (GLSMPrograms.glGetShaderi(shader, GL20.GL_COMPILE_STATUS) == GL11.GL_TRUE) return shader;
-        fail(entry, variant, type == GL20.GL_VERTEX_SHADER ? "vertex stage failed to compile" : "fragment stage failed to compile", GLSMPrograms.glGetShaderInfoLog(shader));
-        GLSMPrograms.glDeleteShader(shader);
-        return 0;
+        if (GLSMPrograms.glGetShaderi(shader, GL20.GL_COMPILE_STATUS) == GL11.GL_TRUE) return true;
+        fail(entry, variant, stage + " stage failed to compile", GLSMPrograms.glGetShaderInfoLog(shader));
+        return false;
     }
 
     private static void setSampler(int program, String name, int unit) {

@@ -1,8 +1,11 @@
 package com.dhj.actinium.mixin.features.iris;
 
+import com.dhj.actinium.render.particle.ParticleDraw;
 import com.dhj.actinium.render.terrain.ActiniumWorldRenderer;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizons.angelica.rendering.ParticleRunSplitter;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
 import net.minecraft.client.particle.Particle;
 import net.minecraft.client.particle.ParticleManager;
@@ -12,7 +15,6 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(value = ParticleManager.class, priority = 900)
@@ -30,7 +32,7 @@ public class ParticleManagerCullingMixin {
         this.actinium$setupCullingViewport();
     }
 
-    @Redirect(
+    @WrapOperation(
         method = "renderParticles",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/particle/Particle;renderParticle(Lnet/minecraft/client/renderer/BufferBuilder;Lnet/minecraft/entity/Entity;FFFFFF)V")
     )
@@ -43,13 +45,14 @@ public class ParticleManagerCullingMixin {
         float rotationZ,
         float rotationYZ,
         float rotationXY,
-        float rotationXZ
+        float rotationXZ,
+        Operation<Void> original
     ) {
         ParticleRunSplitter.renderParticle(particle, this.actinium$cullingViewport, buffer, entityIn,
-            partialTicks, rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
+            partialTicks, rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ, ParticleDraw.forPass(original));
     }
 
-    @Redirect(
+    @WrapOperation(
         method = "renderLitParticles",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/particle/Particle;renderParticle(Lnet/minecraft/client/renderer/BufferBuilder;Lnet/minecraft/entity/Entity;FFFFFF)V")
     )
@@ -62,10 +65,11 @@ public class ParticleManagerCullingMixin {
         float rotationZ,
         float rotationYZ,
         float rotationXY,
-        float rotationXZ
+        float rotationXZ,
+        Operation<Void> original
     ) {
         ParticleRunSplitter.renderLitParticle(particle, this.actinium$cullingViewport, buffer, entityIn,
-            partialTicks, rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ);
+            partialTicks, rotationX, rotationZ, rotationYZ, rotationXY, rotationXZ, ParticleDraw.forPass(original));
     }
 
     @Unique

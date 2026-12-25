@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackendCandidates;
@@ -28,7 +29,6 @@ import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GL44;
 import org.lwjgl.sdl.SDLHints;
 import org.lwjgl.sdl.SDLInit;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -914,7 +914,7 @@ class NativeBufferOrderTest {
         try {
             long offset = instances.reserve(12, 4);
             assertTrue(offset >= 0);
-            MemoryUtil.memByteBuffer(instances.address(offset), 12).put(colors(GREEN, GREEN, GREEN));
+            MemoryUtilities.memByteBuffer(instances.address(offset), 12).put(colors(GREEN, GREEN, GREEN));
             instances.commit(offset, 12);
             backend.bindBuffer(COPY, instances.getBufferId());
             backend.bindBuffer(VBO, copy);

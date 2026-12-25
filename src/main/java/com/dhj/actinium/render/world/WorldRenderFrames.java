@@ -103,8 +103,8 @@ public final class WorldRenderFrames {
     }
 
     /** Limits CPU queueing to one outstanding real frame while interpolating. */
-    public static int renderAheadLimit(int configured) {
-        return GENERATION.active() ? Math.min(configured, 1) : configured;
+    public static int renderAheadLimit(int configured, boolean shaderWorld) {
+        return GENERATION.active() && (configured > 0 || shaderWorld) ? 1 : configured;
     }
 
     /** Returns a revision that also changes for pending selections, so caches yield to the next world pass. */

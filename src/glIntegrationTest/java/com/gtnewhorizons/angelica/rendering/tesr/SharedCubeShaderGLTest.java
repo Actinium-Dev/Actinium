@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
@@ -35,7 +36,6 @@ import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL43;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
@@ -92,8 +92,8 @@ class SharedCubeShaderGLTest extends GLStateManagerIntegrationFixture {
         builder.uniform1i("actinium_CubePartBase", GpuModelDrawState::partBase,
             GpuModelDrawState::setPartBaseListener);
         final Program program = builder.build();
-        final ByteBuffer part = MemoryUtil.memCalloc(3 * GpuCubeLayout.PART_STRIDE);
-        final ByteBuffer reference = MemoryUtil.memAlloc(GpuCubeLayout.REFERENCE_STRIDE);
+        final ByteBuffer part = MemoryUtilities.memCalloc(3 * GpuCubeLayout.PART_STRIDE);
+        final ByteBuffer reference = MemoryUtilities.memAlloc(GpuCubeLayout.REFERENCE_STRIDE);
         final GpuCubeDescriptors descriptions = new GpuCubeDescriptors();
         final int partBuffer = GLSMBuffers.glGenBuffers();
         final int descriptorBuffer = GLSMBuffers.glGenBuffers();
@@ -104,10 +104,10 @@ class SharedCubeShaderGLTest extends GLStateManagerIntegrationFixture {
             descriptions.register(new CubeParams[] {
                 new CubeParams(0, 0, 0, 1, 1, 0.125f, 0, 0, 0.125f, 0.125f, 0.125f, 0.125f)
             }, null, 0, 0, 1, 1);
-            GpuCubeLayout.writePart(MemoryUtil.memAddress(part) + GpuCubeLayout.PART_STRIDE, new Matrix4f().translate(-0.5f, -0.5f, 0)
+            GpuCubeLayout.writePart(MemoryUtilities.memAddress(part) + GpuCubeLayout.PART_STRIDE, new Matrix4f().translate(-0.5f, -0.5f, 0)
                 .get(new float[16]), 0, 0x00F000D0, -1, 0x80000000,
                 InstancedAttribs.packEntityInfo(51, 102, 153), 1.0f);
-            GpuCubeLayout.writePart(MemoryUtil.memAddress(part) + 2L * GpuCubeLayout.PART_STRIDE,
+            GpuCubeLayout.writePart(MemoryUtilities.memAddress(part) + 2L * GpuCubeLayout.PART_STRIDE,
                 new Matrix4f().translate(-0.5f, -0.5f, 0).get(new float[16]), 0, 0x00F000D0,
                 -1, 0x40000000, InstancedAttribs.packEntityInfo(153, 102, 51), 1.0f);
             reference.putInt(0).putInt(0).flip();
@@ -162,8 +162,8 @@ class SharedCubeShaderGLTest extends GLStateManagerIntegrationFixture {
             GLSMBuffers.glDeleteBuffers(partBuffer);
             GLSMBuffers.glDeleteBuffers(descriptorBuffer);
             GLSMBuffers.glDeleteBuffers(referenceBuffer);
-            MemoryUtil.memFree(part);
-            MemoryUtil.memFree(reference);
+            MemoryUtilities.memFree(part);
+            MemoryUtilities.memFree(reference);
             descriptions.destroy();
         }
     }
@@ -184,8 +184,8 @@ class SharedCubeShaderGLTest extends GLStateManagerIntegrationFixture {
         builder.uniform1i("actinium_CubePartBase", GpuModelDrawState::partBase,
             GpuModelDrawState::setPartBaseListener);
         final Program program = builder.build();
-        final ByteBuffer entities = MemoryUtil.memCalloc(4 * ProjectedShadowInstancedAttribs.ENTITY_STRIDE);
-        final ByteBuffer receiver = MemoryUtil.memAlloc(ProjectedShadowInstancedAttribs.STRIDE);
+        final ByteBuffer entities = MemoryUtilities.memCalloc(4 * ProjectedShadowInstancedAttribs.ENTITY_STRIDE);
+        final ByteBuffer receiver = MemoryUtilities.memAlloc(ProjectedShadowInstancedAttribs.STRIDE);
         final int storageBuffer = GLSMBuffers.glGenBuffers();
         final int receiverBuffer = GLSMBuffers.glGenBuffers();
         final ShadowQuadMesh mesh = new ShadowQuadMesh(true);
@@ -244,8 +244,8 @@ class SharedCubeShaderGLTest extends GLStateManagerIntegrationFixture {
             GLSMBuffers.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 6, 0);
             GLSMBuffers.glDeleteBuffers(storageBuffer);
             GLSMBuffers.glDeleteBuffers(receiverBuffer);
-            MemoryUtil.memFree(entities);
-            MemoryUtil.memFree(receiver);
+            MemoryUtilities.memFree(entities);
+            MemoryUtilities.memFree(receiver);
         }
     }
 

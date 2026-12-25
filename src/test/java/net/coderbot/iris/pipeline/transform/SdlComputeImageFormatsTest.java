@@ -38,7 +38,7 @@ class SdlComputeImageFormatsTest {
             """;
         var parsed = ShaderParser.parseShader(source);
         var transformer = new Transformer(parsed.full());
-        SdlComputeImageFormats.transform(transformer, Map.of(
+        StorageImageLayouts.addFormats(transformer, Map.of(
             "colorimg0", RGBA16F, "colorimg3", RGBA16F, "cloudOriginImg", RGBA16F));
 
         var declarations = imageDeclarations(GlslTransformUtils.getFormattedShader(parsed.full(), "#version 430"));

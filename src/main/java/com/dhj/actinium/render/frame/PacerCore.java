@@ -136,16 +136,23 @@ final class PacerCore {
         if (nanos > 0L) pendingGpuWaitNanos += nanos;
     }
 
-    void onRenderAheadWait(long nanos) {
-        onGpuWait(nanos);
-        frameWaitNanos += nanos;
-    }
-
     void onGateSample(long durationNanos, long endNanos) {
         if (durationNanos <= 0L) return;
         pendingSample = true;
         pendingDurationNanos = durationNanos;
         pendingEndNanos = endNanos;
+    }
+
+    /** Charge fence stalls to the GPU before scheduling and timing the next frame's CPU work. */
+    void beginFrame(Runnable renderAheadWait, Runnable pumpMessages) {
+        if (renderAheadWait != null) {
+            final long start = clock.getAsLong();
+            renderAheadWait.run();
+            onGpuWait(clock.getAsLong() - start);
+        }
+        beginFrame(clock.getAsLong());
+        pumpMessages.run();
+        markFrameStart(clock.getAsLong());
     }
 
     long beginFrame(long now) {

@@ -9,8 +9,8 @@ Actinium 在主视图的 Forge pass 0 中，在关闭光照贴图前调用 `Cont
 `checkControllerState()`。GreedyCraft2-T 版和 CurseForge 版的非原生泛光路径在主批次绘制后清理。
 
 MMCE 的 `TRANSPARENT` 和 `BLOOM_TRANSPARENT` 两组依赖调用方提供 alpha 测试与混合状态。基因构造器的
-玻璃罩贴图 alpha 为 `24/255`，继承 `GL_GREATER 0.1` 时会被裁剪。兼容层将这两组声明为半透明，
-用 `GL_GREATER 0` 保留非零 alpha 的片元，并使用标准 alpha 混合。组绘制结束后恢复 alpha 测试与混合状态。
+玻璃罩贴图 alpha 为 `24/255`，继承 `GL_GREATER 0.1` 时会被裁剪。主视图无论是否开启光影都为这两组启用混合，
+仅在开启光影时向 Iris 声明为半透明。独立泛光回调保留原有状态。主批次用 `GL_GREATER 0` 保留非零 alpha 的片元，并使用标准 alpha 混合。组绘制结束后恢复 alpha 测试与混合状态。
 
 ## 开启光影时的发光部件和阴影
 

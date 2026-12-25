@@ -1,6 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader.dxbc;
 
-import org.lwjgl.system.MemoryUtil;
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.config.SystemProperties;
 import com.gtnewhorizons.angelica.sdlgpu.shader.IntegerSampledImages;
 import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileCache;
@@ -23,9 +23,9 @@ import java.util.HashMap;
 import java.util.regex.Pattern;
 
 import static org.lwjgl.system.MemoryStack.stackPush;
-import static org.lwjgl.system.MemoryUtil.memAddress;
-import static org.lwjgl.system.MemoryUtil.memByteBufferNT1;
-import static org.lwjgl.system.MemoryUtil.memUTF8;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memByteBufferNT1;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memUTF8;
 
 public final class DxbcCrossCompile {
 
@@ -86,7 +86,7 @@ public final class DxbcCrossCompile {
             if (dumpId >= 0) CrossCompileUtil.dumpBytes(dxbc, dumpId, glShaderType, "dxbc");
             return new Output(dxbc, "main");
         } finally {
-            MemoryUtil.memFree(hlslNative);
+            MemoryUtilities.memFree(hlslNative);
         }
     }
 

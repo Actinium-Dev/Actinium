@@ -31,7 +31,7 @@ import static org.lwjgl.sdl.SDLVideo.SDL_GL_CreateContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_DestroyContext;
 import static org.lwjgl.sdl.SDLVideo.SDL_GL_MakeCurrent;
 
-class ClipPlaneDrawGLTest extends GLStateManagerIntegrationFixture {
+class ClipPlaneDrawGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
     @ParameterizedTest(name = "native clip distances = {0}")
     @ValueSource(booleans = {true, false})
     void displayListAndAttributeStackRestoreTheClippedHalf(boolean nativeDistances) {

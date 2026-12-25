@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.glsm.CompatShaderTransformer;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import dhj.embeddedt.embeddium.impl.gl.shader.ShaderConstants;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.ChunkPrimitiveType;
@@ -18,15 +19,21 @@ import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
 import net.coderbot.iris.gl.shader.ShaderType;
+import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.pipeline.AdaptiveShadowBoundsStats;
 import net.coderbot.iris.pipeline.transform.parameter.AttributeParameters;
 import net.coderbot.iris.pipeline.transform.parameter.ComputeParameters;
 import net.coderbot.iris.pipeline.transform.parameter.Parameters;
+import org.antlr.v4.runtime.CommonToken;
+import org.antlr.v4.runtime.tree.ParseTree;
+import org.antlr.v4.runtime.tree.TerminalNodeImpl;
 import org.taumc.glsl.ShaderParser;
 import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLLexer;
 import org.taumc.glsl.grammar.GLSLParser;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Map;
@@ -45,7 +52,7 @@ public class ShaderTransformer {
     private static final Set<String> loggedNegotiations = new ObjectOpenHashSet<>();
 
     static boolean canEmitImageOps() {
-        return RenderSystem.supportsImageLoadStore() && RenderSystem.getMaxGlslVersion() >= 420;
+        return RenderSystem.supportsImageLoadStore() && RenderSystem.getMaxShaderSourceVersion() >= 420;
     }
 
     static void clearSessionState() {
@@ -63,11 +70,11 @@ public class ShaderTransformer {
         new VersionRequirement("imageLoad", 420, RenderSystem::supportsImageLoadStore),
         new VersionRequirement("imageStore", 420, RenderSystem::supportsImageLoadStore),
 
-        new VersionRequirement("uint", 130, () -> RenderSystem.getMaxGlslVersion() >= 130),
-        new VersionRequirement("uvec2", 130, () -> RenderSystem.getMaxGlslVersion() >= 130),
-        new VersionRequirement("uvec3", 130, () -> RenderSystem.getMaxGlslVersion() >= 130),
-        new VersionRequirement("uvec4", 130, () -> RenderSystem.getMaxGlslVersion() >= 130),
-        new VersionRequirement("flat", 130, () -> RenderSystem.getMaxGlslVersion() >= 130),
+        new VersionRequirement("uint", 130, () -> RenderSystem.getMaxShaderSourceVersion() >= 130),
+        new VersionRequirement("uvec2", 130, () -> RenderSystem.getMaxShaderSourceVersion() >= 130),
+        new VersionRequirement("uvec3", 130, () -> RenderSystem.getMaxShaderSourceVersion() >= 130),
+        new VersionRequirement("uvec4", 130, () -> RenderSystem.getMaxShaderSourceVersion() >= 130),
+        new VersionRequirement("flat", 130, () -> RenderSystem.getMaxShaderSourceVersion() >= 130),
     };
 
 
@@ -93,7 +100,7 @@ public class ShaderTransformer {
     }
 
     static NegotiationResult negotiateVersion(int effectiveVersion, PatchShaderType stage) {
-        final int maxGlsl = RenderSystem.getMaxGlslVersion();
+        final int maxGlsl = RenderSystem.getMaxShaderSourceVersion();
 
         if (effectiveVersion <= maxGlsl) {
             return NegotiationResult.noop(effectiveVersion, effectiveVersion >= 150 ? "core" : "");
@@ -152,7 +159,9 @@ public class ShaderTransformer {
         return required;
     }
 
-    public static <P extends Parameters> Map<PatchShaderType, String> transform(String vertex, String geometry, String tessControl, String tessEval, String fragment, P parameters) {
+    static <P extends Parameters> Map<PatchShaderType, String> transform(String vertex, String geometry, String tessControl,
+                                                                         String tessEval, String fragment, P parameters,
+                                                                         Map<String, InternalTextureFormat> glesImageFormats) {
         if (vertex == null && geometry == null && tessControl == null && tessEval == null && fragment == null) {
             return null;
         }
@@ -164,7 +173,7 @@ public class ShaderTransformer {
         inputs.put(PatchShaderType.TESS_EVAL, tessEval);
         inputs.put(PatchShaderType.FRAGMENT, fragment);
         try {
-            return transformInternal(inputs, parameters.patch, parameters);
+            return transformInternal(inputs, parameters.patch, parameters, glesImageFormats);
         } finally {
             parameters.type = null;
         }
@@ -235,7 +244,11 @@ public class ShaderTransformer {
             SamplerToStorageImageRewriter.transformGrouped(computeTypes, parameters);
         }
         if (parameters instanceof ComputeParameters computeParameters) {
-            SdlComputeImageFormats.transform(transformer, computeParameters.getColorImageFormats());
+            if (RenderSystem.isGLES()) {
+                StorageImageLayouts.prepareGlesImages(computeTypes.values(), computeParameters.getColorImageFormats());
+            } else {
+                StorageImageLayouts.addFormats(transformer, computeParameters.getColorImageFormats());
+            }
         }
         if (BackendManager.RENDER_BACKEND.isSDLGPU()) {
             LocalZeroInitTransformer.transformGrouped(computeTypes);
@@ -260,7 +273,9 @@ public class ShaderTransformer {
         return result;
     }
 
-    private static <P extends Parameters> Map<PatchShaderType, String> transformInternal(EnumMap<PatchShaderType, String> inputs, Patch patchType, P parameters) {
+    private static <P extends Parameters> Map<PatchShaderType, String> transformInternal(EnumMap<PatchShaderType, String> inputs,
+                                                                                          Patch patchType, P parameters,
+                                                                                          Map<String, InternalTextureFormat> glesImageFormats) {
          final EnumMap<PatchShaderType, String> result = new EnumMap<>(PatchShaderType.class);
          final EnumMap<PatchShaderType, Transformer> types = new EnumMap<>(PatchShaderType.class);
          final EnumMap<PatchShaderType, String> prepatched = new EnumMap<>(PatchShaderType.class);
@@ -349,6 +364,7 @@ public class ShaderTransformer {
         if (canEmitImageOps()) {
             SamplerToStorageImageRewriter.transformGrouped(types, parameters);
         }
+        if (RenderSystem.isGLES()) StorageImageLayouts.prepareGlesImages(types.values(), glesImageFormats);
         if (BackendManager.RENDER_BACKEND.isSDLGPU()) {
             LocalZeroInitTransformer.transformGrouped(types);
         }
@@ -462,6 +478,10 @@ public class ShaderTransformer {
                 replaceMidTexCoord(transformer, ExtendedChunkVertexType.MID_TEX_SCALE);
                 replaceMCEntity(transformer, parameters);
                 applyIntelHd4000Workaround(transformer);
+                if (parameters.type == ShaderType.VERTEX && transformer.findQualifiers(GLSLLexer.UNIFORM).containsKey("iris_ChunkFade")) {
+                    String initializers = takeFadeInitializers(transformer);
+                    transformer.prependMain("{ _celeritas_init();\n" + initializers + "}");
+                }
                 break;
             case COMPOSITE:
                 CompositeDepthTransformer.transform(transformer, parameters, versionInt);
@@ -642,7 +662,9 @@ public class ShaderTransformer {
             }
         }
 
-        moveTerrainInitializersAfterFetch(transformer);
+        if (!transformer.findQualifiers(GLSLLexer.UNIFORM).containsKey("iris_ChunkFade")) {
+            moveTerrainInitializersAfterFetch(transformer);
+        }
         int versionEnd = source.indexOf('\n') + 1;
         var header = new StringBuilder(source.substring(0, versionEnd));
         for (String extension : VertexFetchGenerator.requiredExtensions(mode)) {
@@ -656,6 +678,122 @@ public class ShaderTransformer {
         var result = new StringBuilder();
         transformer.mutateTree(tree -> result.append(GlslTransformUtils.getFormattedShader(tree, header.toString())));
         return result.toString();
+    }
+
+    private record TerrainInitializer(GLSLParser.Type_specifierContext type,
+                                      GLSLParser.Typeless_declarationContext variable, Set<String> dependencies) {
+        String name() {
+            return variable.IDENTIFIER().getText();
+        }
+    }
+
+    private static String takeFadeInitializers(Transformer transformer) {
+        var aliases = new StringBuilder();
+        var assignments = new StringBuilder();
+        transformer.mutateTree(root -> {
+            var pending = new ArrayList<TerrainInitializer>();
+            Map<String, Set<String>> dependencies = new HashMap<>();
+            Set<String> late = new ObjectOpenHashSet<>();
+            Collections.addAll(late, "mc_chunkFade", "_vert_position", "_vert_tex_diffuse_coord", "_vert_tex_light_coord",
+                    "_vert_color", "_vert_rdh_factor", "_draw_id", "_material_params", "iris_LightTexCoord",
+                    "gl_VertexID", "gl_InstanceID");
+            for (var external : root.external_declaration()) {
+                var declaration = external.declaration();
+                if (declaration == null || declaration.init_declarator_list() == null) continue;
+                var list = declaration.init_declarator_list();
+                var type = list.single_declaration().fully_specified_type();
+                var qualifiers = type.type_qualifier();
+                boolean vertexInput = ShaderIndex.hasStorageQualifier(qualifiers, "in")
+                        || ShaderIndex.hasStorageQualifier(qualifiers, "attribute");
+                for (var variable : ShaderIndex.declarators(list)) {
+                    if (variable.IDENTIFIER() == null) continue;
+                    String name = variable.IDENTIFIER().getText();
+                    if (vertexInput) late.add(name);
+                    if (variable.initializer() == null || ShaderIndex.hasStorageQualifier(qualifiers, "const")) continue;
+                    Set<String> reads = initializerDependencies(variable.initializer());
+                    if (reads.isEmpty()) continue;
+                    pending.add(new TerrainInitializer(type.type_specifier(), variable, reads));
+                    dependencies.put(name, reads);
+                }
+            }
+            if (pending.isEmpty()) return;
+            for (var external : root.external_declaration()) {
+                var function = external.function_definition();
+                if (function == null || function.function_prototype().IDENTIFIER() == null) continue;
+                var name = function.function_prototype().IDENTIFIER().getText();
+                dependencies.computeIfAbsent(name, key -> new ObjectOpenHashSet<>())
+                        .addAll(initializerDependencies(function.compound_statement_no_new_scope()));
+            }
+            int before;
+            do {
+                before = late.size();
+                for (var entry : dependencies.entrySet()) {
+                    if (!Collections.disjoint(late, entry.getValue())) late.add(entry.getKey());
+                }
+            } while (late.size() != before);
+            for (var initializer : pending) {
+                if (!Collections.disjoint(late, initializer.dependencies())) {
+                    String name = initializer.name();
+                    // The generated aliases must precede pack initializers even if inserted later in the source.
+                    var target = name.equals("iris_Entity") || name.equals("iris_MidTex") ? aliases : assignments;
+                    moveFadeInitializer(target, initializer);
+                }
+            }
+        });
+        return aliases.append(assignments).toString();
+    }
+
+    private static Set<String> initializerDependencies(ParseTree tree) {
+        Set<String> reads = new ObjectOpenHashSet<>();
+        for (var id : GlslAstHelpers.collectAll(tree, GLSLParser.Variable_identifierContext.class)) {
+            reads.add(id.getText());
+        }
+        for (var expression : GlslAstHelpers.collectAll(tree, GLSLParser.Postfix_expressionContext.class)) {
+            String callee = GlslAstHelpers.extractCallName(expression);
+            if (callee != null) reads.add(callee);
+        }
+        return reads;
+    }
+
+    private static void moveFadeInitializer(StringBuilder target, TerrainInitializer initializer) {
+        var variable = initializer.variable();
+        var value = variable.initializer();
+        var type = initializer.type();
+        var typeArray = type.array_specifier();
+        var variableArray = variable.array_specifier();
+        String name = initializer.name();
+        String expression = GlslTransformUtils.getFormattedShader(value, "").strip();
+        if (value.initializer_list() != null || variableArray != null || typeArray != null) {
+            // Only the outermost array dimension can be inferred from the initializer.
+            var outerArray = variableArray != null ? variableArray : typeArray;
+            if (outerArray != null && outerArray.dimension(0).constant_expression() == null) {
+                String size = value.initializer_list() != null
+                        ? Integer.toString(value.initializer_list().initializer().size())
+                        : "(" + expression + ").length()";
+                var dimension = ShaderParser.parseSnippet("[" + size + "]", GLSLParser::dimension);
+                GlslAstHelpers.replaceNode(outerArray.dimension(0), dimension);
+            }
+            var elementType = type.type_specifier_nonarray();
+            var struct = elementType.struct_specifier();
+            if (struct != null && struct.IDENTIFIER() == null) {
+                // Both declarations must refer to the same structure type.
+                var identifier = new TerminalNodeImpl(new CommonToken(GLSLLexer.IDENTIFIER, "iris_InitType_" + name));
+                struct.children.add(1, identifier);
+                identifier.setParent(struct);
+            }
+            String temporary = "iris_InitValue_" + name;
+            while (initializer.dependencies().contains(temporary)) temporary += "_";
+            target.append("{ ").append(struct == null ? elementType.getText() : struct.IDENTIFIER().getText());
+            if (typeArray != null) target.append(GlslTransformUtils.getFormattedShader(typeArray, ""));
+            target.append(' ').append(temporary);
+            if (variableArray != null) target.append(GlslTransformUtils.getFormattedShader(variableArray, ""));
+            target.append(" = ").append(expression).append("; ").append(name).append(" = ")
+                    .append(temporary).append("; }\n");
+        } else {
+            target.append(name).append(" = ").append(expression).append(";\n");
+        }
+        variable.children.remove(variable.EQUAL());
+        variable.children.remove(value);
     }
 
     private static void moveTerrainInitializersAfterFetch(Transformer transformer) {

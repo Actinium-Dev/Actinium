@@ -44,6 +44,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.joml.Matrix4f;
+import org.joml.Vector2i;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
@@ -363,7 +364,8 @@ class FinalPassInputsGLTest extends GLStateManagerIntegrationFixture {
         }
 
         private void resize(int width, int height) {
-            original.resize(width, height);
+            original.resize(new Vector2i(width, height), List.of(world));
+            sourceTarget.framebufferTexture = original.getMainTexture();
             sourceTarget.framebufferWidth = width;
             sourceTarget.framebufferHeight = height;
             depth.resize(width, height, DepthBufferFormat.DEPTH24);

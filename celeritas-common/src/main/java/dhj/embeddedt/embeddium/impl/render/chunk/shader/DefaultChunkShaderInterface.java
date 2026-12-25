@@ -2,7 +2,6 @@ package dhj.embeddedt.embeddium.impl.render.chunk.shader;
 
 import dhj.embeddedt.embeddium.impl.gl.shader.ShaderBindingContext;
 import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformFloat3v;
-import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformFloatArray;
 import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformInt;
 import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformMatrix4f;
 import dhj.embeddedt.embeddium.impl.gl.tessellation.GlPrimitiveType;
@@ -12,10 +11,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.terrain.sampling.TerrainSamplin
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchGenerator;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchMode;
 import org.joml.Matrix4fc;
-import com.mitchej123.lwjgl.MemoryStack;
-import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
 
-import java.nio.FloatBuffer;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -30,13 +26,10 @@ public class DefaultChunkShaderInterface implements ChunkShaderInterface {
     private final GlUniformMatrix4f uniformModelViewMatrix;
     private final GlUniformMatrix4f uniformProjectionMatrix;
     private final GlUniformFloat3v uniformRegionOffset;
-    private final GlUniformFloatArray uniformChunkFade;
+    private final ChunkFadeUniform chunkFade;
     private final long fadeDurationNanos;
-    // Every fully faded region can reuse an all-ones uniform array in this program.
-    private boolean uploadedFullyFaded;
     private final GlUniformInt uniformVertexData;
 
-    // The additional shader components used by this program in order to setup the appropriate GL state
     private final List<? extends ChunkShaderComponent> components;
 
     private GlPrimitiveType primitiveType;
@@ -45,7 +38,7 @@ public class DefaultChunkShaderInterface implements ChunkShaderInterface {
         this.uniformModelViewMatrix = context.bindUniform("u_ModelViewMatrix", GlUniformMatrix4f::new);
         this.uniformProjectionMatrix = context.bindUniform("u_ProjectionMatrix", GlUniformMatrix4f::new);
         this.uniformRegionOffset = context.bindUniform("u_RegionOffset", GlUniformFloat3v::new);
-        this.uniformChunkFade = context.bindUniformIfPresent("celeritas_ChunkFade", GlUniformFloatArray::new);
+        this.chunkFade = new ChunkFadeUniform(context, "celeritas_ChunkFade");
         this.fadeDurationNanos = TimeUnit.MILLISECONDS.toNanos(options.pass().chunkFadeInDurationMs());
         this.uniformVertexData = options.pass().vertexFetchMode() == VertexFetchMode.PULLED
                 ? context.bindUniform(VertexFetchGenerator.VERTEX_DATA_SAMPLER, GlUniformInt::new) : null;
@@ -113,35 +106,6 @@ public class DefaultChunkShaderInterface implements ChunkShaderInterface {
 
     @Override
     public void setSectionFadeProgress(long timestamp, long[] loadTimes, long newestLoadTime) {
-        var uniform = this.uniformChunkFade;
-        if (uniform == null) {
-            return;
-        }
-
-        boolean fullyFaded = timestamp - newestLoadTime >= this.fadeDurationNanos;
-        if (fullyFaded && this.uploadedFullyFaded) {
-            return;
-        }
-
-        try (MemoryStack stack = LWJGL.stackPush()) {
-            FloatBuffer buf = stack.mallocFloat(loadTimes.length);
-            long ptr = LWJGL.memAddress(buf);
-            if (fullyFaded) {
-                for (int i = 0; i < loadTimes.length; i++) {
-                    LWJGL.memPutFloat(ptr + (long) i * Float.BYTES, 1.0f);
-                }
-            } else {
-                float invDuration = 1.0f / this.fadeDurationNanos;
-                for (int i = 0; i < loadTimes.length; i++) {
-                    long loadTime = loadTimes[i];
-                    float progress = loadTime == 0 ? 1.0f
-                            : Math.max(0.0f, Math.min(1.0f, (timestamp - loadTime) * invDuration));
-                    LWJGL.memPutFloat(ptr + (long) i * Float.BYTES, progress);
-                }
-            }
-            uniform.set(buf);
-        }
-        this.uploadedFullyFaded = fullyFaded;
+        this.chunkFade.set(timestamp, loadTimes, newestLoadTime, this.fadeDurationNanos);
     }
 }
-

@@ -11,12 +11,8 @@ import java.util.function.Predicate;
 /**
  * Runtime gate for {@code mixins.actinium.iris.json}.
  *
- * <p>The particle mixin is not gated here. It wraps the two {@code Particle.renderParticle} call
- * sites with {@code @WrapOperation} and keeps one {@code Operation} that performs the original call,
- * so an external mod's plain {@code @Redirect} on the same sites can coexist with it, and its local
- * frustum test has to run for the batched path as well: a particle the batch takes never reaches the
- * vanilla call. The one gate left is for a mixin whose target class only exists when a mod is
- * installed.
+ * <p>The particle wrappers share both render sites with ReplayMod. Its per-particle callbacks
+ * apply to panorama and Blender capture, while ordinary frames use the typed draw path.
  */
 public final class IrisMixinConfigPlugin implements IMixinConfigPlugin {
 

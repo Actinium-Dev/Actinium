@@ -7,8 +7,10 @@ import net.minecraft.init.Blocks;
 import net.minecraft.util.BlockRenderLayer;
 import org.jetbrains.annotations.Nullable;
 
-/** Selects terrain materials for fluids and stained glass in the translucent layer. */
+/** Selects terrain materials for fluids and for translucent glass that needs to write depth. */
 public final class VintageTranslucentMaterials {
+    public static final String SOLID_FLUID = "actinium:solid_fluid";
+
     private VintageTranslucentMaterials() {
     }
 

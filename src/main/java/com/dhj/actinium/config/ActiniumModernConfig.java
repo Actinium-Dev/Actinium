@@ -7,6 +7,7 @@ import cc.sirrus.modernconfig.api.ConfigStorage;
 import cc.sirrus.modernconfig.api.MixinConfig;
 import cc.sirrus.modernconfig.api.ModernConfigApi;
 import cc.sirrus.modernconfig.core.ConfigPathResolver;
+import dhj.embeddedt.embeddium.impl.gui.GameOptionsFile;
 
 import java.nio.file.Path;
 
@@ -39,12 +40,12 @@ public final class ActiniumModernConfig {
     /** Resolves the backing options file path for the specified configuration layer. */
     public static Path resolveOptionsPath(ConfigLayer layer) {
         if (layer == ConfigLayer.SYSTEM) {
-            return ConfigPathResolver.resolveSystemConfigDir().resolve("actinium-options.json");
+            return ConfigPathResolver.resolveSystemConfigDir().resolve(GameOptionsFile.FILE_NAME);
         }
         if (layer == ConfigLayer.PACK) {
-            return ConfigPathResolver.resolveConfigDir().resolve("pack-actinium-options.json");
+            return ConfigPathResolver.resolveConfigDir().resolve("pack-" + GameOptionsFile.FILE_NAME);
         }
-        return ConfigPathResolver.resolveConfigDir().resolve("actinium-options.json");
+        return ConfigPathResolver.resolveConfigDir().resolve(GameOptionsFile.FILE_NAME);
     }
 
     /** Opens Actinium's boot-time mixin switch file ({@code config/actinium-mixins.toml}). */

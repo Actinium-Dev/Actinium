@@ -91,6 +91,17 @@ public class GbufferPrograms {
 		StateUpdateNotifiers.phaseChangeNotifier = phaseChangeListener;
 	}
 
+	/** Abandon scopes whose RETURN hooks were skipped. Do not notify the failed pipeline. */
+	public static void abortFrame() {
+		entities = entityLoop = blockEntities = outline = false;
+		overridePhase = null;
+		declaredTranslucent = null;
+		currentSpecial = null;
+		overridePhaseStack.clear();
+		specialConditionStack.clear();
+		passTranslucencies.clear();
+	}
+
 	private static void checkReentrancy() {
 		if (entities || blockEntities || outline) {
 			throw new IllegalStateException("GbufferPrograms in weird state, tried to call begin function when entities = "

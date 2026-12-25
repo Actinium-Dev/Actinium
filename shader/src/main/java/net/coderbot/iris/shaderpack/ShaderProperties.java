@@ -453,7 +453,6 @@ public class ShaderProperties {
 			// Parse custom images: image.<name> = <sampler> <pixelFormat> <internalFormat> <pixelType> <clear> <relative> [dimensions...]
             handlePassDirective("image.", key, value, imageName -> parseCustomImage(imageName, value));
 
-			// Parse buffer objects: bufferObject.<index> = <size> [relative <scaleX> <scaleY>]
             handlePassDirective("bufferObject.", key, value, indexStr -> parseBufferObject(indexStr, value));
 
 			// Parse custom textures: customTexture.<name> = <path> [type format sizeX [sizeY [sizeZ]] pixelFormat pixelType]
@@ -715,50 +714,36 @@ public class ShaderProperties {
 		}
 	}
 
-	/**
-	 * Parses a buffer object directive.
-	 * Format: bufferObject.<index> = <size> [relative <scaleX> <scaleY>]
-	 */
 	private void parseBufferObject(String indexStr, String value) {
 		try {
 			final int index = Integer.parseInt(indexStr);
-
 			if (index < 0 || index > 12) {
-				Iris.logger.error("SSBO index " + index + " is outside the shader pack range 0..12");
-				return;
+				throw new IllegalArgumentException("expected a binding in 0..12");
 			}
 
-			final String[] parts = value.split("\\s+");
-
-			if (parts.length < 1) {
-				Iris.logger.error("Invalid buffer object directive for index " + index + ": expected size");
-				return;
-			}
-
+			final String[] parts = value.trim().split("\\s+");
 			final int size = Integer.parseInt(parts[0]);
-
-			// Size < 1 means the shader dev intended to disable the buffer
-			if (size < 1) {
-				return;
-			}
-
-			ShaderStorageInfo info;
-
-			if (parts.length >= 4 && "true".equalsIgnoreCase(parts[1])) {
-				// Relative: size relative scaleX scaleY
+			final ShaderStorageInfo info;
+			if (parts.length == 1 || ((parts.length == 2 || parts.length == 4) && "false".equalsIgnoreCase(parts[1]))) {
+				info = new ShaderStorageInfo(size, false, 1.0f, 1.0f);
+			} else if (parts.length == 4 && "true".equalsIgnoreCase(parts[1])) {
 				float scaleX = Float.parseFloat(parts[2]);
 				float scaleY = Float.parseFloat(parts[3]);
+				if (!Float.isFinite(scaleX) || !Float.isFinite(scaleY) || scaleX <= 0 || scaleY <= 0) {
+					throw new IllegalArgumentException("relative scales must be finite and positive");
+				}
 				info = new ShaderStorageInfo(size, true, scaleX, scaleY);
+			} else if (parts.length == 2 && !"true".equalsIgnoreCase(parts[1])) {
+				info = new ShaderStorageInfo(size, false, 1.0f, 1.0f, parts[1]);
 			} else {
-				// Absolute: size only
-				info = new ShaderStorageInfo(size, false, 1.0f, 1.0f);
+				throw new IllegalArgumentException("expected <size> [<file> | true <scaleX> <scaleY> | false [<scaleX> <scaleY>]]");
 			}
 
-			bufferObjects.put(index, info);
-			Iris.logger.debug("Parsed buffer object: " + index + " -> " + info);
-
-		} catch (NumberFormatException e) {
-			Iris.logger.error("Failed to parse buffer object " + indexStr + ": " + e.getMessage());
+			if (size > 0) {
+				bufferObjects.put(index, info);
+			}
+		} catch (IllegalArgumentException e) {
+			Iris.logger.error("Invalid bufferObject.{} value '{}': {}", indexStr, value, e.getMessage());
 		}
 	}
 

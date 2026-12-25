@@ -2,13 +2,13 @@ package net.coderbot.iris.gl.texture;
 
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import org.lwjgl.opengl.GL11;
-import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 
+/** Copies the scene depth before a later pass changes it. */
 public interface DepthCopyStrategy {
-	// FB -> T
 	class Gl20CopyTexture implements DepthCopyStrategy {
 		private Gl20CopyTexture() {
 		}
@@ -22,24 +22,10 @@ public interface DepthCopyStrategy {
 		public void copy(GlFramebuffer sourceFb, int sourceTexture, GlFramebuffer destFb, int destTexture, int width, int height) {
 			sourceFb.bindAsReadBuffer();
 
-			RenderSystem.copyTexSubImage2D(
-				destTexture,
-				// target
-				GL11.GL_TEXTURE_2D,
-				// level
-				0,
-				// xoffset, yoffset
-				0, 0,
-				// x, y
-				0, 0,
-				// width
-				width,
-				// height
-				height);
+			RenderSystem.copyTexSubImage2D(destTexture, GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
 		}
 	}
 
-	// FB -> FB
 	class Gl30BlitFbCombinedDepthStencil implements DepthCopyStrategy {
 		private Gl30BlitFbCombinedDepthStencil() {
 		}
@@ -64,8 +50,6 @@ public interface DepthCopyStrategy {
 		}
 	}
 
-	// T -> T
-	// Fastest
 	class Gl43CopyImage implements DepthCopyStrategy {
 		private Gl43CopyImage() {
 		}
@@ -82,6 +66,8 @@ public interface DepthCopyStrategy {
 	}
 
 	static DepthCopyStrategy fastest(boolean combinedStencilRequired) {
+		// ES restricts glCopyTexImage2D and glCopyTexSubImage2D to color data.
+		if (RenderSystem.isGLES()) return new Gl43CopyImage();
 		if (combinedStencilRequired) {
 			return new Gl30BlitFbCombinedDepthStencil();
 		} else {

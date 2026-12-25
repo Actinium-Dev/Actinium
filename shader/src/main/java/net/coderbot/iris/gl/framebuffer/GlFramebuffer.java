@@ -3,7 +3,6 @@ package net.coderbot.iris.gl.framebuffer;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack.*;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import it.unimi.dsi.fastutil.ints.Int2IntArrayMap;
@@ -22,7 +21,7 @@ public class GlFramebuffer extends GlResource {
 	private final int maxDrawBuffers;
 	private final int maxColorAttachments;
 	private boolean hasDepthAttachment;
-	private boolean hasStencilAttachment;
+	private boolean combinedStencil;
 	private boolean depthAttachmentManagedExternally;
 
 	public GlFramebuffer() {
@@ -36,27 +35,23 @@ public class GlFramebuffer extends GlResource {
 
 	public void addDepthAttachment(int texture) {
 		final int internalFormat = TextureInfoCache.INSTANCE.getInfo(texture).getInternalFormat();
-        final DepthBufferFormat depthBufferFormat = DepthBufferFormat.fromGlEnumOrDefault(internalFormat);
-
-        final int fb = getGlId();
-
-		if (depthBufferFormat.isCombinedStencil()) {
-			RenderSystem.framebufferTexture2D(fb, GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_STENCIL_ATTACHMENT, GL11.GL_TEXTURE_2D, texture, 0);
-			hasStencilAttachment = true;
-			hasDepthAttachment = true;
-		} else {
+		if (!DepthBufferFormat.fromGlEnumOrDefault(internalFormat).isCombinedStencil()) {
 			addDepthAttachmentBypass(texture);
+			return;
 		}
+		RenderSystem.framebufferTexture2D(getGlId(), GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_STENCIL_ATTACHMENT, GL11.GL_TEXTURE_2D, texture, 0);
+		combinedStencil = true;
+		hasDepthAttachment = true;
 	}
 
 	public void addDepthAttachmentBypass(int texture) {
 		final int fb = getGlId();
-		if (hasStencilAttachment) {
+		if (combinedStencil) {
 			RenderSystem.framebufferTexture2D(fb, GL30.GL_FRAMEBUFFER, GL30.GL_STENCIL_ATTACHMENT, GL11.GL_TEXTURE_2D, 0, 0);
-			hasStencilAttachment = false;
+			combinedStencil = false;
 		}
 		RenderSystem.framebufferTexture2D(fb, GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, texture, 0);
-		this.hasDepthAttachment = true;
+		hasDepthAttachment = texture != 0;
 	}
 
 	public void addColorAttachment(int index, int texture) {
@@ -66,10 +61,17 @@ public class GlFramebuffer extends GlResource {
 		attachments.put(index, texture);
 	}
 
+	public void replaceColorAttachment(int previous, int replacement) {
+		for (var iterator = attachments.keySet().iterator(); iterator.hasNext(); ) {
+			int index = iterator.nextInt();
+			if (attachments.get(index) == previous) addColorAttachment(index, replacement);
+		}
+	}
+
 	public void noDrawBuffers() {
         try (MemoryStack stack = stackPush()) {
             final IntBuffer buffer = stack.mallocInt(1);
-            buffer.put(GL11.GL_NONE);
+            buffer.put(0, GL11.GL_NONE);
             RenderSystem.drawBuffers(getGlId(), buffer);
         }
 	}

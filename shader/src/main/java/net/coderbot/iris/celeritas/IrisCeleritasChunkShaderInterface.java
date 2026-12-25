@@ -23,6 +23,7 @@ import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformFloat3v;
 import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformMatrix3f;
 import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformMatrix4f;
 import dhj.embeddedt.embeddium.impl.gl.tessellation.GlPrimitiveType;
+import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkFadeUniform;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderInterface;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderTextureSlot;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
@@ -36,6 +37,7 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMEnable;
@@ -57,6 +59,8 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
     private final GlUniformFloat3v uniformRegionOffset;
     private final int handle;
     private final boolean shadowPass;
+    private final ChunkFadeUniform chunkFade;
+    private long fadeDurationNanos;
 
     // Iris program state
     private final ProgramUniforms irisProgramUniforms;
@@ -91,6 +95,7 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
         this.uniformProjectionMatrixInverse = context.bindUniformIfPresent("iris_ProjectionMatrixInverse", GlUniformMatrix4f::new);
         this.uniformNormalMatrix = context.bindUniformIfPresent("iris_NormalMatrix", GlUniformMatrix3f::new);
         this.uniformRegionOffset = context.bindUniformIfPresent("u_RegionOffset", GlUniformFloat3v::new);
+        this.chunkFade = new ChunkFadeUniform(context, "iris_ChunkFade");
 
         this.alphaTestOverride = alphaTestOverride;
         this.alphaReference = alphaReference;
@@ -99,11 +104,15 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
         this.hasOverrides = bufferBlendOverrides != null && !bufferBlendOverrides.isEmpty();
         this.customUniforms = customUniforms;
 
-        final ProgramUniforms.Builder builder = pipeline.initUniforms(handle);
-        customUniforms.mapholderToPass(builder, this);
-        this.irisProgramUniforms = builder.buildUniforms();
         this.irisProgramSamplers = isShadowPass ? pipeline.initShadowSamplers(handle) : pipeline.initTerrainSamplers(handle);
         this.irisProgramImages = isShadowPass ? pipeline.initShadowImages(handle) : pipeline.initTerrainImages(handle);
+        final ProgramUniforms.Builder builder = pipeline.initUniforms(handle);
+        this.irisProgramUniforms = builder.buildUniforms();
+        customUniforms.mapholderToPass(builder, this);
+    }
+
+    void deleteUniformBindings() {
+        customUniforms.removePass(this);
     }
 
     @Override
@@ -113,6 +122,7 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
 
     @Override
     public void setupState(TerrainRenderPass pass) {
+        this.fadeDurationNanos = TimeUnit.MILLISECONDS.toNanos(pass.chunkFadeInDurationMs());
         bindFramebuffer(pass);
 
         if (!depthStateOverridden) {
@@ -260,6 +270,11 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
         if (uniformRegionOffset != null) {
             uniformRegionOffset.set(x, y, z);
         }
+    }
+
+    @Override
+    public void setSectionFadeProgress(long timestamp, long[] loadTimes, long newestLoadTime) {
+        this.chunkFade.set(timestamp, loadTimes, newestLoadTime, this.fadeDurationNanos);
     }
 
     @Override

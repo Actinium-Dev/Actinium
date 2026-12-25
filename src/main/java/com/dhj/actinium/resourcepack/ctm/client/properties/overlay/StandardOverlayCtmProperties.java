@@ -12,6 +12,7 @@ import javax.annotation.Nullable;
 import com.dhj.actinium.resourcepack.ctm.client.CtmRuleTypes;
 import com.dhj.actinium.resourcepack.ctm.client.properties.BasicConnectingCtmProperties;
 import com.dhj.actinium.resourcepack.ctm.client.properties.PropertiesParsingHelper;
+import com.dhj.actinium.resourcepack.ctm.client.util.RenderUtil;
 import net.minecraft.block.Block;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -118,13 +119,12 @@ public class StandardOverlayCtmProperties extends BasicConnectingCtmProperties {
 		return layer;
 	}
 
-	/** Checks the block and/or sprite side targeted by this overlay rule. */
 	public boolean matches(IBlockState state, TextureAtlasSprite sprite) {
 		if (getMatchBlocksPredicate() != null && !getMatchBlocksPredicate().test(state)) {
 			return false;
 		}
 		if (getMatchTilesSet() != null) {
-			return sprite != null && getMatchTilesSet().contains(new ResourceLocation(sprite.getIconName()));
+			return RenderUtil.matchesSprite(getMatchTilesSet(), sprite);
 		}
 		return true;
 	}

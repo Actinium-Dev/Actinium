@@ -1,12 +1,18 @@
 package com.dhj.actinium.render.frame;
 
+import com.dhj.actinium.render.world.WorldRenderFrames;
 import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.dhj.actinium.startup.SdlGpuBootstrap;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend.GateSample;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
+import com.mitchej123.lwjgl.LWJGLServiceProvider;
 import dhj.embeddedt.embeddium.impl.render.frame.RenderAheadManager;
+import net.coderbot.iris.Iris;
+import net.irisshaders.iris.api.v0.IrisApi;
+import net.minecraft.client.Minecraft;
 import org.apache.logging.log4j.Logger;
 
 import java.util.function.BooleanSupplier;
@@ -104,6 +110,15 @@ public final class FramePacer {
         return configLine(currentMode, currentRefreshHz, currentCapHz, currentEffectiveCapHz);
     }
 
+    /** Select the mode at submission, with a current context and the world that was just rendered. */
+    public static void recordRenderAhead(Minecraft minecraft, RenderAheadManager queue) {
+        final boolean supported = LWJGLServiceProvider.LWJGL.isOpenGLVersionSupported(3, 2);
+        final int limit = supported ? ActiniumRuntime.options().advanced.cpuRenderAheadLimit : 0;
+        final boolean shaderWorld = supported && limit == 0 && minecraft.world != null
+                && !SdlGpuBootstrap.isActive() && Iris.enabled && IrisApi.getInstance().isShaderPackInUse();
+        queue.endFrame(WorldRenderFrames.renderAheadLimit(limit, shaderWorld), shaderWorld);
+    }
+
     /**
      * Closes the previous frame and prepares the next one. Returns the interval between the last two presentations,
      * which the HUD chart uses as the measured frame time.
@@ -133,16 +148,7 @@ public final class FramePacer {
         core.onGateSample(sample.durationNanos, sample.endNanos);
         core.onGpuWait(sample.gpuWaitNanos);
 
-        if (renderAheadWait != null) {
-            final long waitStart = nanoTime();
-            renderAheadWait.run();
-            core.onGpuWait(nanoTime() - waitStart);
-        }
-
-        core.beginFrame(nanoTime());
-
-        BACKEND.pumpDisplayMessages();
-        core.markFrameStart(nanoTime());
+        core.beginFrame(renderAheadWait, () -> BACKEND.pumpDisplayMessages());
 
         final int effectiveCapHz = core.effectiveCapHz();
         final boolean locked = core.locked();
@@ -156,13 +162,6 @@ public final class FramePacer {
         maybeLog(mode, refreshHz, cap, effectiveCapHz, locked, probing);
 
         return core.lastPresentIntervalNanos();
-    }
-
-    /** Accounts for GPU fences at the start of the game loop, after the next CPU frame has already started. */
-    public static void awaitRenderAhead(RenderAheadManager queue, int limit) {
-        long start = nanoTime();
-        queue.startFrame(limit);
-        core.onRenderAheadWait(nanoTime() - start);
     }
 
     /** Swaps a generated image without polling events or advancing the real-frame clock. */

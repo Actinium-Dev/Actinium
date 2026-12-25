@@ -269,6 +269,21 @@ public abstract class RenderSectionManager {
         return false;
     }
 
+    /** Invalidates a reused terrain search when the same renderer changes view frustum mode. */
+    public void prepareTerrainFrustumMode(Viewport viewport) {
+        if (!this.renderListManager.hasSubmittedTerrainMode(viewport)) {
+            this.markGraphDirty();
+            this.shadowPassRanThisFrame = false;
+        }
+    }
+
+    /** Waits only for the terrain lists when the published lists use another frustum mode. */
+    public void finishTerrainFrustumTransition(Viewport viewport) {
+        if (!this.renderListManager.hasPublishedTerrainMode(viewport)) {
+            this.renderListManager.finishPreviousGraphUpdate();
+        }
+    }
+
     /**
      * Terrain-pass update: run the terrain search (unless the shadow pass already ran it this frame) and the
      * per-frame camera bookkeeping.
@@ -321,6 +336,7 @@ public abstract class RenderSectionManager {
         // Same normalization as update(): both passes share the monotonic frame sequence.
         frame = this.frameClock.next(frame);
 
+        this.prepareTerrainFrustumMode(playerViewport);
         this.updateCameraPosition(playerViewport);
         this.shadowPassRanThisFrame = true;
 
@@ -333,7 +349,7 @@ public abstract class RenderSectionManager {
         }
 
         if (this.canSubmitShadowGraphSearch()) {
-            this.submitShadowGraphSearch(shadowViewport, frame);
+            this.submitShadowGraphSearch(playerViewport, shadowViewport, frame);
         }
     }
 
@@ -342,7 +358,7 @@ public abstract class RenderSectionManager {
         return true;
     }
 
-    protected void submitShadowGraphSearch(Viewport shadowViewport, int frame) {
+    protected void submitShadowGraphSearch(Viewport playerViewport, Viewport shadowViewport, int frame) {
         Vector3fc lightVector = null;
 
         if (shadowViewport.getFrustum() instanceof ShadowSearchFrustum searchFrustum && searchFrustum.supportsOcclusionSearch()) {
@@ -351,8 +367,15 @@ public abstract class RenderSectionManager {
 
         // The window prepared above covers both viewports of this frame, so the distance this search runs with has
         // to be the one it was prepared for.
-        this.shadowRenderListManager.startShadowGraphUpdate(shadowViewport, frame, this.regions.getRegionIdsLength(),
-                this.getSearchDistance(null), lightVector, this.getTargetQueueSize());
+        Viewport receiverViewport = lightVector != null && playerViewport.bypassesTerrainFrustumCulling()
+                ? this.captureShadowReceiverViewport(playerViewport) : null;
+        this.shadowRenderListManager.startShadowGraphUpdate(receiverViewport, shadowViewport, frame,
+                this.regions.getRegionIdsLength(), this.getSearchDistance(null), lightVector, this.getTargetQueueSize());
+    }
+
+    /** Supplies a stable bounded viewport for a receiver search that can run off the render thread. */
+    protected Viewport captureShadowReceiverViewport(Viewport playerViewport) {
+        return playerViewport;
     }
 
     /**
@@ -718,6 +741,34 @@ public abstract class RenderSectionManager {
             return;
         }
 
+        this.submitChunkUpdates(updateImmediately);
+    }
+
+    /**
+     * The first search for a capture view can discover sections after this frame's scheduling step.
+     * Publish that search and drain its bounded batches before the view is read back. Uploading a
+     * mesh can uncover more sections, so repeat the search without advancing the frame budget.
+     */
+    public void finishImmediateUpdates(Viewport viewport, int frame, boolean spectator) {
+        this.finishAllGraphUpdates();
+        this.uploadChunks();
+
+        // Each batch should resolve at least one section. Never chase continuously dirtied geometry forever.
+        for (int remaining = this.getTotalSections(); remaining >= 0; remaining--) {
+            if (this.needsUpdate()) {
+                this.update(viewport, frame, spectator);
+                this.finishAllGraphUpdates();
+            }
+            if (!this.rebuildListHasUpdates()) {
+                return;
+            }
+            this.submitChunkUpdates(true);
+            this.uploadChunks();
+        }
+        LOGGER.warn("Immediate terrain updates did not converge for frame {}", frame);
+    }
+
+    private void submitChunkUpdates(boolean updateImmediately) {
         var blockingRebuilds = new ChunkJobCollector(Integer.MAX_VALUE, this.buildResults::add);
         var deferredRebuilds = new ChunkJobCollector(this.builder.getSchedulingBudget(), this.buildResults::add);
 

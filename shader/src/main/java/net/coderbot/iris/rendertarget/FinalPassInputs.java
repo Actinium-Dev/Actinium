@@ -93,8 +93,8 @@ public final class FinalPassInputs {
             replacementFilter = RenderSystem.getTexParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER);
         }
         RenderSystem.generateMipmaps(texture, GL11.GL_TEXTURE_2D);
-        int filter = targets.get(index).getInternalFormat().getPixelFormat().isInteger()
-            ? GL11.GL_NEAREST_MIPMAP_NEAREST : GL11.GL_LINEAR_MIPMAP_LINEAR;
+        int filter = targets.get(index).getInternalFormat().allowsLinearFiltering()
+            ? GL11.GL_LINEAR_MIPMAP_LINEAR : GL11.GL_NEAREST_MIPMAP_NEAREST;
         RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
     }
 

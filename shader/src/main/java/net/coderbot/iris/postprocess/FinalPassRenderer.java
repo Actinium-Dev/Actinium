@@ -45,6 +45,7 @@ import net.coderbot.iris.rendertarget.FinalPassInputs;
 import net.coderbot.iris.rendertarget.IRenderTargetExt;
 import net.coderbot.iris.rendertarget.RenderTarget;
 import net.coderbot.iris.rendertarget.RenderTargets;
+import net.coderbot.iris.rendertarget.WorldViewBridge;
 import net.coderbot.iris.samplers.IrisImages;
 import net.coderbot.iris.samplers.IrisSamplers;
 import net.coderbot.iris.shaderpack.ComputeSource;
@@ -57,7 +58,6 @@ import net.coderbot.iris.shadows.ShadowRenderTargets;
 import net.coderbot.iris.uniforms.CommonUniforms;
 import net.coderbot.iris.uniforms.FrameUpdateNotifier;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
-import net.coderbot.iris.rendertarget.WorldViewBridge;
 import net.minecraft.client.shader.Framebuffer;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL11;
@@ -137,7 +137,8 @@ public class FinalPassRenderer {
             this.finalComputes = finalPass != null || temporal.hasInputs()
                 ? createComputes(pack.getFinalCompute(), flippedBuffersSnapshot, flippedAtLeastOnce, shadows)
                 : new ComputeProgram[0];
-            this.temporalImageUnits = temporal.hasInputs() ? countImageUnits() : 0;
+            // GLES uses sparse image bindings and cannot borrow a reconstructed scene.
+            this.temporalImageUnits = temporal.hasInputs() && !RenderSystem.isGLES() ? countImageUnits() : 0;
 
             this.baseline = renderTargets.createColorFramebuffer(
                 flippedBuffersSnapshot.contains(0) ? IntSets.EMPTY_SET : IntSets.singleton(0), new int[]{0});
@@ -197,13 +198,7 @@ public class FinalPassRenderer {
 				throw new RuntimeException("Shader transformation failed for '" + source.getName() + "' in stage '" + stageName + "'", e.getCause() != null ? e.getCause() : e);
 			}
 		}
-		return TransformPatcher.patchComposite(
-			source.getVertexSource().orElseThrow(NullPointerException::new),
-			source.getGeometrySource().orElse(null),
-			source.getTessControlSource().orElse(null),
-			source.getTessEvalSource().orElse(null),
-			source.getFragmentSource().orElseThrow(NullPointerException::new),
-			TextureStage.COMPOSITE_AND_FINAL,
+		return TransformPatcher.patchComposite(source, TextureStage.COMPOSITE_AND_FINAL,
 			pipeline != null ? pipeline.getTextureMap() : null);
 	}
 
@@ -299,12 +294,7 @@ public class FinalPassRenderer {
         }
         if (finalPass != null) {
             IrisGlDebug.markStage("final:draw");
-            FullScreenQuadRenderer.INSTANCE.begin();
-            try {
-                renderRasterPass(width, height);
-            } finally {
-                FullScreenQuadRenderer.end();
-            }
+            FullScreenQuadRenderer.INSTANCE.renderPass(quad -> renderRasterPass(quad, width, height));
             if (finalPass.program.getActiveImages() > 0 || finalPass.preRasterCompute != null) {
                 RenderSystem.imageMemoryBarrier(GL42.GL_FRAMEBUFFER_BARRIER_BIT | GL42.GL_TEXTURE_UPDATE_BARRIER_BIT);
             }
@@ -327,7 +317,7 @@ public class FinalPassRenderer {
         }
     }
 
-    private void renderRasterPass(int width, int height) {
+    private void renderRasterPass(FullScreenQuadRenderer quad, int width, int height) {
         IrisGlDebug.check("final:quad-begin");
         dispatchComputes(width, height);
         if (!finalPass.mipmappedBuffers.isEmpty()) {
@@ -355,7 +345,7 @@ public class FinalPassRenderer {
             pipeline == null ? 0 : pipeline.getDHCompat().getDepthTexNoTranslucent());
         FullScreenQuadRenderer.uploadCompositeMatrices();
         IrisGlDebug.check("final:matrices");
-        FullScreenQuadRenderer.INSTANCE.renderQuad();
+        quad.renderQuad();
         IrisGlDebug.check("final:render-quad");
         IrisGlDebug.logCurrentFramebufferSamples("final:" + finalPass.sourceName, 1);
     }
@@ -369,7 +359,7 @@ public class FinalPassRenderer {
         GLSMDepthStencilAlpha.glDepthMask(true);
         GLSMBlend.glColorMask(true, true, true, true);
 
-        // ProgramImages assigns contiguous units from zero. A borrowed scene cannot stay bound for later draws.
+        // Desktop ProgramImages assigns consecutive units starting at zero.
         for (int i = 0; i < temporalImageUnits; i++) {
             RenderSystem.bindImageTexture(i, 0, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
         }
@@ -490,10 +480,7 @@ public class FinalPassRenderer {
     }
 
     private static void resetRenderTarget(RenderTarget target) {
-        int filter = GL11.GL_LINEAR;
-        if (target.getInternalFormat().getPixelFormat().isInteger()) {
-            filter = GL11.GL_NEAREST;
-        }
+        int filter = target.getInternalFormat().allowsLinearFiltering() ? GL11.GL_LINEAR : GL11.GL_NEAREST;
 
         RenderSystem.texParameteri(target.getMainTexture(), GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
         RenderSystem.texParameteri(target.getAltTexture(), GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
@@ -547,7 +534,7 @@ public class FinalPassRenderer {
             if (source == null || source.getSource().isEmpty()) continue;
             final ProgramBuilder builder;
             try {
-                String transformed = TransformPatcher.patchCompute(source.getName(), source.getSource().orElseThrow(),
+                String transformed = TransformPatcher.patchCompute(source,
                     TextureStage.COMPOSITE_AND_FINAL, pipeline != null ? pipeline.getTextureMap() : null, renderTargets);
                 PatchedShaderPrinter.debugPatchedShaders(source.getName() + "_compute", null, null, null, transformed);
                 builder = ProgramBuilder.beginCompute(source.getName(), transformed, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
@@ -594,7 +581,9 @@ public class FinalPassRenderer {
             ShadowRenderTargets shadowTargets = shadows.get();
             IrisSamplers.addShadowSamplers(samplers, shadowTargets, null,
                 pipeline != null && pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
-            IrisImages.addShadowColorImages(builder, shadowTargets, null);
+        }
+        if (IrisImages.hasShadowImages(builder)) {
+            IrisImages.addShadowColorImages(builder, shadows.get(), null);
         }
         centerDepthSampler.setUsage(builder.addDynamicSampler(centerDepthSampler::getCenterDepthTexture, "iris_centerDepthSmooth"));
     }

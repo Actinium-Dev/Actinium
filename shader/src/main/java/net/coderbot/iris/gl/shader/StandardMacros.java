@@ -3,6 +3,7 @@ package net.coderbot.iris.gl.shader;
 import com.google.common.collect.ImmutableList;
 import com.gtnewhorizons.angelica.Tags;
 import com.gtnewhorizons.angelica.glsm.GLSMQueries;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
@@ -15,11 +16,10 @@ import net.coderbot.iris.shaderpack.StringPair;
 import net.coderbot.iris.texture.format.TextureFormat;
 import net.coderbot.iris.texture.format.TextureFormatLoader;
 import net.coderbot.iris.uniforms.VanillaBiomeList;
-import net.minecraft.world.biome.Biome;
 import net.minecraftforge.fml.common.Loader;
+import net.minecraft.client.Minecraft;
 import org.lwjgl.LWJGLUtil;
 import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 
 import java.util.Arrays;
@@ -33,14 +33,6 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 public class StandardMacros {
-    // Keep the order so packs see stable negative IDs for biomes absent from the legacy catalog.
-    private static final List<String> ABSENT_BIOMES = List.of(
-        "NETHER_WASTES", "SOUL_SAND_VALLEY", "CRIMSON_FOREST", "WARPED_FOREST", "BASALT_DELTAS",
-        "LUSH_CAVES", "PALE_GARDEN", "MANGROVE_SWAMP", "BAMBOO_JUNGLE", "MEADOW", "CHERRY_GROVE",
-        "GROVE", "SNOWY_SLOPES", "FROZEN_PEAKS", "JAGGED_PEAKS", "STONY_PEAKS", "WARM_OCEAN",
-        "LUKEWARM_OCEAN", "DEEP_LUKEWARM_OCEAN", "COLD_OCEAN", "DEEP_COLD_OCEAN", "DEEP_FROZEN_OCEAN",
-        "DRIPSTONE_CAVES", "DEEP_DARK");
-	private static final Pattern SEMVER_PATTERN = Pattern.compile("(?<major>\\d+)\\.(?<minor>\\d+)\\.*(?<bugfix>\\d*)(.*)");
 
 	private static void define(List<StringPair> defines, String key) {
 		defines.add(new StringPair(key, ""));
@@ -105,8 +97,9 @@ public class StandardMacros {
         ObjectArrayList<StringPair> standardDefines = new ObjectArrayList<>();
 
 		define(standardDefines, "MC_VERSION", getMcVersion());
+		define(standardDefines, "MC_MIPMAP_LEVEL", Integer.toString(Minecraft.getMinecraft().gameSettings.mipmapLevels));
 		define(standardDefines, "MC_GL_VERSION", getGlVersion(GL11.GL_VERSION));
-		define(standardDefines, "MC_GLSL_VERSION", getGlVersion(GL20.GL_SHADING_LANGUAGE_VERSION));
+		define(standardDefines, "MC_GLSL_VERSION", Integer.toString(RenderSystem.getMaxGlslVersion()));
 		define(standardDefines, getOsString());
 		define(standardDefines, getVendor());
 		define(standardDefines, getRenderer());
@@ -126,6 +119,7 @@ public class StandardMacros {
 			define(standardDefines, "IRIS_VERSION", "11004");
 		}
 		define(standardDefines, "IRIS_TAG_SUPPORT", "2");
+		define(standardDefines, "IRIS_PARTICLE_PROPERTIES_SUPPORT");
 
 		if (DHCompat.hasRenderingEnabled()) {
 			define(standardDefines, "DISTANT_HORIZONS");
@@ -211,52 +205,8 @@ public class StandardMacros {
 		return major + minor + bugfix;
 	}
 
-	/**
-	 * Returns the current GL Version using regex
-	 *
-	 * @return current gl version stripped of semantic versioning
-	 * @see <a href="https://github.com/sp614x/optifine/blob/9c6a5b5326558ccc57c6490b66b3be3b2dc8cbef/OptiFineDoc/doc/shaders.txt#L701-L703">Optifine Doc for GL Version</a>
-	 * @see <a href="https://github.com/sp614x/optifine/blob/9c6a5b5326558ccc57c6490b66b3be3b2dc8cbef/OptiFineDoc/doc/shaders.txt#L705-L707">Optifine Doc for GLSL Version</a>
-	 */
 	public static String getGlVersion(int name) {
-		final String info = GLSMQueries.glGetString(name);
-
-		Matcher matcher = SEMVER_PATTERN.matcher(Objects.requireNonNull(info));
-
-		if (!matcher.matches()) {
-			throw new IllegalStateException("Could not parse GL version from \"" + info + "\"");
-		}
-
-		String major = group(matcher, "major");
-		String minor = group(matcher, "minor");
-		String bugfix = group(matcher, "bugfix");
-
-		if (bugfix == null) {
-			// if bugfix is not there, it is 0
-			bugfix = "0";
-		}
-
-		if (major == null || minor == null) {
-			throw new IllegalStateException("Could not parse GL version from \"" + info + "\"");
-		}
-
-		return major + minor + bugfix;
-	}
-
-	/**
-	 * Expanded version of {@link Matcher#group(String)} that does not throw an exception.
-	 * If the argument is incorrect (normally resulting in an exception), it returns null
-	 *
-	 * @param matcher matcher to check the group by
-	 * @param name    name of the group
-	 * @return the section of the matcher that is a group, or null, if that matcher does not contain said group
-	 */
-	public static String group(Matcher matcher, String name) {
-		try {
-			return matcher.group(name);
-		} catch (IllegalArgumentException | IllegalStateException exception) {
-			return null;
-		}
+		return RenderSystem.parseGlVersionString(GLSMQueries.glGetString(name));
 	}
 
 	/**
@@ -324,6 +274,8 @@ public class StandardMacros {
 			return "MC_GL_RENDERER_QUADRO";
 		} else if (renderer.startsWith("mesa")) {
 			return "MC_GL_RENDERER_MESA";
+		} else if (renderer.startsWith("apple")) {
+			return "MC_GL_RENDERER_APPLE";
 		}
 		return "MC_GL_RENDERER_OTHER";
 	}
@@ -386,26 +338,8 @@ public class StandardMacros {
 		return defines;
 	}
 
-	/**
-	 * Returns vanilla biome ID defines for use in shaders.
-	 * Generates #define BIOME_<BIOME_NAME> <biomeID> for all vanilla biomes.
-	 *
-	 * @return Map of vanilla biome defines and their IDs
-	 */
 	public static Map<String, String> getVanillaBiomeDefines() {
-        final Map<String, String> defines = new Object2ObjectOpenHashMap<>();
-
-		for (VanillaBiomeList.BiomeEntry entry : VanillaBiomeList.getVanillaBiomes()) {
-			if (entry.biome != null) {
-				defines.put("BIOME_" + entry.name, String.valueOf(Biome.getIdForBiome(entry.biome)));
-			}
-		}
-
-        for (int index = 0; index < ABSENT_BIOMES.size(); index++) {
-            defines.put("BIOME_" + ABSENT_BIOMES.get(index), Integer.toString(-1000 - index));
-        }
-
-		return defines;
+		return VanillaBiomeList.getDefines();
 	}
 
 }

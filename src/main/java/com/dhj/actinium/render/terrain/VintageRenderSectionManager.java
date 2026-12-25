@@ -1,8 +1,14 @@
 package com.dhj.actinium.render.terrain;
 
 import com.dhj.actinium.api.render.terrain.TerrainProjection;
+import com.gtnewhorizons.angelica.compat.mojang.Camera;
+import net.coderbot.iris.uniforms.CapturedRenderingState;
+import org.joml.FrustumIntersection;
+import org.joml.Matrix4f;
+import org.joml.Vector3d;
 import dhj.embeddedt.embeddium.impl.render.chunk.*;
 import lombok.Getter;
+import net.coderbot.iris.Iris;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.tileentity.TileEntity;
@@ -158,13 +164,9 @@ public class VintageRenderSectionManager extends RenderSectionManager {
 
     @Override
     protected boolean shouldUseOcclusionCulling(Viewport positionedViewport, boolean spectator) {
-        // Shadow casters can lie outside the terrain reachable from the player's view.
-        if (ShaderProviderHolder.isShadowPass()) {
-            return false;
-        }
-
         Minecraft client = Minecraft.getMinecraft();
-        if (!client.renderChunksMany) {
+        var pipeline = Iris.enabled ? Iris.getPipelineManager().getPipelineNullable() : null;
+        if (!client.renderChunksMany || pipeline != null && pipeline.shouldDisableOcclusionCulling()) {
             return false;
         }
 
@@ -286,9 +288,24 @@ public class VintageRenderSectionManager extends RenderSectionManager {
     }
 
     @Override
-    protected void submitShadowGraphSearch(Viewport viewport, int frame) {
-        super.submitShadowGraphSearch(viewport, frame);
+    protected void submitShadowGraphSearch(Viewport playerViewport, Viewport shadowViewport, int frame) {
+        super.submitShadowGraphSearch(playerViewport, shadowViewport, frame);
         this.shadowSearchSubmissions++;
+    }
+
+    @Override
+    protected Viewport captureShadowReceiverViewport(Viewport playerViewport) {
+        if (playerViewport.getVpMatrix() != null) {
+            return playerViewport;
+        }
+
+        // A transformed portal camera can provide a box test without a viewport matrix.
+        // Its receiver search uses the captured camera matrices and retains the no-raster path.
+        Matrix4f viewProjection = new Matrix4f(CapturedRenderingState.INSTANCE.getGbufferProjection())
+                .mul(Camera.INSTANCE.getModelViewMatrix());
+        FrustumIntersection frustum = new FrustumIntersection(viewProjection);
+        CameraTransform origin = playerViewport.getTransform();
+        return new Viewport(frustum::testAab, new Vector3d(origin.x, origin.y, origin.z));
     }
 
     /** @return how many shadow searches this manager has submitted; a change across a shadow pass means new lists. */

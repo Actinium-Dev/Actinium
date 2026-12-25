@@ -2,6 +2,7 @@ package com.dhj.actinium.mixin.vintage.core.terrain;
 
 import com.dhj.actinium.compat.ichunutil.PortalViewportProvider;
 import com.dhj.actinium.compat.mmce.MmceControllerRenderCompat;
+import com.dhj.actinium.compat.replaymod.ReplayCapture;
 import com.dhj.actinium.debug.TerrainPassCapture;
 import com.dhj.actinium.mixinterface.features.iris.RenderManagerRendererAccess;
 import com.dhj.actinium.render.BoundingBoxOutline;
@@ -27,6 +28,7 @@ import com.gtnewhorizons.angelica.rendering.tesr.EntityRenderCalls;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityShadowReplay;
 import com.gtnewhorizons.angelica.rendering.tesr.ModelPartBatcher;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrBatchRenderer;
+import com.gtnewhorizons.angelica.rendering.tesr.TesrBrackets;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.sugar.Local;
@@ -36,7 +38,6 @@ import dhj.embeddedt.embeddium.impl.render.viewport.ViewportProvider;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.apiimpl.IrisApiV0Impl;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
-import net.coderbot.iris.layer.GbufferPrograms;
 import net.coderbot.iris.pipeline.HandRenderer;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
@@ -56,7 +57,6 @@ import net.minecraft.client.renderer.chunk.ChunkRenderDispatcher;
 import net.minecraft.client.renderer.culling.ICamera;
 import net.minecraft.client.renderer.entity.Render;
 import net.minecraft.client.renderer.entity.RenderManager;
-import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher;
 import net.minecraft.client.settings.GameSettings;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLivingBase;
@@ -271,7 +271,7 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
         try {
             this.renderer.setPortalCamera(portalCamera);
             this.renderer.setupTerrain(((ViewportProvider)camera).sodium$createViewport(), ActiniumWorldRenderer.captureCameraState(entity, tick),
-                    frame, spectator, false);
+                    frame, spectator, !portalCamera && ReplayCapture.needsImmediateTerrain());
         } finally {
             ManagedCodeBoundary.exit();
         }
@@ -381,23 +381,7 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
             synchronized(this.setTileEntities) {
                 if (!this.setTileEntities.isEmpty()) {
                     long setBlockEntityStartNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
-                    TileEntityGlStateGuard.push();
-                    try {
-                        TileEntityRendererDispatcher.instance.preDrawBatch();
-                        try {
-                            for (var te : this.setTileEntities) {
-                                if (te.shouldRenderInPass(pass)) {
-                                    TileEntityRendererDispatcher.instance.render(te, partialTicks, -1);
-                                }
-                            }
-                        } finally {
-                            // Same leak guard as ActiniumWorldRenderer.renderBlockEntities.
-                            TileEntityGlStateGuard.restoreForBatch();
-                            TileEntityRendererDispatcher.instance.drawBatch(pass);
-                        }
-                    } finally {
-                        TileEntityGlStateGuard.pop();
-                    }
+                    TesrBrackets.renderAdditionalBlockEntities(pass, this.setTileEntities, partialTicks);
                     RenderDebugHooksHolder.recordRenderGlobalStageTiming("block-entities-set", pass, setBlockEntityStartNanos);
                 }
             }
@@ -537,9 +521,6 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
                                            float partialTicks, double renderViewX, double renderViewY,
                                            double renderViewZ, boolean shadowPass, boolean isSleeping,
                                            List<Entity> outlineEntityList, List<Entity> multipassEntityList) {
-        EntityPlayerSP player = this.mc.player;
-        BlockPos.MutableBlockPos entityBlockPos = new BlockPos.MutableBlockPos();
-        ActiniumWorldRenderer worldRenderer = ActiniumWorldRenderer.instance();
         long viewId = RenderWorldRecursionGuard.outerPassId();
         boolean limitItems = viewId != 0 && !shadowPass && !(camera instanceof PortalViewportProvider);
         if (limitItems) {
@@ -547,8 +528,20 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
         }
         GlStateManager.setActiveTexture(OpenGlHelper.defaultTexUnit);
         GlStateManager.enableTexture2D();
-        ModelPartBatcher.INSTANCE.begin(ModelPartBatcher.Mode.ENTITIES);
-        GbufferPrograms.beginEntityLoop();
+        TesrBrackets.renderEntities(() -> actinium$drawEntityLoop(pass, entities, renderViewEntity, camera,
+            partialTicks, renderViewX, renderViewY, renderViewZ, shadowPass, isSleeping, outlineEntityList,
+            multipassEntityList, limitItems));
+    }
+
+    @Unique
+    private void actinium$drawEntityLoop(int pass, List<Entity> entities, Entity renderViewEntity, ICamera camera,
+                                           float partialTicks, double renderViewX, double renderViewY,
+                                           double renderViewZ, boolean shadowPass, boolean isSleeping,
+                                           List<Entity> outlineEntityList, List<Entity> multipassEntityList,
+                                           boolean limitItems) {
+        EntityPlayerSP player = this.mc.player;
+        BlockPos.MutableBlockPos entityBlockPos = new BlockPos.MutableBlockPos();
+        ActiniumWorldRenderer worldRenderer = ActiniumWorldRenderer.instance();
         long entitiesStartNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
         long renderCallNanos = 0L;
         int checkedEntities = 0;
@@ -617,8 +610,6 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
                 }
             }
         } finally {
-            GbufferPrograms.endEntityLoop();
-            ModelPartBatcher.INSTANCE.flush();
             RenderDebugHooksHolder.recordRenderGlobalStageTiming("entities", pass, entitiesStartNanos);
             RenderDebugHooksHolder.recordRenderGlobalCounterTiming(
                     "entities-loop-total",

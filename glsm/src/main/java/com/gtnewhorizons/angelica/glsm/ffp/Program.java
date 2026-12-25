@@ -8,9 +8,6 @@ import com.gtnewhorizons.angelica.glsm.streaming.GpuModelDrawState;
 import lombok.Getter;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
-import org.lwjgl.opengl.GL32;
-import org.lwjgl.opengl.GL40;
-import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.KHRDebug;
 
 import java.util.concurrent.atomic.AtomicInteger;
@@ -255,23 +252,23 @@ public class Program {
         RENDER_BACKEND.deleteProgram(programId);
     }
 
-    /**
-     * Compile vertex + fragment shaders, link into a program, and return the FFPProgram.
-     */
     static Program create(VertexKey vk, FragmentKey fk, String vertSrc, String fragSrc) {
         final RenderBackend backend = RENDER_BACKEND;
         final int id = PROGRAM_COUNTER.getAndIncrement();
         final String vkHex = Long.toHexString(vk.pack());
 
-        int shaderCount = 0;
-        final int[] shaders = new int[2];
+        int vertex = 0;
+        int fragment = 0;
         int program = 0;
         try {
-            shaders[shaderCount++] = compileShader(GL20.GL_VERTEX_SHADER, vertSrc, "ffp_v_" + vkHex);
-            shaders[shaderCount++] = compileShader(GL20.GL_FRAGMENT_SHADER, fragSrc, "ffp_f_" + id);
+            vertex = backend.createShader(GL20.GL_VERTEX_SHADER);
+            compileShader(vertex, "vertex", vertSrc, "ffp_v_" + vkHex);
+            fragment = backend.createShader(GL20.GL_FRAGMENT_SHADER);
+            compileShader(fragment, "fragment", fragSrc, "ffp_f_" + id);
 
             program = backend.createProgram();
-            for (int i = 0; i < shaderCount; i++) backend.attachShader(program, shaders[i]);
+            backend.attachShader(program, vertex);
+            backend.attachShader(program, fragment);
             backend.linkProgram(program);
 
             final String log = backend.getProgramInfoLog(program, backend.getProgrami(program, GL20.GL_INFO_LOG_LENGTH));
@@ -286,11 +283,8 @@ public class Program {
             final String debugName = "FFP(v=0x" + vkHex + ",f=" + id + ")";
             GLDebug.nameObject(KHRDebug.GL_PROGRAM, program, debugName);
 
-            for (int i = 0; i < shaderCount; i++) {
-                backend.detachShader(program, shaders[i]);
-                backend.deleteShader(shaders[i]);
-            }
-            shaderCount = 0;
+            backend.detachShader(program, vertex);
+            backend.detachShader(program, fragment);
 
             final Program ffpProgram = new Program(program, vk, fk);
 
@@ -310,26 +304,17 @@ public class Program {
             return ffpProgram;
         } catch (RuntimeException | Error e) {
             if (program != 0) backend.deleteProgram(program);
-            for (int i = 0; i < shaderCount; i++) backend.deleteShader(shaders[i]);
             throw e;
+        } finally {
+            if (vertex != 0) backend.deleteShader(vertex);
+            if (fragment != 0) backend.deleteShader(fragment);
         }
     }
 
-    private static int compileShader(int type, String src, String name) {
+    private static void compileShader(int shader, String typeName, String src, String name) {
         final RenderBackend backend = RENDER_BACKEND;
-        final int shader = backend.createShader(type);
         backend.shaderSource(shader, src);
         backend.compileShader(shader);
-
-        final String typeName = switch (type) {
-            case GL20.GL_VERTEX_SHADER -> "vertex";
-            case GL20.GL_FRAGMENT_SHADER -> "fragment";
-            case GL32.GL_GEOMETRY_SHADER -> "geometry";
-            case GL40.GL_TESS_CONTROL_SHADER -> "tess_control";
-            case GL40.GL_TESS_EVALUATION_SHADER -> "tess_evaluation";
-            case GL43.GL_COMPUTE_SHADER -> "compute";
-            default -> "unknown(0x" + Integer.toHexString(type) + ")";
-        };
         GLDebug.nameObject(KHRDebug.GL_SHADER, shader, name + "(" + typeName + ")");
 
         final String log = backend.getShaderInfoLog(shader, backend.getShaderi(shader, GL20.GL_INFO_LOG_LENGTH));
@@ -340,10 +325,7 @@ public class Program {
         final int result = backend.getShaderi(shader, GL20.GL_COMPILE_STATUS);
         if (result != GL11.GL_TRUE) {
             GLStateManager.LOGGER.error("FFP {} shader source:\n{}", typeName, src);
-            backend.deleteShader(shader);
             throw new RuntimeException("FFP " + typeName + " shader compilation failed for " + name + ": " + log);
         }
-
-        return shader;
     }
 }

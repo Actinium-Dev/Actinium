@@ -17,7 +17,7 @@ import java.util.Objects;
 /**
  * Default {@link HardwareOptionApplicator} implementation. Non-forced option overrides apply only
  * when the target field still matches its shipped default; forced overrides apply unconditionally
- * in memory without writing back to {@code actinium-options.json}.
+ * in memory without writing back to {@code actinium-options.toml}.
  */
 public final class HardwareOptionApplicatorImpl implements HardwareOptionApplicator {
     private static final Logger LOGGER = LogManager.getLogger("ActiniumHardwareConfig");

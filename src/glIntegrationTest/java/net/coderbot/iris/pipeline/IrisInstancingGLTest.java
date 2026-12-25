@@ -18,6 +18,7 @@ import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
+import com.gtnewhorizons.angelica.glsm.ffp.ParticleInstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.PendingProgramSelection;
@@ -57,11 +58,13 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -345,6 +348,149 @@ class IrisInstancingGLTest extends GLStateManagerIntegrationFixture {
         assertNotNull(result);
         assertNotNull(result.get(PatchShaderType.GEOMETRY));
         linkAndDiscard("templateVariant", result);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Instancing.class, names = { "NONE", "PARTICLE", "WEATHER" })
+    void particleAndBlockIdsReachFloatAndIntegerShaderInputs(Instancing kind) {
+        final String vertex = """
+            #version 330 compatibility
+            in %s mc_Entity;
+            flat out ivec4 ids;
+            void main() {
+                ids = ivec4(mc_Entity);
+                gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0);
+            }
+            """;
+        final String fragment = """
+            #version 330 compatibility
+            flat in ivec4 ids;
+            uniform ivec2 expected;
+            void main() {
+                gl_FragData[0] = all(equal(ids, ivec4(expected, 0, 1))) ? vec4(0, 1, 0, 1) : vec4(1, 0, 0, 1);
+            }
+            """;
+        final ByteBuffer instance = BufferUtils.createByteBuffer(ParticleInstancedAttribs.STRIDE);
+        if (kind == Instancing.PARTICLE) {
+            ParticleInstancedAttribs.pointInstanceAttribs(0);
+            GLSMVertexInput.glEnableVertexAttribArray(ParticleInstancedAttribs.LOC_IDS);
+            GLSMVertexInput.glVertexAttribDivisor(ParticleInstancedAttribs.LOC_IDS, 1);
+        }
+        for (String type : List.of("vec4", "ivec4")) {
+            final int program = linkProgram("particleIds", kind == Instancing.NONE
+                ? TransformPatcher.patchAttributes(vertex.formatted(type), null, null, null, fragment, TEX_LM)
+                : TransformPatcher.patchAttributesInstanced(vertex.formatted(type), null, null, null, fragment, TEX_LM, kind));
+            try {
+                GLSMPrograms.glUseProgram(program);
+                final int uniform = GLSMPrograms.glGetUniformLocation(program, "expected");
+                for (int[] ids : new int[][] { {-1, -1}, {0, -1}, {65534, 32768}, {-1, 50020} }) {
+                    if (kind == Instancing.PARTICLE) {
+                        final int packed = (ids[0] + 1) | ((ids[1] + 1) << 16);
+                        ParticleInstancedAttribs.writeInstance(memAddress0(instance), 0, 0, 0, 1, 0, 0, 1, 1, -1, 0, packed);
+                        GLSMBuffers.glBufferData(GL15.GL_ARRAY_BUFFER, instance, GL15.GL_STREAM_DRAW);
+                    } else {
+                        GLSMCurrentAttribs.glVertexAttrib4f(ProgramCreator.MC_ENTITY, ids[0], ids[1], 0, 1);
+                    }
+                    GLSMPrograms.glUniform2i(uniform, ids[0], ids[1]);
+                    clear();
+                    GLSMDraws.glDrawArraysInstanced(GL11.GL_TRIANGLES, 0, 3, 1);
+                    assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+                    assertRgb(SIZE / 2, 0, 255, 0);
+                }
+            } finally {
+                GLSMPrograms.glUseProgram(0);
+                GLSMPrograms.glDeleteProgram(program);
+            }
+        }
+    }
+
+    @Test
+    void tracksTheLinkedParticleMaterialInput() {
+        assertParticleMaterialInput("vec4", "mc_Entity", true);
+        assertParticleMaterialInput("ivec4", "vec4(mc_Entity)", true);
+        assertParticleMaterialInput("vec4", "vec4(1)", false);
+        assertParticleMaterialInput("ivec4", "vec4(1)", false);
+    }
+
+    private static void assertParticleMaterialInput(String type, String output, boolean readsMaterial) {
+        final var stages = TransformPatcher.patchAttributesInstanced("""
+            #version 330 compatibility
+            in %s mc_Entity;
+            out vec4 color;
+            void main() {
+                gl_Position = gl_Vertex;
+                color = %s;
+            }
+            """.formatted(type, output), null, null, null, """
+            #version 330 compatibility
+            in vec4 color;
+            void main() { gl_FragData[0] = color; }
+            """, TEX_LM, Instancing.NONE);
+        final Program program = ProgramBuilder.begin("particleMaterialUsage", stages.get(PatchShaderType.VERTEX), null,
+            stages.get(PatchShaderType.FRAGMENT), IntSets.EMPTY_SET).build();
+        try {
+            assertEquals(readsMaterial, program.readsCurrentEntityAttribute(), type + " -> " + output);
+        } finally {
+            program.destroy();
+        }
+    }
+
+    @Test
+    void restoresAllCurrentEntityAttributeLanesAfterNestedFailure() {
+        final Program program = ProgramBuilder.begin("particleMaterialScope", """
+            #version 330 core
+            in vec4 mc_Entity;
+            flat out vec4 lanes;
+            void main() {
+                lanes = mc_Entity;
+                gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0, 1);
+            }
+            """, null, """
+            #version 330 core
+            flat in vec4 lanes;
+            uniform vec4 expected;
+            out vec4 color;
+            void main() { color = lanes == expected ? vec4(0, 1, 0, 1) : vec4(1, 0, 0, 1); }
+            """, IntSets.EMPTY_SET).build();
+        final int location = ProgramCreator.MC_ENTITY;
+        try {
+            program.use();
+            final int expected = GLSMPrograms.glGetUniformLocation(program.getProgramId(), "expected");
+            GLSMCurrentAttribs.glVertexAttrib2s(location, (short) 135, (short) -19);
+            GLSMCurrentAttribs.pushEntityAttrib();
+            try {
+                RenderSystem.vertexAttrib4f(location, 51, -37, 0.25f, 0.5f);
+                final var failure = new IllegalStateException("failed particle");
+                try {
+                    GLSMCurrentAttribs.pushEntityAttrib();
+                    try {
+                        GLSMCurrentAttribs.glVertexAttrib3f(location, 13, 17, 0.75f);
+                        assertMaterialLanes(expected, 13, 17, 0.75f, 1);
+                        throw failure;
+                    } finally {
+                        GLSMCurrentAttribs.popEntityAttrib();
+                    }
+                } catch (IllegalStateException thrown) {
+                    assertSame(failure, thrown);
+                }
+                assertMaterialLanes(expected, 51, -37, 0.25f, 0.5f);
+            } finally {
+                GLSMCurrentAttribs.popEntityAttrib();
+            }
+            assertMaterialLanes(expected, 135, -19, 0, 1);
+        } finally {
+            GLSMCurrentAttribs.glVertexAttrib4f(location, 0, 0, 0, 1);
+            Program.unbind();
+            program.destroy();
+        }
+    }
+
+    private void assertMaterialLanes(int expected, float x, float y, float z, float w) {
+        assertTrue(GLSMCurrentAttribs.entityAttribEquals(x, y, z, w));
+        GLSMPrograms.glUniform4f(expected, x, y, z, w);
+        clear();
+        GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+        assertEquals(255, readPixel()[1]);
     }
 
     @Test

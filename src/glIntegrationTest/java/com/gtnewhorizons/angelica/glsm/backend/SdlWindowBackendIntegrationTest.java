@@ -1,11 +1,11 @@
 package com.gtnewhorizons.angelica.glsm.backend;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.sdl.SDL_DropEvent;
 import org.lwjgl.sdl.SDL_Event;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -49,19 +49,19 @@ class SdlWindowBackendIntegrationTest {
         sdlInitialized = SDL_Init(SDL_INIT_VIDEO);
         assertTrue(sdlInitialized, () -> sdlError("SDL_Init"));
         window = SDL_CreateWindow("Actinium SDL integration", WIDTH, HEIGHT, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
-        assertNotEquals(MemoryUtil.NULL, window, () -> sdlError("SDL_CreateWindow"));
+        assertNotEquals(MemoryUtilities.NULL, window, () -> sdlError("SDL_CreateWindow"));
     }
 
     @AfterEach
     void destroyWindow() {
         try {
             SdlFileDropWatcher.stop();
-            if (context != MemoryUtil.NULL) {
+            if (context != MemoryUtilities.NULL) {
                 assertTrue(SDL_GL_DestroyContext(context), () -> sdlError("SDL_GL_DestroyContext"));
             }
         } finally {
             try {
-                if (window != MemoryUtil.NULL) {
+                if (window != MemoryUtilities.NULL) {
                     SDL_DestroyWindow(window);
                 }
             } finally {
@@ -76,14 +76,14 @@ class SdlWindowBackendIntegrationTest {
     @Test
     void returnsTheCurrentSdlContextThroughTheSelectedBackend() {
         context = SDL_GL_CreateContext(window);
-        assertNotEquals(MemoryUtil.NULL, context, () -> sdlError("SDL_GL_CreateContext"));
+        assertNotEquals(MemoryUtilities.NULL, context, () -> sdlError("SDL_GL_CreateContext"));
         assertTrue(SDL_GL_MakeCurrent(window, context), () -> sdlError("SDL_GL_MakeCurrent"));
 
         WindowBackends.useSdl();
         WindowBackend backend = WindowBackends.get();
         long handle = backend.currentContextHandle();
 
-        assertNotEquals(MemoryUtil.NULL, handle);
+        assertNotEquals(MemoryUtilities.NULL, handle);
         assertEquals(SDL_GL_GetCurrentContext(), handle);
         WindowBackends.useSdl();
         assertSame(backend, WindowBackends.get());

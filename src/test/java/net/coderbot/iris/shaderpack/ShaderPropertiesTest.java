@@ -1,12 +1,17 @@
 package net.coderbot.iris.shaderpack;
 
+import net.coderbot.iris.gl.texture.TextureDefinition;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.include.IncludeGraph;
 import net.coderbot.iris.shaderpack.option.ShaderPackOptions;
+import net.coderbot.iris.shaderpack.texture.CustomTextureData;
 import net.minecraft.launchwrapper.Launch;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -16,8 +21,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ShaderPropertiesTest {
@@ -42,6 +49,43 @@ class ShaderPropertiesTest {
             bufferObject.13=32
             """);
         assertEquals(Set.of(0, 7, 8, 9, 12), properties.getBufferObjects().keySet());
+    }
+
+    @Test
+    void parsesOnlyCompleteStorageDeclarations() throws IOException {
+        var buffers = parse("""
+            bufferObject.0=20 data/seed.bin
+            bufferObject.1=4 true 0.5 0.25
+            bufferObject.2=16
+            bufferObject.3=16 true
+            bufferObject.4=16 true 1 1 extra
+            bufferObject.5=16 true NaN 1
+            bufferObject.6=16 true 1 0
+            bufferObject.7=16 data/seed.bin extra
+            bufferObject.8=2147483648 data/seed.bin
+            bufferObject.9=0 data/disabled.bin
+            bufferObject.10=16 true Infinity 1
+            """).getBufferObjects();
+        assertEquals(Set.of(0, 1, 2), buffers.keySet());
+        assertEquals("data/seed.bin", buffers.get(0).initializerPath());
+        assertFalse(buffers.get(0).relative());
+        assertTrue(buffers.get(1).relative());
+        assertEquals(0.25f, buffers.get(1).scaleY());
+    }
+
+    @Test
+    void acceptsLegacyFalseDeclarationsAsFilelessFixedBuffers() throws IOException {
+        var buffers = parse("""
+            bufferObject.0=24 false
+            bufferObject.1=48 false 0.5 0.25
+            """).getBufferObjects();
+        assertEquals(Set.of(0, 1), buffers.keySet());
+        assertFalse(buffers.get(0).relative());
+        assertFalse(buffers.get(1).relative());
+        assertNull(buffers.get(0).initializerPath());
+        assertNull(buffers.get(1).initializerPath());
+        assertEquals(24, buffers.get(0).size());
+        assertEquals(48, buffers.get(1).size());
     }
 
     @Test
@@ -95,6 +139,45 @@ class ShaderPropertiesTest {
         assertFalse(properties.getSky().orElse(true));
         assertTrue(properties.getExplicitFlips().get("composite").getBoolean("colortex1"));
         assertFalse(properties.getExplicitFlips().get("composite").getBoolean("colortex2"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "customTexture.probe, TEXTURE_2D R11F_G11F_B10F 3 2 RGB UNSIGNED_INT_10F_11F_11F_REV, 24",
+        "texture.composite.probe, TEXTURE_RECTANGLE RGB9_E5 2 3 RGB UNSIGNED_INT_5_9_9_9_REV, 24",
+        "customTexture.probe, TEXTURE_1D RGB16F 3 RGB HALF_FLOAT, 18",
+        "customTexture.probe, TEXTURE_3D RGB16F 3 2 2 RGB HALF_FLOAT, 72",
+    })
+    void loadsRawTexturesAndRejectsTruncatedFiles(String key, String spec, int byteCount) throws IOException {
+        var properties = parse(key + "=/probe.dat " + spec);
+        String sampler = key.startsWith("customTexture.") ? "probe" : properties.getCustomTexturePatching().values().iterator().next();
+        var raw = Assertions.assertInstanceOf(TextureDefinition.RawDefinition.class, properties.getIrisCustomTextures().get(sampler));
+        Path file = tempDir.resolve("probe.dat");
+
+        Files.write(file, new byte[byteCount - 1]);
+        IOException error = Assertions.assertThrows(IOException.class, () -> ShaderPack.readRawTexture(tempDir, raw));
+        assertTrue(error.getMessage().contains("need " + byteCount), error.getMessage());
+
+        for (int length : new int[] {byteCount, byteCount + 1}) {
+            byte[] content = new byte[length];
+            content[length - 1] = 1;
+            Files.write(file, content);
+            var data = Assertions.assertInstanceOf(CustomTextureData.RawData.class, ShaderPack.readRawTexture(tempDir, raw));
+            assertArrayEquals(content, data.getContent());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "3 2 0 RGB HALF_FLOAT, invalid dimensions",
+        "2147483647 2147483647 2147483647 RGB HALF_FLOAT, exceeds the supported byte count",
+        "3 2 1 RGBA UNSIGNED_INT_5_9_9_9_REV, requires RGB",
+    })
+    void rejectsInvalidRawTextureLayoutsBeforeReadingTheFile(String layout, String message) throws IOException {
+        var properties = parse("customTexture.probe=probe.dat TEXTURE_3D RGB16F " + layout);
+        var raw = Assertions.assertInstanceOf(TextureDefinition.RawDefinition.class, properties.getIrisCustomTextures().get("probe"));
+        IOException error = Assertions.assertThrows(IOException.class, () -> ShaderPack.readRawTexture(tempDir, raw));
+        assertTrue(error.getMessage().contains(message), error.getMessage());
     }
 
     private ShaderProperties parse(String source) throws IOException {

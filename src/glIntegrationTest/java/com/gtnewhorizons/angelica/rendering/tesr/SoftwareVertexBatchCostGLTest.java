@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
@@ -40,7 +41,6 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL33;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -305,10 +305,10 @@ class SoftwareVertexBatchCostGLTest extends GLStateManagerIntegrationFixture {
             tiles = tileCount;
             minCommandVertices = smallest;
             maxCommandVertices = largest;
-            cpu = MemoryUtil.memAlloc(vertices * SoftwareVertexBatch.OUTPUT_STRIDE).order(ByteOrder.nativeOrder());
-            expected = MemoryUtil.memAlloc(cpu.capacity()).order(ByteOrder.nativeOrder());
-            actual = MemoryUtil.memAlloc(cpu.capacity()).order(ByteOrder.nativeOrder());
-            encoded = MemoryUtil.memAlloc(commands.length * SoftwareVertexCommandLayout.STRIDE);
+            cpu = MemoryUtilities.memAlloc(vertices * SoftwareVertexBatch.OUTPUT_STRIDE).order(ByteOrder.nativeOrder());
+            expected = MemoryUtilities.memAlloc(cpu.capacity()).order(ByteOrder.nativeOrder());
+            actual = MemoryUtilities.memAlloc(cpu.capacity()).order(ByteOrder.nativeOrder());
+            encoded = MemoryUtilities.memAlloc(commands.length * SoftwareVertexCommandLayout.STRIDE);
             numeric.bind(cpu);
             packed = dynamic ? new int[vertices * 8] : NO_DYNAMIC;
         }
@@ -317,7 +317,7 @@ class SoftwareVertexBatchCostGLTest extends GLStateManagerIntegrationFixture {
             if (variant == Variant.GPU_ENCODED) {
                 gpu.begin(vertices, commands.length);
                 int output = 0;
-                final long records = MemoryUtil.memAddress(encoded);
+                final long records = MemoryUtilities.memAddress(encoded);
                 for (int index = 0; index < commands.length; index++) {
                     final Command command = commands[index];
                     final TemplateBuffer source = command.source;
@@ -335,7 +335,7 @@ class SoftwareVertexBatchCostGLTest extends GLStateManagerIntegrationFixture {
                 return;
             }
             int offset = 0;
-            final long base = MemoryUtil.memAddress(cpu);
+            final long base = MemoryUtilities.memAddress(cpu);
             for (Command command : commands) {
                 final TemplateBuffer source = command.source;
                 switch (variant) {
@@ -375,7 +375,7 @@ class SoftwareVertexBatchCostGLTest extends GLStateManagerIntegrationFixture {
             clear();
             collect(Variant.NATIVE);
             uploadAndDraw(Variant.NATIVE);
-            MemoryUtil.memCopy(MemoryUtil.memAddress(cpu), MemoryUtil.memAddress(expected), cpu.capacity());
+            MemoryUtilities.memCopy(MemoryUtilities.memAddress(cpu), MemoryUtilities.memAddress(expected), cpu.capacity());
             final byte[] pixels = pixels();
             boolean visible = false;
             for (int index = 0; index < pixels.length; index += 4) {
@@ -394,7 +394,7 @@ class SoftwareVertexBatchCostGLTest extends GLStateManagerIntegrationFixture {
                     } finally {
                         GLSMBuffers.glBindBuffer(GL31.GL_COPY_READ_BUFFER, previousRead);
                     }
-                } else MemoryUtil.memCopy(MemoryUtil.memAddress(cpu), MemoryUtil.memAddress(actual), cpu.capacity());
+                } else MemoryUtilities.memCopy(MemoryUtilities.memAddress(cpu), MemoryUtilities.memAddress(actual), cpu.capacity());
                 compareVertices(expected, actual, vertices, variant);
                 assertArrayEquals(pixels, pixels(), label(variant));
             }
@@ -515,10 +515,10 @@ class SoftwareVertexBatchCostGLTest extends GLStateManagerIntegrationFixture {
             gpuMesh.delete();
             gpu.destroy();
             numeric.clear();
-            MemoryUtil.memFree(encoded);
-            MemoryUtil.memFree(actual);
-            MemoryUtil.memFree(expected);
-            MemoryUtil.memFree(cpu);
+            MemoryUtilities.memFree(encoded);
+            MemoryUtilities.memFree(actual);
+            MemoryUtilities.memFree(expected);
+            MemoryUtilities.memFree(cpu);
         }
     }
 
@@ -567,14 +567,14 @@ class SoftwareVertexBatchCostGLTest extends GLStateManagerIntegrationFixture {
     private static void clear() { GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT); }
 
     private static byte[] pixels() {
-        final ByteBuffer data = MemoryUtil.memAlloc(WINDOW_WIDTH * WINDOW_HEIGHT * 4);
+        final ByteBuffer data = MemoryUtilities.memAlloc(WINDOW_WIDTH * WINDOW_HEIGHT * 4);
         try {
             GLSMFramebuffer.glReadPixels(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, data);
             final byte[] pixels = new byte[data.remaining()];
             data.get(pixels);
             return pixels;
         } finally {
-            MemoryUtil.memFree(data);
+            MemoryUtilities.memFree(data);
         }
     }
 }

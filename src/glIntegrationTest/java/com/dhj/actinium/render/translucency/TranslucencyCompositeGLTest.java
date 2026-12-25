@@ -82,6 +82,7 @@ class TranslucencyCompositeGLTest extends GLStateManagerIntegrationFixture {
 
     @BeforeAll
     static void initializeGlsm() {
+        initializeDisplaySupport();
         installDefaultGlsmConfig();
     }
 

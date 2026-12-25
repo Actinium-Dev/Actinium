@@ -2,6 +2,7 @@ package com.dhj.actinium.render.world;
 
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
 import com.dhj.actinium.render.fps.GuiWorldFrames;
+import com.dhj.actinium.render.iris.WorldRenderRecovery;
 import com.dhj.actinium.render.translucency.TranslucencyLayers;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
@@ -45,6 +46,7 @@ public final class WorldPass {
     private void renderOuter(Minecraft mc, int pass, float partialTicks, Runnable draw) {
         boolean displayView = GuiWorldFrames.isDisplayTarget(mc.getFramebuffer());
         boolean layerFrame = !mc.gameSettings.anaglyph;
+        Throwable interrupted = null;
         RenderWorldRecursionGuard.enter();
         try {
             if (displayView && pass == 2) {
@@ -53,15 +55,21 @@ public final class WorldPass {
             } else if (displayView && pass == 0 && !layerFrame) {
                 WorldRenderFrames.skip();
             }
-            try {
-                if (layerFrame) TranslucencyLayers.INSTANCE.beginFrame();
-                draw.run();
-            } finally {
-                if (layerFrame) TranslucencyLayers.INSTANCE.endFrame();
-            }
+            if (layerFrame) TranslucencyLayers.INSTANCE.beginFrame();
+            wireframeActive = Iris.shouldActivateWireframe() && mc.isSingleplayer();
+            if (wireframeActive) GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_LINE);
+            draw.run();
+        } catch (Throwable failure) {
+            interrupted = failure;
+            WorldRenderRecovery.abort(failure);
+            throw failure;
         } finally {
             try {
-                finishWireframe();
+                try {
+                    finishWireframe(interrupted);
+                } finally {
+                    if (layerFrame) TranslucencyLayers.INSTANCE.endFrame();
+                }
             } finally {
                 try {
                     if (worldFrameStarted) {
@@ -75,17 +83,10 @@ public final class WorldPass {
         }
     }
 
-    public void beginWireframe(Minecraft mc) {
-        if (!RenderWorldRecursionGuard.isNested() && Iris.shouldActivateWireframe() && mc.isSingleplayer()) {
-            GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_LINE);
-            wireframeActive = true;
-        }
-    }
-
-    private void finishWireframe() {
+    private void finishWireframe(Throwable failure) {
         if (wireframeActive) {
-            GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, GL11.GL_FILL);
             wireframeActive = false;
+            WorldRenderRecovery.restoreFill(failure);
         }
     }
 
@@ -95,7 +96,7 @@ public final class WorldPass {
             return;
         }
         TranslucencyLayers.INSTANCE.composite();
-        if (worldFrameStarted && WorldRenderFrames.active()) finishWireframe();
+        if (worldFrameStarted && WorldRenderFrames.active()) finishWireframe(null);
         finishOuter.run();
         if (worldFrameStarted) {
             WorldRenderFrames.finish();

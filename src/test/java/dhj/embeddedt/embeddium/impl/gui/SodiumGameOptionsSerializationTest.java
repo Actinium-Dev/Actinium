@@ -1,5 +1,7 @@
 package dhj.embeddedt.embeddium.impl.gui;
 
+import com.electronwill.nightconfig.core.UnmodifiableCommentedConfig;
+import com.electronwill.nightconfig.toml.TomlParser;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dhj.embeddedt.embeddium.impl.render.chunk.MultiDrawMode;
@@ -14,11 +16,16 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SodiumGameOptionsSerializationTest {
@@ -31,15 +38,182 @@ class SodiumGameOptionsSerializationTest {
         Path configDirectory = Path.of("config");
         Files.createDirectories(configDirectory);
         testConfigDirectory = Files.createTempDirectory(configDirectory, "options-serialization-");
-        testConfigPath = testConfigDirectory.resolve("options.json");
-        testConfigName = configDirectory.relativize(testConfigPath).toString();
+        selectConfig("options.json");
+    }
+
+    private void selectConfig(String fileName) {
+        testConfigPath = testConfigDirectory.resolve(fileName);
+        testConfigName = Path.of("config").relativize(testConfigPath).toString();
     }
 
     @AfterEach
     void deleteTestConfig() throws IOException {
-        Files.deleteIfExists(testConfigPath);
-        Files.deleteIfExists(testConfigPath.resolveSibling(testConfigPath.getFileName() + ".tmp"));
-        Files.deleteIfExists(testConfigDirectory);
+        try (var files = Files.newDirectoryStream(testConfigDirectory)) {
+            for (Path file : files) {
+                Files.delete(file);
+            }
+        }
+        Files.delete(testConfigDirectory);
+    }
+
+    @Test
+    void generatedTomlDocumentsEachOptionOnceAcrossSaves() throws IOException {
+        selectConfig("actinium-options.toml");
+        SodiumGameOptions.load(testConfigName);
+        var generated = new TomlParser().parse(Files.readString(testConfigPath));
+        assertOptionComments(generated);
+
+        SodiumGameOptions.load(testConfigName).save();
+        var saved = new TomlParser().parse(Files.readString(testConfigPath));
+        assertEquals(generated.getComment("quality.circular_fog"), saved.getComment("quality.circular_fog"));
+    }
+
+    private static void assertOptionComments(UnmodifiableCommentedConfig config) {
+        for (var entry : config.entrySet()) {
+            if (entry.getValue() instanceof UnmodifiableCommentedConfig section) {
+                assertOptionComments(section);
+            } else {
+                assertNotNull(entry.getComment(), entry.getKey());
+                assertFalse(entry.getComment().isBlank(), entry.getKey());
+            }
+        }
+    }
+
+    @Test
+    void importsOnlyStartupSettingsFromJson5WhenMigratingActiniumJson() throws IOException {
+        selectConfig("actinium-options.toml");
+        Path embeddium = testConfigDirectory.resolve("embeddium-options.json");
+        Path json = testConfigDirectory.resolve("actinium-options.json");
+        Path json5 = testConfigDirectory.resolve("actinium-options.json5");
+        byte[] older = """
+                {"advanced":{"gl_version":33}}
+                """.getBytes(StandardCharsets.UTF_8);
+        byte[] base = """
+                {"advanced":{"gl_version":45,"multi_draw_mode":"DIRECT"},
+                 "debug":{"render_doc":true,"enable_lwjgl_debug":true}}
+                """.getBytes(StandardCharsets.UTF_8);
+        byte[] overrides = """
+                {
+                  // Legacy boot settings
+                  advanced: { gl_version: 33, multi_draw_mode: 'INDIRECT', },
+                  debug: { enable_lwjgl_debug: false, render_doc_path: 'D:/renderdoc.dll', },
+                }
+                """.getBytes(StandardCharsets.UTF_8);
+        Files.write(embeddium, older);
+        Files.write(json, base);
+        Files.write(json5, overrides);
+
+        SodiumGameOptions migrated = SodiumGameOptions.load(testConfigName);
+        assertEquals(45, migrated.advanced.glVersion);
+        assertEquals(MultiDrawMode.DIRECT, migrated.advanced.multiDrawMode);
+        assertFalse(migrated.debug.enableLwjglDebug);
+        assertTrue(migrated.debug.renderDoc);
+        assertEquals("D:/renderdoc.dll", migrated.debug.renderDocPath);
+        assertTrue(Files.isRegularFile(testConfigPath));
+
+        SodiumGameOptions saved = SodiumGameOptions.load(testConfigName);
+        assertEquals(45, saved.advanced.glVersion);
+        assertEquals(MultiDrawMode.DIRECT, saved.advanced.multiDrawMode);
+        saved.debug.enableLwjglDebug = true;
+        saved.advanced.glVersion = 46;
+        saved.advanced.multiDrawMode = MultiDrawMode.INDIVIDUAL;
+        saved.save();
+        SodiumGameOptions reloaded = SodiumGameOptions.load(testConfigName);
+        assertEquals(46, reloaded.advanced.glVersion);
+        assertEquals(MultiDrawMode.INDIVIDUAL, reloaded.advanced.multiDrawMode);
+        assertTrue(reloaded.debug.enableLwjglDebug);
+        assertArrayEquals(older, Files.readAllBytes(embeddium));
+        assertArrayEquals(base, Files.readAllBytes(json));
+        assertArrayEquals(overrides, Files.readAllBytes(json5));
+    }
+
+    @Test
+    void importsEmbeddiumWhenActiniumJsonIsMissing() throws IOException {
+        selectConfig("actinium-options.toml");
+        Path legacy = testConfigDirectory.resolve("embeddium-options.json");
+        Files.writeString(legacy, """
+                {"performance":{"use_translucent_face_sorting":false}}
+                """);
+
+        assertEquals(TranslucencyMode.OFF, SodiumGameOptions.load(testConfigName).performance.translucencyMode);
+        assertOptionComments(new TomlParser().parse(Files.readString(testConfigPath)));
+        Files.delete(legacy);
+        assertEquals(TranslucencyMode.OFF, SodiumGameOptions.load(testConfigName).performance.translucencyMode);
+    }
+
+    @Test
+    void migratesIndicatorRowsAroundNullEntries() throws IOException {
+        selectConfig("actinium-options.toml");
+        Files.writeString(testConfigDirectory.resolve("actinium-options.json"), """
+                {"performance_indicator":{"rows":["memory",null,"fps"]}}
+                """);
+
+        assertFalse(SodiumGameOptions.load(testConfigName).isReadOnly());
+        assertEquals(List.of("memory", "fps"), SodiumGameOptions.load(testConfigName).performanceIndicator.rows);
+    }
+
+    @Test
+    void tomlRoundTripsTypedOptionsAndClearedWindowMode() throws IOException {
+        selectConfig("actinium-options.toml");
+        Files.writeString(testConfigPath, """
+                [window]
+                fullscreen_mode = "BORDERLESS"
+                prefer_mailbox = true
+                [quality]
+                # Local preference
+                circular_fog = false
+                custom_key = "keep"
+                custom_date = 2026-01-04
+                """);
+        SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
+        assertEquals("BORDERLESS", options.window.fullscreenMode);
+        assertNull(options.window.lastFullscreenMode);
+        options.window.lastFullscreenMode = options.window.fullscreenMode;
+        options.window.fullscreenMode = null;
+        options.performance.translucencyMode = TranslucencyMode.FANCY;
+        options.quality.biomeColorNoiseGrassIntensity = 0.125F;
+        options.performanceIndicator.rows = List.of("gpu", "fps");
+        options.debug.renderDocPath = "D:\\tools\\Render Doc\\renderdoc.dll";
+        options.save();
+
+        var saved = new TomlParser().parse(Files.readString(testConfigPath));
+        assertEquals("Local preference", saved.getComment("quality.circular_fog").trim());
+        assertNotNull(saved.getComment("window.prefer_mailbox"));
+        assertNotNull(saved.getComment("window.last_fullscreen_mode"));
+        assertEquals("keep", saved.get("quality.custom_key"));
+        assertEquals(LocalDate.of(2026, 1, 4), saved.get("quality.custom_date"));
+        SodiumGameOptions reloaded = SodiumGameOptions.load(testConfigName);
+        assertNull(reloaded.window.fullscreenMode);
+        assertEquals("BORDERLESS", reloaded.window.lastFullscreenMode);
+        assertEquals(TranslucencyMode.FANCY, reloaded.performance.translucencyMode);
+        assertEquals(0.125F, reloaded.quality.biomeColorNoiseGrassIntensity);
+        assertEquals(List.of("gpu", "fps"), reloaded.performanceIndicator.rows);
+        assertEquals(options.debug.renderDocPath, reloaded.debug.renderDocPath);
+    }
+
+    @Test
+    void malformedTomlStaysReadOnlyUntilRepairedAndReloaded() throws IOException {
+        selectConfig("actinium-options.toml");
+        Files.writeString(testConfigDirectory.resolve("actinium-options.json"), """
+                {"advanced":{"gl_version":33}}
+                """);
+        byte[] broken = "[advanced]\r\ngl_version = ".getBytes(StandardCharsets.UTF_8);
+        Files.write(testConfigPath, broken);
+
+        SodiumGameOptions fallback = SodiumGameOptions.load(testConfigName);
+        assertTrue(fallback.isReadOnly());
+        assertEquals(SodiumGameOptions.defaults().advanced.glVersion, fallback.advanced.glVersion);
+        assertThrows(IllegalStateException.class, fallback::save);
+        assertThrows(IllegalStateException.class, () -> SodiumGameOptions.writeToDisk(fallback));
+        assertArrayEquals(broken, Files.readAllBytes(testConfigPath));
+
+        Files.writeString(testConfigPath, "[advanced]\ngl_version = 45\n");
+        SodiumGameOptions repaired = SodiumGameOptions.load(testConfigName);
+        assertFalse(repaired.isReadOnly());
+        assertEquals(45, repaired.advanced.glVersion);
+        repaired.advanced.glVersion = 46;
+        repaired.save();
+        assertEquals(46, SodiumGameOptions.load(testConfigName).advanced.glVersion);
     }
 
     @ParameterizedTest

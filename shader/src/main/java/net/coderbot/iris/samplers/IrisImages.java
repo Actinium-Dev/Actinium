@@ -6,7 +6,9 @@ import it.unimi.dsi.fastutil.ints.IntSet;
 import net.coderbot.iris.gl.image.GlImage;
 import net.coderbot.iris.gl.image.ImageHolder;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
+import net.coderbot.iris.rendertarget.RenderTarget;
 import net.coderbot.iris.rendertarget.RenderTargets;
+import net.coderbot.iris.shaderpack.PackShadowDirectives;
 import net.coderbot.iris.shadows.ShadowRenderTargets;
 
 import java.util.Set;
@@ -32,10 +34,11 @@ public class IrisImages {
 	}
 
 	public static boolean hasShadowImages(ImageHolder images) {
-		if (images == null) {
-			return false;
+		if (images == null) return false;
+		for (int i = 0; i < PackShadowDirectives.MAX_SHADOW_COLOR_BUFFERS_IRIS; i++) {
+			if (images.hasImage("shadowcolorimg" + i)) return true;
 		}
-		return images.hasImage("shadowcolorimg0") || images.hasImage("shadowcolorimg1");
+		return false;
 	}
 
 	public static boolean hasRenderTargetImages(ImageHolder images, RenderTargets targets) {
@@ -54,6 +57,9 @@ public class IrisImages {
 		}
 		for (int i = 0; i < shadowRenderTargets.getNumColorTextures(); i++) {
 			final int index = i;
+			final String name = "shadowcolorimg" + i;
+			if (!images.hasImage(name)) continue;
+			RenderTarget target = shadowRenderTargets.getOrCreate(index);
 
 			IntSupplier textureID;
             if (flippedSnapshot == null) {
@@ -61,9 +67,7 @@ public class IrisImages {
 			} else {
                 textureID = () -> flippedSnapshot.contains(index) ? shadowRenderTargets.get(index).getAltTexture() : shadowRenderTargets.get(index).getMainTexture();
 			}
-			InternalTextureFormat format = shadowRenderTargets.getColorTextureFormat(index);
-
-			images.addTextureImage(textureID, format, "shadowcolorimg" + i);
+			images.addTextureImage(textureID, target.getInternalFormat(), name);
 		}
 	}
 

@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement;
@@ -10,10 +11,12 @@ import net.minecraft.launchwrapper.Launch;
 import net.minecraft.launchwrapper.LaunchClassLoader;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.lwjgl.opengl.Display;
 import org.lwjgl.opengl.GL;
-import org.lwjgl.system.MemoryUtil;
+import top.outlands.foundation.boot.MainThreadExecutor;
 
 import java.net.URL;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -48,6 +51,19 @@ public abstract class GLStateManagerIntegrationFixture {
      */
     protected static void installDefaultGlsmConfig() {
         GLStateManager.applyInitConfig(GLSMInitConfig.builder().build());
+    }
+
+    /** Outlands queries the desktop mode on its event thread when a drawable first reads Display. */
+    public abstract static class WithDisplay extends GLStateManagerIntegrationFixture {
+        @BeforeAll
+        static void initializeDisplay() {
+            initializeDisplaySupport();
+        }
+    }
+
+    protected static void initializeDisplaySupport() {
+        CompletableFuture.runAsync(Display::getDesktopDisplayMode,
+            task -> MainThreadExecutor.start("GL display test", task)).join();
     }
 
     private static boolean formatRoutingRegistered;
@@ -108,9 +124,9 @@ public abstract class GLStateManagerIntegrationFixture {
     private static void createWindowAndContext() {
         window = SDL_CreateWindow(
             "Actinium GLSM integration", WINDOW_WIDTH, WINDOW_HEIGHT, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
-        assertNotEquals(MemoryUtil.NULL, window, () -> sdlError("SDL_CreateWindow"));
+        assertNotEquals(MemoryUtilities.NULL, window, () -> sdlError("SDL_CreateWindow"));
         context = SDL_GL_CreateContext(window);
-        assertNotEquals(MemoryUtil.NULL, context, () -> sdlError("SDL_GL_CreateContext"));
+        assertNotEquals(MemoryUtilities.NULL, context, () -> sdlError("SDL_GL_CreateContext"));
         assertTrue(SDL_GL_MakeCurrent(window, context), () -> sdlError("SDL_GL_MakeCurrent"));
         GL.createCapabilities();
     }
@@ -118,12 +134,12 @@ public abstract class GLStateManagerIntegrationFixture {
     @AfterAll
     static void destroyGlContext() {
         try {
-            if (context != MemoryUtil.NULL) {
+            if (context != MemoryUtilities.NULL) {
                 assertTrue(SDL_GL_DestroyContext(context), () -> sdlError("SDL_GL_DestroyContext"));
             }
         } finally {
             try {
-                if (window != MemoryUtil.NULL) {
+                if (window != MemoryUtilities.NULL) {
                     SDL_DestroyWindow(window);
                 }
             } finally {

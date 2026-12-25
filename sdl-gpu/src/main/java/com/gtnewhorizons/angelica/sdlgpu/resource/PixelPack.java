@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.GLTypes;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -16,7 +17,6 @@ import org.lwjgl.opengl.EXTTextureSRGBR8;
 import org.lwjgl.opengl.EXTTextureSRGBRG8;
 import org.lwjgl.opengl.EXTTextureSnorm;
 import org.lwjgl.opengl.EXTTextureStorage;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteOrder;
 
@@ -108,7 +108,7 @@ public final class PixelPack {
         }
         final int kind = sourceKind(srcSdlFormat);
         final boolean srcInteger = kind == K_UINT || kind == K_SINT;
-        final boolean dstInteger = isIntegerFormat(format);
+        final boolean dstInteger = GLTypes.isIntegerFormat(format);
         if (srcInteger != dstInteger) {
             throw new IllegalArgumentException("GL_INVALID_OPERATION: integer / non-integer mismatch, source 0x" + Integer.toHexString(srcSdlFormat) + " format 0x" + Integer.toHexString(format));
         }
@@ -131,7 +131,7 @@ public final class PixelPack {
         if (!clamp && !lumConversion && !rebaseChanges && layoutMatches(srcSdlFormat, format, type)) {
             for (int j = 0; j < height; j++) {
                 final long d = base + (long) j * stride;
-                MemoryUtil.memCopy(src + (long) srcRow(j, height, flipRows) * srcRowBytes, d, rowBytes);
+                MemoryUtilities.memCopy(src + (long) srcRow(j, height, flipRows) * srcRowBytes, d, rowBytes);
                 if (swapSize != 0) swapRow(d, rowBytes, swapSize);
             }
             return;
@@ -151,10 +151,10 @@ public final class PixelPack {
                 for (int x = 0; x < width; x++) {
                     final long t = s + ((long) x << 2);
                     final long o = d + (long) x * n;
-                    MemoryUtil.memPutByte(o, MemoryUtil.memGetByte(t + o0));
-                    if (n > 1) MemoryUtil.memPutByte(o + 1, MemoryUtil.memGetByte(t + o1));
-                    if (n > 2) MemoryUtil.memPutByte(o + 2, MemoryUtil.memGetByte(t + o2));
-                    if (n > 3) MemoryUtil.memPutByte(o + 3, MemoryUtil.memGetByte(t + o3));
+                    MemoryUtilities.memPutByte(o, MemoryUtilities.memGetByte(t + o0));
+                    if (n > 1) MemoryUtilities.memPutByte(o + 1, MemoryUtilities.memGetByte(t + o1));
+                    if (n > 2) MemoryUtilities.memPutByte(o + 2, MemoryUtilities.memGetByte(t + o2));
+                    if (n > 3) MemoryUtilities.memPutByte(o + 3, MemoryUtilities.memGetByte(t + o3));
                 }
                 if (swapSize != 0) swapRow(d, rowBytes, swapSize);
             }
@@ -196,7 +196,7 @@ public final class PixelPack {
             final long s = srcR32f + (long) srcRow(j, height, flipRows) * srcRowBytes;
             final long d = base + (long) j * stride;
             for (int x = 0; x < width; x++) {
-                putSized(d + (long) x * size, size, encodeDepth(MemoryUtil.memGetFloat(s + ((long) x << 2)), type));
+                putSized(d + (long) x * size, size, encodeDepth(MemoryUtilities.memGetFloat(s + ((long) x << 2)), type));
             }
             if (ps.swapBytes && size > 1) swapRow(d, width * size, size);
         }
@@ -212,7 +212,7 @@ public final class PixelPack {
             final long s = srcR8 + (long) srcRow(j, height, flipRows) * srcRowBytes;
             final long d = base + (long) j * stride;
             for (int x = 0; x < width; x++) {
-                putSized(d + (long) x * size, size, encodeStencil(MemoryUtil.memGetByte(s + x) & 0xFF, type));
+                putSized(d + (long) x * size, size, encodeStencil(MemoryUtilities.memGetByte(s + x) & 0xFF, type));
             }
             if (ps.swapBytes && size > 1) swapRow(d, width * size, size);
         }
@@ -231,14 +231,14 @@ public final class PixelPack {
             final long ss = srcR8 + (long) row * srcRowBytes8;
             final long d = base + (long) j * stride;
             for (int x = 0; x < width; x++) {
-                final float depth = MemoryUtil.memGetFloat(sd + ((long) x << 2));
-                final int stencil = MemoryUtil.memGetByte(ss + x) & 0xFF;
+                final float depth = MemoryUtilities.memGetFloat(sd + ((long) x << 2));
+                final int stencil = MemoryUtilities.memGetByte(ss + x) & 0xFF;
                 final long o = d + (long) x * size;
                 if (float32) {
-                    MemoryUtil.memPutFloat(o, depth);
-                    MemoryUtil.memPutInt(o + 4, stencil);
+                    MemoryUtilities.memPutFloat(o, depth);
+                    MemoryUtilities.memPutInt(o + 4, stencil);
                 } else {
-                    MemoryUtil.memPutInt(o, ((int) (depth * 16777215.0f) << 8) | stencil);
+                    MemoryUtilities.memPutInt(o, ((int) (depth * 16777215.0f) << 8) | stencil);
                 }
             }
             if (ps.swapBytes) swapRow(d, width * size, 4);
@@ -307,6 +307,10 @@ public final class PixelPack {
         return floatToPackedUfloat(val, 5, 64512.0f);
     }
 
+    static int floatToR11G11B10(float red, float green, float blue) {
+        return floatToUf11(red) | (floatToUf11(green) << 11) | (floatToUf10(blue) << 22);
+    }
+
     private static int floatToPackedUfloat(float val, int mantBits, float maxFinite) {
         final int bits = Float.floatToRawIntBits(val);
         final boolean negative = bits < 0;
@@ -333,7 +337,7 @@ public final class PixelPack {
         return mant;
     }
 
-    private static int floatToRgb9e5(float r, float g, float b) {
+    static int floatToRgb9e5(float r, float g, float b) {
         final int rc = rgb9e5ClampRange(r);
         final int gc = rgb9e5ClampRange(g);
         final int bc = rgb9e5ClampRange(b);
@@ -349,6 +353,10 @@ public final class PixelPack {
         gm = (gm & 1) + (gm >> 1);
         bm = (bm & 1) + (bm >> 1);
         return (expShared << 27) | (bm << 18) | (gm << 9) | rm;
+    }
+
+    static float rgb9e5Component(int texel, int channel) {
+        return Math.scalb((float) ((texel >>> (9 * channel)) & 511), (texel >>> 27) - 24);
     }
 
     private static int rgb9e5ClampRange(float x) {
@@ -372,20 +380,20 @@ public final class PixelPack {
     private static void swapRow(long p, int bytes, int size) {
         if (size == 2) {
             for (int i = 0; i + 1 < bytes; i += 2) {
-                MemoryUtil.memPutShort(p + i, Short.reverseBytes(MemoryUtil.memGetShort(p + i)));
+                MemoryUtilities.memPutShort(p + i, Short.reverseBytes(MemoryUtilities.memGetShort(p + i)));
             }
         } else if (size == 4) {
             for (int i = 0; i + 3 < bytes; i += 4) {
-                MemoryUtil.memPutInt(p + i, Integer.reverseBytes(MemoryUtil.memGetInt(p + i)));
+                MemoryUtilities.memPutInt(p + i, Integer.reverseBytes(MemoryUtilities.memGetInt(p + i)));
             }
         }
     }
 
     private static void putSized(long p, int size, int v) {
         switch (size) {
-            case 1 -> MemoryUtil.memPutByte(p, (byte) v);
-            case 2 -> MemoryUtil.memPutShort(p, (short) v);
-            default -> MemoryUtil.memPutInt(p, v);
+            case 1 -> MemoryUtilities.memPutByte(p, (byte) v);
+            case 2 -> MemoryUtilities.memPutShort(p, (short) v);
+            default -> MemoryUtilities.memPutInt(p, v);
         }
     }
 
@@ -406,9 +414,9 @@ public final class PixelPack {
 
     private static int packedTexel(long t, int fmt, int kind, int swizzle, int n, int type, boolean direct, boolean clamp, boolean dstInteger) {
         if (type == GL30.GL_UNSIGNED_INT_10F_11F_11F_REV) {
-            return floatToUf11(channelFloat(t, fmt, kind, swizzle & 15, clamp))
-                | (floatToUf11(channelFloat(t, fmt, kind, (swizzle >> 4) & 15, clamp)) << 11)
-                | (floatToUf10(channelFloat(t, fmt, kind, (swizzle >> 8) & 15, clamp)) << 22);
+            return floatToR11G11B10(channelFloat(t, fmt, kind, swizzle & 15, clamp),
+                channelFloat(t, fmt, kind, (swizzle >> 4) & 15, clamp),
+                channelFloat(t, fmt, kind, (swizzle >> 8) & 15, clamp));
         }
         if (type == GL30.GL_UNSIGNED_INT_5_9_9_9_REV) {
             return floatToRgb9e5(channelFloat(t, fmt, kind, swizzle & 15, clamp),
@@ -418,14 +426,14 @@ public final class PixelPack {
         int word = 0;
         for (int i = 0; i < n; i++) {
             final int ch = (swizzle >> (i << 2)) & 15;
-            final int bits = packedBits(type, i);
+            final int bits = GLTypes.packedBits(type, i);
             final int v;
             if (dstInteger) {
                 v = (int) clampRange(integerChannel(t, fmt, ch), 0L, (1L << bits) - 1L);
             } else {
                 v = normField(t, fmt, kind, ch, bits, direct, clamp);
             }
-            word |= (v & ((1 << bits) - 1)) << packedShift(type, i);
+            word |= (v & ((1 << bits) - 1)) << GLTypes.packedShift(type, i);
         }
         return word;
     }
@@ -447,7 +455,7 @@ public final class PixelPack {
         final int bits = PixelOps.colorChannelBits(fmt, ch);
         if (bits == 0) return encodeFloat((ch == CH_A || ch == CH_ONE) ? 1.0f : 0.0f, type);
         if (!clamp && fmt == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT && type == GL30.GL_HALF_FLOAT)
-            return MemoryUtil.memGetShort(t + (long) ch * Short.BYTES);
+            return MemoryUtilities.memGetShort(t + (long) ch * Short.BYTES);
         if (direct) {
             return encodeDirect(rawChannel(t, fmt, ch), bits, kind == K_SNORM, type);
         }
@@ -631,27 +639,27 @@ public final class PixelPack {
         return switch (fmt) {
             case SDL_GPU_TEXTUREFORMAT_R8_UNORM, SDL_GPU_TEXTUREFORMAT_R8G8_UNORM, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
                  SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB, SDL_GPU_TEXTUREFORMAT_R8_UINT, SDL_GPU_TEXTUREFORMAT_R8G8_UINT,
-                 SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UINT -> MemoryUtil.memGetByte(t + ch) & 0xFFL;
+                 SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UINT -> MemoryUtilities.memGetByte(t + ch) & 0xFFL;
             case SDL_GPU_TEXTUREFORMAT_R8_SNORM, SDL_GPU_TEXTUREFORMAT_R8G8_SNORM, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_SNORM,
-                 SDL_GPU_TEXTUREFORMAT_R8_INT, SDL_GPU_TEXTUREFORMAT_R8G8_INT, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_INT -> MemoryUtil.memGetByte(t + ch);
-            case SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM, SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB -> MemoryUtil.memGetByte(t + bgraOffset(ch)) & 0xFFL;
-            case SDL_GPU_TEXTUREFORMAT_A8_UNORM -> MemoryUtil.memGetByte(t) & 0xFFL;
+                 SDL_GPU_TEXTUREFORMAT_R8_INT, SDL_GPU_TEXTUREFORMAT_R8G8_INT, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_INT -> MemoryUtilities.memGetByte(t + ch);
+            case SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM, SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB -> MemoryUtilities.memGetByte(t + bgraOffset(ch)) & 0xFFL;
+            case SDL_GPU_TEXTUREFORMAT_A8_UNORM -> MemoryUtilities.memGetByte(t) & 0xFFL;
             case SDL_GPU_TEXTUREFORMAT_R16_UNORM, SDL_GPU_TEXTUREFORMAT_R16G16_UNORM, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM,
                  SDL_GPU_TEXTUREFORMAT_R16_UINT, SDL_GPU_TEXTUREFORMAT_R16G16_UINT,
-                 SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UINT -> MemoryUtil.memGetShort(t + ((long) ch << 1)) & 0xFFFFL;
+                 SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UINT -> MemoryUtilities.memGetShort(t + ((long) ch << 1)) & 0xFFFFL;
             case SDL_GPU_TEXTUREFORMAT_R16_SNORM, SDL_GPU_TEXTUREFORMAT_R16G16_SNORM, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_SNORM,
                  SDL_GPU_TEXTUREFORMAT_R16_INT, SDL_GPU_TEXTUREFORMAT_R16G16_INT,
-                 SDL_GPU_TEXTUREFORMAT_R16G16B16A16_INT -> MemoryUtil.memGetShort(t + ((long) ch << 1));
+                 SDL_GPU_TEXTUREFORMAT_R16G16B16A16_INT -> MemoryUtilities.memGetShort(t + ((long) ch << 1));
             case SDL_GPU_TEXTUREFORMAT_R32_UINT, SDL_GPU_TEXTUREFORMAT_R32G32_UINT,
-                 SDL_GPU_TEXTUREFORMAT_R32G32B32A32_UINT -> MemoryUtil.memGetInt(t + ((long) ch << 2)) & 0xFFFFFFFFL;
+                 SDL_GPU_TEXTUREFORMAT_R32G32B32A32_UINT -> MemoryUtilities.memGetInt(t + ((long) ch << 2)) & 0xFFFFFFFFL;
             case SDL_GPU_TEXTUREFORMAT_R32_INT, SDL_GPU_TEXTUREFORMAT_R32G32_INT,
-                 SDL_GPU_TEXTUREFORMAT_R32G32B32A32_INT -> MemoryUtil.memGetInt(t + ((long) ch << 2));
+                 SDL_GPU_TEXTUREFORMAT_R32G32B32A32_INT -> MemoryUtilities.memGetInt(t + ((long) ch << 2));
             case SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM -> {
-                final int w = MemoryUtil.memGetInt(t);
+                final int w = MemoryUtilities.memGetInt(t);
                 yield ch == CH_A ? (w >>> 30) : ((w >>> (10 * ch)) & 0x3FF);
             }
             case SDL_GPU_TEXTUREFORMAT_B5G6R5_UNORM -> {
-                final int w = MemoryUtil.memGetShort(t) & 0xFFFF;
+                final int w = MemoryUtilities.memGetShort(t) & 0xFFFF;
                 yield switch (ch) {
                     case CH_R -> (w >>> 11) & 0x1F;
                     case CH_G -> (w >>> 5) & 0x3F;
@@ -659,7 +667,7 @@ public final class PixelPack {
                 };
             }
             case SDL_GPU_TEXTUREFORMAT_B5G5R5A1_UNORM -> {
-                final int w = MemoryUtil.memGetShort(t) & 0xFFFF;
+                final int w = MemoryUtilities.memGetShort(t) & 0xFFFF;
                 yield switch (ch) {
                     case CH_R -> (w >>> 10) & 0x1F;
                     case CH_G -> (w >>> 5) & 0x1F;
@@ -668,7 +676,7 @@ public final class PixelPack {
                 };
             }
             case SDL_GPU_TEXTUREFORMAT_B4G4R4A4_UNORM -> {
-                final int w = MemoryUtil.memGetShort(t) & 0xFFFF;
+                final int w = MemoryUtilities.memGetShort(t) & 0xFFFF;
                 yield switch (ch) {
                     case CH_R -> (w >>> 8) & 0xF;
                     case CH_G -> (w >>> 4) & 0xF;
@@ -685,16 +693,16 @@ public final class PixelPack {
         if (kind == K_SNORM) return snormToFloat(rawChannel(t, fmt, ch), bits);
         return switch (fmt) {
             case SDL_GPU_TEXTUREFORMAT_R16_FLOAT, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT,
-                 SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT -> halfToFloat(MemoryUtil.memGetShort(t + ((long) ch << 1)) & 0xFFFF);
+                 SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT -> halfToFloat(MemoryUtilities.memGetShort(t + ((long) ch << 1)) & 0xFFFF);
             case SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT -> {
-                final int w = MemoryUtil.memGetInt(t);
+                final int w = MemoryUtilities.memGetInt(t);
                 yield switch (ch) {
                     case CH_R -> uf11ToFloat(w & 0x7FF);
                     case CH_G -> uf11ToFloat((w >>> 11) & 0x7FF);
                     default -> uf10ToFloat((w >>> 22) & 0x3FF);
                 };
             }
-            default -> MemoryUtil.memGetFloat(t + ((long) ch << 2));
+            default -> MemoryUtilities.memGetFloat(t + ((long) ch << 2));
         };
     }
 
@@ -768,44 +776,6 @@ public final class PixelPack {
             case SDL_GPU_TEXTUREFORMAT_R32_INT -> format == GL30.GL_RED_INTEGER && type == GL11.GL_INT;
             case SDL_GPU_TEXTUREFORMAT_R32G32_INT -> format == GL30.GL_RG_INTEGER && type == GL11.GL_INT;
             case SDL_GPU_TEXTUREFORMAT_R32G32B32A32_INT -> format == GL30.GL_RGBA_INTEGER && type == GL11.GL_INT;
-            default -> false;
-        };
-    }
-
-    static int packedBits(int type, int i) {
-        return switch (type) {
-            case GL12.GL_UNSIGNED_BYTE_3_3_2 -> i == 2 ? 2 : 3;
-            case GL12.GL_UNSIGNED_BYTE_2_3_3_REV -> i == 2 ? 2 : 3;
-            case GL12.GL_UNSIGNED_SHORT_5_6_5, GL12.GL_UNSIGNED_SHORT_5_6_5_REV -> i == 1 ? 6 : 5;
-            case GL12.GL_UNSIGNED_SHORT_4_4_4_4, GL12.GL_UNSIGNED_SHORT_4_4_4_4_REV -> 4;
-            case GL12.GL_UNSIGNED_SHORT_5_5_5_1, GL12.GL_UNSIGNED_SHORT_1_5_5_5_REV -> i == 3 ? 1 : 5;
-            case GL12.GL_UNSIGNED_INT_8_8_8_8, GL12.GL_UNSIGNED_INT_8_8_8_8_REV -> 8;
-            default -> i == 3 ? 2 : 10;
-        };
-    }
-
-    static int packedShift(int type, int i) {
-        return switch (type) {
-            case GL12.GL_UNSIGNED_BYTE_3_3_2 -> i == 0 ? 5 : (i == 1 ? 2 : 0);
-            case GL12.GL_UNSIGNED_BYTE_2_3_3_REV -> i * 3;
-            case GL12.GL_UNSIGNED_SHORT_5_6_5 -> i == 0 ? 11 : (i == 1 ? 5 : 0);
-            case GL12.GL_UNSIGNED_SHORT_5_6_5_REV -> i == 0 ? 0 : (i == 1 ? 5 : 11);
-            case GL12.GL_UNSIGNED_SHORT_4_4_4_4 -> 12 - 4 * i;
-            case GL12.GL_UNSIGNED_SHORT_4_4_4_4_REV -> 4 * i;
-            case GL12.GL_UNSIGNED_SHORT_5_5_5_1 -> i == 3 ? 0 : 11 - 5 * i;
-            case GL12.GL_UNSIGNED_SHORT_1_5_5_5_REV -> 5 * i;
-            case GL12.GL_UNSIGNED_INT_8_8_8_8 -> 24 - 8 * i;
-            case GL12.GL_UNSIGNED_INT_8_8_8_8_REV -> 8 * i;
-            case GL12.GL_UNSIGNED_INT_10_10_10_2 -> i == 3 ? 0 : 22 - 10 * i;
-            default -> 10 * i;
-        };
-    }
-
-    private static boolean isIntegerFormat(int format) {
-        return switch (format) {
-            case GL30.GL_RED_INTEGER, GL30.GL_GREEN_INTEGER, GL30.GL_BLUE_INTEGER, GL30.GL_ALPHA_INTEGER,
-                 GL30.GL_RG_INTEGER, GL30.GL_RGB_INTEGER, GL30.GL_BGR_INTEGER, GL30.GL_RGBA_INTEGER,
-                 GL30.GL_BGRA_INTEGER -> true;
             default -> false;
         };
     }
@@ -945,7 +915,7 @@ public final class PixelPack {
             case GL11.GL_RED, GL11.GL_GREEN, GL11.GL_BLUE, GL11.GL_ALPHA, GL30.GL_RG, GL11.GL_RGB, GL12.GL_BGR,
                  GL11.GL_RGBA, GL12.GL_BGRA, GL11.GL_LUMINANCE, GL11.GL_LUMINANCE_ALPHA,
                  GL11.GL_DEPTH_COMPONENT, GL11.GL_STENCIL_INDEX, GL30.GL_DEPTH_STENCIL -> true;
-            default -> isIntegerFormat(format);
+            default -> GLTypes.isIntegerFormat(format);
         };
     }
 
@@ -980,7 +950,7 @@ public final class PixelPack {
                 return format == GL11.GL_RGB ? OK : INVALID_ENUM;
             }
             default -> {
-                if (isIntegerFormat(format)) return isIntegerBaseType(type) ? OK : INVALID_ENUM;
+                if (GLTypes.isIntegerFormat(format)) return isIntegerBaseType(type) ? OK : INVALID_ENUM;
                 return isBaseType(type) ? OK : INVALID_ENUM;
             }
         }

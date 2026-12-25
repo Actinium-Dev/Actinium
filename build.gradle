@@ -243,6 +243,14 @@ def actiniumProjectAccessTransformer = propertyBool('use_access_transformer')
     : null
 def accessTransformerLocations = propertyString('access_transformer_locations').trim().split('\\s+').findAll { !it.isBlank() }
 
+ext.relocateActiniumLibraries = { ShadowJar archive ->
+    archive.relocate('org.joml', 'dhj.embeddedt.embeddium.impl.shadow.joml')
+    archive.relocate('org.antlr', 'com.gtnewhorizons.angelica.shadow.org.antlr')
+    archive.relocate('org.taumc.glsl', 'com.gtnewhorizons.angelica.shadow.org.taumc.glsl')
+    archive.relocate('org.anarres.cpp', 'com.gtnewhorizons.angelica.shadow.org.anarres.cpp')
+    archive.relocate('com.github.weisj.jsvg', 'com.dhj.actinium.shadow.jsvg')
+    archive.relocate('com.electronwill.nightconfig', 'com.dhj.actinium.shadow.nightconfig')
+}
 
 /**
  * Dev-runtime image of the mod in the same shadow layout as the production jar: merged module
@@ -261,11 +269,7 @@ def devShadowJar = tasks.register('devShadowJar', ShadowJar) {
     destinationDirectory.set(layout.buildDirectory.dir('dev-libs'))
     configurations.set([project.configurations.shadowBundle])
     from(sourceSets.main.output)
-    relocate('org.joml', 'dhj.embeddedt.embeddium.impl.shadow.joml')
-    relocate('org.antlr', 'com.gtnewhorizons.angelica.shadow.org.antlr')
-    relocate('org.taumc.glsl', 'com.gtnewhorizons.angelica.shadow.org.taumc.glsl')
-    relocate('org.anarres.cpp', 'com.gtnewhorizons.angelica.shadow.org.anarres.cpp')
-    relocate('com.github.weisj.jsvg', 'com.dhj.actinium.shadow.jsvg')
+    project.ext.relocateActiniumLibraries(delegate)
     filesMatching('META-INF/services/**') { duplicatesStrategy = DuplicatesStrategy.INCLUDE }
     mergeServiceFiles()
     // Deliberately no manifest inheritance from the jar task: that manifest carries the
@@ -401,11 +405,7 @@ def shadowRemapJar = tasks.register('shadowRemapJar', ShadowJar) {
     archiveClassifier.set('')
     configurations.set([project.configurations.shadowBundle])
     from(zipTree(tasks.named('remapJar').get().archiveFile))
-    relocate('org.joml', 'dhj.embeddedt.embeddium.impl.shadow.joml')
-    relocate('org.antlr', 'com.gtnewhorizons.angelica.shadow.org.antlr')
-    relocate('org.taumc.glsl', 'com.gtnewhorizons.angelica.shadow.org.taumc.glsl')
-    relocate('org.anarres.cpp', 'com.gtnewhorizons.angelica.shadow.org.anarres.cpp')
-    relocate('com.github.weisj.jsvg', 'com.dhj.actinium.shadow.jsvg')
+    project.ext.relocateActiniumLibraries(delegate)
     mergeServiceFiles()
     manifest.inheritFrom(tasks.named('jar').get().manifest)
     destinationDirectory.set(layout.buildDirectory.dir('intermediates/shadow-remapped'))
@@ -785,6 +785,7 @@ dependencies {
     glIntegrationTestImplementation "org.lwjgl:lwjgl-sdl:${lwjglVersion}"
     glIntegrationTestImplementation "org.lwjgl:lwjgl-glfw:${lwjglVersion}"
     glIntegrationTestImplementation "org.lwjgl:lwjgl-vulkan:${lwjglVersion}"
+    glIntegrationTestImplementation 'org.junit.platform:junit-platform-launcher'
     glIntegrationTestRuntimeOnly 'org.apache.logging.log4j:log4j-core:2.24.3'
     if (glIntegrationLwjglNatives != null) {
         glIntegrationTestRuntimeOnly "org.lwjgl:lwjgl:${lwjglVersion}:${glIntegrationLwjglNatives}"
@@ -795,9 +796,11 @@ dependencies {
     // SpirvCompilerDiskCacheTest drives the real shaderc compiler, so the JNI wrapper and its host
     // natives must be on the unit test classpath; production code only needs the compileOnly binding.
     testImplementation "org.lwjgl:lwjgl-shaderc:${lwjglVersion}"
+    testImplementation "org.lwjgl:lwjgl-spvc:${lwjglVersion}"
     if (glIntegrationLwjglNatives != null) {
         testRuntimeOnly "org.lwjgl:lwjgl:${lwjglVersion}:${glIntegrationLwjglNatives}"
         testRuntimeOnly "org.lwjgl:lwjgl-shaderc:${lwjglVersion}:${glIntegrationLwjglNatives}"
+        testRuntimeOnly "org.lwjgl:lwjgl-spvc:${lwjglVersion}:${glIntegrationLwjglNatives}"
     }
 }
 
@@ -813,23 +816,66 @@ def validateGlIntegrationPlatform = tasks.register('validateGlIntegrationPlatfor
     }
 }
 
-tasks.register('glIntegrationTest', Test) {
-    group = 'verification'
-    description = 'Runs the opt-in SDL window integration tests; requires a native display driver.'
-    testClassesDirs = sourceSets.glIntegrationTest.output.classesDirs
-    classpath = sourceSets.glIntegrationTest.runtimeClasspath.filter { !it.name.startsWith('lwjglx-') }
-    dependsOn validateGlIntegrationPlatform
-    dependsOn tasks.named('compileGlIntegrationTestJava')
-    useJUnitPlatform()
-    maxParallelForks = 1
-    forkEvery = 1
-    javaLauncher = javaToolchains.launcherFor {
+def glTestRuntime = sourceSets.glIntegrationTest.runtimeClasspath.filter { !it.name.startsWith('lwjglx-') }
+def configureGlTest = { Test task ->
+    task.group = 'verification'
+    task.dependsOn validateGlIntegrationPlatform, prepareTestRunDirectory
+    task.workingDir = testRunDirectory
+    task.testClassesDirs = sourceSets.glIntegrationTest.output.classesDirs
+    task.classpath = glTestRuntime
+    task.useJUnitPlatform()
+    task.maxParallelForks = 1
+    task.forkEvery = 1
+    task.javaLauncher = javaToolchains.launcherFor {
         languageVersion = JavaLanguageVersion.of(25)
     }
-    jvmArgs '--enable-native-access=ALL-UNNAMED'
-    // Forge's registry bootstrap accesses Field.modifiers, the same module access :test grants.
-    jvmArgs '--add-opens=java.base/java.lang.reflect=ALL-UNNAMED'
-    workingDir = rootProject.projectDir
+    task.jvmArgs '--enable-native-access=ALL-UNNAMED'
+    // Forge's registry bootstrap accesses Field.modifiers.
+    task.jvmArgs '--add-opens=java.base/java.lang.reflect=ALL-UNNAMED'
+}
+
+tasks.register('glIntegrationTest', Test) {
+    configureGlTest(delegate)
+    description = 'Runs the opt-in SDL window integration tests; requires a native display driver.'
+    exclude '**/GlesIntegrationTest.class'
+}
+
+def displayClassesDir = layout.buildDirectory.dir('glIntegrationTest/outlands')
+def prepareGlesDisplay = tasks.register('prepareGlesDisplay', JavaExec) {
+    classpath = glTestRuntime
+    mainClass = 'com.dhj.actinium.test.OutlandsDisplayClasses'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+    outputs.dir(displayClassesDir)
+    args displayClassesDir.get().asFile.absolutePath
+}
+
+tasks.register('glesIntegrationTest', Test) {
+    configureGlTest(delegate)
+    description = 'Runs OpenGL ES 3.2 integration tests using the Outlands SDL display.'
+    dependsOn prepareGlesDisplay
+    classpath = files(displayClassesDir) + glTestRuntime
+    include '**/GlesIntegrationTest.class'
+    systemProperty 'junit.platform.launcher.interceptors.enabled', 'true'
+    systemProperty 'angelica.glProfile', 'es'
+    systemProperty 'angelica.sdlgpu.enable', 'false'
+    def eglDir = providers.gradleProperty('glesEglDir')
+    if (eglDir.isPresent()) {
+        def dir = file(eglDir.get())
+        def egl = new File(dir, 'libEGL.dll')
+        def gles = new File(dir, 'libGLESv2.dll')
+        inputs.files(egl, gles)
+        environment 'SDL_VIDEO_FORCE_EGL', '1'
+        environment 'SDL_EGL_LIBRARY', egl.absolutePath
+        environment 'SDL_OPENGL_LIBRARY', gles.absolutePath
+        environment 'PATH', dir.absolutePath + File.pathSeparator + System.getenv('PATH')
+        doFirst {
+            if (!egl.isFile() || !gles.isFile()) {
+                throw new GradleException("glesEglDir must contain libEGL.dll and libGLESv2.dll: ${dir}")
+            }
+        }
+    }
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
 }
 
 // Opt-in javaagent that installs the production GL redirector in the integration-test JVM. The suite works without
@@ -869,11 +915,7 @@ tasks.register('softwareVertexClientProbeJar', ShadowJar) {
     from(sourceSets.glIntegrationTest.output) {
         include 'com/dhj/actinium/test/SoftwareVertexClientProbe*.class'
     }
-    relocate('org.joml', 'dhj.embeddedt.embeddium.impl.shadow.joml')
-    relocate('org.antlr', 'com.gtnewhorizons.angelica.shadow.org.antlr')
-    relocate('org.taumc.glsl', 'com.gtnewhorizons.angelica.shadow.org.taumc.glsl')
-    relocate('org.anarres.cpp', 'com.gtnewhorizons.angelica.shadow.org.anarres.cpp')
-    relocate('com.github.weisj.jsvg', 'com.dhj.actinium.shadow.jsvg')
+    project.ext.relocateActiniumLibraries(delegate)
     manifest.attributes('ModType': 'FML')
 }
 
@@ -912,6 +954,8 @@ def verifyDistributedJar = tasks.register('verifyDistributedJar') {
             'META-INF/licenses/JSVG-MIT.txt',
             'META-INF/licenses/MaterialIcons-Apache-2.0.txt',
             'com/dhj/actinium/shadow/jsvg/parser/SVGLoader.class',
+            'com/dhj/actinium/shadow/nightconfig/toml/TomlParser.class',
+            'com/dhj/actinium/shadow/nightconfig/core/CommentedConfig.class',
             'assets/reeses-sodium-options/textures/gui/undo_to_unmodified.svg',
             'assets/reeses-sodium-options/textures/gui/reset_to_default.svg',
             'com/dhj/actinium/render/dynamiclights/DynamicLights.class',
@@ -1108,8 +1152,9 @@ def verifyDistributedForgeLoading = tasks.register('verifyDistributedForgeLoadin
     inputs.file(productionJar.flatMap { it.archiveFile })
     inputs.file(provider { tasks.named('debugDistributionJar').get().archiveFile.get().asFile })
     inputs.file(layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe.java'))
+    inputs.file(layout.projectDirectory.file('gradle/fixtures/ForgePackedInstanceProbe.java'))
     inputs.file(layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe-log4j2.xml'))
-    inputs.file(layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe-options.json'))
+    inputs.file(layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe-options.toml'))
     inputs.files(configurations.vanillaLaunchwrapper)
     inputs.files(configurations.forgeLoadingTestClasspath)
     inputs.files(configurations.legacyLwjgl)
@@ -1118,8 +1163,9 @@ def verifyDistributedForgeLoading = tasks.register('verifyDistributedForgeLoadin
         [productionJar.get().archiveFile.get().asFile,
             tasks.named('debugDistributionJar').get().archiveFile.get().asFile].eachWithIndex { distributedJar, index ->
             def fixture = layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe.java').asFile
+            def packedProbe = layout.projectDirectory.file('gradle/fixtures/ForgePackedInstanceProbe.java').asFile
             def log4jConfig = layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe-log4j2.xml').asFile
-            def optionsFixture = layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe-options.json').asFile
+            def optionsFixture = layout.projectDirectory.file('gradle/fixtures/DistributedForgeLoadingProbe-options.toml').asFile
             def probeRoot = layout.buildDirectory.dir(
                 "distributed-forge-probe/${index == 0 ? 'normal' : 'debug'}").get().asFile
             def classesDir = new File(probeRoot, 'classes')
@@ -1127,7 +1173,7 @@ def verifyDistributedForgeLoading = tasks.register('verifyDistributedForgeLoadin
             classesDir.mkdirs()
             def configDir = new File(probeRoot, 'config')
             configDir.mkdirs()
-            new File(configDir, 'actinium-options.json').text = optionsFixture.text
+            new File(configDir, 'actinium-options.toml').bytes = optionsFixture.bytes
 
             def compiler = javaToolchains.compilerFor {
                 languageVersion = JavaLanguageVersion.of(25)
@@ -1153,9 +1199,10 @@ def verifyDistributedForgeLoading = tasks.register('verifyDistributedForgeLoadin
             }
             runProcess(compiler, ['--release', '8', '-encoding', 'UTF-8', '-cp',
                 dependencyClasspath.collect { it.absolutePath }.join(File.pathSeparator),
-                '-d', classesDir.absolutePath, fixture.absolutePath])
+                '-d', classesDir.absolutePath, fixture.absolutePath, packedProbe.absolutePath])
+            runProcess(launcher, ['-cp', classpath, 'com.gtnewhorizons.angelica.rendering.tesr.ForgePackedInstanceProbe'])
             runProcess(launcher, ["-Dlog4j.configurationFile=${log4jConfig.toURI().toString()}",
-                '-cp', classpath, 'DistributedForgeLoadingProbe'])
+                '-cp', classpath, 'DistributedForgeLoadingProbe', (index == 1).toString()])
             logger.lifecycle('Forge loading probe passed: {}', distributedJar.name)
         }
     }

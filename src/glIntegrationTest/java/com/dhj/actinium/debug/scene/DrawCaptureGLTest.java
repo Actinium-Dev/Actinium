@@ -1,5 +1,6 @@
 package com.dhj.actinium.debug.scene;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.DefaultVertexFormat;
@@ -33,7 +34,6 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.lwjgl.opengl.GL11;
-import org.lwjgl.system.MemoryUtil;
 
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
@@ -152,7 +152,7 @@ class DrawCaptureGLTest extends GLStateManagerIntegrationFixture {
             session.endFrame(true);
         } finally {
             if (sdl.boundProgramObj != null) sdl.uniformStaging(sdl.boundProgramObj).free();
-            MemoryUtil.nmemFree(sdl.vboBindingsAddr);
+            MemoryUtilities.nmemFree(sdl.vboBindingsAddr);
             sdl.eboBinding.free();
             sdl.cachedViewport.free();
             sdl.cachedScissor.free();

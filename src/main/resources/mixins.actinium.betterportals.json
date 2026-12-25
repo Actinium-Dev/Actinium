@@ -1,0 +1,16 @@
+{
+  "package": "com.dhj.actinium.mixin.mod.betterportals",
+  "required": true,
+  "refmap": "mixins.actinium-refmap.json",
+  "target": "@env(DEFAULT)",
+  "minVersion": "0.8.5",
+  "compatibilityLevel": "JAVA_8",
+  "mixins": [],
+  "server": [],
+  "client": [
+    "MixinViewRenderPlan"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

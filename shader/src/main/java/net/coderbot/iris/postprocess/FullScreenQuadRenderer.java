@@ -2,6 +2,7 @@ package net.coderbot.iris.postprocess;
 
 
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import org.lwjgl.BufferUtils;
@@ -10,6 +11,7 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 
 import java.nio.FloatBuffer;
+import java.util.function.Consumer;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
@@ -42,47 +44,96 @@ public class FullScreenQuadRenderer {
 		GLSMVertexInput.glBindVertexArray(0);
 	}
 
-	public void render() {
-		begin();
+    public void render() {
+        renderPass(FullScreenQuadRenderer::renderQuad);
+    }
 
-		renderQuad();
+    /** Only a completed pass may flush queued draws while restoring the projection. */
+    public void renderPass(Consumer<FullScreenQuadRenderer> draw) {
+        begin();
+        try {
+            draw.accept(this);
+        } catch (Throwable failure) {
+            abort(failure, true, true);
+            throw failure;
+        }
+        end();
+    }
 
-		end();
-	}
+    public void begin() {
+        boolean projection = false;
+        boolean modelView = false;
+        try {
+            GLStateManager.disableDepthTest();
+            GLSMMatrices.glMatrixMode(GL11.GL_PROJECTION);
+            GLSMMatrices.glPushMatrix();
+            projection = true;
+            GLSMMatrices.glLoadIdentity();
+            // Scale the quad from [0, 1] to [-1, 1].
+            GLSMMatrices.glTranslatef(-1.0F, -1.0F, 0.0F);
+            GLSMMatrices.glScalef(2.0F, 2.0F, 1.0F);
 
-	public void begin() {
-        GLStateManager.disableDepthTest();
+            GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
+            GLSMMatrices.glPushMatrix();
+            modelView = true;
+            GLSMMatrices.glLoadIdentity();
+            GLSMCurrentAttribs.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
+            GLSMVertexInput.glBindVertexArray(vao);
+        } catch (Throwable failure) {
+            abort(failure, projection, modelView);
+            throw failure;
+        }
+    }
 
-        GLSMMatrices.glMatrixMode(GL11.GL_PROJECTION);
-        GLSMMatrices.glPushMatrix();
-        GLSMMatrices.glLoadIdentity();
-		// scale the quad from [0, 1] to [-1, 1]
-		GLSMMatrices.glTranslatef(-1.0F, -1.0F, 0.0F);
-        GLSMMatrices.glScalef(2.0F, 2.0F, 1.0F);
+    private static void abort(Throwable failure, boolean projection, boolean modelView) {
+        BatchStateGuard.suspend();
+        try {
+            release(projection, modelView);
+        } catch (Throwable cleanup) {
+            if (cleanup != failure) failure.addSuppressed(cleanup);
+        } finally {
+            BatchStateGuard.resume();
+        }
+    }
 
-        GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
-        GLSMMatrices.glPushMatrix();
-        GLSMMatrices.glLoadIdentity();
-
-		GLSMCurrentAttribs.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
-
-        GLSMVertexInput.glBindVertexArray(vao);
-	}
-
-	public void renderQuad() {
+    public void renderQuad() {
         GLSMDraws.glDrawArrays(GL11.GL_TRIANGLE_STRIP, 0, 4);
-	}
+    }
 
-	public static void end() {
-        GLSMVertexInput.glBindVertexArray(0);
+    public static void end() {
+        release(true, true);
+    }
 
-        GLStateManager.enableDepthTest();
-
-        GLSMMatrices.glMatrixMode(GL11.GL_PROJECTION);
-		GLSMMatrices.glPopMatrix();
-        GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
-        GLSMMatrices.glPopMatrix();
-	}
+    private static void release(boolean projection, boolean modelView) {
+        try {
+            GLSMVertexInput.glBindVertexArray(0);
+        } finally {
+            try {
+                GLStateManager.enableDepthTest();
+            } finally {
+                try {
+                    if (projection) {
+                        GLSMMatrices.glMatrixMode(GL11.GL_PROJECTION);
+                        // Preserve the normal flush before changing projection. Even a failed
+                        // flush must release the stack slot, without invoking the callback again.
+                        try {
+                            GLStateManager.beforeUncapturedStateChange();
+                        } finally {
+                            BatchStateGuard.suspend();
+                            try {
+                                GLSMMatrices.glPopMatrix();
+                            } finally {
+                                BatchStateGuard.resume();
+                            }
+                        }
+                    }
+                } finally {
+                    GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
+                    if (modelView) GLSMMatrices.glPopMatrix();
+                }
+            }
+        }
+    }
 
 	private static final FloatBuffer matBuf = BufferUtils.createFloatBuffer(16);
 

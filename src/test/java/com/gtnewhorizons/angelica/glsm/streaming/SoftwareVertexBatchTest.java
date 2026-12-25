@@ -1,8 +1,8 @@
 package com.gtnewhorizons.angelica.glsm.streaming;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
@@ -14,7 +14,7 @@ class SoftwareVertexBatchTest {
     void indexedRecordsResolveCurrentHandlesAndDynamicFallbacksWithoutChangingRetainedHeaders() {
         final SoftwareVertexBatch ordinary = new SoftwareVertexBatch(4096);
         final SoftwareVertexBatch encoded = new SoftwareVertexBatch(4096);
-        final ByteBuffer records = MemoryUtil.memAlloc(3 * SoftwareVertexCommandLayout.STRIDE);
+        final ByteBuffer records = MemoryUtilities.memAlloc(3 * SoftwareVertexCommandLayout.STRIDE);
         final int[] packed = vertices(6, 37);
         final int[] registered = vertices(3, 11);
         final Object key = new Object();
@@ -26,7 +26,7 @@ class SoftwareVertexBatchTest {
             final int[] references = new int[6];
             references[5] = encodedHandle;
             references[3] = ~0;
-            final long address = MemoryUtil.memAddress0(records);
+            final long address = MemoryUtilities.memAddress0(records);
             SoftwareVertexCommandLayout.write(address, 5, 0, 3, true, pose, -1, 0, texture, true);
             SoftwareVertexCommandLayout.write(address + SoftwareVertexCommandLayout.STRIDE,
                 3, 3, 4, true, pose, -1, 0, texture, true);
@@ -59,7 +59,7 @@ class SoftwareVertexBatchTest {
             assertEquals(73, encoded.staticData().getInt(0));
             assertEquals(5, records.getInt(0));
         } finally {
-            MemoryUtil.memFree(records);
+            MemoryUtilities.memFree(records);
             ordinary.destroy();
             encoded.destroy();
         }
@@ -69,7 +69,7 @@ class SoftwareVertexBatchTest {
     void finalRecordsMatchOrdinaryCommandsAndRebaseBorrowedRangesAfterExistingOutput() {
         final SoftwareVertexBatch ordinary = new SoftwareVertexBatch(4096);
         final SoftwareVertexBatch encoded = new SoftwareVertexBatch(4096);
-        final ByteBuffer records = MemoryUtil.memAlloc(2 * SoftwareVertexCommandLayout.STRIDE);
+        final ByteBuffer records = MemoryUtilities.memAlloc(2 * SoftwareVertexCommandLayout.STRIDE);
         final int[] source = vertices(3, 17);
         final int[] dynamic = vertices(8, 53);
         final Matrix4f pose = new Matrix4f().translate(1, 2, 3).rotateXYZ(.2F, -.3F, .4F).scale(.7F, 1.3F, -.8F);
@@ -83,9 +83,9 @@ class SoftwareVertexBatchTest {
             encoded.addDynamic(dynamic, 1, 2, pose, -1, 0, null, false);
             ordinary.addStatic(ordinaryHandle, pose, 0xA47F91B3, 0x00D00090, texture, true);
             ordinary.addDynamic(dynamic, 2, 4, pose, -1, 0, null, false);
-            SoftwareVertexCommandLayout.write(MemoryUtil.memAddress(records), encodedHandle, 0, 3, true,
+            SoftwareVertexCommandLayout.write(MemoryUtilities.memAddress(records), encodedHandle, 0, 3, true,
                 pose, 0xA47F91B3, 0x00D00090, texture, true);
-            SoftwareVertexCommandLayout.write(MemoryUtil.memAddress(records) + SoftwareVertexCommandLayout.STRIDE,
+            SoftwareVertexCommandLayout.write(MemoryUtilities.memAddress(records) + SoftwareVertexCommandLayout.STRIDE,
                 2 * 8, 3, 4, false, pose, -1, 0, null, false);
             pose.zero();
             texture.zero();
@@ -107,7 +107,7 @@ class SoftwareVertexBatchTest {
             assertEquals(encodedHandle, records.getInt(0));
             assertEquals(2 * 8, records.getInt(SoftwareVertexCommandLayout.STRIDE));
         } finally {
-            MemoryUtil.memFree(records);
+            MemoryUtilities.memFree(records);
             ordinary.destroy();
             encoded.destroy();
         }

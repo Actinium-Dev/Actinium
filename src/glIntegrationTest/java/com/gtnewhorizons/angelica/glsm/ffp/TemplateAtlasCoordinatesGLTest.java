@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.ffp;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMEnable;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
@@ -22,7 +23,6 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
@@ -53,11 +53,11 @@ class TemplateAtlasCoordinatesGLTest extends GLStateManagerIntegrationFixture {
         GL20.glVertexAttrib4f(4, 0, 0, 1, 0);
         GL20.glVertexAttrib4f(12, .5F, .25F, 0, 1);
         GL20.glVertexAttrib4f(13, .8F, .6F, 0, -1);
-        final ByteBuffer records = MemoryUtil.memAlloc(2 * TemplateAtlasInstancedAttribs.STRIDE);
+        final ByteBuffer records = MemoryUtilities.memAlloc(2 * TemplateAtlasInstancedAttribs.STRIDE);
         try {
             final float[] matrix = new Matrix4f().get(new float[16]);
             for (int index = 0; index < 2; index++) {
-                final long address = MemoryUtil.memAddress(records) + (long) index * TemplateAtlasInstancedAttribs.STRIDE;
+                final long address = MemoryUtilities.memAddress(records) + (long) index * TemplateAtlasInstancedAttribs.STRIDE;
                 InstancedAttribs.writeHead(address, matrix, 0, index == 0 ? 0x80402010 : -1,
                     index == 0 ? 0x80000000 : 0, InstancedAttribs.DEFAULT_ENTITY_IDS);
                 InstancedAttribs.writeLightmap(address + InstancedAttribs.OFFSET_LIGHTMAP, 0x00F000D0);
@@ -69,7 +69,7 @@ class TemplateAtlasCoordinatesGLTest extends GLStateManagerIntegrationFixture {
             TemplateAtlasInstancedAttribs.pointInstanceAttribs(0);
             TemplateAtlasInstancedAttribs.enableInstanceArrays();
         } finally {
-            MemoryUtil.memFree(records);
+            MemoryUtilities.memFree(records);
         }
     }
 

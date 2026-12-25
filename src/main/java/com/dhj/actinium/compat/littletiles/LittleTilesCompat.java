@@ -268,17 +268,29 @@ public final class LittleTilesCompat {
                             + " does not match its " + sourceQuadCount + " quads at " + te.getPos()
                             + " in layer " + layer);
                 }
-                BufferBuilder buffer = buildContext.getBufferForLayer(layer);
-                if (!(buffer instanceof BufferBuilderExtension extension)) {
-                    throw new IllegalStateException("Actinium chunk buffer is missing its quad-context extension");
-                }
-                // Same append mechanics LittleTiles itself uses on the vanilla upload buffer:
-                // grow first, then raw-copy the bytes and bump the vertex count.
-                BufferBuilderUtils.growBufferSmall(buffer, data.length() + buffer.getVertexFormat().getSize());
-                BufferBuilderUtils.addBuffer(buffer, source.duplicate(), data.length(), data.vertexCount());
-                extension.actinium$appendQuadContexts(contexts);
+                appendCachedQuads(buildContext.getBufferForLayer(layer), source, data.length(), contexts);
             }
         }
+    }
+
+    /** Appends a complete tile cache after block rendering has finished for the section. */
+    public static void appendCachedQuads(BufferBuilder buffer, ByteBuffer source, int length,
+                                         List<VanillaQuadContext> contexts) {
+        if (!(buffer instanceof BufferBuilderExtension extension)) {
+            throw new IllegalStateException("Actinium chunk buffer is missing its quad-context extension");
+        }
+        if (length != (long) contexts.size() * 4 * buffer.getVertexFormat().getSize()) {
+            throw new IllegalStateException("LittleTiles cache has " + length + " bytes for " + contexts.size() + " quads");
+        }
+        // Forge counts vertices from the limit and copies from the position. Its growBuffer
+        // also refreshes the direct writer's address if the layer moves.
+        ByteBuffer data = source.duplicate();
+        data.position(0);
+        data.limit(length);
+        // The cache already owns one context per quad. Suppress automatic bulk recording.
+        extension.actinium$setActiveQuadContext(null);
+        buffer.putBulkData(data);
+        extension.actinium$appendQuadContexts(contexts);
     }
 
     /**

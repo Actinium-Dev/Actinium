@@ -1,10 +1,9 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.numeric.NumericBuffer;
 import com.gtnewhorizons.angelica.glsm.numeric.NumericKernels;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
-import org.lwjgl.opengl.GL30;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.function.IntFunction;
@@ -28,9 +27,10 @@ public final class PixelUploadWorkspace implements IntFunction<NumericBuffer>, A
     /** Uses the GL internal format to discard alpha when the SDL allocation has an extra channel. */
     public ByteBuffer prepare(int format, int type, ResourceManager.TextureMeta meta, ByteBuffer source,
         int width, int height, int depth, boolean volume, ContextState.PixelStoreState store) {
-        if (source != null && Color16Upload.supports(meta.sdlFormat()))
-            return Color16Upload.convert(format, type, meta.sdlFormat(), meta.glFormat() == GL30.GL_RGB16F,
+        if (source != null && ColorUpload.supports(meta.sdlFormat())) {
+            return ColorUpload.convert(format, type, meta.sdlFormat(), meta.glFormat(),
                 source, width, height, depth, volume, store, this);
+        }
         return prepare(format, type, meta.sdlFormat(), source, width, Math.multiplyExact(height, depth), store);
     }
 
@@ -39,7 +39,7 @@ public final class PixelUploadWorkspace implements IntFunction<NumericBuffer>, A
     public NumericBuffer apply(int bytes) {
         if (storage == null || storage.capacity() < bytes) {
             destinationView.clear();
-            storage = storage == null ? MemoryUtil.memAlloc(bytes) : MemoryUtil.memRealloc(storage, bytes);
+            storage = storage == null ? MemoryUtilities.memAlloc(bytes) : MemoryUtilities.memRealloc(storage, bytes);
             destinationView.bind(storage);
         }
         storage.clear();
@@ -48,7 +48,7 @@ public final class PixelUploadWorkspace implements IntFunction<NumericBuffer>, A
 
     /** Releases only independently allocated legacy results after the upload has copied their contents. */
     public void release(ByteBuffer prepared, ByteBuffer source) {
-        if (prepared != source && prepared != storage) MemoryUtil.memFree(prepared);
+        if (prepared != source && prepared != storage) MemoryUtilities.memFree(prepared);
     }
 
     /** Drops borrowed source references before freeing the owned conversion destination. */
@@ -56,7 +56,7 @@ public final class PixelUploadWorkspace implements IntFunction<NumericBuffer>, A
     public void close() {
         inputView.clear();
         destinationView.clear();
-        MemoryUtil.memFree(storage);
+        MemoryUtilities.memFree(storage);
         storage = null;
     }
 }

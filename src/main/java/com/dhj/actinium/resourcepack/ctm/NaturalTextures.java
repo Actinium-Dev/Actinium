@@ -82,7 +82,11 @@ final class NaturalTextures {
     }
 
     BakedQuad transform(BakedQuad quad, BlockPos pos) {
-        Rule rule = rules.get(quad.getSprite());
+        TextureAtlasSprite sprite = quad.getSprite();
+        if (sprite == null) {
+            return quad;
+        }
+        Rule rule = rules.get(sprite);
         if (rule == null || !quad.getFormat().hasUvOffset(0)) {
             return quad;
         }

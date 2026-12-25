@@ -28,11 +28,6 @@ final class StagingRecordingBackend extends RenderBackend {
         return uploads;
     }
 
-    /**
-     * Pins the desktop GL pixel type: the default implementation probes
-     * {@code RenderSystem.isGLES()}, whose {@code glGetString} call aborts the JVM when no context is
-     * current. The desktop type is what a non-GLES driver receives either way.
-     */
     @Override
     protected int stagingBgraPixelType() {
         return GL12.GL_UNSIGNED_INT_8_8_8_8_REV;

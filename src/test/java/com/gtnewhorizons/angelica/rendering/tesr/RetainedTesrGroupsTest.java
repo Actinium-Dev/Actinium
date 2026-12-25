@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.api.tesr.TesrShader;
 import com.gtnewhorizons.angelica.api.tesr.TesrShaders;
@@ -21,7 +22,6 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.opengl.GL11;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.List;
@@ -618,9 +618,9 @@ class RetainedTesrGroupsTest {
         assertEquals(0, groups.streamedInstances, "no segment streaming when instanced");
         final RetainedTesrGroups.Group group = onlyGroup(groups);
         assertEquals(1, group.templateColumns.runs.size());
-        final ByteBuffer submitted = MemoryUtil.memAlloc(InstancedAttribs.STRIDE);
+        final ByteBuffer submitted = MemoryUtilities.memAlloc(InstancedAttribs.STRIDE);
         try {
-            group.templateColumns.writeTemplate(MemoryUtil.memAddress(submitted), 0, false, 0);
+            group.templateColumns.writeTemplate(MemoryUtilities.memAddress(submitted), 0, false, 0);
             assertEquals(info, submitted.getLong(InstancedAttribs.OFFSET_ENTITY));
             assertEquals(1f, submitted.getFloat(12));
             assertEquals(2f, submitted.getFloat(28));
@@ -628,7 +628,7 @@ class RetainedTesrGroupsTest {
             BufferSourceProbe.prepare(source);
             assertNull(BufferSourceProbe.segmentsFor(source, layer));
         } finally {
-            MemoryUtil.memFree(submitted);
+            MemoryUtilities.memFree(submitted);
             groups.clear();
         }
     }

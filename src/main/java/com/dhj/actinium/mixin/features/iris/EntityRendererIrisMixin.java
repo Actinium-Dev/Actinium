@@ -1,5 +1,6 @@
 package com.dhj.actinium.mixin.features.iris;
 
+import com.dhj.actinium.compat.fluidlogged.FluidloggedCompat;
 import com.dhj.actinium.render.CloudRenderSettings;
 import com.dhj.actinium.render.GuiGlStateBoundary;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
@@ -12,6 +13,7 @@ import com.dhj.actinium.render.translucency.TranslucentLayer;
 import com.dhj.actinium.render.world.WorldPass;
 import com.dhj.actinium.render.world.WorldRenderFrames;
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
+import com.gtnewhorizons.angelica.glsm.GLSMFog;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.rendering.RenderingState;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
@@ -35,6 +37,7 @@ import net.coderbot.iris.shaderpack.CloudSetting;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityShadowReplay;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
+import net.coderbot.iris.uniforms.CommonUniforms;
 import net.coderbot.iris.uniforms.SystemTimeUniforms;
 import net.irisshaders.iris.api.v0.IrisApi;
 import net.minecraft.client.Minecraft;
@@ -106,11 +109,6 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
             target == null ? height : target.framebufferHeight);
     }
 
-    @Inject(method = "renderWorldPass(IFJ)V", at = @At("HEAD"))
-    private void actinium$beginWireframe(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci) {
-        this.actinium$worldPass.beginWireframe(this.mc);
-    }
-
     @Inject(
         method = "renderWorldPass(IFJ)V",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/culling/ClippingHelperImpl;getInstance()Lnet/minecraft/client/renderer/culling/ClippingHelper;", shift = At.Shift.AFTER)
@@ -132,6 +130,7 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
 
         CapturedRenderingState.INSTANCE.setGbufferProjection(RenderingState.INSTANCE.getProjectionMatrix());
         CapturedRenderingState.INSTANCE.setTickDelta(partialTicks);
+        CommonUniforms.captureCameraMaterial(this.mc.world, FluidloggedCompat.IS_LOADED ? FluidloggedCompat::getFluidOrReal : null);
         SystemTimeUniforms.COUNTER.beginFrame();
         SystemTimeUniforms.TIMER.beginFrame(System.nanoTime());
 
@@ -368,7 +367,14 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         method = "renderWorldPass(IFJ)V",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/culling/ICamera;setPosition(DDD)V", shift = At.Shift.AFTER)
     )
-    private void actinium$checkAfterFrustumPosition(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci) {
+    private void actinium$checkAfterFrustumPosition(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci,
+                                                   @Local ICamera camera) {
+        if (RenderWorldRecursionGuard.isMainView() && Iris.enabled) {
+            WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
+            if (pipeline != null && pipeline.shouldDisableFrustumCulling()) {
+                RenderWorldRecursionGuard.bypassFrustumFor(camera);
+            }
+        }
         IrisGlDebug.recordWorldPassStage("culling-to-sky-fog");
     }
 
@@ -817,7 +823,8 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/EntityRenderer;setupFog(IF)V", shift = At.Shift.AFTER)
     )
     private void actinium$disableFogForClouds(CallbackInfo ci) {
-        if (this.mc.gameSettings.renderDistanceChunks < SkyRenderDistance.MINIMUM_RENDER_DISTANCE_CHUNKS) {
+        if (this.mc.gameSettings.renderDistanceChunks < SkyRenderDistance.MINIMUM_RENDER_DISTANCE_CHUNKS
+                && !GLSMFog.getFogState().shouldPreserveCloudRange()) {
             GLStateManager.disableFog();
         }
     }

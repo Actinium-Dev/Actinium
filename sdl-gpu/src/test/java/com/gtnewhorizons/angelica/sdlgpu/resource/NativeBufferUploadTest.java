@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.ffp.CubeInstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.CubeParams;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
@@ -26,7 +27,6 @@ import org.lwjgl.sdl.SDL_GPUBufferLocation;
 import org.lwjgl.sdl.SDL_GPUTransferBufferCreateInfo;
 import org.lwjgl.sdl.SDL_GPUTransferBufferLocation;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.stream.IntStream;
@@ -74,7 +74,7 @@ class NativeBufferUploadTest {
                 assertPattern(actual, firstOffset, stride * 2, 17);
                 assertPattern(actual, secondOffset, stride * 3, 93);
             } finally {
-                MemoryUtil.memFree(actual);
+                MemoryUtilities.memFree(actual);
             }
 
             frames.beginFrame();
@@ -91,7 +91,7 @@ class NativeBufferUploadTest {
                 assertPattern(continued, secondOffset, stride * 3, 93);
                 assertPattern(continued, (int) thirdOffset, stride, 51);
             } finally {
-                MemoryUtil.memFree(continued);
+                MemoryUtilities.memFree(continued);
             }
 
             stream.endFrame();
@@ -107,7 +107,7 @@ class NativeBufferUploadTest {
             try {
                 assertPattern(fresh, 0, stride, 201);
             } finally {
-                MemoryUtil.memFree(fresh);
+                MemoryUtilities.memFree(fresh);
             }
         } finally {
             if (frames.isFrameActive()) frames.endFrame();
@@ -147,8 +147,8 @@ class NativeBufferUploadTest {
                 assertPattern(beforeWrap, 0, bytes, 31);
                 assertPattern(afterWrap, 0, bytes, 127);
             } finally {
-                MemoryUtil.memFree(beforeWrap);
-                MemoryUtil.memFree(afterWrap);
+                MemoryUtilities.memFree(beforeWrap);
+                MemoryUtilities.memFree(afterWrap);
             }
         } finally {
             if (frames.isFrameActive()) frames.endFrame();
@@ -178,7 +178,7 @@ class NativeBufferUploadTest {
     }
 
     private static void writePattern(long address, int size, int seed) {
-        for (int i = 0; i < size; i++) MemoryUtil.memPutByte(address + i, (byte) (seed + i * 37));
+        for (int i = 0; i < size; i++) MemoryUtilities.memPutByte(address + i, (byte) (seed + i * 37));
     }
 
     @Test
@@ -188,15 +188,15 @@ class NativeBufferUploadTest {
         final SdlGpuCubeInstancesImpl stream = new SdlGpuCubeInstancesImpl(new SDLGPURenderBackend(), compute,
             resources, frames, ContextState::new,
             ignored -> {}, resources::deleteBuffer, 1024, device.getDriverName());
-        final ByteBuffer part = MemoryUtil.memCalloc(GpuCubeLayout.PART_STRIDE);
-        final ByteBuffer references = MemoryUtil.memAlloc(2 * GpuCubeLayout.REFERENCE_STRIDE);
+        final ByteBuffer part = MemoryUtilities.memCalloc(GpuCubeLayout.PART_STRIDE);
+        final ByteBuffer references = MemoryUtilities.memAlloc(2 * GpuCubeLayout.REFERENCE_STRIDE);
         try {
             final CubeParams[] cubes = {
                 new CubeParams(0, 0, 0, 1, 2, 3, 0, 0, 0.125f, 0.25f, 0.125f, 0.125f),
                 new CubeParams(1, 0, 0, 1, 2, 3, 0, 0, 0.125f, 0.25f, 0.125f, 0.125f)
             };
             final int first = stream.register(cubes, null, 0, 0, 1, 1);
-            GpuCubeLayout.writePart(MemoryUtil.memAddress(part), new Matrix4f().get(new float[16]), 0,
+            GpuCubeLayout.writePart(MemoryUtilities.memAddress(part), new Matrix4f().get(new float[16]), 0,
                 0x00F000D0, -1, 0, 0, 1);
             references.putInt(0).putInt(first).putInt(0).putInt(first + 1).flip();
             frames.beginFrame();
@@ -225,7 +225,7 @@ class NativeBufferUploadTest {
                     }
                 }
             } finally {
-                MemoryUtil.memFree(actual);
+                MemoryUtilities.memFree(actual);
             }
             stream.endFrame();
             assertNotEquals(epoch, stream.epoch());
@@ -245,14 +245,14 @@ class NativeBufferUploadTest {
                 assertEquals(0, refreshed.getInt(renewedReference));
                 assertEquals(replacement, refreshed.getInt(renewedReference + 4));
             } finally {
-                MemoryUtil.memFree(refreshed);
+                MemoryUtilities.memFree(refreshed);
             }
         } finally {
             if (frames.isFrameActive()) frames.endFrame();
             stream.destroy();
             shaders.shutdown();
-            MemoryUtil.memFree(part);
-            MemoryUtil.memFree(references);
+            MemoryUtilities.memFree(part);
+            MemoryUtilities.memFree(references);
         }
     }
 
@@ -300,8 +300,8 @@ class NativeBufferUploadTest {
     @ValueSource(ints = {257, 65536, 167936})
     void uploadsAndPatchesSurviveLaterArenaSubmissions(int size) {
         final int id = nextBufferId++;
-        final ByteBuffer initial = MemoryUtil.memAlloc(size);
-        final ByteBuffer patch = MemoryUtil.memAlloc(size / 3);
+        final ByteBuffer initial = MemoryUtilities.memAlloc(size);
+        final ByteBuffer patch = MemoryUtilities.memAlloc(size / 3);
         final int patchOffset = size / 4;
         try {
             for (int i = 0; i < size; i++) initial.put(i, (byte) (i * 37 + 11));
@@ -327,12 +327,12 @@ class NativeBufferUploadTest {
                     assertEquals(expected, actual.get(i), "GPU buffer byte " + i);
                 }
             } finally {
-                MemoryUtil.memFree(actual);
+                MemoryUtilities.memFree(actual);
             }
         } finally {
             resources.deleteBuffer(id);
-            MemoryUtil.memFree(initial);
-            MemoryUtil.memFree(patch);
+            MemoryUtilities.memFree(initial);
+            MemoryUtilities.memFree(patch);
         }
     }
 
@@ -422,8 +422,8 @@ class NativeBufferUploadTest {
                 final ByteBuffer mapped = SDL_MapGPUTransferBuffer(handle, transfer, false, size);
                 assertNotNull(mapped, SDLError::SDL_GetError);
                 try {
-                    final ByteBuffer result = MemoryUtil.memAlloc(size);
-                    MemoryUtil.memCopy(mapped, result);
+                    final ByteBuffer result = MemoryUtilities.memAlloc(size);
+                    MemoryUtilities.memCopy(mapped, result);
                     return result;
                 } finally {
                     SDL_UnmapGPUTransferBuffer(handle, transfer);

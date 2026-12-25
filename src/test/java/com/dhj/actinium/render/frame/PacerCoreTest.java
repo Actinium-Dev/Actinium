@@ -149,18 +149,17 @@ class PacerCoreTest {
     }
 
     @Test
-    void renderAheadWaitsAreCountedAsGpuTimeWithoutBringingTheNextFrameForward() {
-        Rig rig = new Rig(0, false, 50);
-        rig.frame(MS);
-        rig.core.beginFrame(rig.time.now);
-        rig.core.markFrameStart(rig.time.now);
-        rig.time.now += 5 * MS;
-        rig.core.onRenderAheadWait(4 * MS);
-        rig.core.beforePresent(rig.time.now, 0);
+    void renderAheadWaitJoinsTheSwapWaitAndStaysOutOfTheNextCpuSample() {
+        final Rig rig = new Rig(P60, false, 60);
         rig.core.onGpuWait(2 * MS);
-        rig.core.beginFrame(rig.time.now);
-        assertEquals(MS, cpuHighNanos(rig.core));
-        assertEquals(6 * MS, rig.core.lastGpuWaitNanos());
+        rig.core.beginFrame(() -> rig.time.now += 5 * MS, () -> rig.time.now += MS);
+        assertEquals(7 * MS, rig.core.lastGpuWaitNanos());
+
+        rig.time.now += 3 * MS;
+        rig.core.beforePresent(rig.time.now, 0L);
+        rig.core.beginFrame(null, () -> rig.time.now += MS);
+        assertEquals(3 * MS, rig.core.highCpuNanos());
+        assertEquals(0L, rig.core.lastGpuWaitNanos());
     }
 
     @Test

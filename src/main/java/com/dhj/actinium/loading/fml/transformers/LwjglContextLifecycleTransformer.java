@@ -12,6 +12,8 @@ import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.JumpInsnNode;
+import org.objectweb.asm.tree.LabelNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
@@ -151,6 +153,11 @@ public final class LwjglContextLifecycleTransformer implements ExplicitClassTran
         injectBeforeReturns(DISPLAY, create, Opcodes.RETURN, LwjglContextLifecycleTransformer::bindDisplayContext);
         injectBeforeReturns(DISPLAY, makeCurrent, Opcodes.RETURN, LwjglContextLifecycleTransformer::bindDisplayContext);
         injectBeforeReturns(DISPLAY, releaseContext, Opcodes.RETURN, LwjglContextLifecycleTransformer::releaseContext);
+        if (classNode.fields.stream().anyMatch(field -> "sdlGlContext".equals(field.name))) {
+            requireField(classNode, "hasGLContext", "Z", true);
+            routeEsDisplayContext(classNode.name, makeCurrent);
+            routeEsDisplayContext(classNode.name, releaseContext);
+        }
 
         destroy.maxLocals = contextLocal + 1;
         destroy.instructions.insert(displayDestroyCapture(contextLocal));
@@ -158,12 +165,38 @@ public final class LwjglContextLifecycleTransformer implements ExplicitClassTran
         return true;
     }
 
+    // Display switches only SDL's native binding. DrawableGL also restores the context's LWJGL function table.
+    private static void routeEsDisplayContext(String owner, MethodNode method) {
+        final LabelNode original = new LabelNode();
+        final InsnList route = new InsnList();
+        route.add(new FieldInsnNode(Opcodes.GETSTATIC, owner, "displayCreated", "Z"));
+        route.add(new JumpInsnNode(Opcodes.IFEQ, original));
+        route.add(new FieldInsnNode(Opcodes.GETSTATIC, owner, "hasGLContext", "Z"));
+        route.add(new JumpInsnNode(Opcodes.IFEQ, original));
+        route.add(new MethodInsnNode(Opcodes.INVOKESTATIC, DISPLAY_BINDING, "isEsDisplay", "()Z", false));
+        route.add(new JumpInsnNode(Opcodes.IFEQ, original));
+        route.add(new FieldInsnNode(Opcodes.GETSTATIC, owner, "drawable", DRAWABLE_DESCRIPTOR));
+        route.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "org/lwjgl/opengl/DrawableGL", method.name, "()V", false));
+        jumpToVoidReturn(route, method);
+        route.add(original);
+        method.instructions.insert(route);
+    }
+
+    // A delegated call has already run its own context callbacks.
+    static void jumpToVoidReturn(InsnList route, MethodNode method) {
+        AbstractInsnNode terminal = method.instructions.getLast();
+        while (terminal != null && terminal.getOpcode() != Opcodes.RETURN) terminal = terminal.getPrevious();
+        if (terminal == null) throw transformationFailure(DISPLAY, "no return in " + method.name);
+        final LabelNode exit = new LabelNode();
+        method.instructions.insertBefore(terminal, exit);
+        route.add(new JumpInsnNode(Opcodes.GOTO, exit));
+    }
+
     private static boolean transformDrawable(ClassNode classNode) {
         requireField(classNode, "context", CONTEXT_DESCRIPTOR, false);
         requireMethod(classNode, "getContext", "()" + CONTEXT_DESCRIPTOR, false);
 
-        // DrawableGL is package-private in vanilla LWJGL 2, which prevents instanceof checks in GLStateManager.
-        // Promote it to public so the runtime access check passes.
+        // DisplayContextBinding needs public access to the transformed Outlands drawable.
         final boolean accessChanged = (classNode.access & Opcodes.ACC_PUBLIC) == 0;
         if (accessChanged) {
             classNode.access = (classNode.access & ~(Opcodes.ACC_PRIVATE | Opcodes.ACC_PROTECTED)) | Opcodes.ACC_PUBLIC;
@@ -248,6 +281,15 @@ public final class LwjglContextLifecycleTransformer implements ExplicitClassTran
         }
 
         injectNativeHandle(classNode, nativeHandle);
+        if (SDL_CONTEXT_FIELD.equals(nativeHandle.name)) {
+            for (var instruction : makeCurrent.instructions) {
+                if (instruction instanceof MethodInsnNode call && call.name.equals("createCapabilities")
+                    && (call.owner.equals("org/lwjgl/opengl/GL") || call.owner.equals("org/lwjgl3/opengl/GL"))) {
+                    makeCurrent.instructions.insert(call, new MethodInsnNode(Opcodes.INVOKESTATIC, DISPLAY_BINDING,
+                        "checkCapabilityProbe", "()V", false));
+                }
+            }
+        }
         injectBeforeReturns(CONTEXT_GL, makeCurrent, Opcodes.RETURN, () -> bindContext(nativeHandle.name));
         injectBeforeReturns(CONTEXT_GL, releaseCurrent, Opcodes.RETURN, LwjglContextLifecycleTransformer::releaseContext);
         destroy.instructions.insert(contextDestroyAbort(nativeHandle.name));

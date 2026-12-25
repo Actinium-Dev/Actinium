@@ -26,12 +26,13 @@ public class GlShader extends GlResource {
     }
 
     private static int createShader(ShaderType type, String name, String src) {
-        int handle = GLSMPrograms.glCreateShader(type.id);
+        final int handle = GLSMPrograms.glCreateShader(type.id);
         try {
-            GLSMPrograms.glShaderSource(handle, src + '\0');
+            GLSMPrograms.glShaderSource(handle, src);
             GLSMPrograms.glCompileShader(handle);
             GLDebug.nameObject(KHRDebug.GL_SHADER, handle, name + "(" + type.name().toLowerCase(Locale.ROOT) + ")");
-            String log = RenderSystem.getShaderInfoLog(handle);
+
+            final String log = RenderSystem.getShaderInfoLog(handle);
             if (!log.isEmpty()) LOGGER.warn("Shader compilation log for {}: {}", name, log);
             if (GLSMPrograms.glGetShaderi(handle, GL20.GL_COMPILE_STATUS) != GL11.GL_TRUE) {
                 throw new IllegalStateException("Shader compilation failed for " + name + ": " + log);

@@ -1,6 +1,5 @@
 package com.gtnewhorizons.angelica.glsm.texture;
 
-
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -10,9 +9,6 @@ import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
-import org.lwjgl.opengl.GL31;
-import org.lwjgl.opengl.GL32;
-import org.lwjgl.opengl.GL40;
 
 import java.nio.Buffer;
 import java.util.concurrent.locks.ReentrantLock;
@@ -36,14 +32,7 @@ public class TextureInfoCache {
 
     /** Proxy targets query allocation limits without changing a texture object's storage. */
     public static boolean isProxyTarget(int target) {
-        return switch (target) {
-            case GL11.GL_PROXY_TEXTURE_1D, GL11.GL_PROXY_TEXTURE_2D, GL12.GL_PROXY_TEXTURE_3D,
-                 GL13.GL_PROXY_TEXTURE_CUBE_MAP, GL30.GL_PROXY_TEXTURE_1D_ARRAY,
-                 GL30.GL_PROXY_TEXTURE_2D_ARRAY, GL31.GL_PROXY_TEXTURE_RECTANGLE,
-                 GL32.GL_PROXY_TEXTURE_2D_MULTISAMPLE, GL32.GL_PROXY_TEXTURE_2D_MULTISAMPLE_ARRAY,
-                 GL40.GL_PROXY_TEXTURE_CUBE_MAP_ARRAY -> true;
-            default -> false;
-        };
+        return TextureTargets.isProxyTarget(target);
     }
 
     /** Deletions so far; an exit capture that outlived a texture deletion can no longer be applied. */
@@ -65,15 +54,25 @@ public class TextureInfoCache {
         if (id < 0) return null;
 
         if (GLStateManager.isSplashComplete()) {
-            return cache.computeIfAbsent(id, TextureInfo::new);
+            return getOrCreate(id);
         }
 
         lock.lock();
         try {
-            return cache.computeIfAbsent(id, TextureInfo::new);
+            return getOrCreate(id);
         } finally {
             lock.unlock();
         }
+    }
+
+    // The bundled fastutil version resolves computeIfAbsent to Map's boxed overload.
+    private TextureInfo getOrCreate(int id) {
+        TextureInfo info = cache.get(id);
+        if (info == null) {
+            info = new TextureInfo(id);
+            cache.put(id, info);
+        }
+        return info;
     }
 
     @Nullable
@@ -93,34 +92,23 @@ public class TextureInfoCache {
     }
 
     public void onTexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type, @Nullable Buffer pixels) {
-        if (isTrackedTarget(target) && level == 0) {
-            final TextureInfo info = getInfo(GLStateManager.getBoundTextureForServerState());
-            if (info == null) return;
-            info.setTarget(target);
-            info.internalFormat = internalformat;
-            info.resolvedInternalFormat = isGenericCompressedInternalFormat(internalformat) ? -1 : internalformat;
-            info.width = width;
-            info.height = height;
-            info.bumpUploadGeneration();
-        }
+        if (level == 0) onBoundStorage(target, internalformat, width, height);
     }
 
     public void onTexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type, long pixels_buffer_offset) {
-        if (isTrackedTarget(target) && level == 0) {
-            final TextureInfo info = getInfo(GLStateManager.getBoundTextureForServerState());
-            if (info == null) return;
-            info.setTarget(target);
-            info.internalFormat = internalformat;
-            info.resolvedInternalFormat = isGenericCompressedInternalFormat(internalformat) ? -1 : internalformat;
-            info.width = width;
-            info.height = height;
-            info.bumpUploadGeneration();
-        }
+        if (level == 0) onBoundStorage(target, internalformat, width, height);
     }
 
-    public void onTexStorage2D(int target, int internalformat, int width, int height) {
+    public void onBoundStorage(int target, int internalformat, int width, int height) {
         if (!isTrackedTarget(target)) return;
-        final TextureInfo info = getInfo(GLStateManager.getBoundTextureForServerState());
+        int texture = target == GL11.GL_TEXTURE_2D ? GLStateManager.getBoundTextureForServerState()
+            : GLStateManager.glGetInteger(TextureTargets.bindingQuery(target));
+        onTextureStorage(texture, target, internalformat, width, height);
+    }
+
+    public void onTextureStorage(int texture, int target, int internalformat, int width, int height) {
+        if (!isTrackedTarget(target)) return;
+        final TextureInfo info = getInfo(texture);
         if (info == null) return;
         info.setTarget(target);
         info.internalFormat = internalformat;
@@ -168,7 +156,6 @@ public class TextureInfoCache {
             return;
         }
 
-        // During splash: lock for thread safety
         lock.lock();
         try {
             cache.remove(id);

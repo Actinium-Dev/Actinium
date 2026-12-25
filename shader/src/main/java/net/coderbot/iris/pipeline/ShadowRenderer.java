@@ -286,21 +286,11 @@ public class ShadowRenderer {
 		final ImmutableList<PackShadowDirectives.DepthSamplingSettings> depthSamplingSettings =
 			shadowDirectives.getDepthSamplingSettings();
 
-		final ImmutableList<PackShadowDirectives.SamplingSettings> colorSamplingSettings =
-			shadowDirectives.getColorSamplingSettings();
-
 		GLSMTextures.glActiveTexture(GL13.GL_TEXTURE4);
 
 		configureDepthSampler(targets.getDepthTexture().getTextureId(), depthSamplingSettings.get(0));
 
 		configureDepthSampler(targets.getDepthTextureNoTranslucents().getTextureId(), depthSamplingSettings.get(1));
-
-		for (int i = 0; i < Math.min(colorSamplingSettings.size(), targets.getNumColorTextures()); i++) {
-			if (targets.get(i) == null) continue;
-			int glTextureId = targets.get(i).getMainTexture();
-
-			configureSampler(glTextureId, colorSamplingSettings.get(i));
-		}
 
 		GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
 	}
@@ -345,6 +335,7 @@ public class ShadowRenderer {
             MipmapPass mipmapPass = (MipmapPass) mipmapPassesArray[mipmapPassIndex];
 			setupMipmappingForTexture(mipmapPass.getTexture(), mipmapPass.getTargetFilteringMode());
 		}
+		targets.generateMainColorMipmaps();
 
 		GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
 	}
@@ -592,6 +583,7 @@ public class ShadowRenderer {
 
 		profiler.endStartSection("build geometry");
 
+		Throwable failure = null;
 		try {
 			setupEntityShadowState(modelView, cameraX, cameraY, cameraZ);
             final var renderedEntitiesListSize = renderedEntitiesList.size();
@@ -600,13 +592,15 @@ public class ShadowRenderer {
                 Entity entity = (Entity) renderedEntitiesListArray[entityIndex];
 				renderManager.renderEntityStatic(entity, tickDelta, false);
 			}
+			renderedShadowEntities = renderedEntitiesList.size();
+		} catch (Throwable thrown) {
+			failure = thrown;
+			throw thrown;
 		} finally {
+			renderedEntitiesList.clear();
 			// The batch hook can fail after setup has entered the entity phase.
-			if (entityShadowPhaseActive) teardownEntityShadowState();
+			if (entityShadowPhaseActive) finishEntityShadowPass(failure);
 		}
-
-		renderedShadowEntities = renderedEntitiesList.size();
-		renderedEntitiesList.clear();
 
 		profiler.endSection();
 	}
@@ -650,6 +644,22 @@ public class ShadowRenderer {
             entityShadowPhaseActive = true;
         } finally {
             if (!entityShadowPhaseActive) restoreEntityShadowState();
+        }
+    }
+
+    private void finishEntityShadowPass(Throwable failure) {
+        if (failure == null) {
+            teardownEntityShadowState();
+            return;
+        }
+        // Phase and matrix changes can request a flush even without the batching mixin.
+        BatchStateGuard.suspend();
+        try {
+            teardownEntityShadowState();
+        } catch (Throwable cleanup) {
+            if (cleanup != failure) failure.addSuppressed(cleanup);
+        } finally {
+            BatchStateGuard.resume();
         }
     }
 

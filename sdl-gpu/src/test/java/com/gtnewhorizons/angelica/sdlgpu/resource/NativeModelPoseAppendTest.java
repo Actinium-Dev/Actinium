@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.resource;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeLayout;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuModelPoseLayout;
 import com.gtnewhorizons.angelica.glsm.streaming.ModelPoseSource;
@@ -22,7 +23,6 @@ import org.lwjgl.sdl.SDL_GPUBufferRegion;
 import org.lwjgl.sdl.SDL_GPUTransferBufferCreateInfo;
 import org.lwjgl.sdl.SDL_GPUTransferBufferLocation;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
@@ -46,8 +46,8 @@ class NativeModelPoseAppendTest {
         final Source source = new Source();
         final Source other = new Source();
         final int partBytes = 5 * GpuCubeLayout.PART_STRIDE;
-        final ByteBuffer input = MemoryUtil.memAlloc(partBytes);
-        final ByteBuffer expected = MemoryUtil.memAlloc(75 * partBytes);
+        final ByteBuffer input = MemoryUtilities.memAlloc(partBytes);
+        final ByteBuffer expected = MemoryUtilities.memAlloc(75 * partBytes);
         FrameManager frames = null;
         ResourceManager resources = null;
         ShaderManager shaders = null;
@@ -157,7 +157,7 @@ class NativeModelPoseAppendTest {
             try {
                 assertEquals(0x12345678, sentinel.getInt(0));
             } finally {
-                MemoryUtil.memFree(sentinel);
+                MemoryUtilities.memFree(sentinel);
             }
             for (int part = 0; part < offset / GpuCubeLayout.PART_STRIDE; part++) {
                 final int start = part * GpuCubeLayout.PART_STRIDE;
@@ -181,9 +181,9 @@ class NativeModelPoseAppendTest {
             }
             source.close();
             other.close();
-            MemoryUtil.memFree(input);
-            MemoryUtil.memFree(expected);
-            MemoryUtil.memFree(actual);
+            MemoryUtilities.memFree(input);
+            MemoryUtilities.memFree(expected);
+            MemoryUtilities.memFree(actual);
             SDL_QuitSubSystem(SDL_INIT_VIDEO);
         }
     }
@@ -195,11 +195,11 @@ class NativeModelPoseAppendTest {
         for (int part = 0; part < selected.length; part++) {
             final int first = part * GpuCubeLayout.PART_STRIDE;
             final int node = selected[part];
-            GpuCubeLayout.writePart(MemoryUtil.memAddress(input) + first, cpu, 0x00D000F0,
+            GpuCubeLayout.writePart(MemoryUtilities.memAddress(input) + first, cpu, 0x00D000F0,
                 0xA1B2C3D4, 0x12345678, 0x1122334455667788L, .0625f);
-            if (node >= 0) GpuCubeLayout.writeLocalPart(MemoryUtil.memAddress(input) + first, node,
+            if (node >= 0) GpuCubeLayout.writeLocalPart(MemoryUtilities.memAddress(input) + first, node,
                 0x00D000F0, 0xA1B2C3D4, 0x12345678, 0x1122334455667788L, .0625f);
-            GpuCubeLayout.writePart(MemoryUtil.memAddress(expected) + offset + first,
+            GpuCubeLayout.writePart(MemoryUtilities.memAddress(expected) + offset + first,
                 node < 0 ? cpu : source.poses[node], 0x00D000F0, 0xA1B2C3D4, 0x12345678, 0x1122334455667788L, .0625f);
             expected.putInt(offset + first + GpuCubeLayout.PART_NODE, input.getInt(first + GpuCubeLayout.PART_NODE));
             expected.putInt(offset + first + GpuCubeLayout.PART_LOCAL_POSE, input.getInt(first + GpuCubeLayout.PART_LOCAL_POSE));
@@ -244,9 +244,9 @@ class NativeModelPoseAppendTest {
     }
 
     private static final class Source implements ModelPoseSource, AutoCloseable {
-        private final ByteBuffer roots = MemoryUtil.memAlloc(128 * GpuModelPoseLayout.ROOT_STRIDE);
-        private final ByteBuffer nodes = MemoryUtil.memAlloc(512 * GpuModelPoseLayout.NODE_STRIDE);
-        private final ByteBuffer order = MemoryUtil.memAlloc(512 * Integer.BYTES);
+        private final ByteBuffer roots = MemoryUtilities.memAlloc(128 * GpuModelPoseLayout.ROOT_STRIDE);
+        private final ByteBuffer nodes = MemoryUtilities.memAlloc(512 * GpuModelPoseLayout.NODE_STRIDE);
+        private final ByteBuffer order = MemoryUtilities.memAlloc(512 * Integer.BYTES);
         private final Matrix4f[] rootMatrices = new Matrix4f[128];
         private final Matrix4f[] poses = new Matrix4f[512];
         private final int[] depths = new int[512];
@@ -261,14 +261,14 @@ class NativeModelPoseAppendTest {
 
         int root(Matrix4f pose) {
             rootMatrices[rootCount] = new Matrix4f(pose);
-            GpuModelPoseLayout.writeRoot(MemoryUtil.memAddress0(roots) + (long) rootCount * GpuModelPoseLayout.ROOT_STRIDE, pose);
+            GpuModelPoseLayout.writeRoot(MemoryUtilities.memAddress0(roots) + (long) rootCount * GpuModelPoseLayout.ROOT_STRIDE, pose);
             version++;
             return rootCount++;
         }
 
         int node(int parent, int root, float offset) {
             final int node = nodeCount++;
-            GpuModelPoseLayout.writeNode(MemoryUtil.memAddress0(nodes) + (long) node * GpuModelPoseLayout.NODE_STRIDE,
+            GpuModelPoseLayout.writeNode(MemoryUtilities.memAddress0(nodes) + (long) node * GpuModelPoseLayout.NODE_STRIDE,
                 offset, -.2f, .3f, .4f, -.5f, .6f, .11f, -.22f, .33f, parent, root, false);
             poses[node] = new Matrix4f(parent < 0 ? rootMatrices[root] : poses[parent])
                 .translate(offset, -.2f, .3f).translate(.4f, -.5f, .6f).rotateZ(.33f).rotateY(-.22f).rotateX(.11f);
@@ -306,9 +306,9 @@ class NativeModelPoseAppendTest {
             return order.position(0).limit(nodeCount * Integer.BYTES);
         }
         @Override public void close() {
-            MemoryUtil.memFree(roots);
-            MemoryUtil.memFree(nodes);
-            MemoryUtil.memFree(order);
+            MemoryUtilities.memFree(roots);
+            MemoryUtilities.memFree(nodes);
+            MemoryUtilities.memFree(order);
         }
     }
 
@@ -398,8 +398,8 @@ class NativeModelPoseAppendTest {
                 }
                 final ByteBuffer mapped = SDL_MapGPUTransferBuffer(handle, transfer, false, bytes);
                 assertNotNull(mapped, SDLError::SDL_GetError);
-                final ByteBuffer result = MemoryUtil.memAlloc(bytes);
-                MemoryUtil.memCopy(mapped, result);
+                final ByteBuffer result = MemoryUtilities.memAlloc(bytes);
+                MemoryUtilities.memCopy(mapped, result);
                 SDL_UnmapGPUTransferBuffer(handle, transfer);
                 return result;
             } finally {

@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureChanges;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResources;
@@ -8,6 +9,7 @@ import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandType;
 import com.gtnewhorizons.angelica.glsm.shader.ProgramBinaryCache;
+import com.gtnewhorizons.angelica.glsm.shader.SpirvShaderTranslator;
 import com.gtnewhorizons.angelica.glsm.stacks.BooleanStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.IntegerStateStack;
 import org.lwjgl.BufferUtils;
@@ -15,7 +17,6 @@ import org.lwjgl.opengl.ARBShaderObjects;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.KHRDebug;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
@@ -127,7 +128,10 @@ public final class GLSMPrograms {
     public static void glShaderSource(int shader, CharSequence source) {
         rejectExitCapture();
         String src = source.toString();
-        // Always rename reserved words for the target GLSL version (e.g. 'sampler' at 460)
+        if (RenderSystem.isGLES() && SpirvShaderTranslator.isGlslEs(src)) {
+            RENDER_BACKEND.shaderSource(shader, src);
+            return;
+        }
         src = GlslTransformUtils.renameReservedWords(src, RENDER_BACKEND.getMinGLSLVersion());
         if (ShaderManager.getInstance().isEnabled()) {
             src = CompatShaderTransformer.transform(src, isFragmentShader(shader));
@@ -285,7 +289,7 @@ public final class GLSMPrograms {
             loc = RENDER_BACKEND.getUniformLocation(program, TEXTURE_RENAMED);
         }
         if (loc == -1) {
-            final String text = MemoryUtil.memUTF8(name);
+            final String text = MemoryUtilities.memUTF8(name);
             final String renamed = GlslTransformUtils.renameReservedWords(text, RENDER_BACKEND.getMinGLSLVersion());
             if (!renamed.equals(text)) loc = RENDER_BACKEND.getUniformLocation(program, renamed);
         }

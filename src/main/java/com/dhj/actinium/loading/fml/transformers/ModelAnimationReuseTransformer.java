@@ -10,15 +10,28 @@ import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
+import zone.rong.mixinbooter.service.ModDiscoverer;
+
+import java.util.function.BooleanSupplier;
 
 /** Routes vanilla render-time animation calls through the prepared-angle scope. */
 public final class ModelAnimationReuseTransformer implements ExplicitClassTransformer {
     private static final Logger LOGGER = LogManager.getLogger("Actinium");
     private static final String HOOK = "com/dhj/actinium/render/model/PreparedModelAnimation";
     private static final String MODEL = "net/minecraft/client/model/ModelBase";
+    private static final String MODEL_BIPED = "net.minecraft.client.model.ModelBiped";
     private static final String RENDER_DESCRIPTOR = "(Lnet/minecraft/entity/Entity;FFFFFF)V";
     private static final String ANGLES_DESCRIPTOR = "(FFFFFFLnet/minecraft/entity/Entity;)V";
     private static final String HOOK_DESCRIPTOR = "(L" + MODEL + ";FFFFFFLnet/minecraft/entity/Entity;)V";
+    private final BooleanSupplier aquaAcrobaticsPresent;
+
+    public ModelAnimationReuseTransformer() {
+        this(() -> ModDiscoverer.isModPresent("aquaacrobatics"));
+    }
+
+    ModelAnimationReuseTransformer(BooleanSupplier aquaAcrobaticsPresent) {
+        this.aquaAcrobaticsPresent = aquaAcrobaticsPresent;
+    }
 
     @Override
     public byte[] transform(byte[] bytes) {
@@ -35,6 +48,11 @@ public final class ModelAnimationReuseTransformer implements ExplicitClassTransf
         }
         if (!(modelClass && VanillaModelAnimationTargets.contains(name))
             && !(transformedModelClass && VanillaModelAnimationTargets.contains(transformedName))) {
+            return bytes;
+        }
+        // Aqua Acrobatics redirects the original angle call to adjust swimming head pitch.
+        if ((MODEL_BIPED.equals(name) || MODEL_BIPED.equals(transformedName))
+            && aquaAcrobaticsPresent.getAsBoolean()) {
             return bytes;
         }
         try {

@@ -5,6 +5,8 @@
   "package": "com.dhj.actinium.mixin",
   "mixins": [
     "vintage.core.startup.MixinResourceReloadCheckpoint",
+    "vintage.core.terrain.AccessorBlockColors",
+    "vintage.core.terrain.MixinBakedQuad",
     "resourcepack.MixinCtmModelLoader",
     "resourcepack.MixinCtmModelDeserializer",
     "resourcepack.item.MixinResourcePackCitModelBakery"

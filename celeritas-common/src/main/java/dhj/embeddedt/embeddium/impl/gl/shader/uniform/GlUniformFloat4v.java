@@ -1,11 +1,10 @@
 package dhj.embeddedt.embeddium.impl.gl.shader.uniform;
 
-import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
-
 import org.lwjgl.BufferUtils;
 
 import java.nio.FloatBuffer;
 
+import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
 
 public class GlUniformFloat4v extends GlUniform<float[]> {
     private final FloatBuffer scratchBuffer = BufferUtils.createFloatBuffer(4);
@@ -21,6 +20,13 @@ public class GlUniformFloat4v extends GlUniform<float[]> {
         }
 
         LWJGL.glUniform4fv(this.index, value);
+    }
+
+    public void setArray(FloatBuffer values) {
+        if (values.remaining() % 4 != 0) {
+            throw new IllegalArgumentException("Expected complete vec4 values");
+        }
+        LWJGL.glUniform4fv(this.index, values);
     }
 
     public void set(float x, float y, float z, float w) {

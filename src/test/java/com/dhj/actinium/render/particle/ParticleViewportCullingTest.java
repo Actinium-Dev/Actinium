@@ -9,13 +9,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Pins the viewport predicate the particle call sites run before anything else.
- *
- * <p>The predicate is unconditional: a batched particle never reaches the vanilla call, so there is
- * no other place where an invisible particle could be dropped, and an external mod adding its own
- * test on top only repeats one bounding-box comparison.</p>
- */
+/** Verifies the viewport predicate used before batching particles in ordinary frames. */
 class ParticleViewportCullingTest {
 
     /** Visible window in camera space, expressed in the viewport's own local coordinates. */

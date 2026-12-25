@@ -2,9 +2,11 @@ package com.dhj.actinium.mixin.features.iris;
 
 import com.gtnewhorizons.angelica.client.rendering.DeferredDrawBatcher;
 import com.gtnewhorizons.angelica.rendering.ParticleRunSplitter;
+import com.gtnewhorizons.angelica.rendering.particles.ParticleIds;
 import com.gtnewhorizons.angelica.rendering.particles.ParticleInstancer;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import net.minecraft.client.particle.Particle;
 import net.minecraft.client.particle.ParticleManager;
 import net.minecraft.entity.Entity;
 import org.spongepowered.asm.mixin.Mixin;
@@ -12,9 +14,16 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(ParticleManager.class)
 public class ParticleManagerIrisMixin {
+    @Inject(method = "spawnEffectParticle", at = @At("RETURN"))
+    private void actinium$tagFactoryParticle(int id, double x, double y, double z, double vx, double vy, double vz,
+                                             int[] arguments, CallbackInfoReturnable<Particle> cir) {
+        ParticleIds.tagFactory(cir.getReturnValue(), id, arguments);
+    }
+
     @WrapMethod(method = "renderParticles")
     private void actinium$renderParticles(Entity entity, float partialTicks, Operation<Void> original) {
         ParticleRunSplitter.renderPass(false, () -> original.call(entity, partialTicks));
@@ -35,8 +44,7 @@ public class ParticleManagerIrisMixin {
     )
     private void actinium$beginParticleRun(Entity entityIn, float partialTicks, CallbackInfo ci) {
         ParticleRunSplitter.beginRun();
-        ParticleInstancer.beginLayer();
-        DeferredDrawBatcher.enter();
+        ParticleRunSplitter.beginBatching(true);
     }
 
     @Inject(

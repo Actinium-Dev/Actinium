@@ -21,7 +21,11 @@ public final class GLESCaps {
             return hasClipCullDistance;
         }
         return switch (cap) {
-            case GL11.GL_LINE_SMOOTH,
+            case GL11.GL_POINT_SMOOTH,
+                 GL11.GL_LINE_SMOOTH,
+                 GL11.GL_LINE_STIPPLE,
+                 GL11.GL_POLYGON_STIPPLE,
+                 GL11.GL_INDEX_LOGIC_OP,
                  GL11.GL_POLYGON_SMOOTH,
                  GL11.GL_COLOR_LOGIC_OP,
                  GL11.GL_POLYGON_OFFSET_POINT,

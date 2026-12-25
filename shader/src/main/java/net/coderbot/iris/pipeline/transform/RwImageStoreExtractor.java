@@ -360,7 +360,7 @@ public final class RwImageStoreExtractor {
         return out;
     }
 
-    private static String extractLayoutFormat(GLSLParser.Fully_specified_typeContext fst) {
+    static String extractLayoutFormat(GLSLParser.Fully_specified_typeContext fst) {
         if (fst.type_qualifier() == null) return null;
         for (var sq : fst.type_qualifier().single_type_qualifier()) {
             final var lq = sq.layout_qualifier();
@@ -380,7 +380,7 @@ public final class RwImageStoreExtractor {
             || s.startsWith("r11f") || s.startsWith("r10");
     }
 
-    private static boolean isImageToken(int t) {
+    static boolean isImageToken(int t) {
         return t == GLSLLexer.IMAGE1D || t == GLSLLexer.IMAGE2D || t == GLSLLexer.IMAGE3D
             || t == GLSLLexer.IIMAGE1D || t == GLSLLexer.IIMAGE2D || t == GLSLLexer.IIMAGE3D
             || t == GLSLLexer.UIMAGE1D || t == GLSLLexer.UIMAGE2D || t == GLSLLexer.UIMAGE3D;

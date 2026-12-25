@@ -101,7 +101,9 @@ class MixinLateTest {
             Set.of(
                 "mixins.actinium.gibbed.json",
                 "mixins.actinium.ichunutil.json",
+                "mixins.actinium.betterportals.json",
                 "mixins.actinium.lumenized.json",
+                "mixins.actinium.replaymod.json",
                 "mixins.actinium.revoui.json",
                 "mixins.actinium.betterfoliage.json",
                 "mixins.actinium.rlfoliage.json",
@@ -124,6 +126,8 @@ class MixinLateTest {
                 "mixins.actinium.dragoncore.json",
                 "mixins.actinium.dsurround.json",
                 "mixins.actinium.mekanism.json",
+                "mixins.actinium.loliasm.json",
+                "mixins.actinium.mekeng.json",
                 "mixins.actinium.libvulpes.json",
                 "mixins.actinium.embers.json",
                 "mixins.actinium.mmce.json",
@@ -133,6 +137,28 @@ class MixinLateTest {
             ),
             Set.copyOf(MixinLate.configsFor(modId -> true, className -> true))
         );
+    }
+
+    @Test
+    void chunkRecoveryRequiresLoliAsmAndItsCrashInterface() {
+        String stateful = "zone.rong.loliasm.common.crashes.IStateful";
+        assertEquals(List.of(), MixinLate.configsFor(id -> false, stateful::equals));
+        assertEquals(List.of(), MixinLate.configsFor("loliasm"::equals, name -> false));
+        assertEquals(List.of("mixins.actinium.loliasm.json"),
+            MixinLate.configsFor("loliasm"::equals, stateful::equals));
+    }
+
+    @Test
+    void gasIndicatorsRequireBothModsAndTheUvLightLoader() {
+        Set<String> mods = Set.of("mekeng", "appliedenergistics2");
+        String bus = "appeng.client.render.cablebus.CableBusModel";
+        String loader = "appeng.client.render.model.UVLModelLoader";
+        Set<String> api = Set.of(bus, loader);
+        assertEquals(List.of(), MixinLate.configsFor("mekeng"::equals, api::contains));
+        assertEquals(List.of(), MixinLate.configsFor("appliedenergistics2"::equals, api::contains));
+        assertEquals(List.of(), MixinLate.configsFor(mods::contains, bus::equals));
+        assertEquals(List.of(), MixinLate.configsFor(mods::contains, loader::equals));
+        assertEquals(List.of("mixins.actinium.mekeng.json"), MixinLate.configsFor(mods::contains, api::contains));
     }
 
     @Test
@@ -163,6 +189,18 @@ class MixinLateTest {
             Set.copyOf(MixinLate.configsFor("galacticraftcore"::equals, Set.of(lander, api)::contains)));
         assertEquals(Set.of(coreConfig, playerConfig),
             Set.copyOf(MixinLate.configsFor("galacticraftcore"::equals, Set.of(lander, player, api)::contains)));
+    }
+
+    @Test
+    void replayCaptureRequiresTheModAndBothRenderHooks() {
+        String blend = "com.replaymod.render.blend.BlendState";
+        String handler = "com.replaymod.render.hooks.EntityRendererHandler";
+        Set<String> hooks = Set.of(blend, handler);
+        assertEquals(Set.of(), Set.copyOf(MixinLate.configsFor(id -> false, hooks::contains)));
+        assertEquals(Set.of(), Set.copyOf(MixinLate.configsFor("replaymod"::equals, blend::equals)));
+        assertEquals(Set.of(), Set.copyOf(MixinLate.configsFor("replaymod"::equals, handler::equals)));
+        assertEquals(Set.of("mixins.actinium.replaymod.json"),
+            Set.copyOf(MixinLate.configsFor("replaymod"::equals, hooks::contains)));
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.streaming;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.ffp.CubeParams;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedGlslHelpers;
@@ -16,7 +17,6 @@ import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL33;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
@@ -81,8 +81,8 @@ class PartDerivedCostGLTest extends GLStateManagerIntegrationFixture {
                     "prepMode=" + scenario.mode + " inverse=" + scenario.inverse + " feedbackByte=" + offset);
             }
         } finally {
-            MemoryUtil.memFree(expected);
-            MemoryUtil.memFree(actual);
+            MemoryUtilities.memFree(expected);
+            MemoryUtilities.memFree(actual);
         }
         final ByteBuffer expectedPixels = scenario.pixels(false);
         final ByteBuffer actualPixels = scenario.pixels(true);
@@ -95,8 +95,8 @@ class PartDerivedCostGLTest extends GLStateManagerIntegrationFixture {
             }
             assertTrue(colored > 0, "The reference draw must produce visible pixels");
         } finally {
-            MemoryUtil.memFree(expectedPixels);
-            MemoryUtil.memFree(actualPixels);
+            MemoryUtilities.memFree(expectedPixels);
+            MemoryUtilities.memFree(actualPixels);
         }
     }
 
@@ -332,15 +332,15 @@ class PartDerivedCostGLTest extends GLStateManagerIntegrationFixture {
             }
             vao = GL30.glGenVertexArrays();
             GL30.glBindVertexArray(vao);
-            final ByteBuffer vertexData = MemoryUtil.memAlloc(UnitCubeMesh.VERTEX_COUNT * UnitCubeMesh.VERTEX_STRIDE);
-            final ByteBuffer indexData = MemoryUtil.memAlloc(INDICES_PER_CUBE * Integer.BYTES);
-            final ByteBuffer referenceData = MemoryUtil.memAlloc(instances * GpuCubeLayout.REFERENCE_STRIDE);
-            final ByteBuffer partData = MemoryUtil.memAlloc(partCount * GpuCubeLayout.PART_STRIDE);
+            final ByteBuffer vertexData = MemoryUtilities.memAlloc(UnitCubeMesh.VERTEX_COUNT * UnitCubeMesh.VERTEX_STRIDE);
+            final ByteBuffer indexData = MemoryUtilities.memAlloc(INDICES_PER_CUBE * Integer.BYTES);
+            final ByteBuffer referenceData = MemoryUtilities.memAlloc(instances * GpuCubeLayout.REFERENCE_STRIDE);
+            final ByteBuffer partData = MemoryUtilities.memAlloc(partCount * GpuCubeLayout.PART_STRIDE);
             final ByteBuffer matrixData = mode == PrepMode.FUSED_SCATTER
-                ? MemoryUtil.memAlloc(partCount * GpuModelPoseLayout.MATRIX_STRIDE) : null;
+                ? MemoryUtilities.memAlloc(partCount * GpuModelPoseLayout.MATRIX_STRIDE) : null;
             final GpuCubeDescriptors geometry = new GpuCubeDescriptors();
             try {
-                UnitCubeMesh.write(MemoryUtil.memAddress(vertexData));
+                UnitCubeMesh.write(MemoryUtilities.memAddress(vertexData));
                 for (int face = 0; face < 6; face++) {
                     for (int corner : new int[] {0, 1, 2, 2, 3, 0}) indexData.putInt(face * 4 + corner);
                 }
@@ -374,15 +374,15 @@ class PartDerivedCostGLTest extends GLStateManagerIntegrationFixture {
                     if (singularNormals && part % 5 == 1) pose.m00(0).m01(0).m02(0);
                     if (singularNormals && part % 5 == 2) pose.m10(0).m11(0).m12(0);
                     if (singularNormals && part % 5 == 3) pose.m20(0).m21(0).m22(0);
-                    final long partAddress = MemoryUtil.memAddress(partData) + (long) part * GpuCubeLayout.PART_STRIDE;
+                    final long partAddress = MemoryUtilities.memAddress(partData) + (long) part * GpuCubeLayout.PART_STRIDE;
                     final float scale = singularNormals && part % 5 == 4 ? 0 : part % 2 == 0 ? 0.875f : -1.125f;
                     GpuCubeLayout.writePart(partAddress, pose, 0x00F000D0, -1, 0, 0, scale);
                     if (matrixData != null) {
-                        GpuModelPoseLayout.writeRoot(MemoryUtil.memAddress(matrixData)
+                        GpuModelPoseLayout.writeRoot(MemoryUtilities.memAddress(matrixData)
                             + (long) part * GpuModelPoseLayout.MATRIX_STRIDE, pose);
                         if (!singularNormals || part % 5 != 0) {
                             GpuCubeLayout.writeLocalPart(partAddress, part, 0x00F000D0, -1, 0, 0, scale);
-                            MemoryUtil.memSet(partAddress, 0, 48);
+                            MemoryUtilities.memSet(partAddress, 0, 48);
                         }
                     }
                     for (int cube = 0; cube < cubesPerPart; cube++) referenceData.putInt(part).putInt(firstCube + cube);
@@ -405,11 +405,11 @@ class PartDerivedCostGLTest extends GLStateManagerIntegrationFixture {
                 GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, (long) partCount * DERIVED_STRIDE, GL15.GL_DYNAMIC_COPY);
                 matrices = matrixData == null ? 0 : buffer(GL43.GL_SHADER_STORAGE_BUFFER, matrixData, GL15.GL_STATIC_DRAW);
             } finally {
-                MemoryUtil.memFree(vertexData);
-                MemoryUtil.memFree(indexData);
-                MemoryUtil.memFree(referenceData);
-                MemoryUtil.memFree(partData);
-                MemoryUtil.memFree(matrixData);
+                MemoryUtilities.memFree(vertexData);
+                MemoryUtilities.memFree(indexData);
+                MemoryUtilities.memFree(referenceData);
+                MemoryUtilities.memFree(partData);
+                MemoryUtilities.memFree(matrixData);
                 geometry.destroy();
             }
             texture = GL11.glGenTextures();
@@ -458,7 +458,7 @@ class PartDerivedCostGLTest extends GLStateManagerIntegrationFixture {
         ByteBuffer capture(boolean prepared) {
             final int bytes = Math.multiplyExact(instances * INDICES_PER_CUBE, FEEDBACK_STRIDE);
             final int output = GL15.glGenBuffers();
-            final ByteBuffer data = MemoryUtil.memAlloc(bytes);
+            final ByteBuffer data = MemoryUtilities.memAlloc(bytes);
             try {
                 bindInputs(prepared);
                 prepare(prepared);
@@ -485,7 +485,7 @@ class PartDerivedCostGLTest extends GLStateManagerIntegrationFixture {
             GL11.glClearColor(0, 0, 0, 0);
             GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
             draw(prepared, false);
-            final ByteBuffer data = MemoryUtil.memAlloc(WINDOW_WIDTH * WINDOW_HEIGHT * 4 * Float.BYTES);
+            final ByteBuffer data = MemoryUtilities.memAlloc(WINDOW_WIDTH * WINDOW_HEIGHT * 4 * Float.BYTES);
             GL11.glReadPixels(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT, GL11.GL_RGBA, GL11.GL_FLOAT, data);
             return data;
         }

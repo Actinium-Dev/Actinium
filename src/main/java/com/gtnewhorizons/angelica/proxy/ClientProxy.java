@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.proxy;
 
+import com.dhj.actinium.compat.rkdream.MenuShaderWarmup;
 import com.dhj.actinium.config.AnimationMode;
 import com.dhj.actinium.config.ManagedEnum;
 import com.dhj.actinium.runtime.ActiniumRuntime;
@@ -29,5 +30,6 @@ public final class ClientProxy {
             return;
         }
         AngelicaJar.configureShaderDiskCache(location.toFile());
+        MenuShaderWarmup.start();
     }
 }
