@@ -16,6 +16,7 @@ public class EntityGatherer {
 
     private final List<Entity>[] entityLists;
     private final Consumer<Entity> addEntity;
+    private final Consumer<Chunk> collectChunk;
 
     @SuppressWarnings("unchecked")
     public EntityGatherer() {
@@ -31,6 +32,16 @@ public class EntityGatherer {
                 }
             }
         };
+        this.collectChunk = this::collectChunk;
+    }
+
+    private void collectChunk(Chunk chunk) {
+        if (!((AccessorChunk)chunk).celeritas$getHasEntities()) return;
+        // A saved chunk can retain hasEntities after its last entity has left.
+        // Keep the chunk's own ordering and multipart entities, including those outside the loaded list.
+        for (ClassInheritanceMultiMap<Entity> map : chunk.getEntityLists()) {
+            if (!map.isEmpty()) map.forEach(addEntity);
+        }
     }
 
     public void clear() {
@@ -40,20 +51,10 @@ public class EntityGatherer {
     }
 
     public List<Entity>[] getLoadedEntityList(WorldClient world) {
-        Consumer<Entity> addEntity = this.addEntity;
         // Iterate directly over chunk entity lists where possible - mods may create multipart entities that are not
         // added to the main loadedEntityList.
         if (world.getChunkProvider() instanceof AccessorChunkProviderClient provider) {
-            var loadedChunks = provider.celeritas$getLoadedChunks();
-            for (Chunk chunk : loadedChunks.values()) {
-                if (!((AccessorChunk)chunk).celeritas$getHasEntities()) {
-                    continue;
-                }
-                ClassInheritanceMultiMap<Entity>[] entityMaps = chunk.getEntityLists();
-                for (ClassInheritanceMultiMap<Entity> map : entityMaps) {
-                    map.forEach(addEntity);
-                }
-            }
+            provider.celeritas$getLoadedChunks().values().forEach(collectChunk);
         } else {
             // Best we can do is the loaded entity list - this will miss some multipart entities
             world.loadedEntityList.forEach(addEntity);
