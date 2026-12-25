@@ -8,7 +8,7 @@ import com.gtnewhorizons.angelica.config.SystemProperties;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.BackendOptions;
 import com.gtnewhorizons.angelica.glsm.backend.BackendStartGuard;
-import com.gtnewhorizons.angelica.glsm.backend.MoltenVK;
+import com.gtnewhorizons.angelica.glsm.backend.MacVulkanDriver;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import dhj.embeddedt.embeddium.api.options.OptionIdentifier;
 import dhj.embeddedt.embeddium.api.options.control.ControlValueFormatter;
@@ -24,6 +24,7 @@ import dhj.embeddedt.embeddium.api.options.structure.OptionImpl;
 import dhj.embeddedt.embeddium.api.options.structure.OptionPage;
 import dhj.embeddedt.embeddium.api.options.structure.StandardOptions;
 import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
+import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions.MacVulkanDriverChoice;
 import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions.SdlGpuDriver;
 import dhj.embeddedt.embeddium.impl.gui.framework.TextComponent;
 import me.flashyreese.mods.reeses_sodium_options.client.gui.SodiumVideoOptionsScreen;
@@ -32,7 +33,6 @@ import org.lwjgl.opengl.GL11;
 
 import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
 import java.util.function.Supplier;
 
 /** Builds the startup graphics settings and the status of the running backend. */
@@ -59,6 +59,7 @@ public final class GraphicsOptionPage {
 
     public static OptionPage create(SodiumGameOptions options) {
         Util.EnumOS platform = Util.getOSType();
+        MacVulkanDriver.Located macVulkan = platform == Util.EnumOS.OSX ? MacVulkanDriver.selected() : null;
         String missingRequirement = SdlGpuBootstrap.missingRequirement();
         boolean sdlAvailable = missingRequirement == null;
         Boolean backendOverride = SystemProperties.SDL_GPU_OVERRIDE;
@@ -102,7 +103,8 @@ public final class GraphicsOptionPage {
                 .add(OptionImpl.createBuilder(SdlGpuDriver.class, options)
                         .setId(OptionIdentifier.create("actinium", "sdl_driver", SdlGpuDriver.class))
                         .setName(TextComponent.translatable("options.actinium.sdl_driver"))
-                        .setTooltip(tooltip("options.actinium.sdl_driver.tooltip", missingRequirement,
+                        .setTooltip(tooltip(macVulkan == null ? "options.actinium.sdl_driver.tooltip"
+                                : "options.actinium.sdl_driver.tooltip.macos", missingRequirement,
                                 SystemProperties.KEY_SDL_GPU_DRIVER, driverOverride))
                         .setControl(option -> driverControl(option, platform, driverOverride))
                         .setBinding((opts, value) -> opts.advanced.renderBackendDriver = value.id(),
@@ -111,6 +113,8 @@ public final class GraphicsOptionPage {
                         .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
                         .setDefaultValue(driverEditable ? SdlGpuDriver.AUTO : null)
                         .build())
+                .addConditionally(macVulkan != null, () -> macVulkanChoice(options, missingRequirement,
+                        macVulkan.source() == MacVulkanDriver.Source.ENV, MacVulkanDriver.kosmicKrispSupported()))
                 .add(OptionImpl.createBuilder(int.class, options)
                         .setId(OptionIdentifier.create("actinium", "sdl_frames_in_flight", int.class))
                         .setName(TextComponent.translatable("options.actinium.sdl_frames_in_flight"))
@@ -162,13 +166,41 @@ public final class GraphicsOptionPage {
                 .setName(TextComponent.translatable("options.actinium.group.graphics_runtime"))
                 .add(readOnly(options, "active", () -> ActiveBackend.DESCRIPTION))
                 .add(readOnly(options, "status", () -> status(options, sdlAvailable, !glEditable)))
-                .addConditionally(platform == Util.EnumOS.OSX, () -> readOnly(options, "moltenvk",
-                        () -> TextComponent.translatable("options.actinium.graphics.moltenvk."
-                                + MoltenVK.source().name().toLowerCase(Locale.ROOT))))
+                .addConditionally(macVulkan != null, () -> readOnly(options, "macvulkan", () -> macVulkanLabel(macVulkan)))
                 .build();
 
         return new OptionPage(StandardOptions.Pages.GRAPHICS,
                 TextComponent.translatable("options.actinium.graphics.page"), List.of(settings, status));
+    }
+
+    static Option<MacVulkanDriverChoice> macVulkanChoice(SodiumGameOptions options, String missingRequirement,
+                                                         boolean envOverride, boolean kosmicKrispSupported) {
+        boolean editable = missingRequirement == null && !envOverride;
+        MacVulkanDriverChoice[] choices = kosmicKrispSupported ? MacVulkanDriverChoice.values()
+                : new MacVulkanDriverChoice[]{MacVulkanDriverChoice.AUTO, MacVulkanDriverChoice.MOLTENVK};
+        String key = "options.actinium.graphics.macvulkan.choice";
+        return OptionImpl.createBuilder(MacVulkanDriverChoice.class, options)
+                .setId(OptionIdentifier.create("actinium", "mac_vulkan_driver", MacVulkanDriverChoice.class))
+                .setName(TextComponent.translatable(key))
+                .setTooltip(tooltip(key + (envOverride ? ".overridden" : ".tooltip"), missingRequirement, null, null))
+                .setControl(option -> new CyclingControl<>(option, MacVulkanDriverChoice.class, choices))
+                .setBinding((opts, value) -> opts.advanced.macVulkanDriver = value,
+                        opts -> !kosmicKrispSupported && opts.advanced.macVulkanDriver == MacVulkanDriverChoice.KOSMICKRISP
+                                ? MacVulkanDriverChoice.AUTO : opts.advanced.macVulkanDriver)
+                .setEnabled(editable)
+                .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                .setDefaultValue(editable ? MacVulkanDriverChoice.AUTO : null)
+                .build();
+    }
+
+    private static TextComponent macVulkanLabel(MacVulkanDriver.Located driver) {
+        return switch (driver.source()) {
+            case ENV -> TextComponent.literal(MacVulkanDriver.ENV_VULKAN_LIBRARY);
+            case NONE -> TextComponent.translatable("options.actinium.graphics.macvulkan.none");
+            case JAR, SYSTEM -> TextComponent.translatable(driver.source() == MacVulkanDriver.Source.JAR
+                            ? "options.actinium.graphics.macvulkan.jar" : "options.actinium.graphics.macvulkan.system",
+                    MacVulkanDriverChoice.of(driver.driver()).getLocalizedName());
+        };
     }
 
     static SdlGpuDriver[] allowedDrivers(Util.EnumOS platform) {

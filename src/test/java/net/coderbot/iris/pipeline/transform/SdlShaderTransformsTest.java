@@ -149,6 +149,102 @@ class SdlShaderTransformsTest {
         assertCompiles(format(transformer), GL43.GL_COMPUTE_SHADER);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"texelFetchOffset(voxelSampler, ivec3(0), 0, ivec3(1))", "textureQueryLevels(voxelSampler)"})
+    void unsupportedIntegerReadsAreRejectedBeforeRewriting(String read) {
+        SamplerToStorageImageRewriter.setActiveCandidates(Set.of(
+            new SamplerToStorageImageRewriter.Candidate("voxelSampler", "voxelImage", "r16ui", 3, false)));
+        Transformer stage = parse("uniform usampler3D voxelSampler; void main() { " + read + "; }");
+        assertThrows(IllegalArgumentException.class, () -> SamplerToStorageImageRewriter.transformGrouped(
+            Map.of(PatchShaderType.FRAGMENT, stage), null));
+        assertEquals(GLSLLexer.USAMPLER3D, stage.findType("voxelSampler"));
+    }
+
+    @Test
+    void sizeOnlyReadKeepsTheExplicitImageBinding() {
+        SamplerToStorageImageRewriter.setActiveCandidates(Set.of(
+            new SamplerToStorageImageRewriter.Candidate("voxelSampler", "voxelImage", "r16ui", 3, false)));
+        Transformer fragment = parse("""
+            #version 460 core
+            uniform usampler3D voxelSampler;
+            layout(binding = 3) writeonly uniform uimage3D voxelImage;
+            layout(location = 0) out vec4 color;
+            void main() { color = vec4(vec3(textureSize(voxelSampler, (0))), 1.0); }
+            """);
+        SamplerToStorageImageRewriter.transformGrouped(Map.of(PatchShaderType.FRAGMENT, fragment), null);
+        String raster = format(fragment);
+        assertReadonlyVolume(raster);
+        assertTrue(calls(raster).stream().anyMatch("imageSize"::equals));
+        assertCompiles(raster, GL20.GL_FRAGMENT_SHADER);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"voxelImage, outputImage", "outputImage, voxelImage"})
+    void onlyTheSampledImageInAGroupedDeclarationBecomesReadable(String images) {
+        SamplerToStorageImageRewriter.setActiveCandidates(Set.of(
+            new SamplerToStorageImageRewriter.Candidate("voxelSampler", "voxelImage", "r16ui", 3, false)));
+        Transformer compute = parse("""
+            #version 460 core
+            layout(local_size_x = 1) in;
+            uniform usampler3D voxelSampler;
+            writeonly uniform uimage3D %s;
+            void main() { imageStore(outputImage, ivec3(0), texelFetch(voxelSampler, ivec3(0), 0)); }
+            """.formatted(images));
+        SamplerToStorageImageRewriter.transformGrouped(Map.of(PatchShaderType.COMPUTE, compute), null);
+        String source = format(compute);
+        var tree = ShaderParser.parseShader(source).full();
+        var input = GlslAstHelpers.enclosingOfType(declarator(tree, "voxelImage"), GLSLParser.Single_declarationContext.class);
+        var output = GlslAstHelpers.enclosingOfType(declarator(tree, "outputImage"), GLSLParser.Single_declarationContext.class);
+        assertEquals("r16ui", RwImageStoreExtractor.extractLayoutFormat(input.fully_specified_type()));
+        assertNull(RwImageStoreExtractor.extractLayoutFormat(output.fully_specified_type()));
+        assertCompiles(source, GL43.GL_COMPUTE_SHADER);
+    }
+
+    @Test
+    void vertexReplayKeepsRasterLoadsOfTheWrittenVolume() {
+        SamplerToStorageImageRewriter.setActiveCandidates(Set.of(
+            new SamplerToStorageImageRewriter.Candidate("voxelSampler", "voxelImage", "r16ui", 3, false)));
+        Transformer vertex = parse("""
+            #version 460 core
+            layout(location = 1) in vec3 position;
+            uniform usampler3D voxelSampler;
+            layout(binding = 3) writeonly uniform uimage3D voxelImage;
+            void main() {
+                uint sampleValue = texelFetch(voxelSampler, textureSize(voxelSampler, 0) - 1, 0).x;
+                imageStore(voxelImage, ivec3(position), uvec4(sampleValue + 1u));
+                gl_Position = vec4(position, float(sampleValue));
+            }
+            """);
+        SamplerToStorageImageRewriter.transformGrouped(Map.of(PatchShaderType.VERTEX, vertex), null);
+        EnumMap<PatchShaderType, String> stages = new EnumMap<>(PatchShaderType.class);
+        stages.put(PatchShaderType.VERTEX, format(vertex));
+        ShaderTransformer.extractRwImageStores(stages, Patch.ATTRIBUTES, image -> true);
+
+        String raster = stages.get(PatchShaderType.VERTEX);
+        String replay = stages.get(PatchShaderType.COMPUTE);
+        assertReadonlyVolume(raster);
+        assertEquals(List.of("imageLoad", "imageSize"), calls(raster).stream().filter(name -> name.startsWith("image")).toList());
+        assertEquals(List.of("voxelImage"), RwImageStoreExtractor.parseVertexReplayImages(replay));
+        assertTrue(calls(replay).stream().anyMatch("imageStore"::equals));
+        assertCompiles(raster, GL20.GL_VERTEX_SHADER);
+        assertCompiles(replay, GL43.GL_COMPUTE_SHADER);
+    }
+
+    private static void assertReadonlyVolume(String source) {
+        Transformer stage = parse(source);
+        assertEquals(0, stage.findType("voxelSampler"));
+        assertEquals(GLSLLexer.UIMAGE3D, stage.findType("voxelImage"));
+        stage.mutateTree(tree -> {
+            final var declaration = GlslAstHelpers.enclosingOfType(declarator(tree, "voxelImage"), GLSLParser.Single_declarationContext.class);
+            final var type = declaration.fully_specified_type();
+            assertEquals("r16ui", RwImageStoreExtractor.extractLayoutFormat(type));
+            final var qualifiers = type.type_qualifier().single_type_qualifier();
+            assertTrue(qualifiers.stream().anyMatch(q -> q.storage_qualifier() != null && q.storage_qualifier().READONLY() != null));
+            assertEquals(List.of("3"), GlslAstHelpers.collectAll(type, GLSLParser.Layout_qualifier_idContext.class).stream()
+                .filter(id -> id.IDENTIFIER().getText().equals("binding")).map(id -> id.constant_expression().getText()).toList());
+        });
+    }
+
     @Test
     void localAccumulatorIsInitializedAndExplicitInitializersAndArraysArePreserved() {
         Transformer transformer = parse("""
@@ -217,6 +313,29 @@ class SdlShaderTransformsTest {
             RwImageStoreExtractor.parseSentinel(compute));
         assertTrue(calls(compute).stream().anyMatch(name -> name.equals("imageStore")));
         assertFalse(calls(stages.get(stage)).stream().anyMatch(name -> name.equals("imageStore")));
+        assertCompiles(compute, GL43.GL_COMPUTE_SHADER);
+    }
+
+    @Test
+    void compositeReadsTheSignedImageUpdatedByItsComputePass() {
+        var stages = new EnumMap<PatchShaderType, String>(PatchShaderType.class);
+        stages.put(PatchShaderType.FRAGMENT, """
+            #version 460 core
+            layout(r32i) uniform iimage2D history;
+            layout(location = 0) out vec4 color;
+            void main() {
+                ivec2 pixel = ivec2(gl_FragCoord.xy);
+                ivec4 previous = imageLoad(history, pixel);
+                imageStore(history, pixel, previous + ivec4(1));
+                color = vec4(previous);
+            }
+            """);
+        ShaderTransformer.extractRwImageStores(stages, Patch.COMPOSITE, image -> true);
+        String raster = stages.get(PatchShaderType.FRAGMENT);
+        String compute = stages.get(PatchShaderType.COMPUTE);
+        assertEquals(List.of("imageLoad"), calls(raster).stream().filter(name -> name.startsWith("image")).toList());
+        assertEquals(List.of("imageLoad", "imageStore"), calls(compute).stream().filter(name -> name.startsWith("image")).toList());
+        assertCompiles(raster, GL20.GL_FRAGMENT_SHADER);
         assertCompiles(compute, GL43.GL_COMPUTE_SHADER);
     }
 

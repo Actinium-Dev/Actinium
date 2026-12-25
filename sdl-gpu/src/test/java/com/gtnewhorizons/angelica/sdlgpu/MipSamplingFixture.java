@@ -88,7 +88,7 @@ abstract class MipSamplingFixture {
         programs.clear();
     }
 
-    private int texture(int target) {
+    int texture(int target) {
         int id = backend.genTextures();
         textures.add(id);
         backend.bindTexture(target, id);
@@ -97,16 +97,17 @@ abstract class MipSamplingFixture {
         return id;
     }
 
-    private void attach(int program, int stage, String source) {
+    int attach(int program, int stage, String source) {
         int shader = backend.createShader(stage);
         backend.shaderSource(shader, source);
         backend.compileShader(shader);
         assertEquals(GL11.GL_TRUE, backend.getShaderi(shader, GL20.GL_COMPILE_STATUS), () -> backend.getShaderInfoLog(shader, 4096));
         backend.attachShader(program, shader);
         backend.deleteShader(shader);
+        return shader;
     }
 
-    private void use(int program) {
+    void use(int program) {
         programs.add(program);
         backend.linkProgram(program);
         assertEquals(GL11.GL_TRUE, backend.getProgrami(program, GL20.GL_LINK_STATUS), () -> backend.getProgramInfoLog(program, 4096));

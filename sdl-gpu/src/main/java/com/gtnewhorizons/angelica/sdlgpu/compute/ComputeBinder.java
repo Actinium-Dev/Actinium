@@ -85,7 +85,6 @@ public final class ComputeBinder implements ComputeDispatchSink {
         frameManager.endRenderPassIfActive(FrameManager.PASS_END_COMPUTE);
         frameManager.endCopyPassIfActive();
         final ShaderManager.ComputeBindingMap map = prog.computeBindingMap;
-        final int[] samplerSlots = map.samplerGlSlots();
         final int[] rwTexSlots = map.rwStorageTextureGlSlots();
         final int[] roBufSlots = storage == null ? map.roSsboGlSlots() : storage.readers;
         final int[] rwBufSlots = storage == null ? map.rwSsboGlSlots() : storage.writers;
@@ -96,9 +95,14 @@ public final class ComputeBinder implements ComputeDispatchSink {
         boolean opened = false;
         long pass = 0;
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            if (images != null) images.prepare(st, prog, oneGroup, imageClears, samplerOverrides, movedSamplerCopies);
             prepareSamplers(st, prog);
-            final long pipeline = images == null || storage != null ? prog.sdlComputePipeline : shaderManager.computePipeline(prog, images.aliases);
+            if (images != null) {
+                final int generation = st.samplerBindGen;
+                images.prepare(st, prog, oneGroup, imageClears, samplerOverrides, movedSamplerCopies);
+                if (generation != st.samplerBindGen) prepareSamplers(st, prog);
+            }
+            final long pipeline = images == null || storage != null ? prog.sdlComputePipeline
+                : images.selectPipeline(st, prog, shaderManager, samplerBinder.requiresSeparateSamplerLayout());
             if (pipeline == 0) return 0;
             final SDL_GPUStorageTextureReadWriteBinding.Buffer rwTex;
             if (rwTexSlots.length == 0) {
@@ -126,11 +130,13 @@ public final class ComputeBinder implements ComputeDispatchSink {
             frameManager.noteComputePassBegun();
             if (rwTex != null) {
                 for (int i = 0; i < rwTex.limit(); i++) {
-                    resourceManager.markTextureWritten(MemoryAccess.getAddress(rwTex.address(i) + SDL_GPUStorageTextureReadWriteBinding.TEXTURE));
+                    final long handle = MemoryAccess.getAddress(rwTex.address(i) + SDL_GPUStorageTextureReadWriteBinding.TEXTURE);
+                    resourceManager.markTextureWritten(handle);
+                    resourceManager.markTextureContentDefined(handle);
                 }
             }
 
-            final boolean ok = bindComputeSamplers(st, prog, pass, samplerSlots, map.samplerNames(), stack)
+            final boolean ok = bindComputeSamplers(st, prog, pass, images, stack)
                 && bindRoStorageTextures(st, prog, pass, map, images, stack)
                 && (!bindRoBuffers || bindRoStorageBuffers(st, pass, roBufSlots, stack));
             if (!ok) return 0;
@@ -203,7 +209,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
             final long pass = st.computeBatchPass;
             final ShaderManager.ComputeBindingMap map = prog.computeBindingMap;
             try (MemoryStack stack = MemoryStack.stackPush()) {
-                final boolean ok = bindComputeSamplers(st, prog, pass, map.samplerGlSlots(), map.samplerNames(), stack)
+                final boolean ok = bindComputeSamplers(st, prog, pass, null, stack)
                     && bindRoStorageBuffers(st, pass, map.roSsboGlSlots(), stack);
                 if (!ok) return;
             }
@@ -293,9 +299,8 @@ public final class ComputeBinder implements ComputeDispatchSink {
         if (pass == 0) return false;
         final ShaderManager.ProgramObject prog = shaderManager.getProgram(st.boundProgram);
         if (prog == null || !prog.linked) return false;
-        final ShaderManager.ComputeBindingMap map = prog.computeBindingMap;
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            return bindComputeSamplers(st, prog, pass, map.samplerGlSlots(), map.samplerNames(), stack);
+            return bindComputeSamplers(st, prog, pass, activeImages.get(), stack);
         }
     }
 
@@ -397,13 +402,17 @@ public final class ComputeBinder implements ComputeDispatchSink {
                 }
                 warnMissingBinding(st, "RW storage image unit", unit, false);
             }
-            buf.get(i).texture(handle).mip_level(images.writeMips[i]).layer(images.writeLayers[i]).cycle(false);
+            final int slot = images.imageSlot(i, map.rwStorageTextureNames(), true);
+            buf.get(slot).texture(handle).mip_level(images.writeMips[i]).layer(images.writeLayers[i]).cycle(false);
         }
         buf.position(0);
         return buf;
     }
 
     void prepareTexture(ContextState st, int texture) {
+        if (texture != 0 && FBOClearTracker.hasPendingClears(st)) {
+            imageClears.materializePendingClearForTexture(st, resourceManager.getTextureHandle(texture));
+        }
         samplerBinder.prepareTexture(st, texture);
     }
 
@@ -416,11 +425,15 @@ public final class ComputeBinder implements ComputeDispatchSink {
         }
     }
 
-    private boolean bindComputeSamplers(ContextState st, ShaderManager.ProgramObject prog, long pass, int[] units, String[] names, MemoryStack stack) {
+    private boolean bindComputeSamplers(ContextState st, ShaderManager.ProgramObject prog, long pass, ComputeImageBindings images, MemoryStack stack) {
+        final var variant = images == null ? null : images.variant;
+        final var map = variant == null ? prog.computeBindingMap : variant.bindingMap;
+        final int[] units = map.samplerGlSlots();
         if (units.length == 0) return true;
+        final String[] names = map.samplerNames();
         final SDL_GPUTextureSamplerBinding.Buffer buf = SDL_GPUTextureSamplerBinding.calloc(units.length, stack);
-        final int integerSamplers = prog.computeIntegerSamplers;
-        final int signedIntegerSamplers = prog.computeSignedIntegerSamplers;
+        final int integerSamplers = variant == null ? prog.computeIntegerSamplers : variant.computeIntegerSamplers;
+        final int signedIntegerSamplers = variant == null ? prog.computeSignedIntegerSamplers : variant.computeSignedIntegerSamplers;
         final PointerBuffer integerTextures = integerSamplers == 0 ? null : stack.mallocPointer(Integer.bitCount(integerSamplers));
         for (int i = 0; i < units.length; i++) {
             final int unit = resolveUnit(prog.samplerTextureUnits, names, i, units[i]);
@@ -463,7 +476,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
         buf.position(0);
         SDL_BindGPUComputeSamplers(pass, 0, buf);
         if (integerTextures != null) SDL_BindGPUComputeStorageTextures(pass,
-            prog.computeBindingMap.roStorageTextureNames().length, integerTextures.flip());
+            map.roStorageTextureNames().length, integerTextures.flip());
         return true;
     }
 
@@ -530,7 +543,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
                 warnMissingBinding(st, kind, unit, handle == 0);
                 if (handle == 0) return false;
             }
-            ptrs.put(i, handle);
+            ptrs.put(images.imageSlot(i, map.roStorageTextureNames(), false), handle);
         }
         SDL_BindGPUComputeStorageTextures(pass, 0, ptrs);
         return true;

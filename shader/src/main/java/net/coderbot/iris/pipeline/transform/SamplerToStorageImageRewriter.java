@@ -1,6 +1,9 @@
 package net.coderbot.iris.pipeline.transform;
 
+import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
+import com.gtnewhorizons.angelica.glsm.texture.StorageImageReads;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.coderbot.iris.gl.image.ImageInformation;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
@@ -10,13 +13,11 @@ import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLLexer;
 import org.taumc.glsl.grammar.GLSLParser;
 
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
 public final class SamplerToStorageImageRewriter {
-
 
     public record Candidate(String samplerName, String imageName, String layoutQualifier, int dim, boolean signedInt) {}
 
@@ -71,53 +72,67 @@ public final class SamplerToStorageImageRewriter {
                 for (var call : GlslAstHelpers.collectAll(tree, GLSLParser.Postfix_expressionContext.class)) {
                     final String function = GlslAstHelpers.extractCallName(call);
                     if (function == null || !candidate.samplerName.equals(GlslAstHelpers.firstArgIdentifier(call))) continue;
-                    final List<GLSLParser.Assignment_expressionContext> args = GlslAstHelpers.argsOf(call);
-                    final int lodIndex = switch (function) {
-                        case "texelFetch" -> 2;
-                        case "textureSize" -> 1;
-                        default -> throw new IllegalArgumentException("SDL_GPU integer image " + candidate.imageName
-                            + " cannot use sampler operation " + function);
-                    };
-                    if (args.size() != lodIndex + 1 || !isZeroLod(args.get(lodIndex))) {
+                    if (!StorageImageReads.isLevelZeroRead(function, GlslAstHelpers.argsOf(call))) {
                         throw new IllegalArgumentException("SDL_GPU integer image " + candidate.imageName
-                            + " requires LOD 0 for " + function);
+                            + " supports only texelFetch and textureSize at LOD 0, found " + call.getText());
                     }
                 }
             });
         }
     }
 
-    private static boolean isZeroLod(GLSLParser.Assignment_expressionContext argument) {
-        final String expression = argument.getText().replace("(", "").replace(")", "");
-        return expression.equals("0") || expression.equals("0u") || expression.equals("0U");
-    }
-
     private static void applyCandidate(Map<PatchShaderType, Transformer> trees, Candidate candidate) {
         for (Transformer transformer : trees.values()) {
             if (transformer == null || transformer.findType(candidate.samplerName) != samplerType(candidate)) continue;
             final String imageType = (candidate.signedInt ? "iimage" : "uimage") + candidate.dim + "D";
-            final int existing = transformer.findType(candidate.imageName);
-            if (existing == 0) {
+            transformer.mutateTree(tree -> {
+                if (makeReadable(tree, candidate, imageType)) return;
                 transformer.variable = null;
                 transformer.injectVariable("layout(" + candidate.layoutQualifier + ") readonly uniform " + imageType + " " + candidate.imageName + ";");
-            } else {
-                final int expected = ShaderParser.parseSnippet(imageType, GLSLParser::type_specifier_nonarray).getStart().getType();
-                if (existing != expected) {
-                    throw new IllegalArgumentException("SDL_GPU integer image " + candidate.imageName + " has an incompatible declaration");
-                }
-                transformer.mutateTree(tree -> {
-                    for (var declaration : GlslAstHelpers.collectAll(tree, GLSLParser.Single_declarationContext.class)) {
-                        if (declaration.typeless_declaration() == null || declaration.typeless_declaration().IDENTIFIER() == null
-                            || !candidate.imageName.equals(declaration.typeless_declaration().IDENTIFIER().getText())) continue;
-                        final var qualifiers = declaration.fully_specified_type().type_qualifier();
-                        if (qualifiers != null) qualifiers.children.removeIf(qualifier -> qualifier.getText().equals("writeonly"));
-                    }
-                });
-            }
+            });
             transformer.removeVariable(candidate.samplerName);
             transformer.rename(candidate.samplerName, candidate.imageName);
             rewriteImageCalls(transformer, candidate.imageName);
         }
+    }
+
+    private static boolean makeReadable(GLSLParser.Translation_unitContext tree, Candidate candidate, String imageType) {
+        boolean written = false;
+        for (var call : GlslAstHelpers.collectAll(tree, GLSLParser.Postfix_expressionContext.class)) {
+            final String function = GlslAstHelpers.extractCallName(call);
+            if (function != null && RwImageStoreExtractor.RW_CALLS.contains(function)
+                && candidate.imageName.equals(GlslAstHelpers.firstArgIdentifier(call))) {
+                written = true;
+                break;
+            }
+        }
+        final var declarations = tree.children.listIterator();
+        while (declarations.hasNext()) {
+            if (!(declarations.next() instanceof GLSLParser.External_declarationContext external) || external.declaration() == null) continue;
+            final var list = external.declaration().init_declarator_list();
+            if (list == null || list.single_declaration() == null) continue;
+            final var type = list.single_declaration().fully_specified_type();
+            final var variables = ShaderIndex.declarators(list);
+            for (var variable : variables) {
+                if (variable.IDENTIFIER() == null || !candidate.imageName.equals(variable.IDENTIFIER().getText())) continue;
+                if (variable.array_specifier() != null || !imageType.equals(type.type_specifier().getText())
+                    || !ShaderIndex.hasStorageQualifier(type.type_qualifier(), "uniform")) {
+                    throw new IllegalArgumentException("SDL_GPU integer image " + candidate.imageName + " has an incompatible declaration");
+                }
+                final String qualifiers = RwImageStoreExtractor.readableQualifiers(type.type_qualifier(), candidate.layoutQualifier, written);
+                // Siblings can still be write-only even when this image becomes readable.
+                declarations.remove();
+                for (var sibling : variables) {
+                    final String prefix = sibling == variable ? qualifiers + imageType : GlslTransformUtils.getFormattedShader(type, "").trim();
+                    final String source = prefix + " " + GlslTransformUtils.getFormattedShader(sibling, "").trim() + ";";
+                    final var replacement = ShaderParser.parseSnippet(source, GLSLParser::external_declaration);
+                    replacement.setParent(tree);
+                    declarations.add(replacement);
+                }
+                return true;
+            }
+        }
+        return false;
     }
 
     private static int lexerTypeForUSampler(int dim) {
@@ -140,7 +155,10 @@ public final class SamplerToStorageImageRewriter {
 
     private static void rewriteImageCalls(Transformer transformer, String imageName) {
         transformer.mutateTree(tree -> {
-            for (var call : GlslAstHelpers.collectAll(tree, GLSLParser.Postfix_expressionContext.class)) {
+            final var calls = GlslAstHelpers.collectAll(tree, GLSLParser.Postfix_expressionContext.class);
+            // Rewrite nested textureSize calls before replacing their enclosing texelFetch.
+            for (int i = calls.size() - 1; i >= 0; i--) {
+                final var call = calls.get(i);
                 final String function = GlslAstHelpers.extractCallName(call);
                 if (function == null || !imageName.equals(GlslAstHelpers.firstArgIdentifier(call))) continue;
                 final String replacement = switch (function) {

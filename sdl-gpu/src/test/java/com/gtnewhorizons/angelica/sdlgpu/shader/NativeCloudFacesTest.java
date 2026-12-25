@@ -154,12 +154,13 @@ class NativeCloudFacesTest {
         try {
             BackendOptions.latch(BackendOptions.configSdlGpu(), BackendOptions.configDriver(), BackendOptions.configGlVersion(), precise);
             ShaderDiskCache.configure(cache, "cloud-faces");
-            final var key = prewarm ? ShaderManager.prewarmKey(vertex, GL20.GL_VERTEX_SHADER, null, null)
+            final boolean positionChain = precise && SDLGPUGate.device().isVulkan();
+            final var key = prewarm ? ShaderManager.prewarmKey(vertex, GL20.GL_VERTEX_SHADER, null, null, positionChain)
                 : ShaderManager.transformDiskKey(vertex, GL20.GL_VERTEX_SHADER, null, null);
             assertNull(ShaderDiskCache.get(key));
             final ByteBuffer cold = draw(vertex, fragment, textured, prewarm, false);
             checkBounds(cold, label + "_cold");
-            checkVertexCache(key, prewarm);
+            checkVertexCache(key, prewarm, positionChain);
             ShaderManager.clearPrewarmCache();
             final ByteBuffer warm = draw(vertex, fragment, textured, prewarm, false);
             checkBounds(warm, label + "_warm");
@@ -172,13 +173,13 @@ class NativeCloudFacesTest {
         }
     }
 
-    private static void checkVertexCache(ShaderDiskCache.Key key, boolean prewarm) {
+    private static void checkVertexCache(ShaderDiskCache.Key key, boolean prewarm, boolean positionChain) {
         byte[] stage = ShaderDiskCache.get(key);
         assertNotNull(stage, "Missing vertex cache entry");
         if (!prewarm) {
             final var transform = ShaderStageSerializer.decodeTransform(stage);
             assertNotNull(transform, "Invalid vertex transform");
-            stage = ShaderDiskCache.get(ShaderManager.stageKey(transform.source(), GL20.GL_VERTEX_SHADER));
+            stage = ShaderDiskCache.get(ShaderManager.stageKey(transform.source(), GL20.GL_VERTEX_SHADER, positionChain));
             assertNotNull(stage, "Missing compiled vertex stage");
         }
         assertNotNull(ShaderStageSerializer.decode(stage), "Invalid compiled vertex stage");

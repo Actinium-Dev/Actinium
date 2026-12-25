@@ -328,6 +328,8 @@ public final class ContextState {
     public final long[] computeBatchRwBufs = new long[MAX_INDEXED_BUFFERS];
     public final long[] computeBatchRwTexs = new long[MAX_IMAGE_UNITS];
     public final int[] computeBatchRwTexLevels = new int[MAX_IMAGE_UNITS];
+    public final int[] computeAliasImageBySampler = new int[MAX_SAMPLERS];
+    public final int[] computeAliasFormatByImage = new int[MAX_IMAGE_UNITS];
 
     public final MappedRange mappingScratch = new MappedRange();
 
@@ -390,7 +392,6 @@ public final class ContextState {
     public final LongArrayList samplerFlushColorHandles = new LongArrayList();
     public final IntArrayList samplerFlushColorGlIds = new IntArrayList();
     public final LongArrayList samplerFlushDepthHandles = new LongArrayList();
-    public final IntArrayList samplerFlushDepthGlIds = new IntArrayList();
 
     public boolean[] materializeFlushConsumed = new boolean[MAX_COLOR_ATTACHMENTS * 4];
     public final int[] materializeFlushBatchIdx = new int[MAX_COLOR_ATTACHMENTS];

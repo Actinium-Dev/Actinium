@@ -2,6 +2,7 @@ package com.dhj.actinium.startup;
 
 import com.dhj.actinium.startup.SdlGpuBootstrap.StartupSettings;
 import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions.AdvancedSettings;
+import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions.MacVulkanDriverChoice;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -16,6 +17,7 @@ class SdlGpuBootstrapTest {
         List<Consumer<AdvancedSettings>> changes = List.of(
             options -> options.renderBackendSdlGpu = true,
             options -> options.renderBackendDriver = "vulkan",
+            options -> options.macVulkanDriver = MacVulkanDriverChoice.MOLTENVK,
             options -> options.glVersion = 45,
             options -> options.sdlGpuFramesInFlight = 1,
             options -> options.sdlGpuPresenterThread = false,

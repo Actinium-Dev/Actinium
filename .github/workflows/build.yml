@@ -70,3 +70,9 @@ jobs:
         path: build/libs/actinium-moltenvk-*.jar
         archive: false
         if-no-files-found: error
+    - name: Upload KosmicKrisp JAR
+      uses: actions/upload-artifact@v7
+      with:
+        path: build/libs/actinium-kosmickrisp-*.jar
+        archive: false
+        if-no-files-found: error

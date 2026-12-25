@@ -2,6 +2,7 @@ package net.coderbot.iris.pipeline.transform;
 
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import com.gtnewhorizons.angelica.glsm.texture.StorageImageReads;
 import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
@@ -44,7 +45,13 @@ public final class RwImageStoreExtractor {
 
     public record Result(String strippedSource, String computeSource, Set<String> writtenImages, RwExtractMode mode, Set<String> atomicImages) {}
 
-    public record ImageDecl(String name, String glslType, String layoutFormat) {}
+    public record ImageDecl(String name, String glslType, String layoutFormat) {
+        private String storageFormat() {
+            final ImageInformation info = activeCustomImages.get(name);
+            final InternalTextureFormat format = info == null ? null : info.internalTextureFormat();
+            return format == null ? layoutFormat : format.name().toLowerCase(Locale.ROOT);
+        }
+    }
 
     public static class UnknownAttributeException extends RuntimeException {
         public UnknownAttributeException(String msg) { super(msg); }
@@ -88,7 +95,7 @@ public final class RwImageStoreExtractor {
         return String.join(",", atomicCustomImages);
     }
 
-    private static final Set<String> RW_CALLS = Set.of(
+    static final Set<String> RW_CALLS = Set.of(
         "imageStore",
         "imageAtomicAdd", "imageAtomicAnd", "imageAtomicOr", "imageAtomicXor",
         "imageAtomicMin", "imageAtomicMax", "imageAtomicExchange", "imageAtomicCompSwap"
@@ -361,23 +368,28 @@ public final class RwImageStoreExtractor {
     }
 
     static String extractLayoutFormat(GLSLParser.Fully_specified_typeContext fst) {
-        if (fst.type_qualifier() == null) return null;
-        for (var sq : fst.type_qualifier().single_type_qualifier()) {
-            final var lq = sq.layout_qualifier();
-            if (lq == null || lq.layout_qualifier_id_list() == null) continue;
-            for (var id : lq.layout_qualifier_id_list().layout_qualifier_id()) {
-                if (id.IDENTIFIER() == null) continue;
-                final String text = id.IDENTIFIER().getText();
-                if (isImageFormat(text)) return text;
-            }
-        }
-        return null;
+        return StorageImageReads.formatQualifier(fst.type_qualifier());
     }
 
-    private static boolean isImageFormat(String s) {
-        return s.startsWith("rgba") || s.startsWith("rgb") || s.startsWith("rg")
-            || s.startsWith("r32") || s.startsWith("r16") || s.startsWith("r8")
-            || s.startsWith("r11f") || s.startsWith("r10");
+    static String readableQualifiers(GLSLParser.Type_qualifierContext qualifiers, String format, boolean written) {
+        final StringBuilder result = new StringBuilder();
+        boolean needsFormat = StorageImageReads.formatQualifier(qualifiers) == null;
+        for (var qualifier : qualifiers.single_type_qualifier()) {
+            if (needsFormat && qualifier.layout_qualifier() != null) {
+                final var layout = qualifier.layout_qualifier().layout_qualifier_id_list();
+                result.append("layout(").append(format).append(", ").append(layout.getText()).append(") ");
+                needsFormat = false;
+                continue;
+            }
+            final var storage = qualifier.storage_qualifier();
+            if (storage != null) {
+                if (storage.WRITEONLY() != null || storage.READONLY() != null) continue;
+                if (!written && storage.UNIFORM() != null) result.append("readonly ");
+            }
+            result.append(qualifier.getText()).append(' ');
+        }
+        if (needsFormat) result.insert(0, "layout(" + format + ") ");
+        return result.toString();
     }
 
     static boolean isImageToken(int t) {
@@ -410,6 +422,11 @@ public final class RwImageStoreExtractor {
 
     private static String buildRasterOutputViaSourceSlicing(String source, ObjectArrayList<GLSLParser.Single_declarationContext> decls, ObjectArrayList<GLSLParser.Postfix_expressionContext> exprs, Set<String> writtenImages, Map<String, ImageDecl> declared, RwExtractMode mode) {
         final ObjectArrayList<SourceEdit> edits = new ObjectArrayList<>();
+        final Set<String> readImages = new ObjectLinkedOpenHashSet<>();
+        for (var expr : exprs) {
+            final String call = GlslAstHelpers.extractCallName(expr);
+            if ("imageLoad".equals(call) || "imageSize".equals(call)) readImages.add(GlslAstHelpers.firstArgIdentifier(expr));
+        }
         final var declsSize = decls.size();
         final Object[] declsArray = decls.elements();
         for (int declIndex = 0; declIndex < declsSize; declIndex++) {
@@ -419,7 +436,17 @@ public final class RwImageStoreExtractor {
             if (!writtenImages.contains(name)) continue;
             final var ext = GlslAstHelpers.enclosingOfType(decl, GLSLParser.External_declarationContext.class);
             if (ext == null) continue;
-            edits.add(rangeOf(ext));
+            final ImageDecl image = declared.get(name);
+            final String format = image.storageFormat();
+            if (readImages.contains(name) && format != null && decl.typeless_declaration().array_specifier() == null
+                && decl.fully_specified_type().type_specifier().array_specifier() == null
+                && decl.getParent() instanceof GLSLParser.Init_declarator_listContext list && list.typeless_declaration().isEmpty()) {
+                final String qualifiers = readableQualifiers(decl.fully_specified_type().type_qualifier(), format, false);
+                edits.add(replaceOf(ext, qualifiers + image.glslType() + " " + name + ";"));
+            } else {
+                readImages.remove(name);
+                edits.add(rangeOf(ext));
+            }
         }
         final var exprsSize = exprs.size();
         final Object[] exprsArray = exprs.elements();
@@ -437,7 +464,7 @@ public final class RwImageStoreExtractor {
                 }
                 final var stmt = GlslAstHelpers.enclosingOfType(expr, GLSLParser.StatementContext.class);
                 if (stmt != null) edits.add(replaceOf(stmt, ";"));
-            } else if ("imageLoad".equals(fname)) {
+            } else if ("imageLoad".equals(fname) && !readImages.contains(firstArg)) {
                 final ImageDecl d = declared.get(firstArg);
                 if (d == null) continue;
                 edits.add(replaceOf(expr, GlslAstHelpers.zeroLiteralFor(d.glslType())));
@@ -950,15 +977,13 @@ public final class RwImageStoreExtractor {
 
     private static void emitImageDecls(StringBuilder out, Set<String> writtenImages, Set<String> nonWriteonlyImages, Map<String, ImageDecl> declared) {
         final ObjectArrayList<String> sorted = sortedImages(writtenImages);
-        final Map<String, ImageInformation> infos = activeCustomImages;
         final var sortedSize = sorted.size();
         final Object[] sortedArray = sorted.elements();
         for (int i = 0; i < sortedSize; i++) {
             final String name = ((String) sortedArray[i]);
             final ImageDecl d = declared.get(name);
             if (d == null) continue;
-            final InternalTextureFormat fmt = (infos != null && infos.get(name) != null) ? infos.get(name).internalTextureFormat() : null;
-            final String format = fmt != null ? fmt.name().toLowerCase(Locale.ROOT) : d.layoutFormat();
+            final String format = d.storageFormat();
             final String layoutInner = (format != null) ? "binding = " + i + ", " + format : "binding = " + i;
             final String qualifier = nonWriteonlyImages.contains(name) ? "" : "writeonly ";
             out.append("layout(").append(layoutInner).append(") ").append(qualifier).append("uniform ").append(d.glslType()).append(' ').append(name).append(";\n");
@@ -1013,11 +1038,9 @@ public final class RwImageStoreExtractor {
         final List<VertexInput> inputs = replay.inputs();
         out.append("layout(local_size_x = 64) in;\n\n");
         emitImageDecls(out, writtenImages, nonWriteonlyImages, declared);
-        final Map<String, ImageInformation> infos = activeCustomImages;
         for (int i = 0; i < replay.readImages().size(); i++) {
             final ImageDecl d = declared.get(replay.readImages().get(i));
-            final InternalTextureFormat fmt = infos.get(d.name()) != null ? infos.get(d.name()).internalTextureFormat() : null;
-            final String format = fmt != null ? fmt.name().toLowerCase(Locale.ROOT) : d.layoutFormat();
+            final String format = d.storageFormat();
             out.append("layout(binding = ").append(writtenImages.size() + i).append(format != null ? ", " + format : "").append(") readonly uniform ")
                 .append(d.glslType()).append(' ').append(d.name()).append(";\n");
         }

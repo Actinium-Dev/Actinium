@@ -10,6 +10,8 @@ import com.gtnewhorizons.angelica.sdlgpu.sampler.MovedSamplerCopies;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeImageAccess;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeImageAccess.Alias;
 import com.gtnewhorizons.angelica.sdlgpu.shader.SamplerOverflow;
+import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
+import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.ComputeAliasVariant;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.ProgramObject;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
@@ -20,6 +22,7 @@ import org.lwjgl.sdl.SDL_GPUTextureLocation;
 import org.lwjgl.system.MemoryStack;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.lwjgl.sdl.SDLGPU.*;
@@ -32,6 +35,7 @@ final class ComputeImageBindings {
     private final FrameManager frames;
     private final ResourceManager resources;
     final List<Alias> aliases = new ArrayList<>();
+    ComputeAliasVariant variant;
     private final List<Copy> copies = new ArrayList<>();
     private final Int2IntOpenHashMap usage = new Int2IntOpenHashMap();
     private final View[] readers;
@@ -77,9 +81,7 @@ final class ComputeImageBindings {
         }
         for (int i = 0; i < map.samplerNames().length; i++) {
             final int unit = unit(prog.samplerTextureUnits, map.samplerNames(), map.samplerGlSlots(), i, st.boundTextures.length);
-            if ((prog.computeIntegerSamplers & 1 << i) == 0) {
-                trackSampledWriters(st, prog.computeImageAccess, unit, i, oneGroup, false, samplerOverrides);
-            }
+            trackSampledWriters(st, prog.computeImageAccess, unit, i, oneGroup, false, samplerOverrides);
         }
         for (int i = 0; i < readers.length; i++) {
             if (SamplerOverflow.isMoved(map.roStorageTextureNames()[i])) {
@@ -106,6 +108,7 @@ final class ComputeImageBindings {
                 resources.markTextureWritten(original);
             }
             final long handle = resources.ensureTextureUsage(id, required);
+            if (handle != original) st.samplerBindGen++;
             if (handle == 0 || (resources.getTextureMeta(id).usage() & required) != required)
                 throw new IllegalArgumentException("Texture " + id + " cannot supply compute usage 0x" + Integer.toHexString(required));
         }
@@ -139,6 +142,45 @@ final class ComputeImageBindings {
                 writeLayers[i] = view.layer;
             }
         }
+    }
+
+    long selectPipeline(ContextState st, ProgramObject prog, ShaderManager shaders, boolean separateSamplerLayout) {
+        if (aliases.isEmpty()) return prog.sdlComputePipeline;
+        if (separateSamplerLayout) {
+            final ComputeAliasVariant candidate = samplerVariant(st, prog, shaders);
+            if (candidate != null && candidate.pipeline != 0) {
+                variant = candidate;
+                return variant.pipeline;
+            }
+        }
+        return shaders.computePipeline(prog, aliases);
+    }
+
+    private ComputeAliasVariant samplerVariant(ContextState st, ProgramObject prog, ShaderManager shaders) {
+        final int samplerCount = prog.computeBindingMap.samplerNames().length;
+        final int[] imageBySampler = st.computeAliasImageBySampler;
+        final int[] formatByImage = st.computeAliasFormatByImage;
+        Arrays.fill(imageBySampler, 0, samplerCount, -1);
+        Arrays.fill(formatByImage, 0, writers.length, 0);
+        for (Alias alias : aliases) {
+            // The SPIR-V path also supports storage readers and nonzero relative mip levels.
+            if (alias.readBinding() >= samplerCount || alias.writeMip() != 0) return null;
+            if (imageBySampler[alias.readBinding()] >= 0) continue;
+            final int index = alias.writeBinding();
+            imageBySampler[alias.readBinding()] = index;
+            formatByImage[index] = resources.getTextureMeta(writers[index].texture).glFormat();
+        }
+        return shaders.getOrBuildComputeAliasVariant(st.boundProgram, prog, imageBySampler, samplerCount, formatByImage, writers.length);
+    }
+
+    int imageSlot(int slot, String[] names, boolean writable) {
+        if (variant == null) return slot;
+        final String[] compiled = writable ? variant.bindingMap.rwStorageTextureNames() : variant.bindingMap.roStorageTextureNames();
+        if (names[slot].equals(compiled[slot])) return slot;
+        for (int i = 0; i < compiled.length; i++) {
+            if (names[slot].equals(compiled[i])) return i;
+        }
+        throw new IllegalArgumentException("Compute alias variant has no binding for image " + names[slot]);
     }
 
     private void trackSampledWriters(ContextState st, ComputeImageAccess access, int unit, int binding,
@@ -241,7 +283,10 @@ final class ComputeImageBindings {
             SDL_CopyGPUTextureToTexture(pass, writeBack ? temporary : original, writeBack ? original : temporary,
                 copy.width, copy.height, copy.depth, false);
         }
-        if (writeBack) resources.markTextureWritten(copy.original);
+        if (writeBack) {
+            resources.markTextureWritten(copy.original);
+            resources.markTextureContentDefined(copy.original);
+        }
     }
 
     void finish(boolean dispatched) {
