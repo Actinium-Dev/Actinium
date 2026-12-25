@@ -53,7 +53,9 @@ class RenderWorldRecursionGuardTest {
         Frustum camera = new Frustum(new ClippingHelper());
         Frustum other = new Frustum(new ClippingHelper());
 
+        assertTrue(RenderWorldRecursionGuard.canStartMainView());
         RenderWorldRecursionGuard.renderPortalSubviews(() -> {
+            assertFalse(RenderWorldRecursionGuard.canStartMainView());
             RenderWorldRecursionGuard.enter();
             try {
                 assertFalse(RenderWorldRecursionGuard.isNested());
@@ -67,6 +69,7 @@ class RenderWorldRecursionGuardTest {
         RenderWorldRecursionGuard.enter();
         try {
             assertTrue(RenderWorldRecursionGuard.isMainView());
+            assertFalse(RenderWorldRecursionGuard.canStartMainView());
             RenderWorldRecursionGuard.bypassFrustumFor(camera);
             assertTrue(RenderWorldRecursionGuard.bypassesFrustumCulling(camera));
             assertFalse(RenderWorldRecursionGuard.bypassesFrustumCulling(other));

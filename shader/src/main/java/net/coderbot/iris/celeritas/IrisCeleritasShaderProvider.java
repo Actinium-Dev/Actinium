@@ -8,6 +8,7 @@ import net.coderbot.iris.block_rendering.BlockRenderingSettings;
 import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
 import net.coderbot.iris.celeritas.vertices.QuadRelativeIrisVertexType;
 import net.coderbot.iris.celeritas.vertices.TerrainVertexFormatRequirements;
+import net.coderbot.iris.pipeline.PipelineManager;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.shadows.ShadowRenderingState;
 import net.minecraft.block.Block;
@@ -38,7 +39,8 @@ public class IrisCeleritasShaderProvider implements ShaderProvider {
 
     @Override
     public boolean isShadersEnabled() {
-        return Iris.getCurrentPack().isPresent();
+        PipelineManager pipelines = Iris.getPipelineManagerNullable();
+        return (pipelines == null || !pipelines.isRenderingWithoutShaders()) && Iris.getCurrentPack().isPresent();
     }
 
     @Override
@@ -62,7 +64,8 @@ public class IrisCeleritasShaderProvider implements ShaderProvider {
 
     @Override
     public ChunkVertexType getVertexType(ChunkVertexType defaultType) {
-        if (isShadersEnabled() && BlockRenderingSettings.INSTANCE.shouldUseExtendedVertexFormat()) {
+        // The loaded pack still owns the mesh layout during a shaderless draw.
+        if (Iris.getCurrentPack().isPresent() && BlockRenderingSettings.INSTANCE.shouldUseExtendedVertexFormat()) {
             return this.extendedVertexType();
         }
         return defaultType;

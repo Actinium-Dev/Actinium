@@ -302,7 +302,7 @@ class WorldFramebufferGLTest extends GLStateManagerIntegrationFixture {
         }
     }
 
-    private static int linkProbeProgram() {
+    static int linkProbeProgram() {
         int vertex = compileShader(GL20.GL_VERTEX_SHADER, """
                 #version 150
                 void main() {

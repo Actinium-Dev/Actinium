@@ -5,14 +5,37 @@ import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.rendering.RenderFailures;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrLifecycle;
+import dhj.embeddedt.embeddium.api.shader.buffer.BufferBuilderExtension;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.layer.GbufferPrograms;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
+import net.minecraft.client.renderer.BufferBuilder;
+import net.minecraft.client.renderer.Tessellator;
 import org.lwjgl.opengl.GL11;
 
 /** Only the owner of the outer world view can abandon its shared render state. */
 public final class WorldRenderRecovery {
     private WorldRenderRecovery() {}
+
+    /** Releases an interrupted auxiliary view's shared batch before the display view starts. */
+    public static void withTessellatorRecovery(Runnable draw) {
+        BufferBuilder buffer = Tessellator.getInstance().getBuffer();
+        BufferBuilderExtension batch = (BufferBuilderExtension) buffer;
+        boolean wasDrawing = batch.actinium$isDrawing();
+        try {
+            draw.run();
+        } catch (Throwable failure) {
+            if (!wasDrawing) {
+                try {
+                    buffer.setTranslation(0, 0, 0);
+                    if (batch.actinium$isDrawing()) batch.actinium$discard();
+                } catch (Throwable cleanup) {
+                    RenderFailures.suppress(failure, cleanup);
+                }
+            }
+            throw failure;
+        }
+    }
 
     public static void abort(Throwable failure) {
         BatchStateGuard.suspend();

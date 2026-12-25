@@ -23,12 +23,17 @@ import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
+import net.coderbot.iris.Iris;
+import net.coderbot.iris.pipeline.PipelineManager;
+import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.rendertarget.ShaderFrame;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.lwjgl.BufferUtils;
@@ -38,6 +43,11 @@ import org.lwjgl.opengl.GL30;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockMakers;
 
+import javax.imageio.ImageIO;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -45,6 +55,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anySet;
@@ -53,6 +65,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -194,6 +207,135 @@ class WorldFrameDispatchGLTest extends GLStateManagerIntegrationFixture {
         generation.displayed();
         verify(history).commit();
         order.verify(generator).displayed(presented.timing());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Mode.class, names = {"SPATIAL", "TEMPORAL"})
+    void comparisonPreservesThreeNativeSizedImagesAndOnlyPreparesGenerationForTheDisplay(Mode mode,
+            @TempDir Path root) throws IOException {
+        ComparisonImagesGLTest.initializeTemporalClient(root, main);
+        generators.deactivate();
+        int exportFrame = mode == Mode.TEMPORAL ? 4 : 1;
+        var nativeFrames = new ArrayList<Integer>();
+        var live = comparisonSession(mode, ProjectionJitter.ZERO);
+        var plain = comparisonSession(mode, OFFSET);
+        var provider = register(live, FramePlan.process(LOW));
+        when(provider.open()).thenReturn(live, plain);
+        when(plain.plan(any())).thenReturn(FramePlan.process(LOW));
+        doAnswer(call -> {
+            color(nativeFrames.isEmpty() ? 0.25f : 0.5f);
+            return null;
+        }).when(plain).upscale(any());
+        doAnswer(call -> {
+            color(nativeFrames.isEmpty() ? 0.75f : 1f);
+            return null;
+        }).when(live).upscale(any());
+        begin();
+        assertTrue(world.finish());
+        assertTrue(world.displayed());
+
+        generators.activate("generator");
+        Path screenshots = root.resolve("screenshots");
+        boolean previousConsumers = GLSMHooks.consumersActive;
+        var previousPending = GLSMHooks.pendingProgramSelection;
+        try (var iris = mockStatic(Iris.class)) {
+            var manager = new PipelineManager(dimension -> stub(WorldRenderingPipeline.class));
+            iris.when(Iris::getPipelineManager).thenReturn(manager);
+            manager.preparePipeline("overworld");
+            WorldComparison.request();
+            for (int displayed = 0; displayed < exportFrame; displayed++) {
+                int frame = displayed + 1;
+                WorldComparison.beginDisplayFrame();
+                WorldComparison.render(providers.selection(), world, environment, () -> {
+                    if (WorldComparison.nativeView()) {
+                        nativeFrames.add(frame);
+                        color(0f);
+                        WorldComparison.nativeFinished();
+                    } else if (WorldComparison.isAuxiliaryView()) {
+                        ComparisonImagesGLTest.renderWorldPass(WorldFrameDispatchGLTest::drawAuxiliaryView);
+                    } else {
+                        verify(generator, times(frame - 1)).prepare(any(), any(), anySet());
+                        begin();
+                        color(0.75f);
+                        assertTrue(world.finish());
+                        world.end();
+                    }
+                });
+                assertEquals(LOW, world.reconstructedInput());
+                verify(plain, never()).close(any());
+                generation.capture(main);
+                generation.present(main);
+                assertFalse(Files.exists(screenshots));
+                assertTrue(world.displayed());
+                generation.displayed();
+                WorldComparison.displayed();
+                if (frame < exportFrame) {
+                    verify(plain, never()).close(any());
+                    assertFalse(Files.exists(screenshots));
+                }
+            }
+            assertEquals(List.of(exportFrame), nativeFrames);
+            var prepared = ArgumentCaptor.forClass(WorldRenderFrame.class);
+            var auxiliary = ArgumentCaptor.forClass(WorldRenderFrame.class);
+            verify(generator, times(exportFrame)).prepare(prepared.capture(), any(), anySet());
+            verify(generator, times(exportFrame)).displayed(any());
+            verify(plain, times(exportFrame)).upscale(auxiliary.capture());
+            if (mode == Mode.TEMPORAL) {
+                CameraMatrices.Frame previous = null;
+                for (var frame : auxiliary.getAllValues()) {
+                    assertEquals(OFFSET, frame.appliedJitter());
+                    assertSame(previous, frame.camera().previous());
+                    previous = frame.camera().current();
+                }
+                assertNotSame(prepared.getValue().camera().current(), previous);
+            }
+            verify(plain).close(CloseReason.DEACTIVATED);
+        } finally {
+            try {
+                WorldComparison.cancel(CloseReason.SHUTDOWN);
+            } finally {
+                GLSMHooks.pendingProgramSelection = previousPending;
+                GLSMHooks.consumersActive = previousConsumers;
+            }
+        }
+        verify(live, never()).close(any());
+        Path group;
+        try (var entries = Files.list(screenshots)) {
+            var groups = entries.toList();
+            assertEquals(1, groups.size());
+            group = groups.get(0);
+        }
+        var nativeImage = ImageIO.read(group.resolve("native.png").toFile());
+        var upscaled = ImageIO.read(group.resolve("upscaled.png").toFile());
+        var shaded = ImageIO.read(group.resolve("shaded.png").toFile());
+        for (var image : List.of(nativeImage, upscaled, shaded)) {
+            assertEquals(NATIVE, new RenderSize(image.getWidth(), image.getHeight()));
+        }
+        assertEquals(0xff000000, nativeImage.getRGB(0, 0));
+        assertEquals(0.5f, ((upscaled.getRGB(0, 0) >> 16) & 0xff) / 255f, EPSILON);
+        assertEquals(0xffff0000, shaded.getRGB(0, 0));
+    }
+
+    private static UpscalingSession comparisonSession(Mode mode, ProjectionJitter jitter) {
+        if (mode == Mode.SPATIAL) return stub(UpscalingSession.class);
+        var session = stub(TemporalSession.class);
+        when(session.jitter(any(), any())).thenReturn(jitter);
+        return session;
+    }
+
+    private static void drawAuxiliaryView() {
+        WorldRenderFrames.begin(0.5f);
+        try {
+            assertTrue(WorldRenderFrames.active());
+            assertFalse(WorldRenderFrames.acceptsShaderInputs());
+            var target = WorldRenderFrames.target();
+            assertEquals(LOW, new RenderSize(target.framebufferWidth, target.framebufferHeight));
+            WorldFrameHistory.captureCamera(0.5f);
+            color(0.25f);
+            WorldRenderFrames.finish();
+        } finally {
+            WorldRenderFrames.end();
+        }
     }
 
     @Test

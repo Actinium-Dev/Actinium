@@ -10,6 +10,7 @@ import com.dhj.actinium.render.terrain.ActiniumWorldRenderer;
 import com.dhj.actinium.render.LayeredWorldRendering;
 import com.dhj.actinium.render.translucency.TranslucencyLayers;
 import com.dhj.actinium.render.translucency.TranslucentLayer;
+import com.dhj.actinium.render.world.WorldComparison;
 import com.dhj.actinium.render.world.WorldPass;
 import com.dhj.actinium.render.world.WorldRenderFrames;
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
@@ -96,6 +97,17 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
     private void addRainParticles() {
     }
 
+    @WrapOperation(method = "renderWorld(FJ)V", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/renderer/EntityRenderer;renderWorldPass(IFJ)V"))
+    private void actinium$compareWorldViews(EntityRenderer renderer, int pass, float partialTicks, long deadline,
+                                            Operation<Void> original) {
+        if (pass == 2 && WorldComparison.requested()) {
+            WorldRenderFrames.compare(() -> original.call(renderer, pass, partialTicks, deadline));
+        } else {
+            original.call(renderer, pass, partialTicks, deadline);
+        }
+    }
+
     @WrapMethod(method = "renderWorldPass(IFJ)V")
     private void actinium$renderWorldPass(int pass, float partialTicks, long finishTimeNano, Operation<Void> original) {
         this.actinium$worldPass.render(this.mc, pass, partialTicks, () -> original.call(pass, partialTicks, finishTimeNano));
@@ -114,10 +126,8 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/culling/ClippingHelperImpl;getInstance()Lnet/minecraft/client/renderer/culling/ClippingHelper;", shift = At.Shift.AFTER)
     )
     private void actinium$beginIrisWorld(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci) {
-        if (RenderWorldRecursionGuard.isNested()) {
-            return;
-        }
-        if (!Iris.enabled) {
+        // A temporary view must not switch DH's asynchronous renderer or consume a pending pack reload.
+        if (!Iris.enabled || RenderWorldRecursionGuard.isNested() || WorldComparison.isAuxiliaryView()) {
             return;
         }
 

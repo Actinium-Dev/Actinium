@@ -79,7 +79,7 @@ final class WorldFrameSupport implements WorldFrameDispatch.Environment {
 
     @Override
     public String shaderPackTemporalAAOption() {
-        if (!Iris.enabled) {
+        if (!Iris.enabled || WorldComparison.isAuxiliaryView()) {
             return null;
         }
         Iris.tryLoadShaderpackWhenPossible();

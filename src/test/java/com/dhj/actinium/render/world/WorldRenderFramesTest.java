@@ -29,6 +29,7 @@ import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -78,6 +79,74 @@ final class WorldRenderFramesTest {
     @Test
     void finishReturnsFalseWhenNoWorldFrameWasStarted() {
         assertFalse(dispatch.finish());
+    }
+
+    @Test
+    void comparisonRejectsASharedSessionAndLeavesTheLiveUpscalerRunning() {
+        UpscalingSession live = registerSpatial("spatial");
+        registrations.activate("spatial");
+        dispatch.begin(0.25f);
+        assertTrue(dispatch.finish());
+        assertTrue(dispatch.displayed());
+        WorldFrameDispatch comparison = dispatch.comparison(registrations.selection());
+        comparison.begin(0.5f);
+        assertFalse(comparison.active());
+        assertNull(comparison.reconstructedInput());
+        dispatch.begin(0.5f);
+        assertTrue(dispatch.finish());
+        verify(live, times(2)).upscale(any());
+        verify(live, never()).close(any());
+    }
+
+    @Test
+    void comparisonUsesAnIndependentSessionAndRequiresTwoReconstructedImages() {
+        UpscalingSession live = stub(UpscalingSession.class);
+        UpscalingSession comparison = stub(UpscalingSession.class);
+        WorldRenderProvider provider = register("spatial", live, Set.of());
+        when(provider.open()).thenReturn(live, comparison);
+        when(live.plan(any())).thenReturn(FramePlan.process(INPUT), FramePlan.bypass());
+        registrations.activate("spatial");
+        dispatch.begin(0.25f);
+        assertTrue(dispatch.finish());
+        WorldComparison.requireMatchingInputs(OUTPUT, INPUT, dispatch.reconstructedInput());
+        assertTrue(dispatch.displayed());
+        WorldFrameDispatch auxiliary = dispatch.comparison(registrations.selection());
+        when(comparison.plan(any())).thenReturn(FramePlan.process(INPUT));
+        auxiliary.begin(0.75f);
+        assertTrue(auxiliary.finish());
+        assertTrue(auxiliary.displayed());
+        auxiliary.shutdown(CloseReason.DEACTIVATED);
+        verify(comparison).close(CloseReason.DEACTIVATED);
+        verify(live, never()).close(any());
+        dispatch.begin(0.75f);
+        assertNull(dispatch.reconstructedInput());
+        assertThrows(IllegalStateException.class,
+            () -> WorldComparison.requireMatchingInputs(OUTPUT, INPUT, dispatch.reconstructedInput()));
+        assertThrows(IllegalStateException.class, () -> WorldComparison.requireMatchingInputs(OUTPUT, OUTPUT, OUTPUT));
+        assertThrows(IllegalStateException.class,
+            () -> WorldComparison.requireMatchingInputs(OUTPUT, INPUT, new RenderSize(1280, 720)));
+    }
+
+    @Test
+    void changingProvidersDuringComparisonInvalidatesThePairEvenAtTheSameResolution() {
+        registerSpatial("first");
+        registerSpatial("next");
+        registrations.activate("first");
+        var first = registrations.selection();
+        dispatch.begin(0.25f);
+        assertTrue(dispatch.finish());
+        assertTrue(dispatch.displayed());
+        assertTrue(dispatch.matchesSelection(first));
+
+        registrations.activate("next");
+        assertFalse(dispatch.matchesSelection(first));
+        assertFalse(dispatch.matchesSelection(registrations.selection()));
+        assertThrows(IllegalStateException.class, () -> dispatch.comparison(first));
+        dispatch.begin(0.5f);
+        assertTrue(dispatch.finish());
+        assertEquals(INPUT, dispatch.reconstructedInput());
+        assertFalse(dispatch.matchesSelection(first));
+        assertTrue(dispatch.matchesSelection(registrations.selection()));
     }
 
     @Test

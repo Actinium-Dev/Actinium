@@ -25,9 +25,24 @@ import java.util.function.Supplier;
 
 /** Captures temporal matrices on the render thread and publishes them only after presentation. */
 public final class WorldFrameHistory {
-    private static final TemporalFrameHistory HISTORY = new TemporalFrameHistory();
+    private static View view = new View();
 
-    private static Candidate candidate;
+    /** Projection hooks run sequentially, but each view retains its own candidate until the real swap. */
+    static final class View {
+        private final TemporalFrameHistory history = new TemporalFrameHistory();
+        private Candidate candidate;
+
+        void run(Runnable action) {
+            View previous = view;
+            view = this;
+            try {
+                action.run();
+            } finally {
+                view = previous;
+            }
+        }
+    }
+
     private static TemporalProjection worldProjection;
     private static TemporalProjection backgroundProjection;
     // Forge listeners can recurse after presentation has already cleared worldProjection.
@@ -39,48 +54,48 @@ public final class WorldFrameHistory {
 
     public static Set<HistoryResetReason> prepare(RenderSize input, RenderSize output) {
         Minecraft mc = Minecraft.getMinecraft();
-        Entity view = mc.getRenderViewEntity();
+        Entity camera = mc.getRenderViewEntity();
         int shaderRevision = Iris.enabled ? Iris.getPipelineManager().getVersionCounterForSodiumShaderReload() : -1;
-        return HISTORY.prepare(new TemporalFrameHistory.Context(mc.world, mc.world.provider.getDimension(), view,
-            mc.gameSettings.thirdPersonView, input, output, shaderRevision, view.posX, view.posY, view.posZ));
+        return view.history.prepare(new TemporalFrameHistory.Context(mc.world, mc.world.provider.getDimension(), camera,
+            mc.gameSettings.thirdPersonView, input, output, shaderRevision, camera.posX, camera.posY, camera.posZ));
     }
 
     public static void begin(ProjectionJitter jitter, RenderSize input) {
         long passId = RenderWorldRecursionGuard.outerPassId();
-        if (passId == 0 || candidate != null) {
+        if (passId == 0 || view.candidate != null) {
             throw new IllegalStateException("Temporal capture requires a new outer world pass");
         }
-        HISTORY.begin(input);
-        candidate = new Candidate(passId, jitter, input);
+        view.history.begin(input);
+        view.candidate = new Candidate(passId, jitter, input);
     }
 
     public static CameraMatrices camera() {
-        return HISTORY.camera(requireCamera());
+        return view.history.camera(requireCamera());
     }
 
     public static HandMatrices hands() {
         requireCamera();
-        return HISTORY.hands(candidate.handFrame());
+        return view.history.hands(view.candidate.handFrame());
     }
 
     public static ProjectionJitter appliedJitter() {
-        return candidate != null ? candidate.appliedJitter : ProjectionJitter.ZERO;
+        return view.candidate != null ? view.candidate.appliedJitter : ProjectionJitter.ZERO;
     }
 
     public static void commit() {
-        HISTORY.commit(requireCamera(), candidate.handFrame());
-        candidate = null;
+        view.history.commit(requireCamera(), view.candidate.handFrame());
+        view.candidate = null;
     }
 
     public static void reset() {
-        candidate = null;
-        HISTORY.reset();
+        view.candidate = null;
+        view.history.reset();
     }
 
     /** Discards frame captures and continuity data for the departing world. */
     public static void worldChanged() {
-        candidate = null;
-        HISTORY.worldChanged();
+        view.candidate = null;
+        view.history.worldChanged();
     }
 
     public static void captureActiveRenderInfo(FloatBuffer projection, FloatBuffer modelView) {
@@ -163,7 +178,7 @@ public final class WorldFrameHistory {
     /** Restores the outer projection after a recursive view and clears it on outer-pass exit. */
     public static void renderWorldPass(Runnable draw) {
         if (projectionPassId != 0) {
-            renderNestedWorldPass(draw);
+            withIsolatedMatrices(draw);
         } else {
             try {
                 draw.run();
@@ -176,27 +191,37 @@ public final class WorldFrameHistory {
         }
     }
 
-    private static void renderNestedWorldPass(Runnable draw) {
+    /** Restores both GLSM and the captured camera after a portal or an auxiliary view. */
+    static void withIsolatedMatrices(Runnable draw) {
         RenderingState rendering = RenderingState.INSTANCE;
         int matrixMode = GLSMMatrices.getMatrixMode().getMode();
+        int projectionDepth = GLSMMatrices.getMatrixStackDepth(GLSMMatrices.getProjectionMatrix());
+        int modelViewDepth = GLSMMatrices.getMatrixStackDepth(GLSMMatrices.getModelViewMatrix());
         Matrix4f projection = TemporalProjection.read(GL11.GL_PROJECTION_MATRIX);
         Matrix4f modelView = TemporalProjection.read(GL11.GL_MODELVIEW_MATRIX);
         Matrix4f capturedProjection = new Matrix4f(rendering.getProjectionMatrix());
         Matrix4f capturedView = new Matrix4f(rendering.getModelViewMatrix());
         try {
-            Matrix4f stable = unshift(projection, candidate == null ? null : candidate.handProjection);
+            Matrix4f stable = unshift(projection, view.candidate == null ? null : view.candidate.handProjection);
             if (stable != projection) {
                 TemporalProjection.load(stable);
             }
             rendering.setProjectionMatrix(unshift(capturedProjection, null));
             draw.run();
         } finally {
-            TemporalProjection.load(projection);
-            TemporalProjection.load(GL11.GL_MODELVIEW, modelView);
+            restoreMatrix(GL11.GL_PROJECTION, projectionDepth, projection);
+            restoreMatrix(GL11.GL_MODELVIEW, modelViewDepth, modelView);
             GLSMMatrices.glMatrixMode(matrixMode);
             rendering.setProjectionMatrix(capturedProjection);
             rendering.setModelViewMatrix(capturedView);
         }
+    }
+
+    private static void restoreMatrix(int mode, int depth, Matrix4f saved) {
+        GLSMMatrices.glMatrixMode(mode);
+        int extra = GLSMMatrices.getMatrixStackDepth(GLSMMatrices.getMatrixStack()) - depth;
+        for (int i = 0; i < extra; i++) GLSMMatrices.glPopMatrix();
+        TemporalProjection.load(mode, saved);
     }
 
     private static Matrix4f unshift(Matrix4f matrix, TemporalProjection hand) {
@@ -299,11 +324,13 @@ public final class WorldFrameHistory {
     }
 
     private static Candidate activeCandidate() {
+        Candidate candidate = view.candidate;
         return candidate != null && candidate.passId == RenderWorldRecursionGuard.outerPassId()
             && !ShadowRenderingState.areShadowsCurrentlyBeingRendered() ? candidate : null;
     }
 
     private static CameraMatrices.Frame requireCamera() {
+        Candidate candidate = view.candidate;
         if (candidate == null || candidate.camera == null) {
             throw new IllegalStateException("Temporal world frame did not capture a camera");
         }

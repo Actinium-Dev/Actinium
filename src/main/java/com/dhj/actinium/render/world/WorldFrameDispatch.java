@@ -55,6 +55,7 @@ final class WorldFrameDispatch {
     private WorldFrameTargets targets;
     private boolean drawing;
     private boolean awaitingDisplay;
+    private RenderSize plannedInput;
     private long candidateStart;
     private long lastSuccessStart;
     private long frameIndex;
@@ -135,6 +136,7 @@ final class WorldFrameDispatch {
             }
 
             RenderSize input = processing ? plan.input() : output;
+            plannedInput = input;
             if (!environment.supports(input)) {
                 throw new IllegalArgumentException("World size exceeds the OpenGL limits: " + input);
             }
@@ -401,6 +403,50 @@ final class WorldFrameDispatch {
         return drawing;
     }
 
+    /** Only a successful reconstruction may be exported as an upscaled image. */
+    RenderSize reconstructedInput() {
+        return awaitingDisplay && processing ? plannedInput : null;
+    }
+
+    boolean usesTemporalSession() {
+        return active != null && active.temporal() != null;
+    }
+
+    boolean matchesSelection(Selection<WorldRenderProvider> expected) {
+        return active != null && active.selection() == expected && registrations.selection() == expected;
+    }
+
+    /** A failed auxiliary view must not deselect the live upscaler or prepare interpolated frames. */
+    WorldFrameDispatch comparison(Selection<WorldRenderProvider> selection) {
+        if (!matchesSelection(selection) || active.algorithm() == null || frameIndex == 0) {
+            throw new IllegalStateException("Enable an upscaler and wait for a displayed frame");
+        }
+        Session live = active;
+        var entry = selection.entry();
+        var separate = new WorldRenderRegistrations<WorldRenderProvider>();
+        separate.register(entry.id(), new WorldRenderProvider() {
+            @Override
+            public Set<RenderCapability> requirements() {
+                return live.requirements();
+            }
+
+            @Override
+            public UpscalingSession open() {
+                if (!matchesSelection(selection) || active != live) {
+                    throw new IllegalStateException("The displayed upscaler changed during comparison");
+                }
+                UpscalingSession additional = entry.provider().open();
+                if (additional == live.algorithm()) {
+                    throw new IllegalStateException("This upscaler requires a separate session for comparisons");
+                }
+                return additional;
+            }
+        });
+        separate.activate(entry.id());
+        return new WorldFrameDispatch(separate, environment, targetFactory, new WorldFrameHistoryAccessImpl(),
+            new FrameGenerationDispatch(new WorldRenderRegistrations<>(), environment));
+    }
+
     Framebuffer target() {
         return targets.target();
     }
@@ -413,9 +459,13 @@ final class WorldFrameDispatch {
     }
 
     void shutdown() {
+        shutdown(CloseReason.SHUTDOWN);
+    }
+
+    void shutdown(CloseReason reason) {
         registrations.shutdown();
         if (active != null) {
-            closeActive(CloseReason.SHUTDOWN, environment.contextHandle());
+            closeActive(reason, environment.contextHandle());
         }
     }
 

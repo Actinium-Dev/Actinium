@@ -24,6 +24,7 @@ import com.dhj.actinium.render.entity.LivingRenderEvents;
 import com.dhj.actinium.render.fps.FpsReducer;
 import com.dhj.actinium.render.terrain.ActiniumWorldRenderer;
 import com.dhj.actinium.render.terrain.GpuCullingSettings;
+import com.dhj.actinium.render.world.ComparisonKey;
 import com.dhj.actinium.render.world.WorldViewImpl;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.dhj.actinium.resourcepack.ResourcePackOptions;
@@ -245,6 +246,7 @@ public class Actinium {
         ClientProxy.configureShaderDiskCache();
         FpsReducer.init();
         DebugEntrypoint.registerKeyBindings();
+        ComparisonKey.register();
         DynamicLights.initialize((IReloadableResourceManager) Minecraft.getMinecraft().getResourceManager());
 
         ((IReloadableResourceManager) Minecraft.getMinecraft().getResourceManager())
@@ -334,7 +336,9 @@ public class Actinium {
 
     @SubscribeEvent
     public void onClientTick(TickEvent.ClientTickEvent event) {
-        if (event.phase == TickEvent.Phase.END && !Minecraft.getMinecraft().isGamePaused()) {
+        if (event.phase != TickEvent.Phase.END) return;
+        ComparisonKey.handleInput();
+        if (!Minecraft.getMinecraft().isGamePaused()) {
             DynamicLights.tick();
         }
     }

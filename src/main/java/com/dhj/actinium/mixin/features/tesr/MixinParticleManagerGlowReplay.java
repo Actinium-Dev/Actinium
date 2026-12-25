@@ -1,7 +1,7 @@
 package com.dhj.actinium.mixin.features.tesr;
 
+import com.dhj.actinium.render.world.WorldComparison;
 import com.gtnewhorizons.angelica.glsm.DepthEcho;
-import net.minecraft.client.particle.Particle;
 import net.minecraft.client.particle.ParticleManager;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -15,6 +15,6 @@ public abstract class MixinParticleManagerGlowReplay {
         "emitParticleAtEntity(Lnet/minecraft/entity/Entity;Lnet/minecraft/util/EnumParticleTypes;I)V"},
         at = @At("HEAD"), cancellable = true, require = 3)
     private void actinium$skipParticleEnqueue(CallbackInfo ci) {
-        if (DepthEcho.replaying()) ci.cancel();
+        if (DepthEcho.replaying() || WorldComparison.isAuxiliaryView()) ci.cancel();
     }
 }

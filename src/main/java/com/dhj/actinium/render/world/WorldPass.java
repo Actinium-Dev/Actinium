@@ -27,6 +27,8 @@ public final class WorldPass {
             if (RenderWorldRecursionGuard.outerPassId() != 0 || RenderWorldRecursionGuard.isNested()) {
                 Framebuffer outerWorld = WorldRenderFrames.active() ? WorldRenderFrames.target() : null;
                 TranslucencyLayers.INSTANCE.renderNested(outerWorld, draw);
+            } else if (WorldComparison.isAuxiliaryView()) {
+                WorldRenderRecovery.withTessellatorRecovery(() -> renderOuter(mc, pass, partialTicks, draw));
             } else {
                 renderOuter(mc, pass, partialTicks, draw);
             }
@@ -49,7 +51,7 @@ public final class WorldPass {
         Throwable interrupted = null;
         RenderWorldRecursionGuard.enter();
         try {
-            if (displayView && pass == 2) {
+            if (displayView && pass == 2 && !WorldComparison.nativeView()) {
                 worldFrameStarted = true;
                 WorldRenderFrames.begin(partialTicks);
             } else if (displayView && pass == 0 && !layerFrame) {
@@ -100,6 +102,8 @@ public final class WorldPass {
         finishOuter.run();
         if (worldFrameStarted) {
             WorldRenderFrames.finish();
+        } else if (WorldComparison.nativeView()) {
+            WorldComparison.nativeFinished();
         }
     }
 

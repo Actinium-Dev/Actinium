@@ -1,5 +1,6 @@
 package com.dhj.actinium.test.shadow;
 
+import com.dhj.actinium.render.iris.WorldRenderRecovery;
 import com.dhj.actinium.render.terrain.TileEntityBatchDrawGuard;
 import com.gtnewhorizons.angelica.api.tesr.TesrMeshProvider;
 import com.gtnewhorizons.angelica.api.tesr.TesrMeshSink;
@@ -118,6 +119,7 @@ public final class ShadowFastTesrProbe {
             case "interrupted-main-batch" -> interruptedMainBatch();
             case "ordinary-shadow" -> ordinaryShadow();
             case "already-building" -> reproducesAlreadyBuilding();
+            case "auxiliary-world-batch" -> auxiliaryWorldBatch();
             case "mixed-model" -> mixedModel();
             case "empty-batch" -> emptyBatch();
             case "callback-failure" -> failedBatch(false);
@@ -228,6 +230,35 @@ public final class ShadowFastTesrProbe {
             4, 9, NBT_ID);
         assertUpload(1, tile.buffer, DefaultVertexFormats.BLOCK, 4, 3, NBT_ID);
         assertEquals(List.of("model", "atlas"), events);
+    }
+
+    private static void auxiliaryWorldBatch() {
+        BufferBuilder buffer = Tessellator.getInstance().getBuffer();
+        var failure = new IllegalStateException("interrupted auxiliary view");
+        assertSame(failure, assertThrows(IllegalStateException.class, () ->
+            WorldRenderRecovery.withTessellatorRecovery(() -> {
+                buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.BLOCK);
+                buffer.setTranslation(2, -3, 4);
+                quad(buffer, 5);
+                throw failure;
+            })));
+        assertReleased(buffer);
+
+        buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.BLOCK);
+        buffer.setTranslation(2, -3, 4);
+        try {
+            quad(buffer, 5);
+            assertSame(failure, assertThrows(IllegalStateException.class, () ->
+                WorldRenderRecovery.withTessellatorRecovery(() -> { throw failure; })));
+            assertTrue(extension(buffer).actinium$isDrawing());
+            assertEquals(4, buffer.getVertexCount());
+            quad(buffer, 8);
+            int nextQuad = 4 * DefaultVertexFormats.BLOCK.getSize();
+            assertEquals(10f, buffer.getByteBuffer().getFloat(nextQuad));
+        } finally {
+            extension(buffer).actinium$discard();
+            buffer.setTranslation(0, 0, 0);
+        }
     }
 
     private static void mixedModel() {
