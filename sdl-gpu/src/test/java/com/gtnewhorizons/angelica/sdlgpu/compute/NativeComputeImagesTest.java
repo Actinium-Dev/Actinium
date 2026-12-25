@@ -26,6 +26,8 @@ import org.lwjgl.sdl.SDLError;
 import org.lwjgl.system.MemoryStack;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.lwjgl.sdl.SDLGPU.SDL_AcquireGPUCommandBuffer;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
 import static org.lwjgl.sdl.SDLGPU.SDL_WaitForGPUIdle;
 import static org.lwjgl.sdl.SDLInit.*;
 
@@ -471,6 +473,61 @@ class NativeComputeImagesTest {
         bind(0, 57, 1);
         compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
         expect(57, 1, 6f, 6f);
+    }
+
+    @Test
+    void samplerReadsTheClearedTextureBeforeWritingAnIndependentImage() {
+        var p = program("""
+            uniform sampler2D src;
+            layout(binding=1, r32f) writeonly uniform image2D dst;
+            void main() { imageStore(dst, ivec2(0), texelFetch(src, ivec2(1, 0), 0)); }
+            """);
+        assertTrue(p.linked, p.infoLog);
+        texture(1, 1f);
+        texture(2, 2f);
+        assertNotEquals(0L, resources.createTexture(3, GL11.GL_TEXTURE_2D, GL30.GL_R32F, 1, 1, 1, 1));
+        state.boundTextures[0] = 1;
+        state.boundTextures[4] = 2;
+        p.samplerTextureUnits.put("src", 4);
+        bind(1, 3, 0);
+        FBOClearTracker.recordPendingColorClear(state, resources.getTextureHandle(1), 5f, 0f, 0f, 0f);
+        FBOClearTracker.recordPendingColorClear(state, resources.getTextureHandle(2), 7f, 0f, 0f, 0f);
+        compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
+        assertTrue(state.pendingColorTextures.contains(resources.getTextureHandle(1)));
+        assertTrue(resources.isTextureContentDefined(resources.getTextureHandle(3)));
+        expect(3, 0, 7f);
+    }
+
+    @Test
+    void samplerClearInterruptsAnOpenBatchOnlyWhenTheSamplerUsesIt() {
+        var p = program("""
+            uniform sampler2D src;
+            layout(std430, binding=0) writeonly buffer Result { float value; };
+            void main() { value = texelFetch(src, ivec2(0), 0).r; }
+            """);
+        assertTrue(p.linked, p.infoLog);
+        texture(1, 1f);
+        texture(2, 2f);
+        int result = resources.genBuffer();
+        long handle = resources.createBuffer(result, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, Float.BYTES);
+        state.boundSsboByIndex[0] = result;
+        state.computeBatchRequested = true;
+        state.boundTextures[0] = 1;
+        FBOClearTracker.recordPendingColorClear(state, resources.getTextureHandle(2), 7f, 0f, 0f, 0f);
+        try {
+            compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
+            assertTrue(state.pendingColorTextures.contains(resources.getTextureHandle(2)));
+            state.boundTextures[0] = 2;
+            compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
+        } finally {
+            compute.endBatchPassIfOpen(state);
+        }
+        frames.submitMidFrame();
+        try (var stack = MemoryStack.stackPush()) {
+            var data = stack.malloc(Float.BYTES);
+            resources.downloadFromBuffer(SDL_AcquireGPUCommandBuffer(device.getDevice()), handle, 0, Float.BYTES, data);
+            assertEquals(7f, data.getFloat(0));
+        }
     }
 
     @Test

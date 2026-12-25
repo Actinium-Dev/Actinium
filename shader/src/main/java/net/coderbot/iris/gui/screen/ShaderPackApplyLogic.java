@@ -9,6 +9,10 @@ public final class ShaderPackApplyLogic {
     private ShaderPackApplyLogic() {
     }
 
+    public static boolean canToggleShaders(boolean shadersEnabled, boolean hasShaderPacks) {
+        return shadersEnabled || hasShaderPacks;
+    }
+
     /** When enabling shaders, currentPackLoaded refers to the requested pack. */
     public static boolean shouldReloadOnApply(@Nullable String packName, @Nullable String previousPackName,
                                               boolean enabled, boolean previouslyEnabled,

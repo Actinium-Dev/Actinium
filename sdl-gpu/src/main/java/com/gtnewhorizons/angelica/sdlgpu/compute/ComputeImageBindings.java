@@ -106,6 +106,7 @@ final class ComputeImageBindings {
                 resources.markTextureWritten(original);
             }
             final long handle = resources.ensureTextureUsage(id, required);
+            if (handle != original) st.samplerBindGen++;
             if (handle == 0 || (resources.getTextureMeta(id).usage() & required) != required)
                 throw new IllegalArgumentException("Texture " + id + " cannot supply compute usage 0x" + Integer.toHexString(required));
         }
@@ -241,7 +242,10 @@ final class ComputeImageBindings {
             SDL_CopyGPUTextureToTexture(pass, writeBack ? temporary : original, writeBack ? original : temporary,
                 copy.width, copy.height, copy.depth, false);
         }
-        if (writeBack) resources.markTextureWritten(copy.original);
+        if (writeBack) {
+            resources.markTextureWritten(copy.original);
+            resources.markTextureContentDefined(copy.original);
+        }
     }
 
     void finish(boolean dispatched) {

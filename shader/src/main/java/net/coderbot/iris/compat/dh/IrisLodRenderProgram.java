@@ -6,6 +6,8 @@ import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.mitchej123.lwjgl.MemoryStack;
+import com.seibel.distanthorizons.api.interfaces.override.rendering.IDhApiShaderProgram;
+import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiRenderParam;
 import com.seibel.distanthorizons.api.objects.math.DhApiVec3f;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.gl.blending.AlphaTestOverride;
@@ -40,7 +42,7 @@ import java.nio.FloatBuffer;
 import java.util.List;
 import java.util.Map;
 
-public class IrisLodRenderProgram {
+public class IrisLodRenderProgram implements IDhApiShaderProgram {
     public final int modelOffsetUniform;
     public final int worldYOffsetUniform;
     public final int mircoOffsetUniform;
@@ -51,6 +53,7 @@ public class IrisLodRenderProgram {
     public final int normalMatrix3fUniform;
     public final int clipDistanceUniform;
     private final int id;
+    private final DhTerrainVertexArray vertices;
     private final ProgramUniforms uniforms;
     private final CustomUniforms customUniforms;
     private final ProgramSamplers samplers;
@@ -103,7 +106,7 @@ public class IrisLodRenderProgram {
         int status = GLSMPrograms.glGetProgrami(this.id, GL20.GL_LINK_STATUS);
         if (status != 1) {
             String message = "Shader link error in Iris DH program! Details: " + GLSMPrograms.glGetProgramInfoLog(this.id, 9999);
-            this.free();
+            GLSMPrograms.glDeleteProgram(id);
             throw new RuntimeException(message);
         } else {
             GLSMPrograms.glUseProgram(this.id);
@@ -128,9 +131,8 @@ public class IrisLodRenderProgram {
         pipeline.addGbufferOrShadowSamplers(samplerBuilder, builder,
             isShadowPass ? pipeline::getFlippedBeforeShadow : () -> translucent ? pipeline.getFlippedAfterTranslucent() : pipeline.getFlippedAfterPrepare(),
             isShadowPass, false, true, false);
-        if (DhRenderer.HAS_RENDER_DEFINITIONS) {
-            samplerBuilder.addDynamicSampler(DhRenderer::blockAtlas, "dhBlockAtlas");
-        }
+        int whitePixel = pipeline.getWhitePixelTextureId();
+        samplerBuilder.addDynamicSampler(() -> DhRenderer.blockAtlas(whitePixel), "dhBlockAtlas");
         customUniforms.mapholderToPass(uniformBuilder, this);
         this.uniforms = uniformBuilder.buildUniforms();
         this.customUniforms = customUniforms;
@@ -147,6 +149,7 @@ public class IrisLodRenderProgram {
         normalMatrix3fUniform = tryGetUniformLocation2("iris_NormalMatrix");
 
         clipDistanceUniform = tryGetUniformLocation2("clipDistance");
+        vertices = new DhTerrainVertexArray(DhRenderer.HAS_RENDER_DEFINITIONS);
     }
 
     public static IrisLodRenderProgram createProgram(String name, boolean isShadowPass, boolean translucent, ProgramSource source, CustomUniforms uniforms, DeferredWorldRenderingPipeline pipeline) {
@@ -203,32 +206,60 @@ public class IrisLodRenderProgram {
         }
     }
 
-    public void bind() {
-        GLSMPrograms.glUseProgram(id);
-        if (alphaTestOverride != null) {
-            alphaTestOverride.apply();
-        }
-        if (blend != null) blend.apply();
-
-        for (BufferBlendOverride override : bufferBlendOverrides) {
-            override.apply();
-        }
+    @Override
+    public boolean overrideThisFrame() {
+        return true;
     }
 
+    @Override
+    public int getId() {
+        return id;
+    }
+
+    @Override
+    public void bind() {
+        GLSMPrograms.glUseProgram(id);
+        vertices.bind();
+    }
+
+    @Override
+    public void bindVertexBuffer(int vbo) {
+        vertices.bindVertexBuffer(vbo);
+    }
+
+    @Override
     public void unbind() {
+        vertices.unbind();
         GLSMPrograms.glUseProgram(0);
+    }
+
+    void endPass() {
         AlphaTestOverride.restore();
         BlendModeOverride.restore();
         ProgramUniforms.clearActiveUniforms();
         ProgramSamplers.clearActiveSamplers();
     }
 
+    @Override
     public void free() {
+        vertices.free();
         GLSMPrograms.glDeleteProgram(id);
     }
 
-    public void fillUniformData(Matrix4fc projection, Matrix4fc modelView, int worldYOffset, float clipDistance) {
-        GLSMPrograms.glUseProgram(id);
+    @Override
+    public void fillUniformData(DhApiRenderParam pass) {
+        setUniform(worldYOffsetUniform, (float) pass.worldYOffset);
+        setUniform(mircoOffsetUniform, 0.01f);
+    }
+
+    // Apply shader pack overrides here because DH replaces blend state and textures after fillUniformData.
+    void beginPass(Matrix4fc projection, Matrix4fc modelView, float clipDistance) {
+        bind();
+        if (alphaTestOverride != null) alphaTestOverride.apply();
+        if (blend != null) blend.apply();
+        for (BufferBlendOverride override : bufferBlendOverrides) {
+            override.apply();
+        }
 
         // DH 1.12.2 subtracts RenderManager's viewer position from each buffer origin, including in shadow passes.
         var viewer = Minecraft.getMinecraft().getRenderManager();
@@ -244,10 +275,6 @@ public class IrisLodRenderProgram {
         setUniform(projectionInverseUniform, projection.invert(tempMat4b));
         setUniform(normalMatrix3fUniform, tempMat4a.set(modelView).invert().transpose3x3(tempMat3));
 
-        setUniform(mircoOffsetUniform, 0.01f);
-
-        if (worldYOffsetUniform != -1) setUniform(worldYOffsetUniform, (float) worldYOffset);
-
         setUniform(clipDistanceUniform, clipDistance);
 
         samplers.update();
@@ -262,7 +289,8 @@ public class IrisLodRenderProgram {
         GLSMPrograms.glUniform1f(index, value);
     }
 
-    public void setModelPos(DhApiVec3f modelPos) {
+    @Override
+    public void setModelOffsetPos(DhApiVec3f modelPos) {
         GLSMPrograms.glUniform3f(modelOffsetUniform, modelPos.x - viewerToCamera.x,
             modelPos.y - viewerToCamera.y, modelPos.z - viewerToCamera.z);
     }

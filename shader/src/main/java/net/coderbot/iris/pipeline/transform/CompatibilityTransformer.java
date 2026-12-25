@@ -217,9 +217,9 @@ public class CompatibilityTransformer {
                             continue;
                         }
 
-                        String outDeclaration = ShaderPrinter.getFormattedShader(inDec.get(in).fully_specified_type())
-                            + " " + in + ";";
-                        prevTransformer.injectVariable(outDeclaration.replaceFirst("\\bin\\b", "out"));
+                        // Earlier passes may have pruned the transformer's insertion anchor.
+                        prevTransformer.variable = null;
+                        prevTransformer.injectVariable(outputDeclaration(inDec.get(in), in));
 
                         if (!prevTransformer.hasAssigment(in)) {
                             prevTransformer.initialize(inDec.get(in), in);
@@ -242,5 +242,19 @@ public class CompatibilityTransformer {
             }
             prevType = type;
         }
+    }
+
+    private static String outputDeclaration(GLSLParser.Single_declarationContext input, String name) {
+        final var type = input.fully_specified_type();
+        final StringBuilder declaration = new StringBuilder();
+        if (type.type_qualifier() != null) {
+            for (var qualifier : type.type_qualifier().single_type_qualifier()) {
+                final var storage = qualifier.storage_qualifier();
+                declaration.append(storage != null && storage.IN() != null ? "out" : ShaderPrinter.getFormattedShader(qualifier));
+                declaration.append(' ');
+            }
+        }
+        return declaration.append(ShaderPrinter.getFormattedShader(type.type_specifier()))
+            .append(' ').append(name).append(';').toString();
     }
 }

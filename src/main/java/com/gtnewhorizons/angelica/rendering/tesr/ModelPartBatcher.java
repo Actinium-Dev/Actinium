@@ -919,7 +919,7 @@ public final class ModelPartBatcher {
             && AngelicaConfig.enableEntityTextureAtlas() && BatchEligibility.batchingAllowed()
             && !DisplayListManager.isRecording() && GLStateManager.isMainThread()
             && GLStateManager.ctx().activeProgram == 0 && GLSMTextures.getActiveTextureUnit() == 0
-            && !RENDER_BACKEND.isSDLGPU();
+            && RENDER_BACKEND.isOpenGL();
     }
 
     public boolean entityPassActive() {

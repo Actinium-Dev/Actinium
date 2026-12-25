@@ -2486,7 +2486,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
             this.opaque = material.transparency() == TesrMaterial.Transparency.OPAQUE;
             this.costSelectable = opaque && material.special() == TesrMaterial.SpecialRender.NONE
                 && !material.isDepthEqual() && !material.isNoDepthWrite() && material.shader() == null
-                && !RENDER_BACKEND.isSDLGPU();
+                && RENDER_BACKEND.isOpenGL();
             this.stream = material.isStream();
             this.mergeRuns = material.isDepthEqual() && material.isNoDepthWrite();
             this.streamPath = stream;

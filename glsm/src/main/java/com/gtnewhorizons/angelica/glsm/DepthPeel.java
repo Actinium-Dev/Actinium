@@ -50,9 +50,9 @@ public final class DepthPeel {
         private boolean skippedApplicationDraws;
     }
 
-    /** Checks for the desktop FFP pipeline and the depth and query features required by the peel passes. */
+    /** Checks for the desktop FFP pipeline and depth texture unit required by the peel passes. */
     public static boolean supported() {
-        return !RENDER_BACKEND.isSDLGPU() && RENDER_BACKEND.hasContextOnThread() && !RenderSystem.isGLES()
+        return RENDER_BACKEND.isOpenGL() && RENDER_BACKEND.hasContextOnThread() && !RenderSystem.isGLES()
             && LWJGL.isOpenGLVersionSupported(3, 3) && ShaderManager.isEnabled()
             && GLStateManager.MAX_TEXTURE_UNITS > TEXTURE_UNIT;
     }

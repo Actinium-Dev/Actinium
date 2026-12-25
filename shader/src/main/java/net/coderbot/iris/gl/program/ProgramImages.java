@@ -101,10 +101,6 @@ public class ProgramImages {
 				}
 			}
 
-			if (internalFormat == InternalTextureFormat.RGBA) {
-				internalFormat = InternalTextureFormat.RGBA8;
-			}
-
 			// GLES immutable image formats are compatible by texel size.
 			if (gles && (internalFormat == InternalTextureFormat.R32F
 					|| internalFormat == InternalTextureFormat.R32I || internalFormat == InternalTextureFormat.R32UI)) {

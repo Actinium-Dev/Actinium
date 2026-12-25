@@ -1,6 +1,7 @@
 package net.coderbot.iris.pipeline.transform;
 
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement;
+import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedGlslHelpers;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
 import com.gtnewhorizons.angelica.glsm.ffp.TemplateAtlasInstancedAttribs;
@@ -15,6 +16,10 @@ import java.util.Map;
  * Shared core-profile transformation logic for matrix uniforms, texture matrices, and vertex attribute replacement.
  */
 class CoreTransformHelper {
+    private static final String IDENTITY = "mat4(1.0)";
+    private static final String CORE_TEXTURE_MATRICES = textureMatrices("iris_TextureMatrix", "iris_LightmapTextureMatrix", "iris_LightmapTextureMatrix");
+    static final String COMPOSITE_TEXTURE_MATRICES = textureMatrices("iris_TextureMatrix", "iris_LightmapTextureMatrix", IDENTITY);
+    static final String IDENTITY_TEXTURE_MATRICES = textureMatrices(IDENTITY, IDENTITY, IDENTITY);
 
     /**
      * Inject matrix uniforms and rename FFP matrix builtins to iris_* equivalents.
@@ -74,8 +79,11 @@ class CoreTransformHelper {
         replacements.put("gl_TextureMatrix[1]", "iris_LightmapTextureMatrix");
         replacements.forEach(transformer::replaceExpression);
 
-        // Catch any remaining gl_TextureMatrix references (e.g. [2]-[7])
-        transformer.replaceExpression("gl_TextureMatrix", "mat4[8](iris_TextureMatrix, iris_LightmapTextureMatrix, mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0))");
+        transformer.replaceExpression("gl_TextureMatrix", CORE_TEXTURE_MATRICES);
+    }
+
+    private static String textureMatrices(String unit0, String unit1, String unit2) {
+        return "mat4[8](" + String.join(", ", unit0, unit1, unit2, IDENTITY, IDENTITY, IDENTITY, IDENTITY, IDENTITY) + ")";
     }
 
     /**
@@ -259,6 +267,7 @@ class CoreTransformHelper {
 
         transformer.rename("gl_Vertex", "iris_Vertex");
         transformer.rename("gl_MultiTexCoord0", "iris_MultiTexCoord0");
+        GlslTransformUtils.replaceUnusedMultiTexCoords(transformer, 1);
 
         transformer.renameFunctionCall("ftransform", "iris_ftransform");
         transformer.injectFunction("vec4 iris_ftransform() { return (iris_ProjectionMatrix * iris_ModelViewMatrix) * iris_Vertex; }");
@@ -282,19 +291,7 @@ class CoreTransformHelper {
                     useBuiltIn[0] = ShaderIndex.hasStorageQualifier(qualifiers, "in")
                             || ShaderIndex.hasStorageQualifier(qualifiers, "attribute");
                     if (useBuiltIn[0]) {
-                        // Keep the insertion anchor and all other declarators, including local shadows.
-                        if (variable == first.typeless_declaration() && list.typeless_declaration().isEmpty()) {
-                            external.children.clear();
-                        } else {
-                            var removed = variable;
-                            if (variable == first.typeless_declaration()) {
-                                removed = list.typeless_declaration(0);
-                                first.children.set(first.children.indexOf(variable), removed);
-                                removed.setParent(first);
-                            }
-                            int index = list.children.indexOf(removed);
-                            list.children.subList(index - 1, index + 1).clear();
-                        }
+                        GlslAstHelpers.removeGlobalDeclarator(external, list, variable);
                     }
                     return;
                 }

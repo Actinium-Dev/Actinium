@@ -234,6 +234,21 @@ public final class ParticleIds {
         if (pipeline != null) bindWeather(pipeline, texture);
     }
 
+    public enum Precipitation {
+        RAIN, SNOW, DUST
+    }
+
+    public static void bindWeather(Precipitation precipitation) {
+        final DeferredWorldRenderingPipeline pipeline = activePipeline();
+        if (pipeline == null) return;
+        final NamespacedId type = switch (precipitation) {
+            case RAIN -> WEATHER_RAIN;
+            case SNOW -> WEATHER_SNOW;
+            case DUST -> null;
+        };
+        bind(resolve(pipeline.getParticleIdMap(), type, -1));
+    }
+
     public static void bindWeather(DeferredWorldRenderingPipeline pipeline, ResourceLocation texture) {
         final NamespacedId type = RAIN_TEXTURE.equals(texture) ? WEATHER_RAIN : SNOW_TEXTURE.equals(texture) ? WEATHER_SNOW : null;
         bind(resolve(pipeline.getParticleIdMap(), type, -1));

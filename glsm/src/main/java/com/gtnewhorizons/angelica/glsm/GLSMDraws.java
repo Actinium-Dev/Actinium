@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.client.renderer.DirectTessellator;
+import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
 import com.gtnewhorizons.angelica.glsm.backend.GLDebugMessageListener;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
@@ -9,7 +10,9 @@ import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.ffp.FfpExtendedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.VAOManager;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandType;
+import com.gtnewhorizons.angelica.glsm.hooks.LineDrawHandler;
 import com.gtnewhorizons.angelica.glsm.recording.CommandRecorder;
 import com.gtnewhorizons.angelica.glsm.recording.CompiledDisplayList;
 import com.gtnewhorizons.angelica.glsm.recording.ImmediateModeRecorder;
@@ -17,6 +20,7 @@ import com.gtnewhorizons.angelica.glsm.recording.commands.IndexedDrawCapture;
 import com.gtnewhorizons.angelica.glsm.streaming.LineQuads;
 import com.gtnewhorizons.angelica.glsm.streaming.TessellatorStreamingDrawer;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.KHRDebugCallback;
 
@@ -24,6 +28,7 @@ import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.nio.ShortBuffer;
+import java.util.function.Supplier;
 
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.FFP_WARN_ON_UNSUPPORTED;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.LOGGER;
@@ -43,6 +48,18 @@ import static com.gtnewhorizons.angelica.glsm.GLStateManager.wideLineEmulationEn
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
 public final class GLSMDraws {
+
+    private static final class PackLineDraw {
+        private final ByteBuffer packed;
+        private final VertexFormat format;
+        private final int vertexCount;
+
+        private PackLineDraw(ByteBuffer packed, VertexFormat format, int vertexCount) {
+            this.packed = packed;
+            this.format = format;
+            this.vertexCount = vertexCount;
+        }
+    }
 
     private GLSMDraws() {}
 
@@ -130,6 +147,9 @@ public final class GLSMDraws {
         }
         try {
             prepareWideLineEmulation(mode);
+            if (LineQuads.segmentCount(mode, indices.remaining()) > 0 && tryDrawIndexedPackLines(() -> ImmediateModeRecorder.processDrawElementsFromAttribs(mode, indices.remaining(), GL11.GL_UNSIGNED_BYTE, MemoryUtilities.memAddress(indices)))) {
+                return;
+            }
             if (widensLineDraw(mode, indices.remaining())) {
                 drawLinesAsQuads(ctx(), ImmediateModeRecorder.processDrawElementsFromAttribs(mode, indices.remaining(), GL11.GL_UNSIGNED_BYTE, MemoryUtilities.memAddress(indices)));
                 return;
@@ -170,6 +190,9 @@ public final class GLSMDraws {
         }
         try {
             prepareWideLineEmulation(mode);
+            if (LineQuads.segmentCount(mode, indices.remaining()) > 0 && tryDrawIndexedPackLines(() -> ImmediateModeRecorder.processDrawElementsFromAttribs(mode, indices.remaining(), GL11.GL_UNSIGNED_INT, MemoryUtilities.memAddress(indices)))) {
+                return;
+            }
             if (widensLineDraw(mode, indices.remaining())) {
                 drawLinesAsQuads(ctx(), ImmediateModeRecorder.processDrawElementsFromAttribs(mode, indices.remaining(), GL11.GL_UNSIGNED_INT, MemoryUtilities.memAddress(indices)));
                 return;
@@ -214,6 +237,9 @@ public final class GLSMDraws {
         }
         try {
             prepareWideLineEmulation(mode);
+            if (LineQuads.segmentCount(mode, indices.remaining()) > 0 && tryDrawIndexedPackLines(() -> ImmediateModeRecorder.processDrawElementsFromAttribs(mode, indices.remaining(), GL11.GL_UNSIGNED_SHORT, MemoryUtilities.memAddress(indices)))) {
+                return;
+            }
             if (widensLineDraw(mode, indices.remaining())) {
                 drawLinesAsQuads(ctx(), ImmediateModeRecorder.processDrawElementsFromAttribs(mode, indices.remaining(), GL11.GL_UNSIGNED_SHORT, MemoryUtilities.memAddress(indices)));
                 return;
@@ -258,6 +284,9 @@ public final class GLSMDraws {
         }
         try {
             prepareWideLineEmulation(mode);
+            if (LineQuads.segmentCount(mode, count) > 0 && tryDrawIndexedPackLines(() -> ImmediateModeRecorder.processDrawElementsFromAttribs(mode, count, type, MemoryUtilities.memAddress(indices)))) {
+                return;
+            }
             if (widensLineDraw(mode, count)) {
                 drawLinesAsQuads(ctx(), ImmediateModeRecorder.processDrawElementsFromAttribs(mode, count, type, MemoryUtilities.memAddress(indices)));
                 return;
@@ -314,6 +343,9 @@ public final class GLSMDraws {
         }
         try {
             prepareWideLineEmulation(mode);
+            if (LineQuads.segmentCount(mode, indices_count) > 0 && tryDrawIndexedPackLines(() -> lineElementsFromBuffer(mode, indices_count, type, indices_buffer_offset))) {
+                return;
+            }
             if (widensLineDraw(mode, indices_count)) {
                 drawLinesAsQuads(ctx(), lineElementsFromBuffer(mode, indices_count, type, indices_buffer_offset));
                 return;
@@ -363,6 +395,10 @@ public final class GLSMDraws {
         }
         try {
             prepareWideLineEmulation(mode);
+            if (LineQuads.segmentCount(mode, count) > 0 && tryDrawPackLines(
+                () -> ImmediateModeRecorder.processDrawArraysFromAttribs(mode, first, count))) {
+                return;
+            }
             if (widensLineDraw(mode, count)) {
                 drawLinesAsQuads(ctx(), ImmediateModeRecorder.processDrawArraysFromAttribs(mode, first, count));
                 return;
@@ -577,6 +613,9 @@ public final class GLSMDraws {
         BatchStateGuard.beforePhysicalDraw();
         countDraws(1);
             prepareWideLineEmulation(mode);
+            if (LineQuads.segmentCount(mode, count) > 0 && tryDrawIndexedPackLines(() -> lineElementsFromBuffer(mode, count, type, indices))) {
+                return;
+            }
             if (widensLineDraw(mode, count)) {
                 drawLinesAsQuads(ctx(), lineElementsFromBuffer(mode, count, type, indices));
                 return;
@@ -604,6 +643,7 @@ public final class GLSMDraws {
         BatchStateGuard.beforePhysicalDraw();
         countDraws(counts.remaining());
             prepareWideLineEmulation(mode);
+            if (LineQuads.isLineMode(mode) && tryMultiDrawPackLines(mode, firsts, counts)) return;
             if (LineQuads.isLineMode(mode) && ffpWidensLineQuads()) {
                 // Each range is its own line primitive; widening them as one draw would join the ranges
                 for (int i = firsts.position(); i < firsts.limit(); i++) {
@@ -623,6 +663,8 @@ public final class GLSMDraws {
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
         countDraws(counts.length);
+        if (LineQuads.isLineMode(mode) && GLSMHooks.lineDrawHandler != null
+            && tryMultiDrawPackLines(mode, IntBuffer.wrap(firsts), IntBuffer.wrap(counts))) return;
             preDrawFFP();
             prepareClientArrays();
             recordGpuCommand(GpuCommandType.DRAW_ARRAYS, mode, counts.length);
@@ -717,6 +759,82 @@ public final class GLSMDraws {
         final GLContextState glCtx = ctx();
         return wideLineEmulationEnabled && glCtx.activeProgram == 0 && glCtx.lineState.getWidth() > 1.0f
             && !DisplayListManager.isRecording();
+    }
+
+    private static boolean tryDrawPackLines(Supplier<DirectTessellator> capture) {
+        final LineDrawHandler handler = GLSMHooks.lineDrawHandler;
+        if (handler == null || !handler.bindLineProgram()) return false;
+        try {
+            final DirectTessellator lines = capture.get();
+            if (lines == null) return false;
+            drawPackLines(lines);
+            return true;
+        } finally {
+            handler.restoreProgram();
+        }
+    }
+
+    private static boolean tryDrawIndexedPackLines(Supplier<DirectTessellator> capture) {
+        return !GLSMEnable.glIsEnabled(GL31.GL_PRIMITIVE_RESTART) && tryDrawPackLines(capture);
+    }
+
+    private static boolean tryMultiDrawPackLines(int mode, IntBuffer firsts, IntBuffer counts) {
+        final int draws = firsts.remaining();
+        if (draws == 0 || counts.remaining() < draws) return false;
+        final PackLineDraw[] lineDraws = new PackLineDraw[draws];
+        try {
+            for (int i = 0; i < draws; i++) {
+                final int count = counts.get(counts.position() + i);
+                if (LineQuads.segmentCount(mode, count) == 0) continue;
+                final DirectTessellator lines = ImmediateModeRecorder.processDrawArraysFromAttribs(mode, firsts.get(firsts.position() + i), count);
+                if (lines == null) return false;
+                final VertexFormat format = lines.getVertexFormat();
+                final int vertexCount = lines.getVertexCount();
+                final int byteCount = vertexCount * format.getVertexSize();
+                final ByteBuffer source = lines.getWriteBuffer().duplicate();
+                source.position(0);
+                source.limit(byteCount);
+                final ByteBuffer packed = MemoryUtilities.memAlloc(byteCount);
+                packed.put(source).flip();
+                lineDraws[i] = new PackLineDraw(packed, format, vertexCount);
+            }
+            final LineDrawHandler handler = GLSMHooks.lineDrawHandler;
+            if (handler == null || !handler.bindLineProgram()) return false;
+            try {
+                for (PackLineDraw lineDraw : lineDraws) {
+                    if (lineDraw != null) drawPackLines(lineDraw.packed, lineDraw.format, mode, lineDraw.vertexCount);
+                }
+                return true;
+            } finally {
+                handler.restoreProgram();
+            }
+        } finally {
+            for (PackLineDraw lineDraw : lineDraws) {
+                if (lineDraw != null) MemoryUtilities.memFree(lineDraw.packed);
+            }
+        }
+    }
+
+    private static void drawPackLines(DirectTessellator lines) {
+        final int vao = GLSMVertexInput.getBoundVAO();
+        final int vbo = GLSMBuffers.getBoundVBO();
+        try {
+            TessellatorStreamingDrawer.drawPackLineQuads(lines);
+        } finally {
+            GLSMVertexInput.glBindVertexArray(vao);
+            GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
+        }
+    }
+
+    private static void drawPackLines(ByteBuffer packed, VertexFormat format, int mode, int count) {
+        final int vao = GLSMVertexInput.getBoundVAO();
+        final int vbo = GLSMBuffers.getBoundVBO();
+        try {
+            TessellatorStreamingDrawer.drawPackLineQuads(packed, format, mode, count);
+        } finally {
+            GLSMVertexInput.glBindVertexArray(vao);
+            GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
+        }
     }
 
     private static boolean widensLineDraw(int mode, int count) {

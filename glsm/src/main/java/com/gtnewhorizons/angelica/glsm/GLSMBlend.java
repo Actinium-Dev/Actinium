@@ -18,6 +18,10 @@ import com.gtnewhorizons.angelica.glsm.states.BlendState;
 import com.gtnewhorizons.angelica.glsm.states.ColorMask;
 import net.minecraft.client.renderer.GlStateManager;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL14;
+import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL33;
 
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.BYPASS_CACHE;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.beforeUncapturedStateChange;
@@ -92,11 +96,13 @@ public final class GLSMBlend {
         final boolean caching = isCachingEnabled();
         final boolean bypass = BYPASS_CACHE || !caching;
         if (bypass
+                || ctx().bufferBlendFuncs.hasOverrides()
                 || ctx().blendState.isFuncUnknown()
                 || ctx().blendState.getSrcRgb() != srcFactor
                 || ctx().blendState.getDstRgb() != dstFactor
                 || ctx().blendState.getSrcAlpha() != srcFactor
                 || ctx().blendState.getDstAlpha() != dstFactor) {
+            resetBufferBlendFuncs(ctx());
             int[] previous = captureBlend();
             if (ctx().blendState.isFuncUnknown() || ctx().blendState.getSrcRgb() != srcFactor
                 || ctx().blendState.getDstRgb() != dstFactor || ctx().blendState.getSrcAlpha() != srcFactor
@@ -225,7 +231,7 @@ public final class GLSMBlend {
                 ctx().blendMode.beforeModify();
                 bh.deferBlendModeToggle(true);
             } else {
-                ctx().blendMode.enable();
+                setBlendEnabled(true);
             }
             if (GLSMConfig.hudCacheOverride) {
                 GLSMConfig.hudCacheBlendEnabled = true;
@@ -250,7 +256,7 @@ public final class GLSMBlend {
                 ctx().blendMode.beforeModify();
                 bh.deferBlendModeToggle(false);
             } else {
-                ctx().blendMode.disable();
+                setBlendEnabled(false);
             }
             if (GLSMConfig.hudCacheOverride) {
                 GLSMConfig.hudCacheBlendEnabled = false;
@@ -272,11 +278,83 @@ public final class GLSMBlend {
         return ctx().colorMask.readEffective(out);
     }
 
+    record BlendFactors(int srcRgb, int dstRgb, int srcAlpha, int dstAlpha) {
+        void apply(int buffer) {
+            RENDER_BACKEND.blendFuncSeparatei(buffer, srcRgb, dstRgb, srcAlpha, dstAlpha);
+        }
+    }
+
+    static boolean validDrawBufferIndex(GLContextState glCtx, int index) {
+        if (glCtx.maxBlendDrawBuffers < 0) {
+            glCtx.maxBlendDrawBuffers = RENDER_BACKEND.getInteger(GL20.GL_MAX_DRAW_BUFFERS);
+        }
+        return index >= 0 && index < glCtx.maxBlendDrawBuffers;
+    }
+
+    static int getBufferBlendFactor(GLContextState glCtx, int index, int pname) {
+        final BlendFactors indexed = glCtx.bufferBlendFuncs.get(index);
+        final BlendStateStack blend = glCtx.blendState;
+        return switch (pname) {
+            case GL11.GL_BLEND_SRC, GL14.GL_BLEND_SRC_RGB -> indexed == null ? blend.getSrcRgb() : indexed.srcRgb();
+            case GL11.GL_BLEND_DST, GL14.GL_BLEND_DST_RGB -> indexed == null ? blend.getDstRgb() : indexed.dstRgb();
+            case GL14.GL_BLEND_SRC_ALPHA -> indexed == null ? blend.getSrcAlpha() : indexed.srcAlpha();
+            case GL14.GL_BLEND_DST_ALPHA -> indexed == null ? blend.getDstAlpha() : indexed.dstAlpha();
+            default -> throw new IllegalArgumentException("Not a blend factor query: " + pname);
+        };
+    }
+
+    private static boolean isBlendFactor(int factor) {
+        return switch (factor) {
+            case GL11.GL_ZERO, GL11.GL_ONE, GL11.GL_SRC_COLOR, GL11.GL_ONE_MINUS_SRC_COLOR,
+                 GL11.GL_DST_COLOR, GL11.GL_ONE_MINUS_DST_COLOR, GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA,
+                 GL11.GL_DST_ALPHA, GL11.GL_ONE_MINUS_DST_ALPHA, GL11.GL_SRC_ALPHA_SATURATE,
+                 GL14.GL_CONSTANT_COLOR, GL14.GL_ONE_MINUS_CONSTANT_COLOR,
+                 GL14.GL_CONSTANT_ALPHA, GL14.GL_ONE_MINUS_CONSTANT_ALPHA -> true;
+            case GL15.GL_SRC1_ALPHA, GL33.GL_SRC1_COLOR, GL33.GL_ONE_MINUS_SRC1_COLOR, GL33.GL_ONE_MINUS_SRC1_ALPHA ->
+                GLStateManager.capabilities != null && GLStateManager.capabilities.OpenGL33
+                    || GLStateManager.capabilities != null && GLStateManager.capabilities.GL_ARB_blend_func_extended
+                    || RenderSystem.hasExtension(RenderSystem.isGLES()
+                        ? "GL_EXT_blend_func_extended" : "GL_ARB_blend_func_extended");
+            default -> false;
+        };
+    }
+
     public static void glBlendFuncSeparatei(int buf, int srcRGB, int dstRGB, int srcAlpha, int dstAlpha) {
         rejectExitCapture();
-        ctx().invalidateModelDrawInputs();
-        RENDER_BACKEND.blendFuncSeparatei(buf, srcRGB, dstRGB, srcAlpha, dstAlpha);
-        ctx().blendState.setFuncUnknownState();
+        final GLContextState glCtx = ctx();
+        final BlendFactors factors = new BlendFactors(srcRGB, dstRGB, srcAlpha, dstAlpha);
+        if (isCachingEnabled() && validDrawBufferIndex(glCtx, buf)
+            && isBlendFactor(srcRGB) && isBlendFactor(dstRGB) && isBlendFactor(srcAlpha) && isBlendFactor(dstAlpha)) {
+            if (!factors.equals(glCtx.bufferBlendFuncs.get(buf))) {
+                beforeUncapturedStateChange();
+                glCtx.bufferBlendFuncs.set(buf, factors);
+            }
+        }
+        factors.apply(buf);
+    }
+
+    static void replayBufferBlendFuncs(GLContextState glCtx) {
+        if (!glCtx.bufferBlendFuncs.hasOverrides()) return;
+        for (var iterator = glCtx.bufferBlendFuncs.entries().fastIterator(); iterator.hasNext(); ) {
+            var entry = iterator.next();
+            entry.getValue().apply(entry.getIntKey());
+        }
+    }
+
+    private static void resetBufferBlendFuncs(GLContextState glCtx) {
+        if (!glCtx.bufferBlendFuncs.hasOverrides()) return;
+        beforeUncapturedStateChange();
+        glCtx.bufferBlendFuncs.resetOverrides();
+    }
+
+    private static void setBlendEnabled(boolean enabled) {
+        final GLContextState glCtx = ctx();
+        if (glCtx.bufferBlendEnables.hasOverrides()) {
+            beforeUncapturedStateChange();
+            glCtx.bufferBlendEnables.resetOverrides();
+            glCtx.blendMode.setUnknownState();
+        }
+        glCtx.blendMode.setEnabled(enabled);
     }
 
     public static void setHudCacheOverride(boolean enabled) {
@@ -362,6 +440,7 @@ public final class GLSMBlend {
             return;
         }
         issueBlendFunc(blend);
+        replayBufferBlendFuncs(ctx());
         blend.clearFuncUnknownState();
     }
 
@@ -408,8 +487,9 @@ public final class GLSMBlend {
             final boolean caching = isCachingEnabled();
             final boolean bypass = BYPASS_CACHE || !caching;
             final BlendStateStack blend = glCtx.blendState;
-            if (bypass || blend.isFuncUnknown() || blend.getSrcRgb() != srcRgb || blend.getDstRgb() != dstRgb
+            if (bypass || glCtx.bufferBlendFuncs.hasOverrides() || blend.isFuncUnknown() || blend.getSrcRgb() != srcRgb || blend.getDstRgb() != dstRgb
                 || blend.getSrcAlpha() != srcAlpha || blend.getDstAlpha() != dstAlpha) {
+                resetBufferBlendFuncs(glCtx);
                 int[] previous = captureBlend();
                 if (blend.isFuncUnknown() || blend.getSrcRgb() != srcRgb || blend.getDstRgb() != dstRgb
                     || blend.getSrcAlpha() != srcAlpha || blend.getDstAlpha() != dstAlpha) glCtx.invalidateModelDrawInputs();

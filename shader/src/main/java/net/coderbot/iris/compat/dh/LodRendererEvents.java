@@ -8,11 +8,11 @@ import com.seibel.distanthorizons.api.DhApi;
 import com.seibel.distanthorizons.api.enums.rendering.EDhApiRenderPass;
 import com.seibel.distanthorizons.api.interfaces.override.rendering.IDhApiFramebuffer;
 import com.seibel.distanthorizons.api.interfaces.override.rendering.IDhApiGenericObjectShaderProgram;
+import com.seibel.distanthorizons.api.interfaces.override.rendering.IDhApiShaderProgram;
 import com.seibel.distanthorizons.api.interfaces.override.rendering.IDhApiShadowCullingFrustum;
 import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiAfterColorDepthTextureCreatedEvent;
 import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiAfterDhInitEvent;
 import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiBeforeApplyShaderRenderEvent;
-import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiBeforeBufferRenderEvent;
 import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiBeforeDeferredRenderEvent;
 import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiBeforeGenericObjectRenderEvent;
 import com.seibel.distanthorizons.api.methods.events.abstractEvents.DhApiBeforeGenericRenderSetupEvent;
@@ -41,11 +41,16 @@ public final class LodRendererEvents {
     private static DhRenderer renderer;
     private static DHCompatInternal failedPipeline;
     private static DHCompatInternal bound;
+    private static IrisLodRenderProgram boundProgram;
     private static IDhApiShadowCullingFrustum shadowFrustum;
     private static boolean depthCleared;
     private static int textureWidth;
     private static int textureHeight;
     private static long textureGeneration;
+
+    static long textureGeneration() {
+        return textureGeneration;
+    }
 
     public static void setupEventHandlers() {
         if (eventHandlersBound) return;
@@ -116,6 +121,8 @@ public final class LodRendererEvents {
                     shadowFrustum = (IDhApiShadowCullingFrustum) ShadowRenderer.FRUSTUM;
                     DhApi.overrides.bind(IDhApiShadowCullingFrustum.class, shadowFrustum);
                 }
+                boundProgram = programFor(event.value.renderPass);
+                DhApi.overrides.bind(IDhApiShaderProgram.class, boundProgram);
                 DhApi.overrides.bind(IDhApiFramebuffer.class, shadow ? instance.getShadowFBWrapper() : instance.getSolidFBWrapper());
                 DhApi.overrides.bind(IDhApiGenericObjectShaderProgram.class, instance.getGenericShader(shadow));
             }
@@ -137,15 +144,6 @@ public final class LodRendererEvents {
             @Override
             public void beforeRender(DhApiEventParam<DhApiRenderParam> event) {
                 if (bound != null) beginPass(event.value);
-            }
-        });
-        DhApi.events.bind(DhApiBeforeBufferRenderEvent.class, new DhApiBeforeBufferRenderEvent() {
-            @Override
-            public void beforeRender(DhApiEventParam<EventParam> event) {
-                if (bound == null) return;
-                IrisLodRenderProgram program = programFor(event.value.renderPass);
-                program.bind();
-                program.setModelPos(event.value.modelPos);
             }
         });
         DhApi.events.bind(DhApiBeforeGenericRenderSetupEvent.class, new DhApiBeforeGenericRenderSetupEvent() {
@@ -175,7 +173,7 @@ public final class LodRendererEvents {
             public void beforeCleanup(DhApiEventParam<DhApiRenderParam> event) {
                 if (bound == null) return;
                 try {
-                    programFor(event.value.renderPass).unbind();
+                    boundProgram.endPass();
                     if (depthCleared) bound.copyOpaqueDepth();
                 } finally {
                     unbind(bound);
@@ -201,15 +199,13 @@ public final class LodRendererEvents {
     }
 
     private static void beginPass(DhApiRenderParam pass) {
-        IrisLodRenderProgram program = programFor(pass.renderPass);
-        program.bind();
         if (shadowFrustum != null) {
             bound.getShadowFB().bind();
-            program.fillUniformData(ShadowRenderer.PROJECTION, ShadowRenderer.MODELVIEW, pass.worldYOffset, 0.0f);
+            boundProgram.beginPass(ShadowRenderer.PROJECTION, ShadowRenderer.MODELVIEW, 0.0f);
         } else {
             boolean transparent = pass.renderPass == EDhApiRenderPass.TRANSPARENT;
             (transparent ? bound.getTranslucentFB() : bound.getSolidFB()).bind();
-            program.fillUniformData(DHCompat.getProjection(), Camera.INSTANCE.getModelViewMatrix(), pass.worldYOffset, DHCompat.getNearPlane());
+            boundProgram.beginPass(DHCompat.getProjection(), Camera.INSTANCE.getModelViewMatrix(), DHCompat.getNearPlane());
         }
     }
 
@@ -217,6 +213,8 @@ public final class LodRendererEvents {
         if (instance == failedPipeline) failedPipeline = null;
         if (instance != bound) return;
         boolean shadow = shadowFrustum != null;
+        DhApi.overrides.unbind(IDhApiShaderProgram.class, boundProgram);
+        boundProgram = null;
         DhApi.overrides.unbind(IDhApiGenericObjectShaderProgram.class, instance.getGenericShader(shadow));
         DhApi.overrides.unbind(IDhApiFramebuffer.class, shadow ? instance.getShadowFBWrapper() : instance.getSolidFBWrapper());
         if (shadow) {

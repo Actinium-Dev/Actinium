@@ -516,6 +516,18 @@ public class TessellatorStreamingDrawer {
         return false;
     }
 
+    /** Streams direction quads while the caller holds the pack's line program. */
+    public static void drawPackLineQuads(DirectTessellator lines) {
+        drawPackLineQuads(lines.getWriteBuffer(), lines.getVertexFormat(), lines.getDrawMode(), lines.getVertexCount());
+    }
+
+    public static void drawPackLineQuads(ByteBuffer packed, VertexFormat format, int mode, int count) {
+        final int segments = LineQuads.segmentCount(mode, count);
+        if (segments > 0) {
+            drawLineQuads(packed, format, mode, count, segments, false);
+        }
+    }
+
     private static void drawLineQuads(ByteBuffer packed, VertexFormat format, int drawMode, int vertexCount, int segments, boolean otherEnd) {
         final VertexFormat quadFormat = LineQuads.quadFormat(format);
         final int quadVertices = segments * LineQuads.VERTICES_PER_SEGMENT;

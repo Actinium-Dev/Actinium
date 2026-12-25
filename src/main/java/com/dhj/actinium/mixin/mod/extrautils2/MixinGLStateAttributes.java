@@ -13,20 +13,12 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
-import java.nio.IntBuffer;
 import java.util.ArrayList;
 
 /**
- * Fixes Extra Utilities 2 GUI rendering (issue #48: opening a Slightly-Larger Chest renders
- * the GUI fully transparent with white items).
- *
- * <p>{@code GLStateAttributes.loadStates()} snapshots vanilla {@code GlStateManager} state
- * fields, which never update under the GLSM redirect; {@code restore()} then unbinds the
- * GUI texture. The constructor injection re-reads every snapshotted state through
- * {@link ExtraUtils2GLStateCompat} (the GLSM state cache where available, the live GL
- * state otherwise). Texture-generation states stay at their constructed values: they are
- * never enabled during GUI rendering.
+ * GLSM redirects leave vanilla state fields stale, causing XU2 to unbind the GUI texture on restore (#48).
  */
 @Mixin(value = GLStateAttributes.class, remap = false)
 public abstract class MixinGLStateAttributes {
@@ -129,26 +121,26 @@ public abstract class MixinGLStateAttributes {
         this.polygonOffsetState_units = ExtraUtils2GLStateCompat.getFloat(GL11.GL_POLYGON_OFFSET_UNITS);
         this.colorLogicState_field_179196_b = ExtraUtils2GLStateCompat.getInteger(GL11.GL_LOGIC_OP_MODE);
         this.clearState_field_179205_a = ExtraUtils2GLStateCompat.getFloat(GL11.GL_DEPTH_CLEAR_VALUE);
-        FloatBuffer clearColor = BufferUtils.createFloatBuffer(4);
-        ExtraUtils2GLStateCompat.getFloat(GL11.GL_COLOR_CLEAR_VALUE, clearColor);
-        this.clearState_field_179203_b_r = clearColor.get(0);
-        this.clearState_field_179203_b_g = clearColor.get(1);
-        this.clearState_field_179203_b_b = clearColor.get(2);
-        this.clearState_field_179203_b_a = clearColor.get(3);
+        // LWJGL 2 requires 16 remaining elements even for four-component glGet queries.
+        FloatBuffer color = BufferUtils.createFloatBuffer(16);
+        ExtraUtils2GLStateCompat.getFloat(GL11.GL_COLOR_CLEAR_VALUE, color);
+        this.clearState_field_179203_b_r = color.get(0);
+        this.clearState_field_179203_b_g = color.get(1);
+        this.clearState_field_179203_b_b = color.get(2);
+        this.clearState_field_179203_b_a = color.get(3);
         this.activeTextureUnit = ExtraUtils2GLStateCompat.getInteger(GL13.GL_ACTIVE_TEXTURE) - GL13.GL_TEXTURE0;
         this.activeShadeModel = ExtraUtils2GLStateCompat.getInteger(GL11.GL_SHADE_MODEL);
-        IntBuffer colorMask = BufferUtils.createIntBuffer(4);
-        ExtraUtils2GLStateCompat.getInteger(GL11.GL_COLOR_WRITEMASK, colorMask);
+        ByteBuffer colorMask = BufferUtils.createByteBuffer(16);
+        ExtraUtils2GLStateCompat.getBoolean(GL11.GL_COLOR_WRITEMASK, colorMask);
         this.colorMaskState_r = colorMask.get(0) != 0;
         this.colorMaskState_g = colorMask.get(1) != 0;
         this.colorMaskState_b = colorMask.get(2) != 0;
         this.colorMaskState_a = colorMask.get(3) != 0;
-        FloatBuffer currentColor = BufferUtils.createFloatBuffer(4);
-        ExtraUtils2GLStateCompat.getFloat(GL11.GL_CURRENT_COLOR, currentColor);
-        this.r = currentColor.get(0);
-        this.g = currentColor.get(1);
-        this.b = currentColor.get(2);
-        this.a = currentColor.get(3);
+        ExtraUtils2GLStateCompat.getFloat(GL11.GL_CURRENT_COLOR, color);
+        this.r = color.get(0);
+        this.g = color.get(1);
+        this.b = color.get(2);
+        this.a = color.get(3);
         for (int i = 0; i < this.boolStates.length; i++) {
             int cap = ((BooleanStateCapAccessor) (Object) booleanStates.get(i)).getCap();
             this.boolStates[i] = ExtraUtils2GLStateCompat.isEnabled(cap);

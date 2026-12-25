@@ -17,6 +17,7 @@ import com.gtnewhorizons.angelica.glsm.stacks.CowDispatch;
 import com.gtnewhorizons.angelica.glsm.stacks.CowStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.DepthStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.FogStateStack;
+import com.gtnewhorizons.angelica.glsm.stacks.IndexedStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.IntegerStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.LightModelStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.LightStateStack;
@@ -190,6 +191,11 @@ public class GLContextState {
     /** Accumulate UI coverage only on this draw framebuffer. Zero disables capture. */
     int coverageFramebuffer;
     public final BooleanStateStack blendMode = track(new BooleanStateStack(GL11.GL_BLEND));
+    final IndexedStateStack<Boolean> bufferBlendEnables = member(
+        new IndexedStateStack<>(StackIdAllocator.nextId(), StateSet.R_BUFFER_BLEND_ENABLE));
+    final IndexedStateStack<GLSMBlend.BlendFactors> bufferBlendFuncs = member(
+        new IndexedStateStack<>(StackIdAllocator.nextId(), StateSet.R_BUFFER_BLEND_FUNC));
+    int maxBlendDrawBuffers = -1;
     public final BlendState vanillaBlendBefore = new BlendState();
     public final BlendState vanillaBlendAfter = new BlendState();
     public boolean vanillaBlendEnabledBefore;

@@ -2,7 +2,7 @@ package com.dhj.actinium.render.terrain.voxelization;
 
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMQueries;
-import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
@@ -32,7 +32,7 @@ final class ShadowVoxelizerImpl implements ShadowVoxelizer {
     public void voxelize(ChunkRenderMatrices matrices, ChunkRenderListIterable renderLists,
                          TerrainRenderPass renderPass, GlVertexFormat format, CameraTransform occlusionCamera,
                          CameraTransform camera, boolean useBlockFaceCulling) {
-        if (!BackendManager.RENDER_BACKEND.isSDLGPU() || !ShaderProviderHolder.isShadowPass()
+        if (RenderSystem.supportsGraphicsStageStorageWrites() || !ShaderProviderHolder.isShadowPass()
             || !renderLists.hasPass(renderPass)) {
             return;
         }
