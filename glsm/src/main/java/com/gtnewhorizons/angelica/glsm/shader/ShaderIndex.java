@@ -16,14 +16,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * What the source passes look up in a parsed shader.
- */
 public final class ShaderIndex {
 
     public record Directives(Set<String> identifiers, Set<String> definedMacros, boolean hasConditionalOrMacro, int versionEnd) {
         private static final Directives NONE = new Directives(Set.of(), Set.of(), false, -1);
     }
+
+    record Constant(GLSLParser.Type_specifierContext type, GLSLParser.Typeless_declarationContext declarator) {}
 
     private final GLSLParser.Translation_unitContext root;
     private final String source;
@@ -31,6 +30,7 @@ public final class ShaderIndex {
     private final Map<String, ObjectArrayList<GLSLParser.Postfix_expressionContext>> calls = new Object2ObjectOpenHashMap<>();
     private final ObjectArrayList<GLSLParser.DeclarationContext> globalDeclarations = new ObjectArrayList<>();
     private @Nullable Directives directives;
+    private @Nullable Map<String, Constant> constants;
 
     public ShaderIndex(GLSLParser.Translation_unitContext root, String source) {
         this.root = root;
@@ -101,9 +101,25 @@ public final class ShaderIndex {
         return globalDeclarations;
     }
 
-    /**
-     * Lexes the source on first use.
-     */
+    @Nullable Constant constant(String name, ParserRuleContext use) {
+        if (constants == null) {
+            constants = new Object2ObjectOpenHashMap<>();
+            for (var declaration : globalDeclarations) {
+                var list = declaration.init_declarator_list();
+                if (list == null || list.single_declaration() == null) continue;
+                var type = list.single_declaration().fully_specified_type();
+                if (type == null || !hasStorageQualifier(type.type_qualifier(), "const")) continue;
+                for (var declarator : declarators(list)) {
+                    if (declarator.IDENTIFIER() == null || declarator.initializer() == null) continue;
+                    constants.putIfAbsent(declarator.IDENTIFIER().getText(), new Constant(type.type_specifier(), declarator));
+                }
+            }
+        }
+        final Constant constant = constants.get(name);
+        // Requiring a complete earlier declaration also rules out recursive initializers.
+        return constant != null && constant.declarator.getStop().getStopIndex() < use.getStart().getStartIndex() ? constant : null;
+    }
+
     public Directives directives() {
         if (directives == null) directives = scanDirectives(source);
         return directives;

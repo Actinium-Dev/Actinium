@@ -23,6 +23,7 @@ import org.taumc.glsl.grammar.GLSLParser;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -35,7 +36,7 @@ public final class SpirvShaderTranslator {
     private static final Pattern ES_VERSION = Pattern.compile(
         "(?:\\s++|//[^\\r\\n]*+|/\\*(?s:.*?)\\*/)*+#\\h*version\\h+(?:100\\b|\\d+\\h+es\\b)");
     private static final int CACHE_MAX = 32;
-    private static final Object2ObjectLinkedOpenHashMap<CacheKey, String> CACHE = new Object2ObjectLinkedOpenHashMap<>();
+    private static final Object2ObjectLinkedOpenHashMap<CacheKey, Translated> CACHE = new Object2ObjectLinkedOpenHashMap<>();
     private static final int SPV_DECORATION_LOCATION = 30;
     private static final int SPV_DECORATION_BINDING = 33;
     private static final int[] RESOURCE_TYPES = {
@@ -50,6 +51,8 @@ public final class SpirvShaderTranslator {
 
     private record CacheKey(String source, int shaderType) {}
 
+    public record Translated(String source, Map<String, int[]> uniformDefaults) {}
+
     private SpirvShaderTranslator() {}
 
     public static boolean isGlslEs(String source) {
@@ -57,15 +60,15 @@ public final class SpirvShaderTranslator {
     }
 
     /** A failed translation must stop the upload before the ES driver sees desktop GLSL. */
-    public static String toGLES(String source, int glShaderType, String debugName) {
+    public static Translated toGLES(String source, int glShaderType, String debugName) {
         final String clean = source.indexOf('\0') < 0 ? source : source.replace("\0", "");
-        if (isGlslEs(clean)) return clean;
+        if (isGlslEs(clean)) return new Translated(clean, Map.of());
         final CacheKey key = new CacheKey(clean, glShaderType);
         synchronized (CACHE) {
-            final String cached = CACHE.getAndMoveToFirst(key);
+            final Translated cached = CACHE.getAndMoveToFirst(key);
             if (cached != null) return cached;
         }
-        final String translated = glslToGlslEs(clean, glShaderType, debugName);
+        final Translated translated = glslToGlslEs(clean, glShaderType, debugName);
         if (translated == null) {
             throw new IllegalStateException("ESSL translation failed for " + debugName + " (stage 0x" + Integer.toHexString(glShaderType) + ")");
         }
@@ -73,7 +76,7 @@ public final class SpirvShaderTranslator {
         return translated;
     }
 
-    public static @Nullable String glslToGlslEs(String source, int glShaderType, String debugName) {
+    public static @Nullable Translated glslToGlslEs(String source, int glShaderType, String debugName) {
         final int shaderKind = shaderKindForGlType(glShaderType);
         if (shaderKind < 0) {
             LOGGER.error("Unknown GL shader type 0x{} for '{}'", Integer.toHexString(glShaderType), debugName);
@@ -83,7 +86,7 @@ public final class SpirvShaderTranslator {
         final SpirvCompiler.Options options = SpirvCompiler.Options.forGlesTranslation();
         try {
             final Layout layout = new Layout();
-            final String prepared = layout.prepare(source, shaderKind, debugName, options);
+            final String prepared = layout.prepare(source, glShaderType, shaderKind, debugName, options);
             final SpirvCompiler.Result compiled = SpirvCompiler.compile(prepared, shaderKind, debugName, options);
             if (compiled.spirv() == null) {
                 LOGGER.error("shaderc failed for '{}' (stage 0x{}, dump {}): {}", debugName,
@@ -91,7 +94,7 @@ public final class SpirvShaderTranslator {
                 return null;
             }
             try {
-                return emitGlslEs(compiled.spirv(), glShaderType, layout);
+                return new Translated(emitGlslEs(compiled.spirv(), glShaderType, layout), layout.uniformDefaults);
             } finally {
                 memFree(compiled.spirv());
             }
@@ -105,15 +108,17 @@ public final class SpirvShaderTranslator {
     private static final class Layout {
         private final Set<String> locations = new ObjectOpenHashSet<>();
         private final Set<String> bindings = new ObjectOpenHashSet<>();
+        private Map<String, int[]> uniformDefaults = Map.of();
 
-        String prepare(String source, int kind, String name, SpirvCompiler.Options options) {
+        String prepare(String source, int stage, int kind, String name, SpirvCompiler.Options options) {
             // Expand macros before inspecting qualifiers so inactive branches cannot pin a resource.
             if (source.indexOf('#', source.indexOf('#') + 1) >= 0) {
                 source = SpirvCompiler.preprocess(source, kind, name, options);
                 if (source == null) throw new IllegalArgumentException("shaderc preprocessing failed for " + name);
             }
-            final List<Edit> edits = new ObjectArrayList<>();
-            for (var external : GlslTransformUtils.parseFullQuiet(source).external_declaration()) {
+            final var root = GlslTransformUtils.parseFullQuiet(source);
+            boolean hasInitializers = false;
+            for (var external : root.external_declaration()) {
                 final var declaration = external.declaration();
                 if (declaration == null) continue;
                 if (declaration.LEFT_BRACE() != null) {
@@ -127,11 +132,14 @@ public final class SpirvShaderTranslator {
                 final boolean uniform = ShaderIndex.hasStorageQualifier(qualifier, "uniform");
                 for (var variable : ShaderIndex.declarators(list)) {
                     collect(qualifier, variable.IDENTIFIER().getText());
-                    if (uniform && variable.initializer() != null) {
-                        edits.add(new Edit(variable.EQUAL().getSymbol().getStartIndex(), GlslVulkanPreprocess.stopIdx(variable.initializer()), ""));
-                    }
+                    if (uniform && variable.initializer() != null) hasInitializers = true;
                 }
             }
+            if (!hasInitializers) return source;
+
+            final List<Edit> edits = new ObjectArrayList<>();
+            final ShaderIndex index = new ShaderIndex(root, source);
+            uniformDefaults = GlslVulkanPreprocess.collectOpenGlInitializers(index, stage, edits);
             return GlslVulkanPreprocess.applyEdits(source, edits);
         }
 

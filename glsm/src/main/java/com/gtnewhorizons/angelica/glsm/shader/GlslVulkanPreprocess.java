@@ -1,11 +1,11 @@
 package com.gtnewhorizons.angelica.glsm.shader;
 
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
-
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.antlr.v4.runtime.ParserRuleContext;
@@ -19,6 +19,7 @@ import org.taumc.glsl.grammar.GLSLParser;
 
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -58,7 +59,13 @@ public final class GlslVulkanPreprocess {
     private GlslVulkanPreprocess() {}
 
     private record CacheKey(String source, int glShaderType, boolean separateReadOnlyImages) {}
-    public record Result(String rewrittenSource, Set<String> boolUniforms, Set<String> explicitVsInputs) {}
+
+    public record Result(String rewrittenSource, Set<String> boolUniforms, Map<String, int[]> uniformDefaults,
+                         Set<String> explicitVsInputs) {
+        public Result(String rewrittenSource, Set<String> boolUniforms, Set<String> explicitVsInputs) {
+            this(rewrittenSource, boolUniforms, Map.of(), explicitVsInputs);
+        }
+    }
 
     /** Replace {@code [startIdx, stopIdx]} with {@code replacement}. */
     public record Edit(int startIdx, int stopIdx, String replacement) {}
@@ -95,7 +102,7 @@ public final class GlslVulkanPreprocess {
         return sb.toString();
     }
 
-    /** Returns {@code null} on parse failure — callers treat that the same as a shaderc compile failure. */
+    /** A parse failure is reported to the caller as a shader compilation failure. */
     public static @Nullable Result run(String source, int glShaderType, String debugName, boolean separateReadOnlyImages) {
         final CacheKey key = new CacheKey(source, glShaderType, separateReadOnlyImages);
         synchronized (CACHE) {
@@ -114,7 +121,7 @@ public final class GlslVulkanPreprocess {
         final List<Edit> edits = new ObjectArrayList<>();
         final Metadata meta = collectEdits(new ShaderIndex(root, source), glShaderType, debugName, separateReadOnlyImages, edits);
 
-        final Result out = new Result(applyEdits(source, edits), meta.boolUniforms(), meta.explicitVsInputs());
+        final Result out = new Result(applyEdits(source, edits), meta.boolUniforms(), meta.uniformDefaults(), meta.explicitVsInputs());
         synchronized (CACHE) {
             CACHE.putAndMoveToFirst(key, out);
             while (CACHE.size() > CACHE_MAX) CACHE.removeLast();
@@ -122,11 +129,28 @@ public final class GlslVulkanPreprocess {
         return out;
     }
 
-    public record Metadata(Set<String> boolUniforms, Set<String> explicitVsInputs, boolean needsSamplerless) {}
+    /** Defaults use rewritten names. An empty array marks an initializer that could not be evaluated. */
+    public record Metadata(Set<String> boolUniforms, Map<String, int[]> uniformDefaults, Set<String> explicitVsInputs,
+                           boolean needsSamplerless) {
+        public Metadata(Set<String> boolUniforms, Set<String> explicitVsInputs, boolean needsSamplerless) {
+            this(boolUniforms, Map.of(), explicitVsInputs, needsSamplerless);
+        }
+    }
 
     public static Metadata collectEdits(ShaderIndex index, int glShaderType, String debugName, boolean separateReadOnlyImages, List<Edit> edits) {
+        return collectEdits(index, glShaderType, separateReadOnlyImages, edits, true);
+    }
+
+    static Map<String, int[]> collectOpenGlInitializers(ShaderIndex index, int glShaderType, List<Edit> edits) {
+        return collectEdits(index, glShaderType, false, edits, false).uniformDefaults();
+    }
+
+    private static Metadata collectEdits(ShaderIndex index, int glShaderType, boolean separateReadOnlyImages,
+                                         List<Edit> edits, boolean renameIdentifiers) {
         final boolean isVertex = glShaderType == GL20.GL_VERTEX_SHADER;
         final Set<String> bools = new ObjectOpenHashSet<>();
+        Map<String, int[]> defaults = Map.of();
+        ConstantValues constants = null;
         final Set<String> explicitInputs = new ObjectOpenHashSet<>();
         final Set<String> readOnlyImages = new ObjectOpenHashSet<>();
         boolean needsSamplerless = false;
@@ -171,7 +195,25 @@ public final class GlslVulkanPreprocess {
             final boolean explicitInputDecl = isVertex && hasIn && hasLocation;
             final List<GLSLParser.Typeless_declarationContext> declarators = ShaderIndex.declarators(list);
             for (GLSLParser.Typeless_declarationContext td : declarators) {
-                handleDeclarator(td, hasUniform, boolDecl, explicitInputDecl, bools, explicitInputs, edits);
+                if (td.IDENTIFIER() == null) continue;
+                final String name = td.IDENTIFIER().getText();
+                if (boolDecl) bools.add(name);
+                if (explicitInputDecl && renameIdentifiers) explicitInputs.add(IDENTIFIER_RENAMES.getOrDefault(name, name));
+                if (!hasUniform || td.EQUAL() == null || td.initializer() == null) continue;
+                if (constants == null) {
+                    constants = new ConstantValues(index);
+                    defaults = new Object2ObjectOpenHashMap<>();
+                }
+                final ConstantValues.Value value = constants.initialValue(fst.type_specifier(), td);
+                final String key = renameIdentifiers ? IDENTIFIER_RENAMES.getOrDefault(name, name) : name;
+                defaults.put(key, value == null ? new int[0] : value.words());
+                if (value != null && value.type().length() > 0) {
+                    final var array = td.array_specifier() != null ? td.array_specifier() : fst.type_specifier().array_specifier();
+                    if (td.array_specifier() != null || declarators.size() == 1) {
+                        sizeUnsizedArray(array, value.type().length(), edits);
+                    }
+                }
+                edits.add(new Edit(td.EQUAL().getSymbol().getStartIndex(), stopIdx(td.initializer()), ""));
             }
 
             if (separateReadOnlyImages && hasUniform && fst.type_specifier() != null) {
@@ -200,12 +242,19 @@ public final class GlslVulkanPreprocess {
             addSamplerlessExtension(index, edits);
         }
 
-        for (var it = FastutilIterators.fastIterator(IDENTIFIER_RENAMES); it.hasNext(); ) {
-            final var rename = it.next();
-            rename(index, rename.getKey(), rename.getValue(), edits);
+        if (renameIdentifiers) {
+            for (var it = FastutilIterators.fastIterator(IDENTIFIER_RENAMES); it.hasNext(); ) {
+                final var rename = it.next();
+                rename(index, rename.getKey(), rename.getValue(), edits);
+            }
         }
 
-        return new Metadata(bools, explicitInputs, needsSamplerless);
+        return new Metadata(bools, defaults, explicitInputs, needsSamplerless);
+    }
+
+    public static String sourceName(String name) {
+        if (SAMPLER_RENAMED.equals(name)) return "sampler";
+        return name.startsWith(RESERVED_RENAMED_PREFIX) ? name.substring(RESERVED_RENAMED_PREFIX.length()) : name;
     }
 
     public static boolean renamesIdentifier(String name) {
@@ -359,14 +408,10 @@ public final class GlslVulkanPreprocess {
         };
     }
 
-    private static void handleDeclarator(GLSLParser.Typeless_declarationContext td, boolean hasUniform, boolean asBool, boolean asInput, Set<String> bools, Set<String> inputs, List<Edit> edits) {
-        if (td.IDENTIFIER() == null) return;
-        final String name = td.IDENTIFIER().getText();
-        if (asBool) bools.add(name);
-        if (asInput) inputs.add(IDENTIFIER_RENAMES.getOrDefault(name, name));
-        if (hasUniform && td.EQUAL() != null && td.initializer() != null) {
-            edits.add(new Edit(td.EQUAL().getSymbol().getStartIndex(), td.initializer().getStop().getStopIndex(), ""));
-        }
+    private static void sizeUnsizedArray(GLSLParser.Array_specifierContext array, int length, List<Edit> edits) {
+        if (array.dimension(0).constant_expression() != null) return;
+        final int bracket = array.dimension(0).RIGHT_BRACKET().getSymbol().getStartIndex();
+        edits.add(new Edit(bracket, bracket - 1, Integer.toString(length)));
     }
 
     private static boolean isBool(GLSLParser.Fully_specified_typeContext fst) {

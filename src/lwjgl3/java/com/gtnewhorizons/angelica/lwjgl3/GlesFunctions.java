@@ -5,6 +5,7 @@ import org.lwjgl.opengl.GL;
 
 /** Entry points outside the desktop 3.2 table installed by LWJGL. */
 final class GlesFunctions {
+    final GlesUniformDefaults uniformDefaults = new GlesUniformDefaults();
     final long clearDepthf = require("glClearDepthf");
     final long depthRangef = require("glDepthRangef");
     final long genSamplers = require("glGenSamplers");
@@ -30,7 +31,7 @@ final class GlesFunctions {
     final long drawArraysIndirect = require("glDrawArraysIndirect");
     final long drawElementsIndirect = require("glDrawElementsIndirect");
 
-    private static long require(String name) {
+    static long require(String name) {
         long address = GL.getFunctionProvider().getFunctionAddress(name);
         if (address == 0) {
             throw new IllegalStateException("OpenGL ES 3.2 entry point unavailable: " + name);
