@@ -7,6 +7,7 @@ import com.gtnewhorizons.angelica.glsm.recording.CommandRecorder;
 import com.gtnewhorizons.angelica.glsm.shader.ProgramBinaryCache;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.coderbot.iris.gl.buffer.ShaderStorageBufferHolder;
 import net.coderbot.iris.gl.image.ImageHolder;
 import net.coderbot.iris.gl.sampler.GlSampler;
 import net.coderbot.iris.gl.sampler.SamplerHolder;
@@ -16,6 +17,8 @@ import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.gl.state.ValueUpdateNotifier;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.gl.texture.TextureType;
+import net.coderbot.iris.shaderpack.ComputeSource;
+import net.coderbot.iris.shaderpack.FilledIndirectPointer;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.function.IntSupplier;
@@ -171,6 +174,15 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
         var result = new Program(program, sources, super.buildUniforms(), samplers.build(), images.build());
         ownsProgram = false;
         return result;
+    }
+
+    public ComputeProgram buildCompute(ComputeSource source, @Nullable ShaderStorageBufferHolder buffers) {
+        try (var builder = this) {
+            var pointer = FilledIndirectPointer.basedOff(buffers, source.getIndirectPointer());
+            var compute = builder.buildCompute();
+            compute.setWorkGroupInfo(source.getWorkGroupRelative(), source.getWorkGroups(), pointer);
+            return compute;
+        }
     }
 
     public ComputeProgram buildCompute() {

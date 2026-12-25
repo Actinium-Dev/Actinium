@@ -1221,6 +1221,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		// world border uses textured_lit even though it has no lightmap :/
 		null, ProgramId.TexturedLit, ProgramId.TexturedLit,
 		ProgramId.ShadowEntities, ProgramId.ShadowEntities, ProgramId.ShadowEntities,
+		ProgramId.ShadowLightning, ProgramId.ShadowLightning, ProgramId.ShadowLightning,
 		ProgramId.ShadowBlock, ProgramId.ShadowBlock, ProgramId.ShadowBlock,
 		ProgramId.ShadowWater, ProgramId.ShadowWater, ProgramId.ShadowWater,
 		ProgramId.Shadow, ProgramId.Shadow, ProgramId.Shadow
@@ -1310,6 +1311,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
     static RenderCondition shadowCondition(WorldRenderingPhase phase, SpecialCondition special) {
         if (special == SpecialCondition.BEACON_BEAM) return RenderCondition.SHADOW_ENTITIES;
+        if (special == SpecialCondition.LIGHTNING) return RenderCondition.SHADOW_LIGHTNING;
         return switch (phase) {
             case ENTITIES -> RenderCondition.SHADOW_ENTITIES;
             case BLOCK_ENTITIES -> RenderCondition.SHADOW_BLOCK;
@@ -1322,8 +1324,15 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     static final class PassConditions {
         private SpecialCondition special;
         private Boolean declaredTranslucent;
+        private int textureBeforeShadowLightning;
 
-        void setSpecialCondition(SpecialCondition condition) {
+        void setSpecialCondition(SpecialCondition condition, boolean shadow, int whiteTexture) {
+            final boolean lightning = condition == SpecialCondition.LIGHTNING;
+            // A batch can temporarily replay another condition while the bolt owns the albedo binding.
+            if (shadow && !BatchStateGuard.isSuspended() && lightning != (special == SpecialCondition.LIGHTNING)) {
+                if (lightning) textureBeforeShadowLightning = GLSMTextures.getBoundTextureForServerState(IrisSamplers.ALBEDO_TEXTURE_UNIT);
+                RenderSystem.bindTextureToUnit(IrisSamplers.ALBEDO_TEXTURE_UNIT, lightning ? whiteTexture : textureBeforeShadowLightning);
+            }
             if (special != condition) ModelDrawInputs.invalidateCurrent();
             special = condition;
         }
@@ -2569,7 +2578,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 	@Override
 	public void setSpecialCondition(SpecialCondition special) {
-		conditions.setSpecialCondition(special);
+		conditions.setSpecialCondition(special, isRenderingShadow, whitePixel.getGlTextureId());
 		programMatch.request();
 	}
 

@@ -23,6 +23,7 @@ class DeferredWorldRenderingPipelineInputTest {
         "TERRAIN_TRANSLUCENT,,        SHADOW_TRANSLUCENT, ShadowWater",
         "TRIPWIRE,,                   SHADOW_TRANSLUCENT, ShadowWater",
         "ENTITIES,,                   SHADOW_ENTITIES,    ShadowEntities",
+        "ENTITIES, LIGHTNING,         SHADOW_LIGHTNING,   ShadowLightning",
         "BLOCK_ENTITIES,,             SHADOW_BLOCK,       ShadowBlock",
         "BLOCK_ENTITIES, BEACON_BEAM, SHADOW_ENTITIES,    ShadowEntities"
     })

@@ -26,17 +26,19 @@ class ShaderPackSourceNamesTest {
     @TempDir
     Path packRoot;
 
-    @ParameterizedTest(name = "entities={0}, block={1}, water={2}")
+    @ParameterizedTest(name = "entities={0}, block={1}, water={2}, lightning={3}")
     @CsvSource({
-        "true,  true,  true",
-        "true,  false, true",
-        "false, true,  true",
-        "false, false, true",
-        "true,  true,  false"
+        "true,  true,  true,  true,  shadow_lightning",
+        "true,  false, true,  false, shadow_entities",
+        "false, true,  true,  true,  shadow_lightning",
+        "false, false, true,  false, shadow",
+        "true,  true,  false, false, shadow_entities"
     })
-    void discoversAndResolvesShadowProgramsIndependently(boolean entities, boolean block, boolean water) throws IOException {
+    void discoversAndResolvesShadowProgramsIndependently(boolean entities, boolean block, boolean water,
+                                                         boolean lightning, String lightningProgram) throws IOException {
         writeProgram("shadow");
         if (entities) writeProgram("shadow_entities");
+        if (lightning) writeProgram("shadow_lightning");
         if (block) writeProgram("shadow_block");
         if (water) writeProgram("shadow_water");
 
@@ -58,6 +60,7 @@ class ShaderPackSourceNamesTest {
         ProgramFallbackResolver resolver = new ProgramFallbackResolver(programs);
         assertEquals("shadow", resolver.resolve(ProgramId.Shadow).orElseThrow().getName());
         assertEquals(entities ? "shadow_entities" : "shadow", resolver.resolve(ProgramId.ShadowEntities).orElseThrow().getName());
+        assertEquals(lightningProgram, resolver.resolve(ProgramId.ShadowLightning).orElseThrow().getName());
         assertEquals(block ? "shadow_block" : "shadow", resolver.resolve(ProgramId.ShadowBlock).orElseThrow().getName());
         assertEquals(water ? "shadow_water" : "shadow", resolver.resolve(ProgramId.ShadowWater).orElseThrow().getName());
     }
