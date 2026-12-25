@@ -417,9 +417,11 @@ Vulkan 同步要求和验证场景。
 - **`compat/` 根**：`MixinReEntranceLockFix` —— late mixin 配置入队前的 re-entrance lock
   清理与类预加载修复。
 - **`compat/ccl/`**：`GlStateTrackerSnapshot` —— CCL 状态跟踪快照（配 `mixin/mod/ccl`）。
-- **DH 兼容**：Distant Horizons 自行完成 Actinium/Iris 集成（Iris 侧接管见 `shader` 子项目的
-  `net.coderbot.iris.compat.dh`）。Actinium 不注入 DH，也不持有 DH 的 Iris 访问器或延迟 LOD
-  开关（见 `docs/compat/dh.md`）。
+- **DH 兼容**由 `shader` 子项目的 `net.coderbot.iris.compat.dh` 通过 DH API 实现。
+  `DhRenderer` 在启用光影时请求延迟绘制透明 LOD，并在 DH API 7.3 及以上指定带偏移的顶点格式。
+  `LodRendererEvents` 在每次绘制前注册对应的地形程序和帧缓冲，清理时注销。
+  `IrisLodRenderProgram` 通过 `IDhApiShaderProgram` 绑定与顶点格式匹配的 VAO。
+  DH 负责上传顶点、绑定索引缓冲和发起绘制。兼容记录见 `docs/compat/dh.md`。
 - **`compat/farmersfuturedelight/`**：`FarmersFutureDelightCompat` —— 含水方块识别（`waterlogged`
   属性、`Material.WATER` 方块、水面模型类名）与 translucent 层判定，供 mesher 与
   `VintageBlockRenderer` 把含水方块的水面按水身份与 fluid 材质写出。

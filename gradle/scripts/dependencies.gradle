@@ -120,7 +120,7 @@ dependencies {
     glIntegrationTestRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 
 //    modRuntimeOnly 'curse.maven:catalogue-vintage-1465746:7872634'
-    modImplementation "curse.maven:distant-horizons-508933:10154136"  // Distant Horizons 3.4.1-1.12.2 (API 7.3)
+    modImplementation 'maven.modrinth:uCdwusMi:LUdAElGz'  // Distant Horizons 3.5.0-1.12.2 (API 7.4)
     // XaeroLib and both maps are needed together to reproduce #175.
     modCompileOnly 'curse.maven:xaerolib-1417462:8849823'
     modCompileOnly 'curse.maven:xaeros-minimap-263420:8863814'
