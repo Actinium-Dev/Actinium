@@ -88,7 +88,7 @@ abstract class MipSamplingFixture {
         programs.clear();
     }
 
-    private int texture(int target) {
+    int texture(int target) {
         int id = backend.genTextures();
         textures.add(id);
         backend.bindTexture(target, id);

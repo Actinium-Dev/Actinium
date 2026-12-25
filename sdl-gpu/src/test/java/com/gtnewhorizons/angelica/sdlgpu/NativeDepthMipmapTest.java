@@ -174,6 +174,43 @@ class NativeDepthMipmapTest {
     }
 
     @Test
+    void generatedShadowLevelsAverageThePreviousLevelsScissoredDepth() {
+        backend.onFrameBegin();
+        int texture = backend.genTextures();
+        int framebuffer = backend.genFramebuffers();
+        try {
+            backend.bindTexture(TARGET, texture);
+            backend.texStorage2D(TARGET, 3, GL30.GL_DEPTH_COMPONENT32F, 4, 4);
+            backend.bindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
+            backend.drawBuffers(GL11.GL_NONE);
+            backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, TARGET, texture, 0);
+            backend.viewport(0, 0, 4, 4);
+            backend.clearDepth(1);
+            backend.clear(GL11.GL_DEPTH_BUFFER_BIT);
+            backend.enable(GL11.GL_SCISSOR_TEST);
+            backend.scissor(0, 0, 2, 4);
+            backend.clearDepth(0);
+            backend.clear(GL11.GL_DEPTH_BUFFER_BIT);
+            backend.disable(GL11.GL_SCISSOR_TEST);
+            backend.generateMipmap(TARGET);
+
+            var depth = BufferUtils.createByteBuffer(4 * Float.BYTES);
+            backend.getTextureImage(texture, 1, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, depth);
+            float[] level = new float[4];
+            depth.clear().asFloatBuffer().get(level);
+            assertArrayEquals(new float[]{0f, 1f, 0f, 1f}, level, 1e-6f);
+            backend.getTextureImage(texture, 2, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, depth.clear());
+            assertEquals(.5f, depth.getFloat(0), 1e-6f);
+        } finally {
+            backend.disable(GL11.GL_SCISSOR_TEST);
+            backend.clearDepth(1);
+            backend.deleteFramebuffers(framebuffer);
+            backend.deleteTextures(texture);
+            backend.onFrameEnd();
+        }
+    }
+
+    @Test
     void growsShadowDepthAndRegeneratesAfterNextFrameClear() {
         backend.onFrameBegin();
         int texture = backend.genTextures();

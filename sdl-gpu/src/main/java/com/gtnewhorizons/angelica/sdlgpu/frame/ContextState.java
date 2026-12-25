@@ -392,7 +392,6 @@ public final class ContextState {
     public final LongArrayList samplerFlushColorHandles = new LongArrayList();
     public final IntArrayList samplerFlushColorGlIds = new IntArrayList();
     public final LongArrayList samplerFlushDepthHandles = new LongArrayList();
-    public final IntArrayList samplerFlushDepthGlIds = new IntArrayList();
 
     public boolean[] materializeFlushConsumed = new boolean[MAX_COLOR_ATTACHMENTS * 4];
     public final int[] materializeFlushBatchIdx = new int[MAX_COLOR_ATTACHMENTS];

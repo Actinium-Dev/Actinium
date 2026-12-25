@@ -1883,6 +1883,13 @@ public final class ShaderManager {
 
     private static void applyInitialTextureUnits(String source, ComputeBindingMap map) {
         if (map.samplerNames().length + map.roStorageTextureNames().length + map.rwStorageTextureNames().length == 0) return;
+        final Set<String> explicit = explicitTextureBindings(source);
+        resetImplicitUnits(map.samplerGlSlots(), map.samplerNames(), explicit);
+        resetImplicitUnits(map.roStorageTextureGlSlots(), map.roStorageTextureNames(), explicit);
+        resetImplicitUnits(map.rwStorageTextureGlSlots(), map.rwStorageTextureNames(), explicit);
+    }
+
+    private static Set<String> explicitTextureBindings(String source) {
         final Set<String> explicit = new ObjectOpenHashSet<>();
         for (var external : GlslTransformUtils.parseFullQuiet(source).external_declaration()) {
             if (external.declaration() == null) continue;
@@ -1900,9 +1907,17 @@ public final class ShaderManager {
                 }
             }
         }
-        resetImplicitUnits(map.samplerGlSlots(), map.samplerNames(), explicit);
-        resetImplicitUnits(map.roStorageTextureGlSlots(), map.roStorageTextureNames(), explicit);
-        resetImplicitUnits(map.rwStorageTextureGlSlots(), map.rwStorageTextureNames(), explicit);
+        return explicit;
+    }
+
+    private static void applyGraphicsImageUnits(ProgramObject prog, String source, List<String> names, int[] bindings) {
+        if (names.isEmpty()) return;
+        // shaderc assigns descriptor slots even to images that start on GL unit zero.
+        final Set<String> explicit = explicitTextureBindings(source);
+        for (int i = 0; i < names.size(); i++) {
+            final String name = names.get(i);
+            if (explicit.contains(name) && prog.allImageNames.contains(name)) prog.imageTextureUnits.put(name, bindings[i]);
+        }
     }
 
     private static void resetImplicitUnits(int[] slots, String[] names, Set<String> explicit) {
@@ -2265,6 +2280,8 @@ public final class ShaderManager {
         applyStageImages(prog, vs.reflection, true);
         applyStageImages(prog, fs.reflection, false);
         prog.imageTextureUnits.clear();
+        applyGraphicsImageUnits(prog, prog.vertexSource, prog.vertexImageNames, prog.vertexGraphicsBindingMap.roStorageTextureGlSlots());
+        applyGraphicsImageUnits(prog, prog.fragmentSource, prog.fragmentImageNames, prog.fragmentGraphicsBindingMap.roStorageTextureGlSlots());
         prog.boolUniforms.clear();
         prog.boolUniforms.addAll(vs.boolUniforms);
         prog.boolUniforms.addAll(fs.boolUniforms);

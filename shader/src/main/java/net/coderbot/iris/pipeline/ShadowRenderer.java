@@ -298,8 +298,8 @@ public class ShadowRenderer {
 
     private final IntBuffer swizzleBuf = BufferUtils.createIntBuffer(4);
 	private void configureDepthSampler(int glTextureId, PackShadowDirectives.DepthSamplingSettings settings) {
-		if (settings.getHardwareFiltering()) {
-			// We have to do this or else shadow hardware filtering breaks entirely!
+		// Without sampler objects the texture itself must perform the depth comparison.
+		if (settings.getHardwareFiltering() && !RenderSystem.supportsSamplerObjects()) {
 			RenderSystem.texParameteri(glTextureId, GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_MODE, GL30.GL_COMPARE_REF_TO_TEXTURE);
 		}
 
@@ -315,7 +315,7 @@ public class ShadowRenderer {
 
 	private void configureSampler(int glTextureId, PackShadowDirectives.SamplingSettings settings) {
 		if (settings.getMipmap()) {
-			final int filteringMode = settings.getNearest() ? GL11.GL_NEAREST_MIPMAP_NEAREST : GL11.GL_LINEAR_MIPMAP_LINEAR;
+			final int filteringMode = settings.getNearest() ? GL11.GL_NEAREST_MIPMAP_LINEAR : GL11.GL_LINEAR_MIPMAP_LINEAR;
 			mipmapPasses.add(new MipmapPass(glTextureId, filteringMode));
 		}
 

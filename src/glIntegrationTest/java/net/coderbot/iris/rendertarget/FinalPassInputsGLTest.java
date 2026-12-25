@@ -390,7 +390,7 @@ class FinalPassInputsGLTest extends GLStateManagerIntegrationFixture {
             var context = new ProgramBuildContext(targets, noise, new FrameUpdateNotifier(),
                 mock(CenterDepthSampler.class, withSettings().mockMaker(MockMakers.SUBCLASS)),
                 () -> { throw new AssertionError("This pack does not use a shadow map"); },
-                Object2ObjectMaps.emptyMap(), uniforms, Set.of(), Object2ObjectMaps.emptyMap(), null);
+                Object2ObjectMaps.emptyMap(), uniforms, Set.of(), Object2ObjectMaps.emptyMap(), null, null);
             var stages = failure == Failure.COMPUTE_COMPILE
                 ? Map.of(PatchShaderType.VERTEX, VERTEX, PatchShaderType.FRAGMENT, FINAL,
                     PatchShaderType.COMPUTE, "// _vg_mode: composite-fsh\n" + COMPUTE)
