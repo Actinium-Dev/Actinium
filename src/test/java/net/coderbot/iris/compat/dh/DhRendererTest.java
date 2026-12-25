@@ -9,6 +9,7 @@ import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhAp
 import com.seibel.distanthorizons.api.objects.DhApiResult;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.MockMakers;
 
 import java.util.concurrent.CompletableFuture;
 
@@ -24,10 +25,12 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
 class DhRendererTest {
-    private final IDhApiRenderProxy proxy = mock(IDhApiRenderProxy.class);
-    private final IDhApiConfig config = mock(IDhApiConfig.class, RETURNS_DEEP_STUBS);
+    private final IDhApiRenderProxy proxy = mock(IDhApiRenderProxy.class, withSettings().mockMaker(MockMakers.PROXY));
+    private final IDhApiConfig config = mock(IDhApiConfig.class,
+        withSettings().mockMaker(MockMakers.PROXY).defaultAnswer(RETURNS_DEEP_STUBS));
     private final DhRenderer renderer = new DhRenderer(proxy, config);
 
     DhRendererTest() {
