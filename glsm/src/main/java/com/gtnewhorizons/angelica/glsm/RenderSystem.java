@@ -912,12 +912,26 @@ public class RenderSystem {
 
     public static int genSampler() {
         if (!supportsSamplerObjects) return 0;
-        return RENDER_BACKEND.genSamplers();
+        return GLSMTextures.glGenSamplers();
+    }
+
+    static int newSampler() {
+        final int sampler = RENDER_BACKEND.genSamplers();
+        if (samplers != null && sampler != 0) {
+            for (int unit = 0; unit < samplers.length; unit++) {
+                if (samplers[unit] == sampler) GLSMTextures.glBindSampler(unit, 0);
+            }
+        }
+        return sampler;
     }
 
     public static void destroySampler(int sampler) {
         if (!supportsSamplerObjects || sampler == 0) return;
-        RENDER_BACKEND.deleteSamplers(sampler);
+        GLSMTextures.glDeleteSamplers(sampler);
+    }
+
+    static void forgetSampler(int sampler) {
+        if (samplers == null || sampler == 0) return;
         for (int unit = 0; unit < samplers.length; unit++) {
             if (samplers[unit] == sampler) samplers[unit] = 0;
         }

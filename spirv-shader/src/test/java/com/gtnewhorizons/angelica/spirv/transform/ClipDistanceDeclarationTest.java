@@ -47,6 +47,10 @@ class ClipDistanceDeclarationTest {
                 + "void main() {\n" + clipWrites(2) + "    gl_Position = vec4(a_Position, 1.0);\n}\n", 2, 0, 1),
             Arguments.of("cullDistanceUseUntouched", HEADER + "out float gl_ClipDistance[1];\nout float gl_CullDistance[2];\n"
                 + "void main() {\n    gl_ClipDistance[0] = a_Position.x;\n    gl_CullDistance[1] = a_Position.y;\n    gl_Position = vec4(a_Position, 1.0);\n}\n", 1, 2, 0),
+            Arguments.of("allEightInALoop", HEADER + "invariant out float gl_ClipDistance[8];\n"
+                + "void main() {\n    for (int i = 0; i < gl_ClipDistance.length(); i++) gl_ClipDistance[i] = a_Position.x;\n    gl_Position = vec4(a_Position, 1.0);\n}\n", 8, 0, 1),
+            Arguments.of("allEightByAConstantBesideAnotherOutput", HEADER + "const int N = 8;\nout float other[2], gl_ClipDistance[N];\n"
+                + "void main() {\n    gl_ClipDistance = float[N](1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0);\n    other[1] = 1.0;\n    gl_Position = vec4(a_Position, 1.0);\n}\n", 8, 0, 1),
             Arguments.of("dynamicIndexUntouched", HEADER + "out float gl_ClipDistance[4];\n"
                 + "void main() {\n    for (int i = 0; i < 4; i++) gl_ClipDistance[i] = a_Position.x;\n    gl_Position = vec4(a_Position, 1.0);\n}\n", 4, 1, 0));
     }

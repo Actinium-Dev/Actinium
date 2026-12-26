@@ -163,9 +163,13 @@ public final class PixelOps {
     }
 
     public static int alignedRowStride(int rowPixels, int pixelBytes, int alignment) {
+        return Math.toIntExact(alignedRowBytes(rowPixels, pixelBytes, alignment));
+    }
+
+    static long alignedRowBytes(int rowPixels, int pixelBytes, int alignment) {
         final long unaligned = (long) rowPixels * pixelBytes;
         final int align = Math.max(1, alignment);
-        return Math.toIntExact(((unaligned + align - 1) / align) * align);
+        return ((unaligned + align - 1) / align) * align;
     }
 
     /** Includes skipped images and rows, excluding padding beyond the final texel. */

@@ -11,14 +11,17 @@ import java.nio.IntBuffer;
 import java.nio.LongBuffer;
 import java.nio.ShortBuffer;
 import java.util.Arrays;
+import org.lwjgl.opengl.AMDPinnedMemory;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
+import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GL44;
+import org.lwjgl.opengl.GL46;
 
 import com.gtnewhorizons.angelica.glsm.ffp.FfpExtendedAttribs;
 
@@ -66,12 +69,19 @@ public final class GLSMBuffers {
 
     public static void glBindBuffer(int target, int buffer) {
         rejectExitCapture();
-        bindBufferInternal(ctx(), target, buffer);
+        switch (target) {
+            case GL15.GL_ARRAY_BUFFER, GL15.GL_ELEMENT_ARRAY_BUFFER, GL21.GL_PIXEL_PACK_BUFFER, GL21.GL_PIXEL_UNPACK_BUFFER,
+                GL30.GL_TRANSFORM_FEEDBACK_BUFFER, GL31.GL_COPY_READ_BUFFER, GL31.GL_COPY_WRITE_BUFFER, GL31.GL_TEXTURE_BUFFER,
+                GL31.GL_UNIFORM_BUFFER, GL40.GL_DRAW_INDIRECT_BUFFER, GL42.GL_ATOMIC_COUNTER_BUFFER, GL43.GL_DISPATCH_INDIRECT_BUFFER,
+                GL43.GL_SHADER_STORAGE_BUFFER, GL44.GL_QUERY_BUFFER, GL46.GL_PARAMETER_BUFFER, AMDPinnedMemory.GL_EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD
+                -> bindBufferInternal(ctx(), target, buffer);
+            default -> GLStateManager.recordError(GL11.GL_INVALID_ENUM);
+        }
     }
 
     static void bindBufferInternal(GLContextState glCtx, int target, int buffer) {
-        trackBufferBinding(glCtx, target, buffer);
         RENDER_BACKEND.bindBuffer(target, buffer);
+        trackBufferBinding(glCtx, target, buffer);
     }
 
     private static void trackBufferBinding(GLContextState glCtx, int target, int buffer) {
@@ -705,9 +715,9 @@ public final class GLSMBuffers {
         rejectExitCapture();
         final IndexedBindings slots = checkIndexedBinding(target, index);
         if (slots == null) return;
+        RENDER_BACKEND.bindBufferBase(target, index, buffer);
         trackBufferBinding(ctx(), target, buffer);
         slots.set(index, buffer, 0, 0);
-        RENDER_BACKEND.bindBufferBase(target, index, buffer);
         ProvokingVertexEmulation.onIndexedBind(target, buffer);
     }
 
@@ -723,9 +733,9 @@ public final class GLSMBuffers {
             GLStateManager.recordError(GL11.GL_INVALID_VALUE);
             return;
         }
+        RENDER_BACKEND.bindBufferRange(target, index, buffer, offset, size);
         trackBufferBinding(ctx(), target, buffer);
         slots.set(index, buffer, offset, size);
-        RENDER_BACKEND.bindBufferRange(target, index, buffer, offset, size);
         ProvokingVertexEmulation.onIndexedBind(target, buffer);
     }
 

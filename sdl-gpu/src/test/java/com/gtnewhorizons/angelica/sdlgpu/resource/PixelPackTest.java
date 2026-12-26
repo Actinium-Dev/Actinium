@@ -409,6 +409,13 @@ class PixelPackTest {
     }
 
     @Test
+    void wideRowsKeepTheirFullByteOffset() {
+        final PackState wide = ps(4);
+        wide.rowLength = 1 << 29;
+        assertEquals((1L << 31) + 4L, PixelPack.imageSize(GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, 1, 2, wide));
+    }
+
+    @Test
     void packRowLengthAndSkips() {
         final PackState rl = ps(1);
         rl.rowLength = 5;

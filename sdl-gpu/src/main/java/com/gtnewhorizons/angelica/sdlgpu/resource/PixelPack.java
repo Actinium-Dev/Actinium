@@ -67,19 +67,19 @@ public final class PixelPack {
         return glFormat == GL30.GL_DEPTH_STENCIL;
     }
 
-    public static int rowStride(int format, int type, int width, PackState ps) {
-        return PixelOps.alignedRowStride(ps.rowLength > 0 ? ps.rowLength : width, PixelOps.glPixelSize(format, type), ps.alignment);
+    public static long rowStride(int format, int type, int width, PackState ps) {
+        return PixelOps.alignedRowBytes(ps.rowLength > 0 ? ps.rowLength : width, PixelOps.glPixelSize(format, type), ps.alignment);
     }
 
     public static long imageSize(int format, int type, int width, int height, PackState ps) {
         if (width <= 0 || height <= 0) return 0L;
         final long stride = rowStride(format, type, width, ps);
         final long pixelBytes = PixelOps.glPixelSize(format, type);
-        return (ps.skipRows + height - 1L) * stride + (ps.skipPixels + (long) width) * pixelBytes;
+        return Math.addExact(Math.multiplyExact(ps.skipRows + (long) height - 1, stride), (ps.skipPixels + (long) width) * pixelBytes);
     }
 
     private static long sliceStride(int format, int type, int width, int height, PackState ps) {
-        return (long) rowStride(format, type, width, ps) * (ps.imageHeight > 0 ? ps.imageHeight : height);
+        return Math.multiplyExact(rowStride(format, type, width, ps), ps.imageHeight > 0 ? ps.imageHeight : height);
     }
 
     public static long volumeSize(int format, int type, int width, int height, int depth, PackState ps) {
@@ -113,7 +113,7 @@ public final class PixelPack {
 
         final int texelBytes = PixelOps.sdlFormatTexelBytes(srcSdlFormat);
         final int pixelBytes = PixelOps.glPixelSize(format, type);
-        final int stride = rowStride(format, type, width, ps);
+        final long stride = rowStride(format, type, width, ps);
         final long base = dst + (long) ps.skipRows * stride + (long) ps.skipPixels * pixelBytes;
         final int rowBytes = width * pixelBytes;
         final int swapSize = ps.swapBytes ? swapUnit(type) : 0;
@@ -186,7 +186,7 @@ public final class PixelPack {
         validate(GL11.GL_DEPTH_COMPONENT, type);
         if (width <= 0 || height <= 0) return;
         final int size = GLTypes.sizeBytes(type);
-        final int stride = rowStride(GL11.GL_DEPTH_COMPONENT, type, width, ps);
+        final long stride = rowStride(GL11.GL_DEPTH_COMPONENT, type, width, ps);
         final long base = dst + (long) ps.skipRows * stride + (long) ps.skipPixels * size;
         for (int j = 0; j < height; j++) {
             final long s = srcR32f + (long) srcRow(j, height, flipRows) * srcRowBytes;
@@ -202,7 +202,7 @@ public final class PixelPack {
         validate(GL11.GL_STENCIL_INDEX, type);
         if (width <= 0 || height <= 0) return;
         final int size = GLTypes.sizeBytes(type);
-        final int stride = rowStride(GL11.GL_STENCIL_INDEX, type, width, ps);
+        final long stride = rowStride(GL11.GL_STENCIL_INDEX, type, width, ps);
         final long base = dst + (long) ps.skipRows * stride + (long) ps.skipPixels * size;
         for (int j = 0; j < height; j++) {
             final long s = srcR8 + (long) srcRow(j, height, flipRows) * srcRowBytes;
@@ -218,7 +218,7 @@ public final class PixelPack {
         validate(GL30.GL_DEPTH_STENCIL, type);
         if (width <= 0 || height <= 0) return;
         final int size = GLTypes.packedTexelBytes(type);
-        final int stride = rowStride(GL30.GL_DEPTH_STENCIL, type, width, ps);
+        final long stride = rowStride(GL30.GL_DEPTH_STENCIL, type, width, ps);
         final long base = dst + (long) ps.skipRows * stride + (long) ps.skipPixels * size;
         final boolean float32 = type == GL30.GL_FLOAT_32_UNSIGNED_INT_24_8_REV;
         for (int j = 0; j < height; j++) {
