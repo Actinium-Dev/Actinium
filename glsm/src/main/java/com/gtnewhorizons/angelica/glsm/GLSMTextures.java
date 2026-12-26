@@ -855,6 +855,7 @@ public final class GLSMTextures {
             return RENDER_BACKEND.getInteger(GL13.GL_ACTIVE_TEXTURE) - GL13.GL_TEXTURE0;
         }
 
+    // Nova versions redirect the backend query in different overloads.
     public static int getBoundTextureForServerState() {
         if (isCachingEnabled()) {
             final GLContextState glCtx = ctx();
@@ -869,7 +870,7 @@ public final class GLSMTextures {
             final TextureBindingStack bindings = glCtx.textures.getTextureUnitBindings(glCtx.activeTextureUnit.getValue());
             if (!needs2DBindingQuery(bindings)) return bindings.getBinding2D();
         }
-        return getBoundTextureForServerState();
+        return RENDER_BACKEND.getInteger(GL11.GL_TEXTURE_BINDING_2D);
     }
 
     public static int getBoundTextureForServerState(int unit) {
