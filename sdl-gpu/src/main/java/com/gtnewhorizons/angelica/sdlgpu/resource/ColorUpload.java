@@ -14,7 +14,9 @@ import java.util.function.IntFunction;
 
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16_UNORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16_UNORM;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
 
 /** Encodes client color components into the SDL texture layout. */
@@ -34,7 +36,8 @@ final class ColorUpload {
             return type != GL12.GL_UNSIGNED_INT_8_8_8_8_REV || NATIVE != ByteOrder.LITTLE_ENDIAN
                 || store != null && store.unpackSwapBytes;
         }
-        return storage == SDL_GPU_TEXTUREFORMAT_R16G16_UNORM || storage == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+        return storage == SDL_GPU_TEXTUREFORMAT_R16_UNORM || storage == SDL_GPU_TEXTUREFORMAT_R16G16_UNORM
+            || storage == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM || storage == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
             || storage == SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT || storage == SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
     }
 
@@ -61,7 +64,7 @@ final class ColorUpload {
         final boolean r11 = storage == SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT;
         final boolean float32 = storage == SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
         final boolean rgb9 = internalFormat == GL30.GL_RGB9_E5;
-        final boolean opaque = rgb9 || internalFormat == GL30.GL_RGB16F || internalFormat == GL30.GL_RGB32F;
+        final boolean opaque = rgb9 || internalFormat == GL11.GL_RGB16 || internalFormat == GL30.GL_RGB16F || internalFormat == GL30.GL_RGB32F;
         final int outputTexelBytes = PixelOps.sdlFormatTexelBytes(storage);
         final int pixelBytes = PixelOps.glPixelSize(format, type);
         final int alignment = store != null ? store.unpackAlignment : unorm8 ? 1 : 4;
@@ -81,7 +84,9 @@ final class ColorUpload {
             case SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT -> !opaque && format == GL11.GL_RGBA && type == GL30.GL_HALF_FLOAT;
             case SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT -> format == GL11.GL_RGB && type == GL30.GL_UNSIGNED_INT_10F_11F_11F_REV;
             case SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT -> !opaque && format == GL11.GL_RGBA && type == GL11.GL_FLOAT;
+            case SDL_GPU_TEXTUREFORMAT_R16_UNORM -> format == GL11.GL_RED && type == GL11.GL_UNSIGNED_SHORT;
             case SDL_GPU_TEXTUREFORMAT_R16G16_UNORM -> format == GL30.GL_RG && type == GL11.GL_UNSIGNED_SHORT;
+            case SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM -> !opaque && format == GL11.GL_RGBA && type == GL11.GL_UNSIGNED_SHORT;
             default -> false;
         };
         if (sameComponents && !swapped && base == source.position() && bytes == source.remaining()

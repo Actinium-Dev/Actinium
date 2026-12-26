@@ -75,6 +75,7 @@ import java.util.stream.Collectors;
 
 public class ShaderPack {
 	private static final Gson GSON = new Gson();
+	private static final List<String> COLOR_SPACES = List.of("SRGB", "DCI_P3", "DISPLAY_P3", "REC2020", "ADOBE_RGB");
 	private static final Set<String> PINNED_DIMENSIONS = Set.of(
 		DimensionId.OVERWORLD.getCanonicalId(),
 		DimensionId.NETHER.getCanonicalId(),
@@ -280,6 +281,12 @@ public class ShaderPack {
 
         this.shaderProperties = shaderPropertiesSource == null ? ShaderProperties.empty()
             : new ShaderProperties(shaderPropertiesSource, shaderPackOptions, finalEnvironmentDefines, RenderSystem::supportsBufferBlending);
+
+		if (shaderProperties.getSupportsColorCorrection().orElse(false)) {
+			for (int i = 0; i < COLOR_SPACES.size(); i++) {
+				finalEnvironmentDefines.add(new StringPair("COLOR_SPACE_" + COLOR_SPACES.get(i), Integer.toString(i)));
+			}
+		}
 
         this.activeFeatures = new ObjectOpenHashSet<>();
 		for (String flag : shaderProperties.getRequiredFeatureFlags()) {
