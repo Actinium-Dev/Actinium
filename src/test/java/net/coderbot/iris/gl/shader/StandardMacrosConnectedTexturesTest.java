@@ -20,7 +20,7 @@ class StandardMacrosConnectedTexturesTest {
     void preprocessesThePackAccordingToConnectedTexturesAndIrisCompatibility(boolean defineIsIris,
             boolean connectedTextures, String expected) {
         final var defines = new ArrayList<StringPair>();
-        StandardMacros.addIrisCompatibilityDefines(defines, defineIsIris, connectedTextures);
+        StandardMacros.addConnectedTextureDefine(defines, defineIsIris, connectedTextures);
         final String source = """
             #ifdef IRIS_HAS_CONNECTED_TEXTURES
             connected_textures

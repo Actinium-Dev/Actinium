@@ -121,7 +121,13 @@ public class StandardMacros {
 		define(standardDefines, "MC_RENDER_QUALITY", "1.0");
 		define(standardDefines, "MC_SHADOW_QUALITY", "1.0");
 		define(standardDefines, "IS_ACTINIUM");
-		addIrisCompatibilityDefines(standardDefines, IrisDebugOptions.defineIsIris(), connectedTexturesEnabled.getAsBoolean());
+		boolean defineIsIris = IrisDebugOptions.defineIsIris();
+		if (defineIsIris) {
+			define(standardDefines, "IS_IRIS");
+			// Iris 1.10.4 introduced the player and vehicle inputs for water simulation.
+			define(standardDefines, "IRIS_VERSION", "11004");
+		}
+		addConnectedTextureDefine(standardDefines, defineIsIris, connectedTexturesEnabled.getAsBoolean());
 		define(standardDefines, "IRIS_TAG_SUPPORT", "2");
 		define(standardDefines, "IRIS_PARTICLE_PROPERTIES_SUPPORT");
 
@@ -213,14 +219,9 @@ public class StandardMacros {
 		return RenderSystem.parseGlVersionString(GLSMQueries.glGetString(name));
 	}
 
-	static void addIrisCompatibilityDefines(List<StringPair> defines, boolean defineIsIris, boolean connectedTextures) {
-		if (defineIsIris) {
-			define(defines, "IS_IRIS");
-			// Iris 1.10.4 introduced the player and vehicle inputs for water simulation.
-			define(defines, "IRIS_VERSION", "11004");
-			if (connectedTextures) {
-				define(defines, "IRIS_HAS_CONNECTED_TEXTURES");
-			}
+	static void addConnectedTextureDefine(List<StringPair> defines, boolean defineIsIris, boolean connectedTextures) {
+		if (defineIsIris && connectedTextures) {
+			define(defines, "IRIS_HAS_CONNECTED_TEXTURES");
 		}
 	}
 
