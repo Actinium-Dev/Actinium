@@ -16,8 +16,10 @@ import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
 import com.gtnewhorizons.angelica.glsm.backend.VertexWriteReplaySetup;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
+import com.gtnewhorizons.angelica.glsm.hooks.ShaderTransformPostProcessor;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import com.gtnewhorizons.angelica.glsm.texture.ProxyTexture;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import com.gtnewhorizons.angelica.glsm.texture.TextureStaging;
@@ -117,9 +119,11 @@ import org.lwjgl.sdl.SDL_GPUBufferLocation;
 import org.lwjgl.sdl.SDL_GPUTextureLocation;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.Pointer;
+import org.lwjgl.util.spvc.Spvc;
 
 import java.io.DataInputStream;
 import java.io.IOException;
+import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.DoubleBuffer;
 import java.nio.FloatBuffer;
@@ -235,6 +239,18 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     private volatile boolean shutdown;
 
+    private final ShaderTransformPostProcessor shaderPrewarmer = new ShaderTransformPostProcessor() {
+        @Override
+        public void onTransformed(String source, ShaderType stage) {
+            if (!shutdown) ShaderManager.prewarmSpirv(source, stage.id);
+        }
+
+        @Override
+        public void clearCache() {
+            ShaderManager.clearPrewarmCache();
+        }
+    };
+
     private volatile OffscreenTarget splashTarget;
     private volatile boolean splashTeardownPending;
 
@@ -301,10 +317,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     private void releaseUniformStagingAllThreads(ShaderManager.ProgramObject prog) {
         for (ContextState st : registeredStates.snapshot()) {
             st.releaseUniformStaging(prog);
-            if (st.boundProgramObj == prog) {
-                st.lastPushedCbVs = 0;
-                st.lastPushedCbFs = 0;
-            }
         }
     }
 
@@ -441,6 +453,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
 
         SDLHostHooks.installCapabilities(advertisedCapabilities());
+        if (GLSMHooks.postTransformProcessor == null) GLSMHooks.postTransformProcessor = shaderPrewarmer;
 
         LOG.info("SDLGPURenderBackend initialized: renderer={}, version={}", cachedRenderer, cachedVersion);
     }
@@ -588,6 +601,8 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void shutdown() {
         if (shutdown) return;
         shutdown = true;
+        if (GLSMHooks.postTransformProcessor == shaderPrewarmer) GLSMHooks.postTransformProcessor = null;
+        shaderPrewarmer.clearCache();
         stopFileDrop();
         if (presenter != null) presenter.drain();
         frameManager.destroyFinalTarget();
@@ -723,6 +738,18 @@ public class SDLGPURenderBackend extends RenderBackend {
     public boolean isSDLGPU() {
         return true;
     }
+
+    @Override public boolean isOpenGL() { return false; }
+    @Override public boolean requiresSpirvShaders() { return true; }
+    @Override public boolean requiresSamplerAliasDedup() { return true; }
+    @Override public boolean requiresLocalZeroInit() { return true; }
+    @Override public boolean requiresClipDistanceMask() { return true; }
+    @Override public boolean supportsGraphicsStageStorageWrites() { return false; }
+    @Override public boolean supportsIntegerTextureSampling() { return false; }
+    @Override public boolean supportsTessellationShaders() { return false; }
+    @Override public List<String> shaderPackMacros() { return List.of("IS_ANGELICA_SDLGPU"); }
+    @Override public boolean hidesMacOsFromShaderPacks() { return true; }
+    @Override public boolean prefersUnorderedBufferWrites() { return true; }
 
     @Override
     public InstanceUploadBuffer createInstanceUploadBuffer(int capacity) {
@@ -3395,6 +3422,59 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     @Override
+    public void getUniformfv(int program, int location, FloatBuffer params) {
+        readUniform(program, location, params);
+    }
+
+    @Override
+    public void getUniformiv(int program, int location, IntBuffer params) {
+        readUniform(program, location, params);
+    }
+
+    private void readUniform(int program, int location, Buffer params) {
+        final var prog = shaderManager.getProgram(program);
+        if (prog == null || !prog.linked || location < 0 || location >= prog.uniformSlotCount || !params.hasRemaining()) return;
+        final int kind = prog.locationKind[location];
+        if (kind != ShaderManager.ProgramObject.LOCATION_KIND_PLAIN) {
+            final String name = prog.locationName[location];
+            final int unit = kind == ShaderManager.ProgramObject.LOCATION_KIND_SAMPLER
+                ? prog.samplerTextureUnits.getInt(name) : prog.imageTextureUnits.getInt(name);
+            putUniformComponent(params, 0, Math.max(0, unit));
+            return;
+        }
+        final var info = prog.memberInfo(location);
+        if (info == null) return;
+        final int index = prog.arrayIndexBySlot[location];
+        final int base = location - index;
+        final float[] data = s().uniformStaging(prog).uniformDataBySlot[base];
+        final int count = Math.min(params.remaining(), info.vectorSize() * info.columns());
+        final boolean bool = prog.boolUniforms.contains(prog.locationName[base]);
+        final int start = index * info.wordsPerElement();
+        for (int i = 0; i < count; i++) {
+            final int offset = start + (info.baseType() == Spvc.SPVC_BASETYPE_FP64 ? 2 * i : i);
+            final float raw = data != null && offset < data.length ? data[offset] : 0f;
+            final int bits = Float.floatToRawIntBits(raw);
+            final double value = switch (info.baseType()) {
+                case Spvc.SPVC_BASETYPE_FP32 -> raw;
+                case Spvc.SPVC_BASETYPE_FP64 -> {
+                    final int high = data != null && offset + 1 < data.length ? Float.floatToRawIntBits(data[offset + 1]) : 0;
+                    yield Double.longBitsToDouble((long) high << 32 | Integer.toUnsignedLong(bits));
+                }
+                case Spvc.SPVC_BASETYPE_UINT32 -> bool ? (bits == 0 ? 0 : 1) : Integer.toUnsignedLong(bits);
+                case Spvc.SPVC_BASETYPE_BOOLEAN -> bits == 0 ? 0 : 1;
+                default -> bits;
+            };
+            putUniformComponent(params, i, value);
+        }
+    }
+
+    private static void putUniformComponent(Buffer params, int component, double value) {
+        final int index = params.position() + component;
+        if (params instanceof FloatBuffer floats) floats.put(index, (float) value);
+        else ((IntBuffer) params).put(index, (int) (long) Math.copySign(Math.floor(Math.abs(value) + 0.5), value));
+    }
+
+    @Override
     public void getShaderSource(int shader, IntBuffer length, ByteBuffer source) {
         writeUtf8(shaderManager.getShaderSource(shader), length, source);
     }
@@ -3930,6 +4010,8 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
         final int sdlUsage = storeUsage(target, glId);
         readbackShadows.release(glId);
+        final boolean unpack = target == GL30.GL_PIXEL_UNPACK_BUFFER && !isBoundAsSsbo(cs, glId);
+        final ResourceManager.PboStaging previous = unpack ? resourceManager.takePboStaging(glId) : null;
         resourceManager.deleteBuffer(glId);
         final long handle = resourceManager.createBuffer(glId, sdlUsage, dataSize);
         resourceManager.recordBufferGlParams(glId, usage, BufferParams.MUTABLE_STORE);
@@ -3943,9 +4025,15 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (handle != 0) {
             writeStore(cs, data, handle, 0, false);
             onBufferContentsWritten(glId);
+            if (unpack) {
+                if (previous != null) previous.bytes().limit(0);
+                resourceManager.stagePixelUnpackWrite(glId, 0, data, previous);
+            }
             if (target == GL40.GL_DRAW_INDIRECT_BUFFER && dataSize > 0 && !isBoundAsSsbo(cs, glId)) {
                 resourceManager.retainIndirectShadow(glId, data);
             }
+        } else if (previous != null) {
+            MemoryUtilities.memFree(previous.bytes());
         }
     }
 
@@ -4054,7 +4142,10 @@ public class SDLGPURenderBackend extends RenderBackend {
                 return;
             }
             writeStore(cs, data, handle, offset, false);
+            final boolean unpack = target == GL30.GL_PIXEL_UNPACK_BUFFER && !isBoundAsSsbo(cs, glId);
+            final ResourceManager.PboStaging previous = unpack ? resourceManager.takePboStaging(glId) : null;
             onBufferContentsWritten(glId);
+            if (unpack) resourceManager.stagePixelUnpackWrite(glId, offset, data, previous);
         }
     }
 

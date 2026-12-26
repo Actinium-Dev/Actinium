@@ -1680,6 +1680,23 @@ public final class ResourceManager {
         arrayShadowWanted.remove(glId);
     }
 
+    public void stagePixelUnpackWrite(int glId, long offset, ByteBuffer data, PboStaging previous) {
+        final int length = data.remaining();
+        if (previous != null && previous.covers(offset, length)) {
+            ByteRegionCopy.copyByteRegion(data, data.position(), previous.bytes(), (int) (offset - previous.offset()), length);
+            putPboStaging(glId, previous.offset(), previous.bytes());
+            return;
+        }
+        ByteBuffer bytes = previous == null ? null : previous.bytes();
+        if (bytes == null || bytes.capacity() < length) {
+            memFree(bytes);
+            bytes = memAlloc(length);
+        }
+        bytes.clear().limit(length);
+        ByteRegionCopy.copyByteRegion(data, data.position(), bytes, 0, length);
+        putPboStaging(glId, offset, bytes);
+    }
+
     public EBOSplitScanner.EboSplit[] getOrScanSplits(int glId, int indexType, int sentinel) {
         if (!hasEboShadow(glId)) return null;
         final long version = getEboShadowVersion(glId);

@@ -31,6 +31,7 @@ public final class CowDispatch {
     public static final byte TEX_ENV = 22;
     public static final byte SCISSOR = 23;
     public static final byte CLIP_EQUATIONS = 24;
+    public static final byte INDEXED = 25;
 
     private CowDispatch() {}
 
@@ -39,6 +40,7 @@ public final class CowDispatch {
         if (type == TextureUnitBooleanStateStack.class) return TEXTURE_UNIT_BOOLEAN;
         if (type == ClipPlaneState.class) return CLIP_EQUATIONS;
         if (type == ClipPlaneBooleanState.class) return CLIP_PLANE_BOOLEAN;
+        if (type == IndexedStateStack.class) return INDEXED;
         if (type == BooleanStateStack.class) return BOOLEAN;
         if (type == BlendStateStack.class) return BLEND;
         if (type == ColorMaskStack.class) return COLOR_MASK;
@@ -68,6 +70,7 @@ public final class CowDispatch {
         return switch (kind) {
             case BLEND -> ((BlendStateStack) stack).topSlotChanged();
             case BOOLEAN -> ((BooleanStateStack) stack).topSlotChanged();
+            case INDEXED -> ((IndexedStateStack<?>) stack).topSlotChanged();
             case CLIP_EQUATIONS -> ((ClipPlaneState) stack).topSlotChanged();
             case CLIP_PLANE_BOOLEAN -> ((ClipPlaneBooleanState) stack).topSlotChanged();
             case TEXTURE_UNIT_BOOLEAN -> ((TextureUnitBooleanStateStack) stack).topSlotChanged();
@@ -99,6 +102,7 @@ public final class CowDispatch {
         return switch (kind) {
             case BLEND -> ((BlendStateStack) stack).slotChanged(slot);
             case BOOLEAN -> ((BooleanStateStack) stack).slotChanged(slot);
+            case INDEXED -> ((IndexedStateStack<?>) stack).slotChanged(slot);
             case CLIP_EQUATIONS -> ((ClipPlaneState) stack).slotChanged(slot);
             case CLIP_PLANE_BOOLEAN -> ((ClipPlaneBooleanState) stack).slotChanged(slot);
             case TEXTURE_UNIT_BOOLEAN -> ((TextureUnitBooleanStateStack) stack).slotChanged(slot);
@@ -131,6 +135,7 @@ public final class CowDispatch {
         switch (kind) {
             case BLEND -> ((BlendStateStack) stack).restoreSlot(slot);
             case BOOLEAN -> ((BooleanStateStack) stack).restoreSlot(slot);
+            case INDEXED -> ((IndexedStateStack<?>) stack).restoreSlot(slot);
             case CLIP_EQUATIONS -> ((ClipPlaneState) stack).restoreSlot(slot);
             case CLIP_PLANE_BOOLEAN -> ((ClipPlaneBooleanState) stack).restoreSlot(slot);
             case TEXTURE_UNIT_BOOLEAN -> ((TextureUnitBooleanStateStack) stack).restoreSlot(slot);
@@ -165,7 +170,7 @@ public final class CowDispatch {
         final byte kind = kindOf(stack);
         final boolean relevant = switch (kind) {
             case BLEND, BOOLEAN, CLIP_PLANE_BOOLEAN, TEXTURE_UNIT_BOOLEAN, COLOR_MASK, ALPHA, DEPTH,
-                 POLYGON, TEXTURE_BINDING, TEX_ENV -> true;
+                 POLYGON, TEXTURE_BINDING, TEX_ENV, INDEXED -> true;
             case COLOR4 -> stack == owner.color || stack == owner.secondaryColor;
             case INTEGER -> stack == owner.activeTextureUnit || stack == owner.shadeModelState
                 || stack == owner.colorMaterialFace || stack == owner.colorMaterialParameter || stack == owner.programStack;

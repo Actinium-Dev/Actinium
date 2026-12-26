@@ -30,6 +30,7 @@ import org.lwjgl.opengl.GL43;
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
+import java.util.List;
 import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -105,7 +106,7 @@ public class RenderSystem {
             return new DSAUnsupported();
         }
         // Intel's Windows driver can stall on DSA operations (Angelica #1718).
-        if (!RENDER_BACKEND.isSDLGPU() && disableDsaForDriver(GLStateManager.getVENDOR(), System.getProperty("os.name", ""))) {
+        if (isOpenGL() && disableDsaForDriver(GLStateManager.getVENDOR(), System.getProperty("os.name", ""))) {
             GLStateManager.LOGGER.info("Detected Intel drivers on Windows, disabling DSA.");
             return new DSAUnsupported();
         }
@@ -446,6 +447,18 @@ public class RenderSystem {
         return supportsImageLoadStore;
     }
 
+    public static boolean isOpenGL() { return RENDER_BACKEND.isOpenGL(); }
+    public static boolean requiresSpirvShaders() { return RENDER_BACKEND.requiresSpirvShaders(); }
+    public static boolean requiresSamplerAliasDedup() { return RENDER_BACKEND.requiresSamplerAliasDedup(); }
+    public static boolean requiresLocalZeroInit() { return RENDER_BACKEND.requiresLocalZeroInit(); }
+    public static boolean requiresClipDistanceMask() { return RENDER_BACKEND.requiresClipDistanceMask(); }
+    public static boolean supportsGraphicsStageStorageWrites() { return RENDER_BACKEND.supportsGraphicsStageStorageWrites(); }
+    public static boolean supportsIntegerTextureSampling() { return RENDER_BACKEND.supportsIntegerTextureSampling(); }
+    public static List<String> shaderPackMacros() { return RENDER_BACKEND.shaderPackMacros(); }
+    public static boolean hidesMacOsFromShaderPacks() { return RENDER_BACKEND.hidesMacOsFromShaderPacks(); }
+    public static boolean prefersUnorderedBufferWrites() { return RENDER_BACKEND.prefersUnorderedBufferWrites(); }
+    public static boolean supportsOcclusionQueries() { return RENDER_BACKEND.supportsOcclusionQueries(); }
+
     public static boolean isClipDistanceEmulated() {
         return !hasClipCullDistance();
     }
@@ -472,8 +485,7 @@ public class RenderSystem {
     }
 
     /**
-     * gl_ClipDistance is core in desktop GLSL 130+, but on ES — including translation layers like
-     * MobileGlues that report a desktop GL version — it requires GL_EXT_clip_cull_distance.
+     * GLSL ES and MobileGlues require GL_EXT_clip_cull_distance even when reporting a desktop version.
      */
     static boolean resolveClipCullDistanceSupport(boolean frontendHasExtension, boolean isGLES, boolean isMobileGlues) {
         return frontendHasExtension || (!isGLES && !isMobileGlues);
@@ -586,17 +598,15 @@ public class RenderSystem {
     }
 
     public static void disableBufferBlend(int buffer) {
-        RENDER_BACKEND.disablei(GL11.GL_BLEND, buffer);
-        GLStateManager.getBlendMode().setUnknownState();
+        GLSMEnable.glDisablei(GL11.GL_BLEND, buffer);
     }
 
     public static void enableBufferBlend(int buffer) {
-        RENDER_BACKEND.enablei(GL11.GL_BLEND, buffer);
-        GLStateManager.getBlendMode().setUnknownState();
+        GLSMEnable.glEnablei(GL11.GL_BLEND, buffer);
     }
 
     public static void blendFuncSeparatei(int buffer, int srcRGB, int dstRGB, int srcAlpha, int dstAlpha) {
-        RENDER_BACKEND.blendFuncSeparatei(buffer, srcRGB, dstRGB, srcAlpha, dstAlpha);
+        GLSMBlend.glBlendFuncSeparatei(buffer, srcRGB, dstRGB, srcAlpha, dstAlpha);
     }
 
     public static void bindTextureToUnit(int unit, int texture) {

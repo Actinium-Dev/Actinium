@@ -2148,6 +2148,11 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     }
 
     @Override
+    public boolean supportsOcclusionQueries() {
+        return true;
+    }
+
+    @Override
     public void genQueries(IntBuffer ids) {
         GL15C.glGenQueries(ids);
     }

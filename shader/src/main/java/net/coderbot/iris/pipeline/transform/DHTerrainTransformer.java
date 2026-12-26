@@ -1,5 +1,6 @@
 package net.coderbot.iris.pipeline.transform;
 
+import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.pipeline.transform.parameter.Parameters;
 import org.taumc.glsl.ShaderParser;
@@ -15,8 +16,7 @@ public class DHTerrainTransformer {
     public static void transform(Transformer transformer, Parameters parameters, int glslVersion) {
         CommonTransformer.transform(transformer, parameters, true, glslVersion);
 
-        transformer.replaceExpression("gl_TextureMatrix[0]", "mat4(1.0)");
-        transformer.replaceExpression("gl_TextureMatrix[1]", "mat4(1.0)");
+        transformer.replaceExpression("gl_TextureMatrix", CoreTransformHelper.IDENTITY_TEXTURE_MATRICES);
         transformer.rename("gl_ProjectionMatrix", "iris_ProjectionMatrix");
 
         if (parameters.type == ShaderType.VERTEX) {
@@ -25,7 +25,7 @@ public class DHTerrainTransformer {
             transformer.replaceExpression("gl_MultiTexCoord0", "vec4(0.0, 0.0, 0.0, 1.0)");
             transformer.replaceExpression("gl_MultiTexCoord1", "vec4(_vert_tex_light_coord, 0.0, 1.0)");
 
-            replaceGlMultiTexCoordBounded(transformer, 4, 7);
+            GlslTransformUtils.replaceUnusedMultiTexCoords(transformer, 4);
         }
 
         transformer.rename("gl_Color", "_vert_color");
@@ -221,6 +221,7 @@ public class DHTerrainTransformer {
         fragment.injectFunction("""
             vec4 dh_sampleTexture() {
                 vec2 size = vec2(textureSize(dhBlockAtlas, 0));
+                if (size.x <= 1.0) return vec4(1.0);
                 bool model = iris_dh.tile.z != 0u;
                 vec2 faceUv = model ? min(iris_dh.modelUv, vec2(0.999)) : dh_blockFaceUv();
                 vec2 uv = (iris_dhTileOrigin() + fract(faceUv) * 16.0) / size;
@@ -241,18 +242,12 @@ public class DHTerrainTransformer {
                 }
             }
             """);
-        fragment.injectFunction("bool dh_hasTexture() { return iris_dh.tile.x != 0u; }");
+        fragment.injectFunction("bool dh_hasTexture() { return iris_dh.tile.x != 0u && textureSize(dhBlockAtlas, 0).x > 1; }");
     }
 
     private static void addIfNotExists(Transformer transformer, String name, String code) {
         if (!transformer.hasVariable(name)) {
             transformer.injectVariable(code);
-        }
-    }
-
-    private static void replaceGlMultiTexCoordBounded(Transformer transformer, int from, int to) {
-        for (int i = from; i <= to; i++) {
-            transformer.replaceExpression("gl_MultiTexCoord" + i, "vec4(0.0, 0.0, 0.0, 1.0)");
         }
     }
 }

@@ -1610,6 +1610,7 @@ public final class Lwjgl2GLRenderBackend extends RenderBackend {
         return GL32.glGetInteger64(GL33.GL_TIMESTAMP);
     }
 
+    @Override public boolean supportsOcclusionQueries() { return true; }
     @Override public void genQueries(IntBuffer ids) { GL15.glGenQueries(ids); }
     @Override public int genQueries() { return GL15.glGenQueries(); }
     @Override public void deleteQueries(int id) { GL15.glDeleteQueries(id); }

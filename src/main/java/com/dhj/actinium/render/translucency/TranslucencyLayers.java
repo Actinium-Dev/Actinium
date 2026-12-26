@@ -147,7 +147,7 @@ public final class TranslucencyLayers {
     }
 
     private static boolean supportsLayeredPipeline() {
-        return !RENDER_BACKEND.isSDLGPU() && RENDER_BACKEND.hasContextOnThread() && !RenderSystem.isGLES()
+        return RENDER_BACKEND.isOpenGL() && RENDER_BACKEND.hasContextOnThread() && !RenderSystem.isGLES()
             && LWJGL.isOpenGLVersionSupported(3, 3)
             && ClientProxy.options().performance.translucencyMode.composites() && Iris.enabled
             && Iris.getPipelineManager().getPipelineNullable() instanceof FixedFunctionWorldRenderingPipeline;
@@ -270,7 +270,7 @@ public final class TranslucencyLayers {
     /** Runs a nested view with its own bindings and restores the outer view afterwards. */
     public void renderNested(Framebuffer outerWorldTarget, Runnable draw) {
         if (replayingGlows) return;
-        if (RENDER_BACKEND.isSDLGPU() || !RENDER_BACKEND.hasContextOnThread()) {
+        if (!RENDER_BACKEND.isOpenGL() || !RENDER_BACKEND.hasContextOnThread()) {
             RenderWorldRecursionGuard.enter();
             try {
                 draw.run();

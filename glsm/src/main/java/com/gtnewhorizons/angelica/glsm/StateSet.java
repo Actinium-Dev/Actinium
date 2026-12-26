@@ -24,6 +24,8 @@ public final class StateSet {
     public static final int R_PROGRAM = 1 << 14;
     public static final int R_SCISSOR = 1 << 15;
     public static final int R_HINT = 1 << 16;
+    public static final int R_BUFFER_BLEND_FUNC = 1 << 17;
+    public static final int R_BUFFER_BLEND_ENABLE = 1 << 18;
 
     public static final int B_FRAG_COLORBUF = 1;
     public static final int B_FRAG_TEXTURE = 1 << 1;
@@ -82,6 +84,7 @@ public final class StateSet {
     private static StateSet buildBatch() {
         return new StateSet(0,
             ids(
+                GLStateManager.ctx().bufferBlendFuncs, GLStateManager.ctx().bufferBlendEnables,
                 GLStateManager.getBlendState(), GLStateManager.getAlphaState(), GLStateManager.getDepthState(),
                 GLStateManager.getColorMask(), GLStateManager.getPolygonState(),
                 GLStateManager.getTextures().getTextureUnitBindings(0), GLStateManager.getTextures().getTextureUnitBindings(1),
@@ -95,7 +98,7 @@ public final class StateSet {
                 GLStateManager.getLightModel(), GLStateManager.getFrontMaterial(), GLStateManager.getBackMaterial(),
                 GLStateManager.getNormalizeState(), GLStateManager.getRescaleNormalState()
             ),
-            R_BLEND | R_DEPTH | R_COLOR_MASK | R_POLYGON | R_TEXTURE | R_ACTIVE_UNIT,
+            R_BUFFER_BLEND_FUNC | R_BUFFER_BLEND_ENABLE | R_BLEND | R_DEPTH | R_COLOR_MASK | R_POLYGON | R_TEXTURE | R_ACTIVE_UNIT,
             B_FRAG_COLORBUF | B_LIGHTING,
             true);
     }
@@ -103,6 +106,7 @@ public final class StateSet {
     private static StateSet buildFont() {
         return new StateSet(0,
             ids(
+                GLStateManager.ctx().bufferBlendFuncs, GLStateManager.ctx().bufferBlendEnables,
                 GLStateManager.getBlendState(), GLStateManager.getDepthState(), GLStateManager.getShadeModelState(),
                 GLStateManager.getTextures().getTextureUnitBindings(0), GLStateManager.getTextures().getTextureUnitBindings(1),
                 GLStateManager.getActiveTextureUnitStack(), GLStateManager.getProgramStack(),
@@ -111,7 +115,7 @@ public final class StateSet {
                 GLStateManager.getColorMask(), GLStateManager.getCullState(),
                 GLStateManager.getPolygonState(), GLStateManager.getPolygonOffsetFillState()
             ),
-            R_BLEND | R_DEPTH | R_COLOR_MASK | R_TEXTURE | R_ACTIVE_UNIT | R_PROGRAM | R_POLYGON,
+            R_BUFFER_BLEND_FUNC | R_BUFFER_BLEND_ENABLE | R_BLEND | R_DEPTH | R_COLOR_MASK | R_TEXTURE | R_ACTIVE_UNIT | R_PROGRAM | R_POLYGON,
             0,
             true);
     }
@@ -119,6 +123,7 @@ public final class StateSet {
     private static StateSet buildFontPipeline() {
         return new StateSet(0,
             ids(
+                GLStateManager.ctx().bufferBlendFuncs, GLStateManager.ctx().bufferBlendEnables,
                 GLStateManager.getBlendState(), GLStateManager.getDepthState(),
                 GLStateManager.getTextures().getTextureUnitBindings(0), GLStateManager.getTextures().getTextureUnitBindings(1),
                 GLStateManager.getActiveTextureUnitStack(),
@@ -127,7 +132,7 @@ public final class StateSet {
                 GLStateManager.getColorMask(), GLStateManager.getCullState(),
                 GLStateManager.getPolygonState(), GLStateManager.getPolygonOffsetFillState()
             ),
-            R_BLEND | R_DEPTH | R_COLOR_MASK | R_TEXTURE | R_ACTIVE_UNIT | R_POLYGON,
+            R_BUFFER_BLEND_FUNC | R_BUFFER_BLEND_ENABLE | R_BLEND | R_DEPTH | R_COLOR_MASK | R_TEXTURE | R_ACTIVE_UNIT | R_POLYGON,
             0,
             true);
     }
@@ -135,18 +140,20 @@ public final class StateSet {
     private static StateSet buildHand() {
         return new StateSet(0,
             ids(
+                GLStateManager.ctx().bufferBlendFuncs, GLStateManager.ctx().bufferBlendEnables,
                 GLStateManager.getBlendState(), GLStateManager.getAlphaState(), GLStateManager.getDepthState(),
                 GLStateManager.getBlendMode(), GLStateManager.getAlphaTest(), GLStateManager.getTextures().getTextureUnitStates(1)
             ),
-            R_BLEND | R_DEPTH,
+            R_BUFFER_BLEND_FUNC | R_BUFFER_BLEND_ENABLE | R_BLEND | R_DEPTH,
             B_FRAG_COLORBUF,
             true);
     }
 
     private static StateSet buildBlend() {
         return new StateSet(0,
-            ids(GLStateManager.getBlendState(), GLStateManager.getBlendMode()),
-            R_BLEND,
+            ids(GLStateManager.getBlendState(), GLStateManager.getBlendMode(),
+                GLStateManager.ctx().bufferBlendFuncs, GLStateManager.ctx().bufferBlendEnables),
+            R_BLEND | R_BUFFER_BLEND_FUNC | R_BUFFER_BLEND_ENABLE,
             0,
             true);
     }
@@ -199,8 +206,9 @@ public final class StateSet {
         final boolean blendSnapshot = (mask & (GL11.GL_COLOR_BUFFER_BIT | GL11.GL_ENABLE_BIT)) != 0;
 
         if ((mask & GL11.GL_DEPTH_BUFFER_BIT) != 0) restore |= R_DEPTH;
+        if (blendSnapshot) restore |= R_BUFFER_BLEND_ENABLE;
         if ((mask & GL11.GL_COLOR_BUFFER_BIT) != 0) {
-            restore |= R_BLEND | R_COLOR_MASK | R_CLEAR_COLOR | R_DRAW_BUFFER | R_LOGIC_OP;
+            restore |= R_BUFFER_BLEND_FUNC | R_BLEND | R_COLOR_MASK | R_CLEAR_COLOR | R_DRAW_BUFFER | R_LOGIC_OP;
             bump |= B_FRAG_COLORBUF;
         }
         if ((mask & GL11.GL_CURRENT_BIT) != 0) {

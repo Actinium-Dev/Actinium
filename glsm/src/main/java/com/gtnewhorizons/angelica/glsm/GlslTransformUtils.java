@@ -16,6 +16,7 @@ import org.antlr.v4.runtime.atn.PredictionMode;
 import org.antlr.v4.runtime.misc.ParseCancellationException;
 import org.antlr.v4.runtime.tree.ParseTree;
 import org.antlr.v4.runtime.tree.TerminalNode;
+import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLLexer;
 import org.taumc.glsl.grammar.GLSLParser;
 import org.taumc.glsl.grammar.GLSLPreParser;
@@ -97,6 +98,15 @@ public class GlslTransformUtils {
         final GLSLLexer lexer = new GLSLLexer(CharStreams.fromString(""));
         new GLSLPreParser(new CommonTokenStream(lexer));
         new GLSLParser(new CommonTokenStream(new GLSLLexer(CharStreams.fromString(""))));
+    }
+
+    public static void replaceUnusedMultiTexCoords(Transformer transformer, int firstUnit) {
+        for (int unit = firstUnit; unit < 8; unit++) {
+            final String builtin = "gl_MultiTexCoord" + unit;
+            if (transformer.containsCall(builtin)) {
+                transformer.replaceExpression(builtin, "vec4(0.0, 0.0, 0.0, 1.0)");
+            }
+        }
     }
 
     public static String replaceTexture(String input) {

@@ -126,7 +126,9 @@ public final class ComputeBinder implements ComputeDispatchSink {
             frameManager.noteComputePassBegun();
             if (rwTex != null) {
                 for (int i = 0; i < rwTex.limit(); i++) {
-                    resourceManager.markTextureWritten(MemoryAccess.getAddress(rwTex.address(i) + SDL_GPUStorageTextureReadWriteBinding.TEXTURE));
+                    final long handle = MemoryAccess.getAddress(rwTex.address(i) + SDL_GPUStorageTextureReadWriteBinding.TEXTURE);
+                    resourceManager.markTextureWritten(handle);
+                    resourceManager.markTextureContentDefined(handle);
                 }
             }
 

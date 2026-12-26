@@ -1,10 +1,16 @@
 package com.gtnewhorizons.angelica.glsm.recording;
 
 import com.gtnewhorizon.gtnhlib.client.renderer.vao.IVertexArrayObject;
+import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.ffp.FfpExtendedAttribs;
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
+import com.gtnewhorizons.angelica.glsm.hooks.LineDrawHandler;
 import com.gtnewhorizons.angelica.glsm.streaming.LineQuads;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL15;
 
 /**
  * A class that stores multiple vertex formats & their corresponding buffers.
@@ -41,12 +47,14 @@ public final class DisplayListVBO {
         private int lineQuadStart;
         private int lineQuadCount;
         private int lineQuadFlags;
+        private int lineDirectionStart;
 
-        void setLineQuads(IVertexArrayObject quads, int start, int count, int flags) {
+        void setLineQuads(IVertexArrayObject quads, int start, int count, int flags, int directionStart) {
             this.lineQuads = quads;
             this.lineQuadStart = start;
             this.lineQuadCount = count;
             this.lineQuadFlags = flags;
+            this.lineDirectionStart = directionStart;
         }
 
         public SubVBO(IVertexArrayObject vao, int drawMode, int start, int count) {
@@ -64,8 +72,12 @@ public final class DisplayListVBO {
         public void render() {
             if (vao == null) return;
             final int callerVao = GLSMVertexInput.getBoundVAO();
+            final int callerVbo = GLSMBuffers.getBoundVBO();
             try {
-                if (lineQuads != null && GLSMDraws.ffpWidensLineQuads()) {
+                if (lineQuads != null && renderPackLineQuads()) {
+                    return;
+                }
+                if (lineQuads != null && lineQuadStart >= 0 && GLSMDraws.ffpWidensLineQuads()) {
                     renderLineQuads();
                 } else {
                     vao.bind();
@@ -77,7 +89,31 @@ public final class DisplayListVBO {
                 }
             } finally {
                 GLSMVertexInput.glBindVertexArray(callerVao);
+                GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, callerVbo);
             }
+        }
+
+        private boolean renderPackLineQuads() {
+            final LineDrawHandler handler = GLSMHooks.lineDrawHandler;
+            if (lineDirectionStart < 0 || handler == null || !handler.bindLineProgram()) {
+                return false;
+            }
+            try {
+                lineQuads.bind();
+                GLStateManager.getVaoManager().setVertexFlags(lineQuadFlags);
+                final boolean culled = LineQuads.disableCulling();
+                FfpExtendedAttribs.beginInternalDraw();
+                try {
+                    lineQuads.draw(GL11.GL_TRIANGLES, lineDirectionStart, lineQuadCount);
+                } finally {
+                    FfpExtendedAttribs.endInternalDraw();
+                    LineQuads.restoreCulling(culled);
+                    lineQuads.unbind();
+                }
+            } finally {
+                handler.restoreProgram();
+            }
+            return true;
         }
 
         private void renderLineQuads() {

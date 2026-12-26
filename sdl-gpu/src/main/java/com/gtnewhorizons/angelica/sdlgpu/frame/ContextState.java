@@ -211,6 +211,8 @@ public final class ContextState {
     public void releaseUniformStaging(ShaderManager.ProgramObject prog) {
         final UniformStaging us = uniformStagingByProgram.remove(prog);
         if (us != null) us.free();
+        lastPushedCbVs = 0;
+        lastPushedCbFs = 0;
         if (stagingProg == prog) { stagingProg = null; currentUniformStaging = null; }
     }
 

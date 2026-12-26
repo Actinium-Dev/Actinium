@@ -832,9 +832,6 @@ public final class PipelineApplier {
         if (RenderProfiling.isEnabled()) frameManager.noteUniformBlockFlush(b, size);
     }
 
-    private static final long ARRAY_HASH_SEED = 0x9E3779B97F4A7C15L;
-
-
     private void notePerFrameBlockDrift(ShaderManager.ProgramObject prog, int location) {
         final String name = prog.locationToName.getOrDefault(location, "?");
         RenderCaptures.event(CaptureEvidence.STATE, "sdl_uniform_after_upload",
@@ -850,14 +847,7 @@ public final class PipelineApplier {
         }
         final UniformStaging us = st.uniformStaging(prog);
         final int len = data.length;
-        final long valueKey;
-        if (len == 1) {
-            valueKey = Float.floatToRawIntBits(data[0]) & 0xFFFFFFFFL;
-        } else if (len == 2) {
-            valueKey = Hashing.packHiLo(Float.floatToRawIntBits(data[1]), Float.floatToRawIntBits(data[0]));
-        } else {
-            valueKey = Hashing.hashFloats(data);
-        }
+        final long valueKey = Hashing.uniformValue(data);
         if (RenderProfiling.isEnabled()) st.slotWrites++;
         final float[] existing = us.uniformDataBySlot[location];
         final boolean unchanged = us.uniformValueHashBySlot[location] == valueKey
@@ -910,7 +900,7 @@ public final class PipelineApplier {
         long storageHash;
         if (fresh) {
             storage = us.uniformDataBySlot[base] = new float[len * floatsPerElement];
-            storageHash = Hashing.fmix64(ARRAY_HASH_SEED, len);
+            storageHash = Hashing.emptyUniformArray(len);
         } else {
             storageHash = us.uniformValueHashBySlot[base];
         }
@@ -919,7 +909,7 @@ public final class PipelineApplier {
             final int oldBits = Float.floatToRawIntBits(storage[start + i]);
             final int newBits = Float.floatToRawIntBits(data[i]);
             if (oldBits == newBits) continue;
-            storageHash ^= arrayHashTerm(start + i, oldBits) ^ arrayHashTerm(start + i, newBits);
+            storageHash ^= Hashing.arrayHashTerm(start + i, oldBits) ^ Hashing.arrayHashTerm(start + i, newBits);
             storage[start + i] = data[i];
             changed = true;
         }
@@ -973,10 +963,6 @@ public final class PipelineApplier {
         final long layout = Hashing.fmix64(Hashing.packHiLo(info.arrayStride(), info.baseType()),
             Hashing.packHiLo(info.vectorSize(), info.columns()));
         return Hashing.fmix64(layout, valueHash);
-    }
-
-    private static long arrayHashTerm(int index, int bits) {
-        return bits == 0 ? 0L : Hashing.fmix64(ARRAY_HASH_SEED, Hashing.packHiLo(index, bits));
     }
 
     public void storeMatrix(ContextState st, int location, boolean transpose, FloatBuffer value, int size) {
