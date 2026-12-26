@@ -99,7 +99,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class ModelSubmissionScopesGLTest extends GLStateManagerIntegrationFixture {
@@ -525,7 +524,9 @@ class ModelSubmissionScopesGLTest extends GLStateManagerIntegrationFixture {
         var renderer = new TestEntityRenderer(mixed);
 
         TesrBrackets.renderEntity(renderer, mixed, 0, 0, 0, 0, 0);
+        assertEquals(BatchEligibility.DENIED, mixed.actinium$batchState(renderer));
         TesrBrackets.renderEntity(renderer, clean, 0, 0, 0, 0, 0);
+        assertEquals(BatchEligibility.SAFE, clean.actinium$batchState(renderer));
         TesrBrackets.renderEntity(renderer, clean, 0, 0, 0, 0, 0);
         assertTrue(batcher.hasQueuedGeometry(), "the clean entity can batch with the same renderer");
 
@@ -780,10 +781,13 @@ class ModelSubmissionScopesGLTest extends GLStateManagerIntegrationFixture {
         GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 0);
         assertFalse(batcher.hasQueuedGeometry());
         assertTrue(GLSMDraws.drawCalls > before);
-        assertFalse(BatchEligibility.batchingAllowed());
+        assertTrue(BatchEligibility.batchingAllowed());
         assertPixel(0, 255, 0, 0);
+        drawAt(0.6F);
+        assertTrue(batcher.hasQueuedGeometry());
         BatchStateGuard.beforeDraw();
         assertFalse(batcher.hasQueuedGeometry());
+        assertPixel(0.6F, 255, 0, 0);
     }
 
     @Test
@@ -1256,7 +1260,13 @@ class ModelSubmissionScopesGLTest extends GLStateManagerIntegrationFixture {
             }
             if (entity == mixed) {
                 assertFalse(BatchEligibility.batchingAllowed());
-                GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 0);
+                // A foreign draw bypasses the ordering hook that makes ordinary GLSM draws safe.
+                BatchStateGuard.suspend();
+                try {
+                    GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 0);
+                } finally {
+                    BatchStateGuard.resume();
+                }
             }
         }
 

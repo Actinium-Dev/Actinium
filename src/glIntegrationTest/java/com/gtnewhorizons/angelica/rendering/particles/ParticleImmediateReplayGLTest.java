@@ -23,13 +23,17 @@ import net.minecraft.client.particle.Particle;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.entity.Entity;
+import org.joml.Matrix4f;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 
 import java.nio.ByteBuffer;
@@ -37,6 +41,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ParticleImmediateReplayGLTest extends GLStateManagerIntegrationFixture {
@@ -132,6 +138,129 @@ class ParticleImmediateReplayGLTest extends GLStateManagerIntegrationFixture {
             assertEquals(0x0000FF, draw.rgbAt(9, 14), "custom vertices already present at the first draw");
             assertEquals(0xFFFF00, draw.rgbAt(19, 14), "subsequent custom draw");
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void layerEndRestoresTargetOfUnsubmittedCustomVertices(boolean failSubmission) {
+        final int program = createCustomProgram();
+        try (ColorTarget layer = new ColorTarget(); ColorTarget read = new ColorTarget(); ColorTarget draw = new ColorTarget()) {
+            final Target layerTarget = new Target(layer.fbo, layer.fbo, 0, 0, SIZE, SIZE);
+            final Target customTarget = new Target(read.fbo, draw.fbo, 4, 6, 20, 16);
+            final Matrix4f layerModelView = new Matrix4f();
+            final Matrix4f customModelView = new Matrix4f().translation(0.5F, 0, 0);
+            final BufferBuilder run = new ParticleTestBuffer();
+            final RuntimeException submissionFailure = new IllegalStateException("Particle draw interrupted");
+            final List<Submission> submissions = new ArrayList<>();
+            GLSMHooks.drawCallObserver = flags -> {
+                submissions.add(new Submission(Target.fromDriver(), GLStateManager.ctx().ffpInstancing, run.getVertexCount()));
+                assertEquals(layerModelView, new Matrix4f(GLSMMatrices.getModelViewMatrix()));
+                assertEquals(0, GLSMPrograms.getActiveProgram());
+                if (failSubmission) throw submissionFailure;
+            };
+
+            layerTarget.bind();
+            GLSMPrograms.glUseProgram(0);
+            begin(run);
+            ParticleInstancer.beginLayer(null);
+            render(new Quad(-0.5F, 0xFF0000), run);
+            assertEquals(0, run.getVertexCount());
+            render(new Quad(0, 0x0000FF) {
+                @Override
+                public void renderParticle(BufferBuilder buffer, Entity entity, float ticks, float x, float xz,
+                                           float z, float yz, float xy) {
+                    customTarget.bind();
+                    GLSMPrograms.glUseProgram(program);
+                    GLSMMatrices.setModelViewMatrix(customModelView);
+                    super.renderParticle(buffer, entity, ticks, x, xz, z, yz, xy);
+                }
+            }, run);
+            assertTrue(submissions.isEmpty());
+
+            if (failSubmission) {
+                assertSame(submissionFailure, assertThrows(IllegalStateException.class, ParticleInstancer::endLayer));
+                ParticleInstancer.endLayer();
+            } else {
+                ParticleInstancer.endLayer();
+            }
+
+            assertEquals(List.of(new Submission(layerTarget, Instancing.PARTICLE, 4)), submissions);
+            assertEquals(customTarget, Target.fromDriver());
+            assertEquals(program, GL11C.glGetInteger(GL20.GL_CURRENT_PROGRAM));
+            assertEquals(customModelView, new Matrix4f(GLSMMatrices.getModelViewMatrix()));
+            assertEquals(4, run.getVertexCount());
+            if (!failSubmission) {
+                assertEquals(0xFF0000, layer.rgbAt(8, 16));
+                customTarget.bind();
+                GLSMHooks.drawCallObserver = previousObserver;
+                assertTrue(TessellatorDrawRouter.draw(run, null));
+                assertEquals(0x0000FF, draw.rgbAt(14, 14));
+            }
+        } finally {
+            GLSMPrograms.glUseProgram(0);
+            GLSMPrograms.glDeleteProgram(program);
+        }
+    }
+
+    @Test
+    void directParticleStaysInSharedBufferAfterModelViewChanges() {
+        try (ColorTarget layer = new ColorTarget()) {
+            final Target layerTarget = new Target(layer.fbo, layer.fbo, 0, 0, SIZE, SIZE);
+            layerTarget.bind();
+            GLSMPrograms.glUseProgram(0);
+            final BufferBuilder run = new ParticleTestBuffer();
+            begin(run);
+            ParticleInstancer.beginLayer(null);
+            render(new Quad(-0.5F, 0xFF0000), run);
+            render(new Quad(0, 0) {
+                @Override
+                public void renderParticle(BufferBuilder buffer, Entity entity, float ticks, float x, float xz,
+                                           float z, float yz, float xy) {
+                    GLSMMatrices.setModelViewMatrix(new Matrix4f().translation(0.5F, 0, 0));
+                }
+            }, run);
+            render(new Particle(null, 0, 0, 0) {
+                @Override
+                public int getBrightnessForRender(float partialTicks) {
+                    return 0;
+                }
+            }, run);
+            assertEquals(4, run.getVertexCount());
+            ParticleInstancer.endLayer();
+            assertEquals(0xFF0000, layer.rgbAt(8, 16));
+        }
+    }
+
+    private static int createCustomProgram() {
+        final int vertex = compileShader(GL20.GL_VERTEX_SHADER, """
+            #version 330 core
+            layout(location = 0) in vec3 position;
+            void main() { gl_Position = vec4(position, 1.0); }
+            """);
+        final int fragment = compileShader(GL20.GL_FRAGMENT_SHADER, """
+            #version 330 core
+            out vec4 color;
+            void main() { color = vec4(0.0, 0.0, 1.0, 1.0); }
+            """);
+        final int program = GLSMPrograms.glCreateProgram();
+        try {
+            GLSMPrograms.glAttachShader(program, vertex);
+            GLSMPrograms.glAttachShader(program, fragment);
+            GLSMPrograms.glLinkProgram(program);
+            assertEquals(GL11.GL_TRUE, GL20.glGetProgrami(program, GL20.GL_LINK_STATUS), () -> GL20.glGetProgramInfoLog(program));
+            return program;
+        } finally {
+            GLSMPrograms.glDeleteShader(vertex);
+            GLSMPrograms.glDeleteShader(fragment);
+        }
+    }
+
+    private static int compileShader(int type, String source) {
+        final int shader = GLSMPrograms.glCreateShader(type);
+        GLSMPrograms.glShaderSource(shader, source);
+        GLSMPrograms.glCompileShader(shader);
+        assertEquals(GL11.GL_TRUE, GL20.glGetShaderi(shader, GL20.GL_COMPILE_STATUS), () -> GL20.glGetShaderInfoLog(shader));
+        return shader;
     }
 
     private record Submission(Target target, Instancing mode, int sharedVertices) {}

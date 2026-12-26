@@ -94,11 +94,27 @@ public final class EntityDataEntriesTransformer implements ExplicitClassTransfor
         if ((getEntry.access & Opcodes.ACC_STATIC) != 0) {
             throw new IllegalStateException("Entity entry lookup must be an instance method");
         }
+        if (ownsLookupState(node, getEntry)) {
+            LOGGER.debug("Preserving indexed or cleanup-protected entity metadata lookup in {}", node.name);
+            return bytes;
+        }
         final boolean changedLookup = addDirectRead(node, getEntry, entriesField);
         if (replacements == 0 && !changedLookup) return bytes;
         final ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
         node.accept(writer);
         return writer.toByteArray();
+    }
+
+    /** A direct read holds no lock and cannot enter an overwrite's unlock handler or bypass its index. */
+    private static boolean ownsLookupState(ClassNode node, MethodNode lookup) {
+        for (TryCatchBlockNode block : lookup.tryCatchBlocks) {
+            if (block.type == null) return true;
+        }
+        final String indexType = "[L" + node.name + "$DataEntry;";
+        for (AbstractInsnNode instruction : lookup.instructions) {
+            if (instruction instanceof FieldInsnNode field && indexType.equals(field.desc)) return true;
+        }
+        return false;
     }
 
     private static boolean addDirectRead(ClassNode node, MethodNode method, String entriesField) {

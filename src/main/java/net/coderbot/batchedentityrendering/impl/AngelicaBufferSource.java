@@ -1,6 +1,7 @@
 package net.coderbot.batchedentityrendering.impl;
 
 import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
+import com.gtnewhorizons.angelica.glsm.GLContextState;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMLighting;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
@@ -64,6 +65,11 @@ public class AngelicaBufferSource implements Groupable {
     public void capturePassLighting() {
         if (passLighting == null) passLighting = new LightingSnapshot();
         GLSMLighting.captureLighting(passLighting);
+    }
+
+    /** Lit dynamic geometry may only use the lights that this source restores at draw time. */
+    public boolean matchesPassLighting(GLContextState state) {
+        return passLighting != null && passLighting.matchesVertexLighting(state);
     }
 
     public SegmentedBufferBuilder getBuffer(RenderLayer type, int blockEntityId) {

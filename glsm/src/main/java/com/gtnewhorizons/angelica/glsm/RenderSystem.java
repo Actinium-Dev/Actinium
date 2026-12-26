@@ -639,9 +639,9 @@ public class RenderSystem {
         if (unit != 0) GLStateManager.beforeUncapturedStateChange();
         if (texture > 0 && dsaState instanceof DSAARB && GLSMTextureLifetime.knownTargetOf(texture) == target
             && !GLSMTextureLifetime.isDeferredDelete(texture)) {
+            glCtx.invalidateModelDrawInputs();
             RENDER_BACKEND.bindTextureUnit(unit, texture);
             if (caching) {
-                glCtx.invalidateModelDrawInputs();
                 bindings.beforeModify();
                 bindings.setBinding(texture, target);
                 bindings.markApplied(slot);

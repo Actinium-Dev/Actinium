@@ -1,5 +1,7 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import java.nio.ByteBuffer;
+
 /**
  * Tessellator data needed by {@link com.gtnewhorizons.angelica.glsm.streaming.TessellatorStreamingDrawer}
  * and by the batched TESR path.
@@ -47,6 +49,15 @@ public interface ITessellatorData {
      */
     default int[] getBorrowedRawBuffer() {
         return getRawBuffer();
+    }
+
+    /**
+     * Borrows source ITEM vertices for synchronous reads from offset zero. Each vertex holds position,
+     * color, UV, and three normal bytes followed by padding. Returns null when the shared raw view
+     * must be used, including when a caller may have changed a materialized array.
+     */
+    default ByteBuffer borrowItemVertexBuffer() {
+        return null;
     }
 
     /** @return the next free int index in {@link #getRawBuffer()}, not a byte offset */

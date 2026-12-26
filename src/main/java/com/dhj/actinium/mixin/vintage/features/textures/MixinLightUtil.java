@@ -1,6 +1,7 @@
 package com.dhj.actinium.mixin.vintage.features.textures;
 
 import com.dhj.actinium.render.terrain.sprite.SpriteUtil;
+import com.dhj.actinium.render.vertex.BakedQuadItemWriter;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -17,6 +18,13 @@ public abstract class MixinLightUtil {
         TextureAtlasSprite sprite = quad.getSprite();
         if (sprite != null) {
             SpriteUtil.markSpriteActive(sprite);
+        }
+    }
+
+    @Inject(method = "renderQuadColorSlow", at = @At("HEAD"), cancellable = true)
+    private static void actinium$writeBakedItemQuad(BufferBuilder buffer, BakedQuad quad, int color, CallbackInfo ci) {
+        if (BakedQuadItemWriter.tryWrite(buffer, quad, color)) {
+            ci.cancel();
         }
     }
 }
