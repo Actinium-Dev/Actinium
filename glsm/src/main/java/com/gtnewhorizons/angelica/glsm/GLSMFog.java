@@ -37,20 +37,8 @@ public final class GLSMFog {
         }
         if (HAS_MULTIPLE_SET.contains(pname)) {
             if (pname == GL11.GL_FOG_COLOR && isCachingEnabled()) {
-                beforeUncapturedStateChange();
-                final float red = param.get(0);
-                final float green = param.get(1);
-                final float blue = param.get(2);
-
-                mod(ctx().fogState);
-                ctx().fogState.getFogColor().set(red, green, blue);
-                ctx().fogState.setFogAlpha(param.get(3));
-                ctx().fogState.getFogColorBuffer().clear();
-                ctx().fogState.getFogColorBuffer().put((FloatBuffer) param.position(0)).flip();
-                ctx().fragmentGeneration++;
-                if (GLSMHooks.FOG_STATE_CHANGE.hasListeners()) {
-                    GLSMHooks.FOG_STATE_CHANGE.post(GLSMHooks.fogStateChangeEvent);
-                }
+                final int pos = param.position();
+                fogColor(param.get(pos), param.get(pos + 1), param.get(pos + 2), param.get(pos + 3));
             }
         } else {
             GLSMFog.glFogf(pname, param.get(0));

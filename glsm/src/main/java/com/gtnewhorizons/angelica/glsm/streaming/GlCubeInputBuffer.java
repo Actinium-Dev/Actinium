@@ -34,7 +34,6 @@ final class GlCubeInputBuffer {
     private long retiredOrphanBytes;
     private int buffer;
     private int epoch;
-    private int wraps;
     private long partOffset;
     private long referenceOffset;
 
@@ -55,8 +54,7 @@ final class GlCubeInputBuffer {
     void prepare(int partBytes, int referenceBytes, GpuCubeInputWriter writer) {
         final int referenceStart = align(partBytes, referenceAlignment);
         final int bytes = Math.addExact(referenceStart, referenceBytes);
-        final long offset = ring == null ? -1 : deferDrawFences
-            ? ring.reserveUnfenced(bytes, partAlignment) : ring.reserve(bytes, partAlignment);
+        final long offset = reserve(bytes);
         freshBatch = false;
         if (offset >= 0) {
             final long address = ring.address() + offset;
@@ -65,10 +63,6 @@ final class GlCubeInputBuffer {
             partOffset = offset;
             referenceOffset = offset + referenceStart;
             backend.onPersistentBufferWrite(buffer, offset, bytes);
-            if (wraps != ring.wraps()) {
-                wraps = ring.wraps();
-                epoch++;
-            }
             return;
         }
         if (staging == null || staging.capacity() < bytes) {
@@ -101,6 +95,22 @@ final class GlCubeInputBuffer {
         orphanPosition = destination + bytes;
     }
 
+    private long reserve(int bytes) {
+        if (ring == null) return -1;
+        final int wraps = ring.wraps();
+        final int fences = ring.fencesIssued();
+        final long offset;
+        if (deferDrawFences) {
+            // Only the first prepare follows all consumers of the previous batch, including replays.
+            offset = freshBatch ? ring.reserveAfterDraws(bytes, partAlignment)
+                : ring.reserveUnfenced(bytes, partAlignment);
+        } else {
+            offset = ring.reserve(bytes, partAlignment);
+        }
+        if (wraps != ring.wraps() || (deferDrawFences && fences != ring.fencesIssued())) epoch++;
+        return offset;
+    }
+
     private static int align(int bytes, int alignment) {
         return Math.multiplyExact((Math.addExact(bytes, alignment - 1)) / alignment, alignment);
     }
@@ -122,7 +132,6 @@ final class GlCubeInputBuffer {
     long copiedBytes() { return copiedBytes; }
 
     void finishDraws() {
-        if (deferDrawFences && ring != null) ring.endFrame();
         freshBatch = true;
     }
 

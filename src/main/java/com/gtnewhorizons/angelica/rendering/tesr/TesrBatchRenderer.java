@@ -14,6 +14,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMEnable;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
@@ -88,6 +89,7 @@ public final class TesrBatchRenderer {
     private int activePass = -1;
     private long scopeCounter;
     private long currentScope;
+    private boolean immediateScope;
     private int scopeDepth;
     private long lastSweepMs;
     private boolean deferredFlushPending;
@@ -111,7 +113,10 @@ public final class TesrBatchRenderer {
     }
 
     public void endScope() {
-        if (--scopeDepth == 0) currentScope = 0;
+        if (--scopeDepth == 0) {
+            currentScope = 0;
+            immediateScope = false;
+        }
     }
 
     /** @return the id of the innermost open scope, or {@code 0} when none is open */
@@ -121,6 +126,7 @@ public final class TesrBatchRenderer {
 
     public void beginPass(int passKey, Matrix4f baseMV, double camX, double camY, double camZ) {
         BatchStateFallback.install();
+        immediateScope = false;
         if (deferredFlushPending) {
             discardDeferred();
         }
@@ -151,9 +157,11 @@ public final class TesrBatchRenderer {
         return instanceRing;
     }
 
-    /** Releases compact cube ranges after the final draw of the frame. */
+    /** Retires per-frame inputs after the last entity and block entity draws. */
     public void endFrame() {
         instancedRenderer.endFrame();
+        for (RetainedTesrGroups group : retained) group.endProjectedShadowFrame();
+        ModelPartBatcher.INSTANCE.endProjectedShadowFrame();
         if (softwareTransforms != null) softwareTransforms.endFrame();
         releaseRetiredSoftwareTemplates();
     }
@@ -216,6 +224,7 @@ public final class TesrBatchRenderer {
 
     void discardDeferred() {
         activePass = -1;
+        immediateScope = false;
         deferredFlushPending = false;
         pendingDeferredHook = null;
         bufferSource.discard();
@@ -279,7 +288,8 @@ public final class TesrBatchRenderer {
         modelView.set(GLSMMatrices.getModelViewMatrix());
         final int packedLight = currentPackedLight(material);
         final int colorABGR = resolveColor(material);
-        if (activePass >= 0 && !replaying) {
+        final boolean collecting = activePass >= 0 && !replaying && !immediateScope;
+        if (collecting && canRetainMesh(material)) {
             final boolean offset = GLSMEnable.glIsEnabled(GL11.GL_POLYGON_OFFSET_FILL);
             final PolygonState polygon = GLSMRasterizer.getPolygonState();
             final PassOverride pass = PassOverride.capture();
@@ -294,8 +304,24 @@ public final class TesrBatchRenderer {
             retained[activePass].queue(currentScope, template, layer, material, modelView, packedLight, colorABGR,
                 AngelicaBufferSource.packEntityColor(CapturedRenderingState.INSTANCE.getCurrentEntityColor()), entityInfo, blockEntityId, captureTextureMatrix());
         } else {
+            if (collecting && (hasQueuedGeometry() || ModelPartBatcher.INSTANCE.hasQueuedGeometry())) {
+                BatchStateGuard.beforeChange();
+            }
             drawImmediate(template, texture, material, packedLight, colorABGR);
         }
+    }
+
+    private boolean canRetainMesh(TesrMaterial material) {
+        if (activePass == PASS_SHADOW) return true;
+        if (GLStateManager.isForeignDraw()) return false;
+        final DeferredWorldRenderingPipeline pipeline = deferredPipeline();
+        if (pipeline == null ? !BatchDrawDefaults.drawsToPassFramebuffer() : !pipeline.isActivePassFramebufferBound()) {
+            return false;
+        }
+        if (material.shader() == null && GLSMPrograms.getActiveProgram() != (pipeline == null ? 0 : pipeline.getActivePassProgramId())) {
+            return false;
+        }
+        return !DrawState.liveLit(material) || bufferSource.matchesPassLighting(GLStateManager.ctx());
     }
 
     static boolean canReplay(TesrMaterial material) {
@@ -489,14 +515,24 @@ public final class TesrBatchRenderer {
         }
     }
 
+    void markImmediateScope() {
+        // A nested cached mesh shares the tile's live state until its outer scope exits.
+        if (scopeDepth != 0 && activePass >= 0 && activePass != PASS_SHADOW) immediateScope = true;
+    }
+
     void flushForStateChange() {
-        if (activePass == PASS_SHADOW) {
-            if (hasQueuedGeometry()) flushAndContinue();
+        if (activePass >= 0) {
+            if (activePass == PASS_SHADOW) {
+                flushAndContinue();
+                return;
+            }
+            final RetainedTesrGroups hook = retained[activePass];
+            bufferSource.endBatch(hook);
+            continueSegment(hook);
             return;
         }
-        final RetainedTesrGroups hook = activePass >= 0 ? retained[activePass] : pendingDeferredHook;
-        if (!hasPendingGeometry()) return;
-        activePass = -1;
+        if (!deferredFlushPending) return;
+        final RetainedTesrGroups hook = pendingDeferredHook;
         deferredFlushPending = false;
         pendingDeferredHook = null;
         bufferSource.endBatch(hook);

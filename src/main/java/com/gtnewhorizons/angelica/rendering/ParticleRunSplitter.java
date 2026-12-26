@@ -46,16 +46,15 @@ public final class ParticleRunSplitter {
     public static void renderPass(boolean lit, Runnable draw) {
         final int token = ParticleRendering.beginParticleDraw();
         try {
-            if (!lit) beginParticles();
+            if (lit) DeferredDrawBatcher.enter();
+            else beginParticles();
             try {
                 draw.run();
-                if (!lit) DeferredDrawBatcher.exitAndFlush();
+                DeferredDrawBatcher.exitAndFlush();
             } catch (RuntimeException | Error failure) {
                 try {
-                    if (!lit) {
-                        ParticleInstancer.discardLayer();
-                        DeferredDrawBatcher.discard();
-                    }
+                    if (!lit) ParticleInstancer.discardLayer();
+                    DeferredDrawBatcher.discard();
                     discardBuffer(Tessellator.getInstance().getBuffer());
                     if (!lit) {
                         // Vanilla skips its depth, blend and alpha epilogue on a failed draw.
@@ -72,6 +71,35 @@ public final class ParticleRunSplitter {
             }
         } finally {
             ParticleRendering.endParticleDraw(token);
+        }
+    }
+
+    /** External queues may nest in a shared run or a self-drawing particle callback. */
+    public static void renderBatch(boolean translucent, Runnable draw) {
+        final boolean reopen = beforeNestedDraw();
+        final boolean resume = DeferredDrawBatcher.isActive();
+        try {
+            if (resume) DeferredDrawBatcher.exitAndFlush();
+            final int token = ParticleRendering.beginParticleDraw();
+            try {
+                final Boolean previous = GbufferPrograms.beginTranslucencyDeclaration(translucent);
+                try {
+                    DeferredDrawBatcher.enter();
+                    draw.run();
+                    DeferredDrawBatcher.exitAndFlush();
+                } catch (RuntimeException | Error failure) {
+                    DeferredDrawBatcher.discard();
+                    if (reopen) discardBuffer(Tessellator.getInstance().getBuffer());
+                    throw failure;
+                } finally {
+                    GbufferPrograms.endTranslucencyDeclaration(previous);
+                }
+            } finally {
+                ParticleRendering.endParticleDraw(token);
+            }
+        } finally {
+            if (resume) DeferredDrawBatcher.enter();
+            afterNestedDraw(reopen);
         }
     }
 
@@ -168,8 +196,9 @@ public final class ParticleRunSplitter {
      */
     public static boolean beforeNestedDraw() {
         if (!runOpen) return false;
-        ParticleInstancer.endLayer();
         final BufferBuilder run = Tessellator.getInstance().getBuffer();
+        if (run instanceof BufferBuilderExtension extension && !extension.actinium$isDrawing()) return false;
+        ParticleInstancer.endLayer();
         nestedDrawMode = run.getDrawMode();
         nestedVertexFormat = run.getVertexFormat();
         nestedBatcherActive = DeferredDrawBatcher.isActive();

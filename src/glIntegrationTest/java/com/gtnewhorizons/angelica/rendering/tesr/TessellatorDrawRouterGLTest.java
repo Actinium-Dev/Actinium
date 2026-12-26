@@ -12,6 +12,7 @@ import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraft.client.renderer.vertex.VertexFormatElement.EnumUsage;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class TessellatorDrawRouterGLTest extends GLStateManagerIntegrationFixture {
 
     /** The builder's vertices in the shared layout, reporting the drawing state the test opened. */
-    private static final class BufferView implements ITessellatorData {
+    static class BufferView implements ITessellatorData {
         private final BufferBuilder buffer;
         private final int[] vertices = new int[4 * SharedVertexLayout.VERTEX_INTS];
         private boolean drawing = true;
@@ -93,22 +94,22 @@ class TessellatorDrawRouterGLTest extends GLStateManagerIntegrationFixture {
 
         @Override
         public boolean hasTexture() {
-            return true;
+            return SharedVertexLayout.has(buffer.getVertexFormat(), EnumUsage.UV, 0);
         }
 
         @Override
         public boolean hasColor() {
-            return false;
+            return SharedVertexLayout.has(buffer.getVertexFormat(), EnumUsage.COLOR, 0);
         }
 
         @Override
         public boolean hasNormals() {
-            return true;
+            return SharedVertexLayout.has(buffer.getVertexFormat(), EnumUsage.NORMAL, 0);
         }
 
         @Override
         public boolean hasBrightness() {
-            return false;
+            return SharedVertexLayout.has(buffer.getVertexFormat(), EnumUsage.UV, 1);
         }
 
         @Override

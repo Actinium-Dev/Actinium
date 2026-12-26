@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.glsm.dsa;
 
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import org.lwjgl.opengl.GL11;
 
 import java.nio.ByteBuffer;
@@ -13,14 +14,12 @@ public class DSAARB extends DSAUnsupported {
 
     @Override
     public void generateMipmaps(int texture, int target) {
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
         RENDER_BACKEND.generateTextureMipmap(texture);
     }
 
     @Override
     public void textureImage2D(int texture, int target, int level, int internalformat, int width, int height, int border, int format, int type, ByteBuffer pixels) {
-        // Note: DSA glTextureImage2D doesn't exist in ARB_direct_state_access
-        // We need to use glTextureStorage2D + glTextureSubImage2D, or fall back to bind-based approach
-        // For simplicity, use the fallback which binds, uploads, and restores
         super.textureImage2D(texture, target, level, internalformat, width, height, border, format, type, pixels);
     }
 
@@ -31,11 +30,13 @@ public class DSAARB extends DSAUnsupported {
 
     @Override
     public void textureSubImage2D(int texture, int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, ByteBuffer pixels) {
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
         RENDER_BACKEND.textureSubImage2D(texture, level, xoffset, yoffset, width, height, format, type, pixels);
     }
 
     @Override
     public void textureSubImage2D(int texture, int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, IntBuffer pixels) {
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
         RENDER_BACKEND.textureSubImage2D(texture, level, xoffset, yoffset, width, height, format, type, pixels);
     }
 
@@ -58,6 +59,7 @@ public class DSAARB extends DSAUnsupported {
     @Override
     public void texParameteriv(int texture, int target, int pname, IntBuffer params) {
         GLStateManager.remapTexClampBuffer(pname, params);
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
         RENDER_BACKEND.textureParameteriv(texture, target, pname, params);
     }
 
@@ -68,6 +70,7 @@ public class DSAARB extends DSAUnsupported {
 
     @Override
     public void drawBuffers(int framebuffer, IntBuffer buffers) {
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
         RENDER_BACKEND.namedFramebufferDrawBuffers(framebuffer, buffers);
     }
 
@@ -83,6 +86,7 @@ public class DSAARB extends DSAUnsupported {
 
     @Override
     public void copyTexSubImage2D(int destTexture, int target, int i, int i1, int i2, int i3, int i4, int width, int height) {
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
         RENDER_BACKEND.copyTextureSubImage2D(destTexture, target, i, i1, i2, i3, i4, width, height);
     }
 
@@ -99,6 +103,7 @@ public class DSAARB extends DSAUnsupported {
         if (texture == 0) {
             super.bindTextureToUnit(unit, texture);
         } else {
+            BatchStateGuard.flushLiveDraw();
             RENDER_BACKEND.bindTextureUnit(unit, texture);
             final var binding = GLStateManager.getTextures().getTextureUnitBindings(unit);
             binding.beforeModify();
@@ -118,6 +123,7 @@ public class DSAARB extends DSAUnsupported {
     @Override
     public void blitFramebuffer(int source, int dest, int offsetX, int offsetY, int width, int height, int offsetX2, int offsetY2, int width2, int height2,
         int bufferChoice, int filter) {
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
         RENDER_BACKEND.blitNamedFramebuffer(source, dest, offsetX, offsetY, width, height, offsetX2, offsetY2, width2, height2, bufferChoice, filter);
     }
 
@@ -143,6 +149,7 @@ public class DSAARB extends DSAUnsupported {
 
     @Override
     public void textureStorage2D(int texture, int target, int levels, int internalFormat, int width, int height) {
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
         RENDER_BACKEND.textureStorage2D(texture, levels, internalFormat, width, height);
     }
 

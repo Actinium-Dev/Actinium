@@ -85,6 +85,12 @@ final class GlStreamingRing {
 
     /** Returns the byte offset of a reserved range, or -1 when no range is available. */
     long reserve(int bytes, int alignment) {
+        if (bytes <= capacity && pendingBytes >= capacity / 4 && !fence()) return -1;
+        return reserve(bytes, alignment, true);
+    }
+
+    /** All earlier draws have been issued. Fence them only if this reservation needs their space. */
+    long reserveAfterDraws(int bytes, int alignment) {
         return reserve(bytes, alignment, true);
     }
 
@@ -95,20 +101,21 @@ final class GlStreamingRing {
 
     private long reserve(int bytes, int alignment, boolean fencePending) {
         if (bytes > capacity) return -1;
-        if (fencePending && pendingBytes >= capacity / 4) {
-            fence();
-        }
         if (remaining < capacity / 2) {
             reclaim();
         }
-        int offset = (writePos + alignment - 1) / alignment * alignment;
-        int waste = offset - writePos;
-        if (offset + bytes > capacity) {
-            waste = capacity - writePos;
-            offset = 0;
-            wraps++;
+        final long aligned = (writePos + (long) alignment - 1) / alignment * alignment;
+        final boolean wrap = aligned > capacity - bytes;
+        final int offset = wrap ? 0 : (int) aligned;
+        int waste = wrap ? capacity - writePos : offset - writePos;
+        // A range larger than the old cursor can start at zero only after the entire ring is free.
+        if (waste > capacity - bytes) {
+            if (!ensureRemaining(capacity, fencePending)) return -1;
+            waste = 0;
+        } else if (!ensureRemaining(waste + bytes, fencePending)) {
+            return -1;
         }
-        if (!ensureRemaining(waste + bytes, fencePending)) return -1;
+        if (wrap) wraps++;
         writePos = offset + bytes;
         remaining -= waste + bytes;
         pendingBytes += waste + bytes;
@@ -116,26 +123,29 @@ final class GlStreamingRing {
     }
 
     private boolean ensureRemaining(int needed, boolean fencePending) {
+        if (!fencePending && needed > capacity - pendingBytes) return false;
         if (!fencePending && mappedBuffer == null && remaining < needed) {
             reclaim();
             return remaining >= needed;
         }
         while (remaining < needed) {
             if (fences.isEmpty()) {
-                if (!fencePending || pendingBytes == 0) return false;
-                fence();
+                if (!fencePending || pendingBytes == 0 || !fence()) return false;
             }
-            syncOldest();
+            if (!syncOldest()) return false;
         }
         return true;
     }
 
-    private void fence() {
+    private boolean fence() {
         if (pendingBytes > 0) {
             final boolean perfDebugEnabled = GLSMPerfDebug.isEnabled();
             final long perfStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.STREAM_FENCE_CREATE) : 0L;
             try {
-                fences.enqueue(GLSMBuffers.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0), pendingBytes);
+                if (!fences.enqueue(GLSMBuffers.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0), pendingBytes)) {
+                    GLStateManager.LOGGER.error("Streaming ring fence creation failed, retaining {} bytes", pendingBytes);
+                    return false;
+                }
             } finally {
                 GLSMPerfDebug.end(GLSMPerfDebug.Stage.STREAM_FENCE_CREATE, perfStart);
             }
@@ -146,10 +156,7 @@ final class GlStreamingRing {
                 GLSMPerfDebug.recordFenceQueueDepth(fences.size());
             }
         }
-    }
-
-    private static boolean signaled(int status) {
-        return status == GL32.GL_ALREADY_SIGNALED || status == GL32.GL_CONDITION_SATISFIED;
+        return true;
     }
 
     private void reclaim() {
@@ -157,26 +164,23 @@ final class GlStreamingRing {
             final long fenceId = fences.firstId();
             final boolean perfDebugEnabled = GLSMPerfDebug.isEnabled();
             final long perfStart = perfDebugEnabled ? GLSMPerfDebug.now() : 0L;
-            final boolean completed = signaled(GLSMBuffers.glClientWaitSync(fenceId, 0, 0L));
+            final int status = GLSMBuffers.glClientWaitSync(fenceId, 0, 0L);
             if (perfDebugEnabled) {
                 GLSMPerfDebug.recordFencePoll(fenceSource, perfStart, GLSMPerfDebug.now());
             }
-            if (!completed) break;
             final int bytes = fences.firstBytes();
+            if (!fences.dequeueIfSignaled(status)) break;
             GLSMBuffers.glDeleteSync(fenceId);
             remaining += bytes;
-            fences.dequeue();
             if (perfDebugEnabled) {
                 GLSMPerfDebug.recordFenceReclaim(bytes);
             }
         }
     }
 
-    private void syncOldest() {
+    private boolean syncOldest() {
         final long fenceId = fences.firstId();
         final int bytes = fences.firstBytes();
-        fences.dequeue();
-        forcedReclaims++;
         final boolean perfDebugEnabled = GLSMPerfDebug.isEnabled();
         final long perfStart = perfDebugEnabled ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.STREAM_FENCE_WAIT) : 0L;
         final long deadline = System.nanoTime() + SYNC_WAIT_TOTAL_NANOS;
@@ -191,15 +195,19 @@ final class GlStreamingRing {
         } finally {
             GLSMPerfDebug.end(GLSMPerfDebug.Stage.STREAM_FENCE_WAIT, perfStart);
         }
-        if (!signaled(status)) {
-            GLStateManager.LOGGER.warn("Streaming ring fence wait did not signal (status=0x{}); reclaiming anyway", Integer.toHexString(status));
+        if (!fences.dequeueIfSignaled(status)) {
+            GLStateManager.LOGGER.warn("Streaming ring fence wait did not signal (status=0x{}), retaining {} bytes",
+                Integer.toHexString(status), bytes);
+            return false;
         }
         GLSMBuffers.glDeleteSync(fenceId);
+        forcedReclaims++;
         remaining += bytes;
         if (perfDebugEnabled) {
             GLSMPerfDebug.recordFenceReclaim(bytes);
         }
         reclaim();
+        return true;
     }
 
     void endFrame() {

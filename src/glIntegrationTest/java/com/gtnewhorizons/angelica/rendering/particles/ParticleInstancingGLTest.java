@@ -21,6 +21,7 @@ import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.rendering.ParticleItemPickupRenderer;
 import com.gtnewhorizons.angelica.rendering.ParticleRunSplitter;
 import com.gtnewhorizons.angelica.rendering.tesr.InstanceRing;
+import com.gtnewhorizons.angelica.rendering.tesr.MeshBuffer;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrBatchRenderer;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
@@ -294,7 +295,7 @@ class ParticleInstancingGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
-    void decodingTheTailPreservesTheUndecodableQuadAtTheStartOfTheRun() {
+    void aLaterBillboardCannotOvertakeAnUndecodableQuad() {
         final BufferBuilder run = beginRun();
         final Particle gradient = new CaptureParticle() {
             @Override
@@ -307,12 +308,15 @@ class ParticleInstancingGLTest extends GLStateManagerIntegrationFixture {
         ParticleInstancer.beginLayer();
         assertTrue(ParticleInstancer.renderParticle(gradient, run, null, 0.5F, ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY));
         assertEquals(4, run.getVertexCount());
-        final int[] prefix = run.getVertexState().getRawBuffer();
+        final long before = ParticleInstancer.getDraws();
         assertTrue(ParticleInstancer.renderParticle(new CaptureParticle(-2.0F), run, null, 0.5F, ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY));
         ParticleInstancer.endLayer();
 
-        assertArrayEquals(prefix, run.getVertexState().getRawBuffer(), "only the decodable tail may be removed");
-        assertEquals(-2.0F, readBackInstances(1).getFloat(ParticleInstancedAttribs.OFFSET_CENTER_HALF), 1.0e-5F);
+        assertEquals(before, ParticleInstancer.getDraws());
+        assertEquals(8, run.getVertexCount());
+        final ParticleParams tail = new ParticleParams();
+        assertTrue(ParticleQuadDecoder.decode(run.getByteBuffer(), 4, ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY, tail));
+        assertEquals(-2.0F, tail.centerX, 1.0e-5F);
         assertTrue(TessellatorDrawRouter.draw(run, null));
     }
 
@@ -370,7 +374,9 @@ class ParticleInstancingGLTest extends GLStateManagerIntegrationFixture {
     void replayingOneGroupIntoTheRunReproducesTheQuad(int previousInstances) {
         final ParticleRenderState state = new ParticleRenderState();
         final int start = previousInstances * ParticleInstancedAttribs.STRIDE;
-        final ByteBuffer list = BufferUtils.createByteBuffer(start + ParticleInstancedAttribs.STRIDE);
+        final int end = start + ParticleInstancedAttribs.STRIDE;
+        final ByteBuffer list = MeshBuffer.ensureCapacity(null, end, true);
+        list.limit(end);
         list.position(start);
         ParticleInstancedAttribs.writeInstance(memAddress(list), 4.0F, 5.0F, 6.0F, HALF, 0.75F, 0.5F, 0.25F, 0.125F, COLOR, LIGHT);
 
