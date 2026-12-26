@@ -9,7 +9,7 @@ import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
-import net.coderbot.iris.Iris;
+import net.coderbot.iris.gl.shader.ShaderCompileException;
 import net.coderbot.iris.shaderpack.error.RusticError;
 import net.coderbot.iris.shaderpack.transform.line.LineTransform;
 
@@ -95,7 +95,7 @@ public class IncludeGraph {
 				AbsolutePackPath src = cameFrom.get(next);
 
 				if (src == null) {
-					throw new RuntimeException("unexpected error: failed to read " + next.getPathString(), e);
+					throw new ShaderCompileException(next.getPathString(), e);
 				}
 
 				String topLevelMessage;
@@ -206,10 +206,7 @@ public class IncludeGraph {
 					"\n  = note: #include directives are resolved before any other preprocessor directives, any form of #include guard will not work" +
 						"\n  = note: other cycles may still exist, only the first detected non-trivial cycle will be reported");
 
-				// TODO: Expose this to the caller (more semantic error handling)
-				Iris.logger.error(error.toString());
-
-				throw new IllegalStateException("Cycle detected in #include graph, see previous messages for details");
+				throw new ShaderCompileException(start.getPathString(), error.toString());
 			}
 		}
 	}

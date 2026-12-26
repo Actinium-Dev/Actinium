@@ -511,6 +511,7 @@ public final class ShaderManager {
     }
 
     public static ComputeBindingMap remapSpirvForComputeSDLGPU(ByteBuffer spirv) {
+        CrossCompileUtil.keepFunctionSignatures(spirv);
         final Int2IntOpenHashMap idToNewSet = new Int2IntOpenHashMap();
         final Int2IntOpenHashMap idToNewBinding = new Int2IntOpenHashMap();
         final IntArrayList samplerSlots = new IntArrayList();
@@ -1806,6 +1807,7 @@ public final class ShaderManager {
         final boolean isFragment = (shaderType == GL20.GL_FRAGMENT_SHADER);
         if (!isVertex && !isFragment) return GraphicsBindingMap.EMPTY;
 
+        CrossCompileUtil.keepFunctionSignatures(spirv);
         final int resourceSet = isVertex ? 0 : 2;
         final int uboSet = isVertex ? 1 : 3;
 
