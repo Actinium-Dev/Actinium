@@ -61,7 +61,11 @@ public class DSAARB extends DSAUnsupported {
 
     @Override
     public void texParameteriv(int texture, int target, int pname, IntBuffer params) {
-        GLStateManager.remapTexClampBuffer(pname, params);
+        if (!GLSMTextures.isVectorParameter(pname)) {
+            texParameteri(texture, target, pname, params.get(params.position()));
+            return;
+        }
+        if (!GLSMTextures.acceptTexParameters(target, pname, params)) return;
         RENDER_BACKEND.textureParameteriv(texture, target, pname, params);
     }
 

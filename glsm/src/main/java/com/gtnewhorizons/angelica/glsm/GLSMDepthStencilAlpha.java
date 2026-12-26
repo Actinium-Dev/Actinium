@@ -13,6 +13,7 @@ import com.gtnewhorizons.angelica.glsm.stacks.DepthStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.StencilStateStack;
 import com.gtnewhorizons.angelica.glsm.states.AlphaState;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL30;
 
 import java.nio.DoubleBuffer;
@@ -29,6 +30,18 @@ import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACK
 public final class GLSMDepthStencilAlpha {
 
     private GLSMDepthStencilAlpha() {}
+
+    static boolean isCompareFunc(int func) {
+        return func >= GL11.GL_NEVER && func <= GL11.GL_ALWAYS;
+    }
+
+    private static boolean isStencilOp(int op) {
+        return switch (op) {
+            case GL11.GL_KEEP, GL11.GL_ZERO, GL11.GL_REPLACE, GL11.GL_INCR, GL11.GL_DECR, GL11.GL_INVERT,
+                 GL14.GL_INCR_WRAP, GL14.GL_DECR_WRAP -> true;
+            default -> false;
+        };
+    }
 
     public static void glClampColor(int target, int clamp) {
         rejectExitCapture();
@@ -60,6 +73,10 @@ public final class GLSMDepthStencilAlpha {
         }
         final boolean caching = isCachingEnabled();
         if (BYPASS_CACHE || !caching || func != ctx().depthState.getFunc()) {
+            if (!isCompareFunc(func)) {
+                recordError(GL11.GL_INVALID_ENUM);
+                return;
+            }
             int previous = ctx().depthState.getFunc();
             if (func != ctx().depthState.getFunc()) ctx().invalidateModelDrawInputs();
             if (caching) mod(ctx().depthState).setFunc(func);
@@ -120,6 +137,10 @@ public final class GLSMDepthStencilAlpha {
                 return;
             }
         }
+        if (!isCompareFunc(function)) {
+            recordError(GL11.GL_INVALID_ENUM);
+            return;
+        }
         final DeferredAlphaHandler ah = GLSMHooks.alphaHandler;
         if (ah != null && ah.isAlphaTestLocked()) {
             ctx().alphaState.beforeModify();
@@ -150,6 +171,10 @@ public final class GLSMDepthStencilAlpha {
         }
         final boolean caching = isCachingEnabled();
         if (BYPASS_CACHE || !caching || ctx().stencilState.getFuncFront() != func || ctx().stencilState.getRefFront() != ref || ctx().stencilState.getValueMaskFront() != mask) {
+            if (!isCompareFunc(func)) {
+                recordError(GL11.GL_INVALID_ENUM);
+                return;
+            }
             beforeUncapturedStateChange();
             if (caching) {
                 mod(ctx().stencilState).setFunc(func, ref, mask);
@@ -188,6 +213,10 @@ public final class GLSMDepthStencilAlpha {
         }
         final boolean caching = isCachingEnabled();
         if (BYPASS_CACHE || !caching || ctx().stencilState.getFailOpFront() != fail || ctx().stencilState.getZFailOpFront() != zfail || ctx().stencilState.getZPassOpFront() != zpass) {
+            if (!isStencilOp(fail) || !isStencilOp(zfail) || !isStencilOp(zpass)) {
+                recordError(GL11.GL_INVALID_ENUM);
+                return;
+            }
             beforeUncapturedStateChange();
             if (caching) {
                 mod(ctx().stencilState).setOp(fail, zfail, zpass);
@@ -221,6 +250,10 @@ public final class GLSMDepthStencilAlpha {
             if (mode == RecordMode.COMPILE) {
                 return;
             }
+        }
+        if (!GLSMRasterizer.isFace(face) || !isCompareFunc(func)) {
+            recordError(GL11.GL_INVALID_ENUM);
+            return;
         }
         final boolean caching = isCachingEnabled();
         boolean needsUpdate = BYPASS_CACHE || !caching;
@@ -258,6 +291,10 @@ public final class GLSMDepthStencilAlpha {
                 return;
             }
         }
+        if (!GLSMRasterizer.isFace(face)) {
+            recordError(GL11.GL_INVALID_ENUM);
+            return;
+        }
         final boolean caching = isCachingEnabled();
         boolean needsUpdate = BYPASS_CACHE || !caching;
         if (!needsUpdate) {
@@ -289,6 +326,10 @@ public final class GLSMDepthStencilAlpha {
             if (mode == RecordMode.COMPILE) {
                 return;
             }
+        }
+        if (!GLSMRasterizer.isFace(face) || !isStencilOp(sfail) || !isStencilOp(dpfail) || !isStencilOp(dppass)) {
+            recordError(GL11.GL_INVALID_ENUM);
+            return;
         }
         final boolean caching = isCachingEnabled();
         boolean needsUpdate = BYPASS_CACHE || !caching;

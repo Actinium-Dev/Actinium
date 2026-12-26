@@ -775,10 +775,9 @@ shader 覆盖层捕获的材质先映射到 vanilla 层，再交给 finish；Flu
   `Feature`/`GLFeatureSet`、`FeedbackManager`、`GpuCommandDiagnostics`、`Vendor`、`GLDebug`、
   `ITessellatorData`。
 
-`GLContextState` 按上下文保存 UBO/SSBO 索引绑定。`GLSMBuffers` 记录 base/range 绑定的槽位，
-索引查询优先读取缓存，超出跟踪范围或禁用缓存时查询驱动。`invalidateDeletedBuffer` 统一清理
-删除缓冲的命名绑定、索引槽与 VAO 记录；`GlUniformBlock`、`RenderSystem` 和 ASM 重定向均接入该路径。
-splash 迁移时清空旧上下文的索引绑定，普通状态重放保留缓存。
+`GLContextState` 按上下文保存 UBO、SSBO、原子计数器和变换反馈缓冲区的索引绑定。`GLSMBuffers` 按目标检查槽位上限、偏移和长度对齐。参数无效时记录 GL 错误并保留原绑定。SDL GPU 向光影包报告 13 个 SSBO 槽位，内部绘制通过 `getShaderStorageBindingLimit()` 取得包含预留槽位的上限。
+
+索引查询优先读取缓存，超出跟踪范围或禁用缓存时查询驱动。`invalidateDeletedBuffer` 统一清理已删除缓冲区的命名绑定、索引槽和 VAO 记录。splash 迁移时清空旧上下文的索引绑定，普通状态重放保留缓存。
 
 SSBO 缓存同时保存 generic 绑定和 indexed range 的 offset、size；base 绑定以 size 为零表示整个缓冲。OpenGL cube compute 提交使用这些状态与已持有的 program 恢复绑定，禁用缓存时读取实际驱动状态。
 

@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizons.angelica.glsm.debug.capture.TextureAllocations;
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.bytebuf.Pointer;
 import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
@@ -1686,16 +1687,21 @@ public class GLStateManager {
      * tracked state; the remaining targets are stored and forwarded.
      */
     static void pointParameter(int pname, float v0, float v1, float v2) {
+        if (v0 < 0.0f && (pname == GL14.GL_POINT_SIZE_MIN || pname == GL14.GL_POINT_SIZE_MAX
+                || pname == GL14.GL_POINT_FADE_THRESHOLD_SIZE)) {
+            recordError(GL11.GL_INVALID_VALUE);
+            return;
+        }
         final PointStateStack point = ctx().pointState;
         switch (pname) {
             case GL14.GL_POINT_SIZE_MIN -> {
-                if (!(v0 < 0.0f) && point.getMinSize() != v0) mod(point).setMinSize(v0);
+                if (point.getMinSize() != v0) mod(point).setMinSize(v0);
             }
             case GL14.GL_POINT_SIZE_MAX -> {
-                if (!(v0 < 0.0f) && point.getMaxSize() != v0) mod(point).setMaxSize(v0);
+                if (point.getMaxSize() != v0) mod(point).setMaxSize(v0);
             }
             case GL14.GL_POINT_FADE_THRESHOLD_SIZE -> {
-                if (!(v0 < 0.0f) && point.getFadeThreshold() != v0) {
+                if (point.getFadeThreshold() != v0) {
                     mod(point).setFadeThreshold(v0);
                     RENDER_BACKEND.pointParameterf(pname, v0);
                 }
@@ -1709,12 +1715,14 @@ public class GLStateManager {
             }
             case GL20.GL_POINT_SPRITE_COORD_ORIGIN -> {
                 final int origin = (int) v0;
-                if ((origin == GL20.GL_LOWER_LEFT || origin == GL20.GL_UPPER_LEFT) && point.getSpriteCoordOrigin() != origin) {
+                if (origin != GL20.GL_LOWER_LEFT && origin != GL20.GL_UPPER_LEFT) {
+                    recordError(GL11.GL_INVALID_VALUE);
+                } else if (point.getSpriteCoordOrigin() != origin) {
                     mod(point).setSpriteCoordOrigin(origin);
                     RENDER_BACKEND.pointParameteri(pname, origin);
                 }
             }
-            default -> RENDER_BACKEND.pointParameterf(pname, v0);
+            default -> recordError(GL11.GL_INVALID_ENUM);
         }
     }
 
@@ -2146,13 +2154,14 @@ public class GLStateManager {
         glCtx.vaos.init(glCtx.defaultVAO);
         glCtx.streamingVaos.reset();
         glCtx.ffp.resetForContextMigration();
-        // Indexed bindings are per-context driver state, so the slots recorded by the previous context must not
-        // survive the swap; the replacement context has no base or range binding for those names.
-        Arrays.fill(glCtx.uniformBufferBindings, 0);
-        Arrays.fill(glCtx.storageBufferBindings, 0);
-        Arrays.fill(glCtx.storageBufferOffsets, 0);
-        Arrays.fill(glCtx.storageBufferSizes, 0);
+        glCtx.uniformBuffers.reset();
+        glCtx.storageBuffers.reset();
+        glCtx.atomicCounterBuffers.reset();
+        glCtx.feedbackBuffers.reset();
         glCtx.boundStorageBuffer = 0;
+        glCtx.boundOtherBuffers.remove(GL31.GL_UNIFORM_BUFFER);
+        glCtx.boundOtherBuffers.remove(GL42.GL_ATOMIC_COUNTER_BUFFER);
+        glCtx.boundOtherBuffers.remove(GL30.GL_TRANSFORM_FEEDBACK_BUFFER);
         if (boundDisplayContextHandle == 0) {
             boundDisplayContextHandle = RENDER_BACKEND.getContextHandle();
         }
@@ -2809,19 +2818,49 @@ public class GLStateManager {
 
     /** LWJGL3 array-signature variants used by kirino's texture accessors. */
     public static void glTexParameteriv(int target, int pname, int[] params) {
-        glTexParameter(target, pname, IntBuffer.wrap(params));
+        if (!GLSMTextures.isVectorParameter(pname)) {
+            glTexParameteri(target, pname, params[0]);
+            return;
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            glTexParameter(target, pname, stack.ints(params));
+        }
     }
 
     public static void glTexParameterfv(int target, int pname, float[] params) {
-        glTexParameter(target, pname, FloatBuffer.wrap(params));
+        if (!GLSMTextures.isVectorParameter(pname)) {
+            glTexParameterf(target, pname, params[0]);
+            return;
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            glTexParameter(target, pname, stack.floats(params));
+        }
     }
 
     public static void glTexParameterIiv(int target, int pname, int[] params) {
-        RENDER_BACKEND.texParameterIiv(target, pname, IntBuffer.wrap(params));
+        if (!GLSMTextures.isVectorParameter(pname)) {
+            glTexParameteri(target, pname, params[0]);
+            return;
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            final IntBuffer buf = stack.ints(params);
+            DeferredTextureBinding.consume();
+            rejectExitCapture();
+            if (GLSMTextures.acceptTexParameters(target, pname, buf)) RENDER_BACKEND.texParameterIiv(target, pname, buf);
+        }
     }
 
     public static void glTexParameterIuiv(int target, int pname, int[] params) {
-        RENDER_BACKEND.texParameterIuiv(target, pname, IntBuffer.wrap(params));
+        if (!GLSMTextures.isVectorParameter(pname)) {
+            glTexParameteri(target, pname, params[0]);
+            return;
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            final IntBuffer buf = stack.ints(params);
+            DeferredTextureBinding.consume();
+            rejectExitCapture();
+            if (GLSMTextures.acceptTexParameters(target, pname, buf)) RENDER_BACKEND.texParameterIuiv(target, pname, buf);
+        }
     }
 
     public static void glTexParameteri(int target, int pname, int param) { GLSMTextures.glTexParameteri(target, pname, param); }
@@ -2932,25 +2971,51 @@ public class GLStateManager {
     }
 
     public static void glTextureParameteriv(int texture, int pname, int[] params) {
-        final IntBuffer buf = IntBuffer.wrap(params);
-        remapTexClampBuffer(pname, buf);
-        RENDER_BACKEND.textureParameteriv(texture, dsaTargetOf(texture), pname, buf);
+        if (!GLSMTextures.isVectorParameter(pname)) {
+            glTextureParameteri(texture, pname, params[0]);
+            return;
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            final int target = dsaTargetOf(texture);
+            final IntBuffer buf = stack.ints(params);
+            if (GLSMTextures.acceptTexParameters(target, pname, buf)) RENDER_BACKEND.textureParameteriv(texture, target, pname, buf);
+        }
     }
 
     public static void glTextureParameterfv(int texture, int pname, float[] params) {
-        if (params.length > 0) {
-            final float remapped = remapTexClamp(pname, params[0]);
-            if (remapped != params[0]) params[0] = remapped;
+        if (!GLSMTextures.isVectorParameter(pname)) {
+            glTextureParameterf(texture, pname, params[0]);
+            return;
         }
-        RENDER_BACKEND.textureParameterfv(texture, dsaTargetOf(texture), pname, FloatBuffer.wrap(params));
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            final int target = dsaTargetOf(texture);
+            final FloatBuffer buf = stack.floats(params);
+            if (GLSMTextures.acceptTexParameters(target, pname, buf)) RENDER_BACKEND.textureParameterfv(texture, target, pname, buf);
+        }
     }
 
     public static void glTextureParameterIiv(int texture, int pname, int[] params) {
-        RENDER_BACKEND.textureParameterIiv(texture, dsaTargetOf(texture), pname, IntBuffer.wrap(params));
+        if (!GLSMTextures.isVectorParameter(pname)) {
+            glTextureParameteri(texture, pname, params[0]);
+            return;
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            final int target = dsaTargetOf(texture);
+            final IntBuffer buf = stack.ints(params);
+            if (GLSMTextures.acceptTexParameters(target, pname, buf)) RENDER_BACKEND.textureParameterIiv(texture, target, pname, buf);
+        }
     }
 
     public static void glTextureParameterIuiv(int texture, int pname, int[] params) {
-        RENDER_BACKEND.textureParameterIuiv(texture, dsaTargetOf(texture), pname, IntBuffer.wrap(params));
+        if (!GLSMTextures.isVectorParameter(pname)) {
+            glTextureParameteri(texture, pname, params[0]);
+            return;
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            final int target = dsaTargetOf(texture);
+            final IntBuffer buf = stack.ints(params);
+            if (GLSMTextures.acceptTexParameters(target, pname, buf)) RENDER_BACKEND.textureParameterIuiv(texture, target, pname, buf);
+        }
     }
 
     public static void glTexStorage3D(int target, int levels, int internalFormat, int width, int height, int depth) {
@@ -3462,14 +3527,10 @@ public class GLStateManager {
         if (glCtx.boundCopyWriteBuffer == buffer) glCtx.boundCopyWriteBuffer = 0;
         if (glCtx.boundStorageBuffer == buffer) glCtx.boundStorageBuffer = 0;
         glCtx.boundOtherBuffers.int2IntEntrySet().removeIf(entry -> entry.getIntValue() == buffer);
-        for (int i = 0; i < INDEXED_BUFFER_SLOTS; i++) {
-            if (glCtx.uniformBufferBindings[i] == buffer) glCtx.uniformBufferBindings[i] = 0;
-            if (glCtx.storageBufferBindings[i] == buffer) {
-                glCtx.storageBufferBindings[i] = 0;
-                glCtx.storageBufferOffsets[i] = 0;
-                glCtx.storageBufferSizes[i] = 0;
-            }
-        }
+        glCtx.uniformBuffers.delete(buffer);
+        glCtx.storageBuffers.delete(buffer);
+        glCtx.atomicCounterBuffers.delete(buffer);
+        glCtx.feedbackBuffers.delete(buffer);
         glCtx.vaos.onDeleteBuffer(buffer);
     }
 
@@ -4617,10 +4678,6 @@ public class GLStateManager {
             public static ImageUnitBinding getImageUnitBinding(int unit) { return GLSMTextures.getImageUnitBinding(unit); }
 
     static int indexedIntegerOrBackend(int pname, int index) {
-        if (pname == GL31.GL_UNIFORM_BUFFER_BINDING) return getIndexedBufferBinding(GL31.GL_UNIFORM_BUFFER, index);
-        if (pname == GL43.GL_SHADER_STORAGE_BUFFER_BINDING) {
-            return getIndexedBufferBinding(GL43.GL_SHADER_STORAGE_BUFFER, index);
-        }
         final ImageUnitBinding binding = !isCachingEnabled() ? null : ctx().imageUnits.get(index);
         if (binding == null) return RENDER_BACKEND.getIntegerIndexed(pname, index);
         return switch (pname) {

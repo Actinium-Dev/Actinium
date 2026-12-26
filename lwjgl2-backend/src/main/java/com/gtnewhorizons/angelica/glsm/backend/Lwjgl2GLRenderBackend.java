@@ -1098,7 +1098,7 @@ public final class Lwjgl2GLRenderBackend extends RenderBackend {
 
     @Override
     public int getIndexedBufferBinding(int target, int index) {
-        final int pname = (target == GL43.GL_SHADER_STORAGE_BUFFER) ? GL43.GL_SHADER_STORAGE_BUFFER_BINDING : GL31.GL_UNIFORM_BUFFER_BINDING;
+        final int pname = bufferBindingQuery(target);
         return GL30.glGetInteger(pname, index);
     }
 

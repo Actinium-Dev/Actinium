@@ -46,7 +46,9 @@ class CompatProgramUniformStatesTest {
         assertNotNull(states.storeLinkedProgram(31, firstLink, new int[] {2}));
         states.get(31).markColorUploaded(7);
 
+        states.delete(31);
         long reusedLink = states.invalidate(31);
+        assertTrue(states.isUnlinked(31));
         assertFalse(states.contains(31));
 
         int[] reusedLocations = {6};
@@ -63,6 +65,7 @@ class CompatProgramUniformStatesTest {
         long link = states.invalidate(44);
         assertNull(states.storeLinkedProgram(44, link, new int[] {-1, -1}));
 
+        assertFalse(states.isUnlinked(44));
         assertFalse(states.contains(44));
         assertNull(states.get(44));
     }
@@ -72,9 +75,10 @@ class CompatProgramUniformStatesTest {
         CompatProgramUniformStates states = new CompatProgramUniformStates();
         long staleLink = states.invalidate(52);
 
-        states.invalidate(52);
+        states.delete(52);
 
         assertNull(states.storeLinkedProgram(52, staleLink, new int[] {3}));
+        assertFalse(states.isUnlinked(52));
         assertFalse(states.contains(52));
     }
 
@@ -85,7 +89,9 @@ class CompatProgramUniformStatesTest {
         long currentLink = states.invalidate(63);
 
         assertNull(states.storeLinkedProgram(63, staleLink, new int[] {3}));
+        assertTrue(states.isUnlinked(63));
         assertNotNull(states.storeLinkedProgram(63, currentLink, new int[] {8}));
+        assertFalse(states.isUnlinked(63));
         assertArrayEquals(new int[] {8}, states.get(63).getLocations());
     }
 }

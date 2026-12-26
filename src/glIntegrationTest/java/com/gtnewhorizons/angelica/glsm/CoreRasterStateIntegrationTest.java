@@ -87,7 +87,7 @@ class CoreRasterStateIntegrationTest extends GLStateManagerIntegrationFixture {
     @ParameterizedTest
     @ValueSource(ints = {GL11.GL_FOG_HINT, GL11.GL_PERSPECTIVE_CORRECTION_HINT,
         GL11.GL_POINT_SMOOTH_HINT, GL14.GL_GENERATE_MIPMAP_HINT})
-    void bypassReadsEmulatedHintsAndLeavesInvalidModesToTheDriver(int target) {
+    void bypassReadsEmulatedHintsAndRejectsInvalidModesBeforeDispatch(int target) {
         final int previous = GLSMQueries.glGetInteger(target);
         final IntBuffer result = BufferUtils.createIntBuffer(16);
         try {
@@ -101,7 +101,8 @@ class CoreRasterStateIntegrationTest extends GLStateManagerIntegrationFixture {
                 assertEquals(GL11.GL_NO_ERROR, GL11C.glGetError());
             }
             GLSMRasterizer.glHint(target, -1);
-            assertEquals(GL11.GL_INVALID_ENUM, GL11C.glGetError());
+            assertEquals(GL11.GL_NO_ERROR, GL11C.glGetError());
+            assertEquals(GL11.GL_INVALID_ENUM, GLSMQueries.glGetError());
             assertEquals(GL11.GL_NICEST, GLSMQueries.glGetInteger(target));
         } finally {
             GLSMRasterizer.glHint(target, previous);

@@ -5438,6 +5438,11 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     @Override
+    public int getShaderStorageBindingLimit() {
+        return ContextState.MAX_INDEXED_BUFFERS;
+    }
+
+    @Override
     public int getInteger(int pname) {
         if (pname == GL30.GL_MAX_CLIP_DISTANCES) {
             return device.hasClipDistance() ? GLStateManager.MAX_CLIP_PLANES : 0;
@@ -5465,6 +5470,9 @@ public class SDLGPURenderBackend extends RenderBackend {
             case GL30.GL_MINOR_VERSION -> 6;
             case GL30.GL_NUM_EXTENSIONS -> ADVERTISED_EXTENSIONS.length;
             case GL42.GL_MAX_IMAGE_UNITS -> 8;
+            case GL31.GL_MAX_UNIFORM_BUFFER_BINDINGS, GL42.GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS -> ContextState.MAX_INDEXED_BUFFERS;
+            case GL30.GL_MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS -> 4;
+            case GL31.GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, GL43.GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT -> Integer.BYTES;
             case GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS -> 13;
             case GL43.GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS, GL43.GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS ->
                 ContextState.MAX_STORAGE_BUFFERS_PER_STAGE;

@@ -86,6 +86,10 @@ public final class GLSMBlend {
                 return;
             }
         }
+        if (!isBlendFactor(srcFactor) || !isBlendFactor(dstFactor)) {
+            recordError(GL11.GL_INVALID_ENUM);
+            return;
+        }
         final boolean snapshotted = snapshotVanillaBlendFunc();
         final DeferredBlendHandler bh = GLSMHooks.blendHandler;
         if (bh != null && bh.isBlendLocked()) {
@@ -128,6 +132,10 @@ public final class GLSMBlend {
         final boolean caching = isCachingEnabled();
         final boolean bypass = BYPASS_CACHE || !caching;
         if (bypass || ctx().bufferBlendEquations.hasOverrides() || ctx().blendState.getEquationRgb() != modeRGB || ctx().blendState.getEquationAlpha() != modeAlpha) {
+            if (!isBlendEquation(modeRGB) || !isBlendEquation(modeAlpha)) {
+                recordError(GL11.GL_INVALID_ENUM);
+                return;
+            }
             int[] previous = captureEquation();
             beforeUncapturedStateChange();
             if (caching) {
@@ -207,6 +215,10 @@ public final class GLSMBlend {
             if (mode == RecordMode.COMPILE) {
                 return;
             }
+        }
+        if (opcode < GL11.GL_CLEAR || opcode > GL11.GL_SET) {
+            recordError(GL11.GL_INVALID_ENUM);
+            return;
         }
         if (!isCachingEnabled() || ctx().logicOpMode.getValue() != opcode) beforeUncapturedStateChange();
         if (isCachingEnabled()) mod(ctx().logicOpMode).setValue(opcode);
@@ -329,6 +341,12 @@ public final class GLSMBlend {
         };
     }
 
+    private static boolean validBlendFactors(int srcRgb, int dstRgb, int srcAlpha, int dstAlpha) {
+        if (isBlendFactor(srcRgb) && isBlendFactor(dstRgb) && isBlendFactor(srcAlpha) && isBlendFactor(dstAlpha)) return true;
+        recordError(GL11.GL_INVALID_ENUM);
+        return false;
+    }
+
     public static void glBlendFunci(int buf, int src, int dst) {
         glBlendFuncSeparatei(buf, src, dst, src, dst);
     }
@@ -342,10 +360,7 @@ public final class GLSMBlend {
         }
         final GLContextState glCtx = ctx();
         if (!validateDrawBufferIndex(glCtx, buf)) return;
-        if (!isBlendFactor(srcRGB) || !isBlendFactor(dstRGB) || !isBlendFactor(srcAlpha) || !isBlendFactor(dstAlpha)) {
-            recordError(GL11.GL_INVALID_ENUM);
-            return;
-        }
+        if (!validBlendFactors(srcRGB, dstRGB, srcAlpha, dstAlpha)) return;
         final boolean caching = isCachingEnabled();
         if (!BYPASS_CACHE && caching && !glCtx.blendState.isFuncUnknown()
             && getBufferBlendFactor(glCtx, buf, GL14.GL_BLEND_SRC_RGB) == srcRGB
@@ -579,6 +594,10 @@ public final class GLSMBlend {
             final boolean caching = isCachingEnabled();
             final boolean bypass = BYPASS_CACHE || !caching;
             if (bypass || ctx().bufferBlendEquations.hasOverrides() || ctx().blendState.getEquationRgb() != mode || ctx().blendState.getEquationAlpha() != mode) {
+                if (!isBlendEquation(mode)) {
+                    recordError(GL11.GL_INVALID_ENUM);
+                    return;
+                }
                 int[] previous = captureEquation();
                 // The batch records the blend factors per draw but not the equation, so changing it
                 // has to drain what is already queued.
@@ -604,6 +623,7 @@ public final class GLSMBlend {
                     return;
                 }
             }
+            if (!validBlendFactors(srcRgb, dstRgb, srcAlpha, dstAlpha)) return;
             final boolean snapshotted = snapshotVanillaBlendFunc();
             final DeferredBlendHandler bh = GLSMHooks.blendHandler;
             if (bh != null && bh.isBlendLocked()) {
