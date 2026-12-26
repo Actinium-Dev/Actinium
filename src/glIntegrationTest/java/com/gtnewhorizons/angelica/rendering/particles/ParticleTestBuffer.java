@@ -34,6 +34,11 @@ final class ParticleTestBuffer extends BufferBuilder implements ParticleVertexRa
     }
 
     @Override
+    public boolean actinium$hasQuadMetadata() {
+        return hasTerrainMetadata;
+    }
+
+    @Override
     public boolean actinium$canRewindParticleVertices() {
         return drawing && getDrawMode() == GL11.GL_QUADS
             && getVertexFormat() == DefaultVertexFormats.PARTICLE_POSITION_TEX_COLOR_LMAP && !hasTerrainMetadata;

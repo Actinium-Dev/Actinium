@@ -280,10 +280,15 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
     }
 
     @Override
+    public boolean actinium$hasQuadMetadata() {
+        return this.actinium$activeQuadContext != null || !this.actinium$quadContexts.isEmpty();
+    }
+
+    @Override
     public boolean actinium$canRewindParticleVertices() {
         return this.isDrawing && this.drawMode == GL11.GL_QUADS
             && this.vertexFormat == DefaultVertexFormats.PARTICLE_POSITION_TEX_COLOR_LMAP
-            && this.actinium$activeQuadContext == null && this.actinium$quadContexts.isEmpty();
+            && !this.actinium$hasQuadMetadata();
     }
 
     @Override
@@ -363,6 +368,12 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
     @Override
     public int[] getBorrowedRawBuffer() {
         return this.actinium$packedVertices.borrowed(this.byteBuffer, this.vertexFormat, this.vertexCount);
+    }
+
+    @Override
+    public ByteBuffer borrowItemVertexBuffer() {
+        if (((Object) this).getClass() != BufferBuilder.class) return null;
+        return this.actinium$packedVertices.originalItemVertices(this.byteBuffer, this.vertexFormat, this.vertexCount);
     }
 
     @Override

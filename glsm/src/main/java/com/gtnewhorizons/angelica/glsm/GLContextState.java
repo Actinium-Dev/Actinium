@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.ffp.VAOManager;
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputsInvalidator;
 import com.gtnewhorizons.angelica.glsm.stacks.AlphaStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.BlendStateStack;
@@ -76,6 +77,7 @@ public class GLContextState {
 
     /** Disarms before notifying so subsequent changes need no repeated scope callback. */
     public void invalidateModelDrawInputs() {
+        BatchStateGuard.flushLiveDraw();
         final ModelDrawInputsInvalidator invalidator = modelDrawInputsInvalidator;
         if (invalidator != null) {
             modelDrawInputsInvalidator = null;
@@ -114,6 +116,9 @@ public class GLContextState {
     public int clipPlaneEnabledMask;
     public int programGeneration;
     public int drawFramebufferGeneration;
+    /** Clears, blits and texture transfers can change an attached image without issuing a draw. */
+    public long colorTransferGeneration;
+    GLSMFramebuffer.DrawTargetWatch drawTargetWatch;
     public float overlayR;
     public float overlayG;
     public float overlayB;

@@ -274,12 +274,51 @@ ReplayMod 导出时，地形构建器会等当前视角的搜索完成，按队�
 `vec2 a_TexCoord0`，不声明顶点色、lightmap 与法线属性以免与实例属性共用槽位；网格没有法线，
 pack 变体与 FFP 都用常量法线 `(0, 0, 1)`，与 billboard 朝向一致，不再读取未提供的 location 4。
 
-第 0 至 2 层的自定义粒子直接写入当前批次的 `BufferBuilder`。绘制期间没有提交该缓冲，且新增顶点恰好构成一个可实例化的四边形时，`ParticleQuadDecoder` 从缓冲尾部读取顶点；实例化成功后只撤回这四个顶点。其余几何留在原批次中。粒子主动调用共享 `Tessellator.draw()` 时，`TessellatorDrawRouter` 在提交前绘制此前积累的实例并暂停延迟批处理；粒子按自己的顺序调用 `draw()` 和 `begin()`，返回后恢复批处理。其他缓冲的提交不触发这一处理。
+粒子在确认原版取光指令和调用包装后，按三轴向下取整的结果复用不可变的 `BlockPos`。每次仍检查区块是否加载、获取世界亮度并合并动态光。每个粒子首次绘制时保存同类共享的描述符绑定，注册与重载使旧绑定失效。已有绑定通过一次 volatile 读取取得描述符，首次绑定与清空操作使用同一把锁。
 
-第 3 层（`renderLitParticles`）由各粒子的原渲染方法管理缓冲区和绘制提交。Actinium 保留视锥裁剪和粒子光影阶段，
-为每个可见粒子声明透明度并在调用后恢复。该调用点把原来的 `BufferBuilder` 直接交给粒子；预先开启共享缓冲区
-或捕获缓冲区，会使原版大爆炸粒子及 Dungeon Additions 等模组的自绘粒子在再次调用 `begin()` 时抛出
-`Already building!`。粒子捕获与实例化只在第 0–2 层运行。
+第 0 至 2 层的自定义粒子直接写入共享 `BufferBuilder`。当缓冲区为空且使用标准粒子格式时，
+`ParticleQuadDecoder` 逐面验证本次追加的四边形。全部符合相机朝向、矩形 UV、逐面同色和同光照要求时，
+`ParticleInstancer` 才撤回顶点。任一面解码失败时保留本次全部顶点，后续粒子继续追加到原缓冲区，
+直到下一次共享提交。实例按原顺序存入连续缓冲区，只有相邻且实际应用的渲染状态和透明度声明一致的实例才共用一次绘制。关闭 alpha test 或混合时，分组忽略对应的函数、阈值或因子。
+
+粒子自行提交共享缓冲区时，`ParticleDrawBoundary` 先绘制已积累的实例。粒子继续执行自己的
+`draw()` 和 `begin()`，返回后恢复收集。独立缓冲区的提交排在尚未提交的共享缓冲区之前。
+自定义粒子切换帧缓冲、视口、着色程序或模型视图矩阵后，后续顶点留在共享缓冲区。
+提交此前的实例时临时恢复该层的绘制环境，结束后恢复自定义粒子的状态。
+第 3 层（`renderLitParticles`）继续由粒子自行管理缓冲区。禁止在回调前对共享缓冲区执行 `begin()`，
+否则原版大爆炸等自绘粒子会抛出 `Already building!`。
+
+无光影且开启延迟粒子合批和直接内存访问时，`DeferredDrawBatcher` 可合并独立缓冲区和第 3 层已提交的
+连续 `GL_QUADS`。它要求固定管线光照关闭、纹理单元 0 激活，接受 `POSITION_TEX_COLOR`、
+`POSITION_TEX_LMAP_COLOR`、`POSITION_TEX_COLOR_NORMAL`、标准粒子格式及追加法线和填充的原版爆炸格式。
+GLSM 在改变绘制状态、矩阵、纹理内容、framebuffer 或执行外部绘制前提交当前批次。光影包、外部程序、
+显示列表和带额外方块元数据的提交沿原绘制路径执行。
+
+外部队列可在客户端渲染线程调用 `com.gtnewhorizons.angelica.api.particles.ParticleRendering.renderBatch(boolean translucent, Runnable draw)`。
+例如 `ParticleRendering.renderBatch(true, queue::draw)` 将整个队列放入半透明粒子阶段。调用方负责配对
+`begin()` 和 `draw()` 并恢复自有 GL 状态。Actinium 在回调退出时恢复外层阶段。关闭合批时回调仍执行一次。
+只需切换粒子阶段的调用方可继续使用 `beginParticleDraw()` 和 `endParticleDraw(token)`。
+
+普通实体的 `Tessellator.draw()` 使用当前实体或附加层的批处理资格。首次观察时执行原绘制，
+通过检查后，后续同材质、同实体分组的连续纹理四边形可以共用顶点流。物品与模型、外部绘制、
+纹理更新和目标切换会结束当前片段。每个附加层独立记录即时绘制次数并在退出时恢复父级资格。
+带光照的几何必须满足当前 pass 的光源、材质和法线变换要求。箭在关闭固定管线光照时可合批，
+经验球在光照开启且缩放后的法线长度需要保留时沿原路径绘制。
+
+掉落物、第三人称手持物和普通实体绘制的物品共用 `ItemModelGeometry`。启用 Forge 的 `allowEmissiveItems` 时，
+所有方向及通用面的顶点都使用 `ITEM` 格式且允许漫反射的稳定模型可实例化。带独立光照坐标或关闭漫反射的面
+由 Forge 绘制整个模型。资源重载会清除缓存，后续绘制重新采样模型，每次提交使用当前实体光照。
+
+当掉落物模型无法确认稳定性时，`FastLitItemRenderer` 仍执行模型和逐面的着色回调。最外层绘制完成后，`DroppedItemInstancer` 核对实际输出的 `ITEM` 顶点数和全部顶点数据。每个模型只保存一份首次提交的模板。顶点有变化、光照或法线不符合要求、GTNHLib 正在编译、资源包要求即时绘制时，继续提交原缓冲区。资源重载清除模板。
+
+世界实体的最外层 `Render.doRender` 及其附加层可直接调用 `RenderItem.renderItem(stack, transform)`
+或带实体参数的重载，使用 `GROUND`、`NONE`、`FIXED`、`HEAD`。Actinium 在 Forge 返回视角变换后的模型时
+检查物品图集、颜色、法线变换、光源、程序、绘制目标和材质。通过检查的物品沿用手持物附魔效果，
+只对掉落物应用 `glintWorld`。首次观察执行原绘制，后续同一实体使用同一渲染器时可提交实例。
+更换渲染器后重新观察。共享渲染器的不同实体分别记录资格。
+GUI、第一人称、轮廓、阴影、递归绘制、嵌套 TESR、自定义物品绘制和资源包专用效果沿原路径执行。
+展示框重新设置灯光后若与实体阶段不符，或头部透明物品关闭深度写入时，也执行原绘制。
+启用光影时，新接入的四种变换仅接受正交且单位长度的模型基向量。
 
 主视图的原始 model-view 以实体脚部为输入原点。捕获相机时从逆矩阵求出实际相机位置，缓存以该相机为原点的矩阵，供主地形、`gbufferModelView` 与阴影裁剪使用。阴影矩阵、网格吸附和阴影绘制原点使用同一实际相机位置。原版实体裁剪保留完整 model-view，Celeritas viewport 的裁剪平面与 raster occluder 则使用相机相对矩阵。[第三人称阴影坐标与验证方案](compat/third-person-shadows.md)
 
@@ -299,7 +338,7 @@ MV 与 UV 矩阵缓存同时比较 `GLContextState` 对象身份和对应 genera
 
 `EntityRenderCalls` 在主绘制和 multipass 入口开启 `EntityLighting` scope，复用坐标、World 与已定位 Chunk。已注册客户端线程直接取得稳定实例，其他线程使用独立 ThreadLocal，嵌套调用保留父 scope。packed light 与 float brightness 分别缓存；float 按需通过 Chunk 的 `getLightSubtracted` 和当前天空衰减取亮度，或沿 World 亮度入口采样，动态实体光照在 packed 路径合并。五邻点采光中，与中心同区块的有效位置直接复用已定位 Chunk，跨区块位置继续检查加载状态。scope 结束清除实体、World 与 Chunk 引用。
 
-`EntityNames` 在已注册的 `EntityEntry` 上复用默认译文，语言替换或注入时更新 generation。自定义名称与子类 `getName()` 继续执行原虚方法。`applyRotations` 的 Dinnerbone/Grumm 判断直接逐字符比较去格式结果，保留 cape 条件。观察者与创造模式按连接、player-info revision 和 UUID 复用同一 `NetworkPlayerInfo` 活对象；ADD/REMOVE 使引用更新，游戏模式从该对象当前字段读取，其他 UUID 的查询不替换实体皮肤字段。
+`EntityNames` 在已注册的 `EntityEntry` 上复用默认译文，语言替换或注入时更新 generation。自定义名称与子类 `getName()` 继续执行原虚方法。`applyRotations` 的 Dinnerbone/Grumm 判断在名称含有 `§` 时调用原版去格式方法，否则直接使用原字符串，保留 cape 条件。观察者与创造模式按连接、player-info revision 和 UUID 复用同一 `NetworkPlayerInfo` 活对象；ADD/REMOVE 使引用更新，游戏模式从该对象当前字段读取，其他 UUID 的查询不替换实体皮肤字段。
 
 实体循环对一次访问只解析一个 renderer，`shouldRender`、主绘制与 multipass 判断共用一次 `EntityRendererSelection`，仍执行 RenderManager 原方法主体。普通访问使用直接字段，嵌套时保存父选择，异常结束时恢复；outline 和 multipass 的原实体列表配合复用的平行 renderer 数组保持顺序。同次访问保持初选 renderer，下次访问重新解析动态注册与玩家皮肤。
 
@@ -321,13 +360,16 @@ FFP 原生流式模型组使用 `PackedInstanceRecords` 直接记录最终 TEMPL
 
 `ModelAnimationReuseTransformer` 只修改 `VanillaModelAnimationTargets` 中已分析原版模型的 `render` 内 `setRotationAngles` 调用。renderer 原始计算由 `PreparedModelAnimation.prepare` 执行，主模型 scope 仅在同一 model、entity 与六个 float 输入完全匹配时消费一次结果；其它调用执行原 typed 动画方法。scope 与嵌套栈复用预分配状态，结束或异常时清除引用。
 
+固定功能管线已绑定实例目标时，`RetainedTesrGroups` 直接记录模板或立方体属性。附魔、重放、可编程光影和分层透明沿原模型提交顺序绘制。充能苦力怕与凋灵护盾先匹配内置图层，扩展图层按注册顺序查找。实体纹理仍按线程独立维护嵌套作用域，渲染线程只复用自己的栈引用。
+
 实体调用由 `EntityRenderCalls` 与 `TesrBrackets` 接收 primitive 参数，直接执行主模型、layer、颜色、nameplate、RenderManager 模型/effects/bounds/multipass，并管理掉落物 scope。普通/fast TESR 与 Beacon、chest、ender chest、sign、skull 经 typed `TileEntityRenderCalls` 和访问接口执行；手持物品与 armor glint 使用 typed `ItemRenderCalls`。粒子的逐对象选择与直接调用位于 `ParticleRunSplitter`，shadow pass 的逐实体和方块实体调用同样保留 primitive 签名。阴影、火焰和 TESR 光照缓存直接调用 `World`，未改变的 `EntityPhase` 共用不变实例。
 
 除上述导出回调外，逐实体、部件、layer、particle 和 TESR 热路径必须使用 typed 入口，禁止通过 `Operation.call(Object...)` 传递 primitive，禁止逐次创建捕获 callback；否则会生成 `Object[]`、装箱值和 closure。Mixin 只连接 typed 调用与访问接口，业务逻辑放在 mixin 包外。每 pass 外围的 `WrapMethod` 继续管理整体 scope，glow 重放使用既有 entry 自身的 `Runnable` 实现。
 
 `InstancedTemplateRenderer` 从 `InstanceRing.reserve` 取得现有持久 ring 的 mapped 地址，TEMPLATE/CUBE gather 直接写入该范围；`commit` 调用后端的 `onPersistentBufferWrite` 发布已完成的写入。原列数据继续服务 retained、分组与重放，slice 沿已有 fence 回收。持久映射不可用或 ring 范围不足时，按原 staging/upload/orphan 选择规则执行。
 
-`VertexTransform` 将常用 batch 格式的变换和 native 输出合为一遍，连续相同 packed normal 共用变换结果，`SegmentedBufferBuilder` 使用同一写入实现。`FastVertexLayout` 在格式构建时保存预选的 `VertexWriter[]`；`TessellatorStreamingDrawer` 对 16 种 canonical 格式直接打包，custom 与 `LIGHTF` 使用 generic writer。即时打包数据可借用 `SharedVertexLayout.PackedVertices` 的复用数组，`reset` 结束借用期限；retained、录制和模板在保留数据前取得自有副本。
+`VertexTransform` 将常用 batch 格式的变换和 native 输出合为一遍，连续相同 packed normal 共用变换结果，`SegmentedBufferBuilder` 使用同一写入实现。`FastVertexLayout` 在格式构建时保存预选的 `VertexWriter[]`；`TessellatorStreamingDrawer` 对 16 种 canonical 格式直接打包，custom 与 `LIGHTF` 使用 generic writer。
+原版 `BufferBuilder` 的 `ITEM` 立即绘制在共享数组尚未生成时直接重排原始字节。已生成的共享数组继续用于绘制，保留调用方对顶点的修改。即时打包可借用 `SharedVertexLayout.PackedVertices` 的复用数组，`reset` 结束借用期限。retained、录制和模板在保留数据前取得自有副本。
 
 实体脚下阴影由薄 `MixinRenderEntityShadowBatch` 委托 `EntityShadowRendererImpl`，按 1.12.2 的实体插值、采样范围、接收面条件、亮度与 alpha 生成矩形。`TesrLightCache` 按帧与世界复用 `ShadowReceiver`，一次取得接收面条件、邻居光照与 bounds，帧开始或世界切换时使样本失效。每个有效 receiver 写一条 56B `Instancing.SHADOW` 记录，包含 origin/span、UV 范围、颜色、light、IDs 与 overlay；顶点 shader 展开四个 corner、UV 并应用所属 run 的 model-view。
 
@@ -437,9 +479,10 @@ Vulkan 同步要求和验证场景。
 - **`compat/ichunutil/`**：`PortalViewportFactory` / `PortalViewportProvider` /
   `PortalChunkRenderMatrices` / `PortalRenderState` / `WorldBoxVisibility`
   —— 传送门视口与渲染状态管理。
-- **`compat/lumenized/`**：`BloomStateGuard` —— GTCEu/Lumenized bloom 流程前后的 GLSM
-  状态快照/恢复（配 `mixin/mod/lumenized`，同一实现同时覆盖两家内嵌的
-  `gregtech.client` bloom 代码）。
+- **`compat/lumenized/`**：GTCEu 和 Lumenized 共用 `BloomPass`。场景尺寸、颜色与 FBO 编号取自
+  `TranslucencyLayers.worldFramebuffer()`。首次清颜色前，`BloomDepthAttachment` 按本视图实际的深度和模板
+  更新附件并检查完整性。`BloomStateGuard` 退出时解除借用，恢复读写目标、着色程序、视口、纹理和绘制状态。
+  嵌套调用使用独立泛光目标。空组判定和遮挡测试见 [Bloom 兼容说明](compat/lumenized.md)。
 - **`compat/modernui/`**：`MuiGuiScaleHook` —— ModernUI 界面缩放钩子。
 - **`compat/neofontrender/`**：`NeoFontRenderCompat` —— NeoFontRender 初始化兼容。
 - **`compat/rfp2/`**：空目录（规划占位）。
@@ -897,7 +940,7 @@ LWJGL 后端（并入本子项目）：
 | `mixins.actinium.hbm.early.json` | early（MixinEarly） | `MixinTileEntityRendererDispatcherLightmap` —— 原版 TE dispatcher 的世界 lightmap 同步（必须 early：目标类会被核心 mod 的 ASM 变压器在 late 窗口前拉起，late 配置会以 `MixinTargetAlreadyLoadedException` 中止启动；注入体按 `isHbmInstalled()` 门控） |
 | `mixins.actinium.gibbed.json` | late/conditional（gibbed） | `BasicGibMixin` |
 | `mixins.actinium.ichunutil.json` | late/conditional（ichunutil） | `mixin/mod/ichunutil` 3 类 |
-| `mixins.actinium.lumenized.json` | late/conditional（class:gregtech.client.utils.BloomEffectUtil） | `mixin/mod/lumenized` 7 类（bloom 兼容层 5 类 + 空 ticket 组跳过后处理 2 类） |
+| `mixins.actinium.lumenized.json` | late/conditional（class:gregtech.client.utils.BloomEffectUtil） | `mixin/mod/lumenized` 6 类，负责场景与附件选择、GL 状态恢复和空组处理 |
 | `mixins.actinium.revoui.json` | late/conditional（neofontrender_ui_enhancements） | `mixin/mod/revoui` 3 类 |
 | `mixins.actinium.betterfoliage.json` | late/conditional（betterfoliage） | `MixinChunkBuilderMeshingTaskBetterFoliage` |
 | `mixins.actinium.ccl.json` | late/conditional（codechickenlib） | `MixinGlStateTracker` |
