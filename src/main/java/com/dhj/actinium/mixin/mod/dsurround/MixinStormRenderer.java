@@ -15,6 +15,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.gen.Invoker;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Group;
 
 @Mixin(targets = "org.orecruncher.dsurround.client.renderer.weather.StormRenderer", remap = false)
 public abstract class MixinStormRenderer {
@@ -25,11 +26,23 @@ public abstract class MixinStormRenderer {
         throw new AssertionError();
     }
 
-    @WrapMethod(method = "render(Lnet/minecraft/client/renderer/EntityRenderer;F)V")
-    private void actinium$preserveParticleIds(EntityRenderer renderer, float partialTicks, Operation<Void> original) {
+    @Group(name = "actinium$stormRender", min = 1, max = 1)
+    @WrapMethod(method = "render(Lnet/minecraft/client/renderer/EntityRenderer;F)V", expect = 0)
+    private void actinium$preserveParticleIdsV3(EntityRenderer renderer, float partialTicks, Operation<Void> original) {
+        actinium$renderWithParticleIds(original, renderer, partialTicks);
+    }
+
+    @Group(name = "actinium$stormRender")
+    @WrapMethod(method = "render(Lnet/minecraft/client/renderer/EntityRenderer;FZ)V", expect = 0)
+    private void actinium$preserveParticleIdsV4(EntityRenderer renderer, float partialTicks, boolean dustOnly,
+                                                 Operation<Void> original) {
+        actinium$renderWithParticleIds(original, renderer, partialTicks, dustOnly);
+    }
+
+    private static void actinium$renderWithParticleIds(Operation<Void> original, Object... args) {
         final boolean saved = ParticleIds.push();
         try {
-            original.call(renderer, partialTicks);
+            original.call(args);
         } finally {
             ParticleIds.pop(saved);
         }
