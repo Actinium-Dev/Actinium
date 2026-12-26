@@ -165,7 +165,7 @@ class NativeShadowInstancingTest {
             assertTrue(linked.linked, () -> linked.infoLog);
             ByteBuffer vertexSpirv = linked.vertexSpirv;
             if (kind == Instancing.SHADOW && (linked.vertexInputMask & (1 << InstancedAttribs.LOC_LIGHTMAP)) != 0) {
-                final ShaderManager.VertexVariant variant = shaders.getOrBuildVertexVariant(id, 1L,
+                final ShaderManager.VertexVariant variant = shaders.getOrBuildVertexVariant(id, linked, 1L,
                     List.of(new UscaledRetype.Attrib("a_InstLightmap", InstancedAttribs.LOC_LIGHTMAP, 2, 2, false)));
                 assertNotNull(variant, "the production unsigned light attribute conversion must compile");
                 vertexSpirv = variant.spirv;

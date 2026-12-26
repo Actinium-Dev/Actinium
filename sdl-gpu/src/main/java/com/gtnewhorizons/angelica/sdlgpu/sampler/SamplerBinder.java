@@ -30,13 +30,11 @@ public final class SamplerBinder {
 
     private final Device device;
     private final ResourceManager resourceManager;
-    private final ShaderManager shaderManager;
     private final SamplerCache.Factory samplerFactory = this::createSamplerForKey;
 
-    public SamplerBinder(Device device, ResourceManager resourceManager, ShaderManager shaderManager) {
+    public SamplerBinder(Device device, ResourceManager resourceManager) {
         this.device = device;
         this.resourceManager = resourceManager;
-        this.shaderManager = shaderManager;
     }
 
     private SampledTextureViews views;
@@ -143,7 +141,7 @@ public final class SamplerBinder {
         final long fallbackTexture = resourceManager.getOrCreateFallbackTexture();
         if (fallbackTexture == 0) return;
 
-        final ShaderManager.ProgramObject prog = shaderManager.getProgram(st.boundProgram);
+        final ShaderManager.ProgramObject prog = st.boundProgramObj;
         if (prog == null || !prog.linked) {
             bindFallbackForStage(renderPass, st, fallbackTexture, true);
             bindFallbackForStage(renderPass, st, fallbackTexture, false);

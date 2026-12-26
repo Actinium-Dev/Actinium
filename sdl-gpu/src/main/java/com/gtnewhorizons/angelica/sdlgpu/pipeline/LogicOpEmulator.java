@@ -36,7 +36,7 @@ public final class LogicOpEmulator {
         final int op = LogicOpFormats.mesaOp(st.logicOpMode);
         if (op == LogicOpFormats.OP_COPY || st.boundProgram == 0) return 0L;
         if (st.boundFboId != 0 && fbo == null) return 0L;
-        final ShaderManager.ProgramObject prog = shaderManager.getProgram(st.boundProgram);
+        final ShaderManager.ProgramObject prog = st.boundProgramObj;
         if (prog == null || !prog.linked) return 0L;
         final int limit = Math.min(targetCount(fbo), prog.maxFragOutputLocation + 1);
         long key = op;
@@ -80,12 +80,12 @@ public final class LogicOpEmulator {
     }
 
     private void applyVariant(ContextState st, long key) {
+        final ShaderManager.ProgramObject prog = st.boundProgramObj;
         if (key == 0L) {
-            final ShaderManager.ProgramObject prog = shaderManager.getProgram(st.boundProgram);
             st.pipeline.fragmentShader = prog != null ? prog.sdlFragmentShader : 0L;
             st.activeLogicOpVariant = null;
         } else {
-            final LogicOpVariant v = shaderManager.getOrBuildLogicOpVariant(st.boundProgram, key);
+            final LogicOpVariant v = shaderManager.getOrBuildLogicOpVariant(st.boundProgram, prog, key);
             st.pipeline.fragmentShader = v.sdlShader;
             st.activeLogicOpVariant = v;
         }

@@ -53,8 +53,8 @@ class NativeComputeImagesTest {
         resources = new ResourceManager(device, frames);
         frames.setResourceManager(resources);
         shaders = new ShaderManager(device);
-        var samplers = new SamplerBinder(device, resources, shaders);
-        sampledViews = new SampledTextureViews(resources, frames, new FBOClearTracker(frames, resources, shaders), null);
+        var samplers = new SamplerBinder(device, resources);
+        sampledViews = new SampledTextureViews(resources, frames, new FBOClearTracker(frames, resources), null);
         samplers.setSampledViews(sampledViews);
         fullscreen = new FullscreenPass(shaders, device);
         pipelines = new PipelineStore(device);
@@ -76,7 +76,7 @@ class NativeComputeImagesTest {
         int program = shaders.createProgram();
         shaders.attachShader(program, shader);
         shaders.linkProgram(program);
-        state.boundProgram = program;
+        if (shaders.isLinked(program)) shaders.changeCurrentProgram(state, program);
         return shaders.getProgram(program);
     }
 
@@ -738,7 +738,7 @@ class NativeComputeImagesTest {
                 else bytes.putInt((int) expected[iteration]).putInt((int) expected[iteration]);
                 TextureTransfers.upload(device, frames, resources, input, 0, 0, 0, 0, 2, 1, 1, bytes.flip());
             }
-            state.boundProgram = program;
+            shaders.changeCurrentProgram(state, program);
             state.boundTextures[0] = input;
             compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
             expect(84, 0, expected[iteration], expected[iteration]);

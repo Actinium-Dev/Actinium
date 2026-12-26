@@ -17,12 +17,10 @@ public final class StorageTextureBinder {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
 
     private final ResourceManager resourceManager;
-    private final ShaderManager shaderManager;
     private final MovedSamplerCopies movedSamplerCopies;
 
-    public StorageTextureBinder(ResourceManager resourceManager, ShaderManager shaderManager, MovedSamplerCopies movedSamplerCopies) {
+    public StorageTextureBinder(ResourceManager resourceManager, MovedSamplerCopies movedSamplerCopies) {
         this.resourceManager = resourceManager;
-        this.shaderManager = shaderManager;
         this.movedSamplerCopies = movedSamplerCopies;
     }
 
@@ -31,7 +29,7 @@ public final class StorageTextureBinder {
         if (st.boundProgram == st.lastAppliedStorageTexProgram && st.samplerBindGen == st.lastAppliedStorageTexBindGen && bindCb == st.lastAppliedStorageTexCb) {
             return;
         }
-        final ShaderManager.ProgramObject prog = shaderManager.getProgram(st.boundProgram);
+        final ShaderManager.ProgramObject prog = st.boundProgramObj;
         if (prog == null || !prog.linked) {
             bindFallbackForStage(renderPass, st, true);
             bindFallbackForStage(renderPass, st, false);

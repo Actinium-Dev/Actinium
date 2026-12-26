@@ -276,6 +276,10 @@ public class GLContextState {
     public final ViewPortStateStack viewportState = member(new ViewPortStateStack(StackIdAllocator.nextId()));
     boolean glesDrawableBoundsInitialized;
     public int activeProgram;
+    /** Another context linked a new executable that the next explicit bind must install. */
+    volatile boolean programRelinked;
+    /** The installed executable can outlive its program name after deletion or a failed relink. */
+    CompatProgramUniformState boundCompatUniforms;
     public final IntegerStateStack programStack = member(new IntegerStateStack(0, StackIdAllocator.nextId()));
     public int listBase;
     public int defaultVAO;

@@ -84,11 +84,11 @@ import com.gtnewhorizons.angelica.sdlgpu.sampler.StorageBufferBinder;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.StorageTextureBinder;
 import com.gtnewhorizons.angelica.sdlgpu.shader.SamplerOverflow;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
+import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.UniformEntry;
 import com.gtnewhorizons.angelica.sdlgpu.splash.SplashDispatcher;
 import com.gtnewhorizons.angelica.sdlgpu.util.DebugLabels;
 import com.gtnewhorizons.angelica.sdlgpu.util.DebugMessageRelay;
 import com.gtnewhorizons.angelica.sdlgpu.util.ThreadRegistry;
-import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -212,14 +212,14 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     private final FenceTracker fenceTracker = new FenceTracker(device, frameManager);
     private final LongArrayFIFOQueue frameSyncs = new LongArrayFIFOQueue();
-    private final FBOClearTracker fboClearTracker = new FBOClearTracker(frameManager, resourceManager, shaderManager);
+    private final FBOClearTracker fboClearTracker = new FBOClearTracker(frameManager, resourceManager);
     private final DepthStencilReadback depthStencilReadback = new DepthStencilReadback(frameManager, resourceManager, pipelineStore, fullscreenPass, fboClearTracker);
     private final SampledTextureViews sampledViews = new SampledTextureViews(resourceManager, frameManager, fboClearTracker, depthStencilReadback);
-    private final SamplerBinder samplerBinder = new SamplerBinder(device, resourceManager, shaderManager);
+    private final SamplerBinder samplerBinder = new SamplerBinder(device, resourceManager);
     private final MovedSamplerConversion movedSamplerConversion = new MovedSamplerConversion(frameManager, pipelineStore, fullscreenPass);
     private final MovedSamplerCopies movedSamplerCopies = new MovedSamplerCopies(device, frameManager, resourceManager, movedSamplerConversion, sampledViews);
-    private final StorageTextureBinder storageTextureBinder = new StorageTextureBinder(resourceManager, shaderManager, movedSamplerCopies);
-    private final StorageBufferBinder storageBufferBinder = new StorageBufferBinder(resourceManager, shaderManager);
+    private final StorageTextureBinder storageTextureBinder = new StorageTextureBinder(resourceManager, movedSamplerCopies);
+    private final StorageBufferBinder storageBufferBinder = new StorageBufferBinder(resourceManager);
     private final ComputeBinder computeBinder = new ComputeBinder(frameManager, resourceManager, shaderManager, samplerBinder, movedSamplerCopies);
     private final VoxelizationDispatcher voxelizationDispatcher =
         new VoxelizationDispatcher(computeBinder);
@@ -597,6 +597,12 @@ public class SDLGPURenderBackend extends RenderBackend {
         return SdlFileDropWatcher.pollDroppedFiles();
     }
 
+    private void releaseContextStaging(ContextState st) {
+        shaderManager.changeCurrentProgram(st, 0);
+        st.releaseAllUniformStaging();
+        st.pixelUploads.close();
+    }
+
     @Override
     public void shutdown() {
         if (shutdown) return;
@@ -637,8 +643,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         frameManager.releaseAllRegisteredFrames();
         resourceManager.shutdownTexSamplerStates();
         for (ContextState st : registeredStates.snapshot()) {
-            shaderManager.changeCurrentProgram(st, 0);
-            st.pixelUploads.close();
+            releaseContextStaging(st);
             if (st.fanIndexBuffer != 0) {
                 resourceManager.releaseBufferHandle(st.fanIndexBuffer);
                 st.fanIndexBuffer = 0;
@@ -675,6 +680,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             st.vertSamplerBindings.free();
         }
         registeredStates.clear();
+        tlState.remove();
 
         attachmentClear.shutdown();
         depthStencilReadback.shutdown();
@@ -797,8 +803,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
         frameManager.releaseThreadState();
         if (st != null) {
-            shaderManager.changeCurrentProgram(st, 0);
-            st.pixelUploads.close();
+            releaseContextStaging(st);
             tlState.remove();
             registeredStates.remove(st);
         }
@@ -3126,7 +3131,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void deleteProgram(int program) {
         debugLabels.onProgramDeleted(program);
-        uniformEntriesCache.remove(program);
         shaderManager.deleteProgram(program);
     }
 
@@ -3142,11 +3146,10 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void linkProgram(int program) {
-        uniformEntriesCache.remove(program);
         shaderManager.linkProgram(program);
         final ContextState st = s();
-        if (st.boundProgram == program) {
-            if (shaderManager.isLinked(program)) shaderManager.changeCurrentProgram(st, program);
+        if (st.boundProgram == program && shaderManager.isLinked(program)) {
+            shaderManager.changeCurrentProgram(st, program);
             refreshBoundProgramShaderHandles(program);
         }
     }
@@ -3255,16 +3258,18 @@ public class SDLGPURenderBackend extends RenderBackend {
         writeUtf8(shaderManager.getProgramInfoLog(program), length, infoLog);
     }
 
-    private static void writeUtf8(String s, IntBuffer length, ByteBuffer out) {
-        if (out == null) {
-            if (length != null && length.remaining() > 0) length.put(0, 0);
-            return;
+    private static void writeUtf8(String value, IntBuffer length, ByteBuffer out) {
+        int written = 0;
+        if (out != null && out.hasRemaining()) {
+            final byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+            written = Math.min(bytes.length, out.remaining() - 1);
+            out.duplicate().put(bytes, 0, written).put((byte) 0);
         }
-        if (s == null) return;
-        final byte[] bytes = s.getBytes(StandardCharsets.UTF_8);
-        final int n = Math.min(bytes.length, out.remaining());
-        out.put(bytes, 0, n);
-        if (length != null && length.remaining() > 0) length.put(0, n);
+        if (length != null && length.hasRemaining()) length.put(length.position(), written);
+    }
+
+    private static int glStringLength(String value) {
+        return value.isEmpty() ? 0 : value.getBytes(StandardCharsets.UTF_8).length + 1;
     }
 
     @Override
@@ -3272,7 +3277,9 @@ public class SDLGPURenderBackend extends RenderBackend {
         return switch (pname) {
             case GL20.GL_COMPILE_STATUS -> shaderManager.isCompiled(shader) ? 1 : 0;
             case GL20.GL_SHADER_TYPE -> shaderManager.getShaderType(shader);
-            case GL20.GL_INFO_LOG_LENGTH -> shaderManager.getShaderInfoLog(shader).length();
+            case GL20.GL_INFO_LOG_LENGTH -> glStringLength(shaderManager.getShaderInfoLog(shader));
+            case GL20.GL_SHADER_SOURCE_LENGTH -> glStringLength(shaderManager.getShaderSource(shader));
+            case GL20.GL_DELETE_STATUS -> shaderManager.isShaderDeletePending(shader) ? 1 : 0;
             default -> 0;
         };
     }
@@ -3280,9 +3287,12 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public int getProgrami(int program, int pname) {
         return switch (pname) {
-            case GL20.GL_LINK_STATUS -> shaderManager.isLinked(program) ? 1 : 0;
-            case GL20.GL_VALIDATE_STATUS -> shaderManager.isLinked(program) ? 1 : 0;
-            case GL20.GL_INFO_LOG_LENGTH -> shaderManager.getProgramInfoLog(program).length();
+            case GL20.GL_LINK_STATUS, GL20.GL_VALIDATE_STATUS -> shaderManager.isLinked(program) ? 1 : 0;
+            case GL20.GL_INFO_LOG_LENGTH -> glStringLength(shaderManager.getProgramInfoLog(program));
+            case GL20.GL_DELETE_STATUS -> {
+                final ShaderManager.ProgramObject prog = shaderManager.getProgram(program);
+                yield prog != null && prog.deletePending ? 1 : 0;
+            }
             case GL20.GL_ATTACHED_SHADERS -> shaderManager.getAttachedShaderCount(program);
             case GL20.GL_ACTIVE_UNIFORMS -> {
                 final var entries = getOrBuildUniformEntries(program);
@@ -3291,7 +3301,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             case GL20.GL_ACTIVE_UNIFORM_MAX_LENGTH -> {
                 final var entries = getOrBuildUniformEntries(program);
                 int max = 0;
-                if (entries != null) for (UniformEntry e : entries) max = Math.max(max, e.name.length() + 1);
+                if (entries != null) for (UniformEntry e : entries) max = Math.max(max, e.name().length() + 1);
                 yield max;
             }
             case GL20.GL_ACTIVE_ATTRIBUTES -> {
@@ -3308,16 +3318,10 @@ public class SDLGPURenderBackend extends RenderBackend {
         };
     }
 
-    private record UniformEntry(String name, int glType, int arrayLen) {
-    }
-
-    private final Int2ObjectOpenHashMap<List<UniformEntry>> uniformEntriesCache = new Int2ObjectOpenHashMap<>();
-
     private List<UniformEntry> getOrBuildUniformEntries(int program) {
-        final List<UniformEntry> cached = uniformEntriesCache.get(program);
-        if (cached != null) return cached;
         final ShaderManager.ProgramObject prog = shaderManager.getProgram(program);
         if (prog == null || !prog.linked) return null;
+        if (prog.uniformEntries != null) return prog.uniformEntries;
         final ObjectArrayList<UniformEntry> result = new ObjectArrayList<>(prog.nameToLocation.size());
         for (var iterator = FastutilIterators.fastIterator(prog.nameToLocation); iterator.hasNext(); ) {
             var e = iterator.next();
@@ -3344,7 +3348,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
         result.sort(Comparator.comparing(UniformEntry::name));
         final List<UniformEntry> immutable = Collections.unmodifiableList(result);
-        uniformEntriesCache.put(program, immutable);
+        prog.uniformEntries = immutable;
         return immutable;
     }
 
@@ -3361,7 +3365,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void getProgramiv(int program, int pname, IntBuffer params) {
-        if (params.remaining() > 0) params.put(0, getProgrami(program, pname));
+        if (params.remaining() > 0) params.put(params.position(), getProgrami(program, pname));
     }
 
     @Override
@@ -6342,13 +6346,13 @@ public class SDLGPURenderBackend extends RenderBackend {
     public long beginVoxelizationBatch(int ssboBinding) {
         if (ssboBinding < 0 || ssboBinding >= ContextState.MAX_INDEXED_BUFFERS) return 0;
         final ContextState st = s();
-        final int program = st.boundProgram;
-        if (program == 0 || st.boundSsboByIndex[ssboBinding] == 0) return 0;
-        voxLocRangeBase = shaderManager.getUniformLocation(program, "_vg_rangeBase");
-        voxLocRangeCount = shaderManager.getUniformLocation(program, "_vg_rangeCount");
-        voxLocVertexTotal = shaderManager.getUniformLocation(program, "_vg_vertexTotal");
-        voxLocInvocationBase = shaderManager.getUniformLocation(program, "_vg_invocationBase");
-        voxLocRegionOffset = shaderManager.getUniformLocation(program, "u_RegionOffset");
+        final ShaderManager.ProgramObject program = st.boundProgramObj;
+        if (program == null || st.boundSsboByIndex[ssboBinding] == 0) return 0;
+        voxLocRangeBase = program.nameToLocation.getInt("_vg_rangeBase");
+        voxLocRangeCount = program.nameToLocation.getInt("_vg_rangeCount");
+        voxLocVertexTotal = program.nameToLocation.getInt("_vg_vertexTotal");
+        voxLocInvocationBase = program.nameToLocation.getInt("_vg_invocationBase");
+        voxLocRegionOffset = program.nameToLocation.getInt("u_RegionOffset");
         return voxelizationDispatcher.beginBatch(st);
     }
 

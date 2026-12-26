@@ -50,7 +50,7 @@ class FBOClearTrackerTest {
 
     @Test
     void onlyACompleteBaseLevelWriteSupersedesTheClear() {
-        var tracker = new FBOClearTracker(null, null, null);
+        var tracker = new FBOClearTracker(null, null);
         var texture = new ResourceManager.TextureMeta(GL11.GL_TEXTURE_2D, GL11.GL_RGBA8, 0, 4, 2, 1, 2, 0);
         FBOClearTracker.recordPendingColorClear(state, 1L, 0, 1, 0, 1);
         assertFalse(tracker.discardPendingClearIfFullyCovered(state, 1L, 0, 0, 1, 2, 1, texture, false));

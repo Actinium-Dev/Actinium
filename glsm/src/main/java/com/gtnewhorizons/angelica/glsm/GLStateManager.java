@@ -4114,9 +4114,9 @@ public class GLStateManager {
     /**
      * If a program has a fragment shader but no vertex shader, generate a passthrough vertex shader from the fragment's in declarations and attach it.
      */
-    static void generateVertexShaderIfNeeded(int program) {
+    static int generateVertexShaderIfNeeded(int program) {
         final int shaderCount = RENDER_BACKEND.getProgrami(program, GL20.GL_ATTACHED_SHADERS);
-        if (shaderCount == 0 || shaderCount > SHADER_BUF.capacity()) return;
+        if (shaderCount == 0 || shaderCount > SHADER_BUF.capacity()) return 0;
 
         SHADER_BUF.clear().limit(shaderCount);
         RENDER_BACKEND.getAttachedShaders(program, null, SHADER_BUF);
@@ -4134,10 +4134,9 @@ public class GLStateManager {
             }
         }
 
-        if (hasVertex || fragmentShader == 0) return;
+        if (hasVertex || fragmentShader == 0) return 0;
 
-        final String fragSource = RENDER_BACKEND.getShaderSource(fragmentShader, 65536);
-        final String vertSource = CompatShaderTransformer.generatePassthroughVertexShader(fragSource);
+        final String vertSource = GLSMPrograms.passthroughVertexSource(fragmentShader);
 
         final int vertShader = RENDER_BACKEND.createShader(GL20.GL_VERTEX_SHADER);
         try {
@@ -4146,10 +4145,11 @@ public class GLStateManager {
             if (RENDER_BACKEND.getShaderi(vertShader, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
                 final String log = RENDER_BACKEND.getShaderInfoLog(vertShader, 8192);
                 LOGGER.warn("CompatShaderTransformer: Generated passthrough vertex shader failed to compile:\n{}\nSource:\n{}", log, vertSource);
-                return;
+                return 0;
             }
             LOGGER.debug("CompatShaderTransformer: Generated passthrough vertex shader for fragment-only program {}", program);
             RENDER_BACKEND.attachShader(program, vertShader);
+            return vertShader;
         } finally {
             RENDER_BACKEND.deleteShader(vertShader);
         }

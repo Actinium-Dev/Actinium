@@ -61,7 +61,7 @@ class NativeModelPoseAppendTest {
             shaders = new ShaderManager(device);
             final ContextState state = new ContextState();
             final NativeBackend backend = new NativeBackend(resources, frames, shaders, state);
-            final ComputeBinder compute = new ComputeBinder(frames, resources, shaders, new SamplerBinder(device, resources, shaders));
+            final ComputeBinder compute = new ComputeBinder(frames, resources, shaders, new SamplerBinder(device, resources));
             transforms = new SdlGpuModelPoseTransformsImpl(backend, compute, resources, () -> state,
                 resources::markBufferContentsDefined, resources::deleteBuffer);
             final int output = resources.genBuffer();
@@ -346,7 +346,7 @@ class NativeModelPoseAppendTest {
             state.releaseUniformStaging(shaders.getProgram(program));
             shaders.releaseProgramFinal(program);
         }
-        @Override public void useProgram(int program) { state.boundProgram = program; }
+        @Override public void useProgram(int program) { shaders.changeCurrentProgram(state, program); }
         @Override public void uniform1ui(int location, int value) {
             final ShaderManager.ProgramObject program = shaders.getProgram(state.boundProgram);
             final ShaderManager.UniformMemberInfo member = ShaderManager.getMemberInfo(program, location, false);

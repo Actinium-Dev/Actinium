@@ -79,7 +79,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
                                   boolean oneGroup, ComputeStorageAliases storage) {
         final int programId = st.boundProgram;
         if (programId == 0) return 0;
-        final ShaderManager.ProgramObject prog = shaderManager.getProgram(programId);
+        final ShaderManager.ProgramObject prog = st.boundProgramObj;
         if (prog == null || !prog.linked || prog.sdlComputePipeline == 0) return 0;
 
         frameManager.endRenderPassIfActive(FrameManager.PASS_END_COMPUTE);
@@ -176,7 +176,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
         this.shaderManager = shaderManager;
         this.samplerBinder = samplerBinder;
         this.movedSamplerCopies = movedSamplerCopies;
-        imageClears = new FBOClearTracker(frameManager, resourceManager, shaderManager);
+        imageClears = new FBOClearTracker(frameManager, resourceManager);
     }
 
     public void executeComputeDispatch(ContextState st, int gx, int gy, int gz, long indirectHandle, boolean indirect) {
@@ -202,7 +202,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
 
     private void executeInBatchScope(ContextState st, int gx, int gy, int gz, long indirectHandle, boolean indirect, int indirectOffset) {
         final long cb = frameManager.getCommandBuffer();
-        final ShaderManager.ProgramObject prog = shaderManager.getProgram(st.boundProgram);
+        final ShaderManager.ProgramObject prog = st.boundProgramObj;
         if (st.computeBatchPass != 0 && canJoinBatch(st, prog)) prepareSamplers(st, prog);
         if (st.computeBatchPass != 0 && canJoinBatch(st, prog)) {
             frameManager.noteComputeBatchJoin();
@@ -224,7 +224,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
         if (pass == 0) return;
         st.computeBatchPass = pass;
         frameManager.onComputeBatchInterrupt(() -> endBatchPassIfOpen(st));
-        st.computeBatchProgram = st.boundProgram;
+        st.computeBatchProgram = prog;
         snapshotRwBindings(st, prog);
         if (indirect) SDL_DispatchGPUComputeIndirect(pass, indirectHandle, indirectOffset);
         else SDL_DispatchGPUCompute(pass, gx, gy, gz);
@@ -234,7 +234,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
         if (st.computeBatchPass != 0) {
             final long pass = st.computeBatchPass;
             st.computeBatchPass = 0;
-            st.computeBatchProgram = 0;
+            st.computeBatchProgram = null;
             st.computeBatchRwBufCount = -1;
             st.computeBatchRwTexCount = -1;
             endBatchedComputeDispatch(pass);
@@ -252,7 +252,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
 
     private boolean canJoinBatch(ContextState st, ShaderManager.ProgramObject prog) {
         if (prog == null || !prog.linked || prog.sdlComputePipeline == 0) return false;
-        if (st.boundProgram != st.computeBatchProgram) return false;
+        if (prog != st.computeBatchProgram) return false;
         final ShaderManager.ComputeBindingMap map = prog.computeBindingMap;
         if (map.rwStorageTextureGlSlots().length != 0 || map.roStorageTextureGlSlots().length != 0) return false;
         final int[] bufSlots = map.rwSsboGlSlots();
@@ -278,7 +278,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
 
     public boolean bindRoStorageBufferHandles(long pass, ContextState st, long[] handlesByGlSlot) {
         if (pass == 0) return false;
-        final ShaderManager.ProgramObject prog = shaderManager.getProgram(st.boundProgram);
+        final ShaderManager.ProgramObject prog = st.boundProgramObj;
         if (prog == null || !prog.linked) return false;
         final int[] slots = prog.computeBindingMap.roSsboGlSlots();
         if (slots.length == 0) return true;
@@ -297,7 +297,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
 
     public boolean rebindSamplers(long pass, ContextState st) {
         if (pass == 0) return false;
-        final ShaderManager.ProgramObject prog = shaderManager.getProgram(st.boundProgram);
+        final ShaderManager.ProgramObject prog = st.boundProgramObj;
         if (prog == null || !prog.linked) return false;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             return bindComputeSamplers(st, prog, pass, activeImages.get(), stack);
@@ -329,7 +329,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
     @Override
     public void rebindRoStorageBuffers(ContextState st, long pass) {
         if (pass == 0) return;
-        final ShaderManager.ProgramObject prog = shaderManager.getProgram(st.boundProgram);
+        final ShaderManager.ProgramObject prog = st.boundProgramObj;
         if (prog == null || !prog.linked) return;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             bindRoStorageBuffers(st, pass, prog.computeBindingMap.roSsboGlSlots(), stack);
@@ -356,7 +356,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
     void pushPendingComputeUniforms(ContextState st, ByteBuffer[] blocks) {
         final int programId = st.boundProgram;
         if (programId == 0) return;
-        final ShaderManager.ProgramObject prog = shaderManager.getProgram(programId);
+        final ShaderManager.ProgramObject prog = st.boundProgramObj;
         if (prog == null || !prog.linked) return;
         final long cb = frameManager.getCommandBuffer();
         if (cb == 0) return;

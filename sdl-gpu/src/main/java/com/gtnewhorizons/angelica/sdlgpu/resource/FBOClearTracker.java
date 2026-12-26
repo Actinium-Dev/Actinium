@@ -25,12 +25,10 @@ public final class FBOClearTracker {
     private static final Logger LOG = LogManager.getLogger("SDLGPU");
     private final FrameManager frameManager;
     private final ResourceManager resourceManager;
-    private final ShaderManager shaderManager;
 
-    public FBOClearTracker(FrameManager frameManager, ResourceManager resourceManager, ShaderManager shaderManager) {
+    public FBOClearTracker(FrameManager frameManager, ResourceManager resourceManager) {
         this.frameManager = frameManager;
         this.resourceManager = resourceManager;
-        this.shaderManager = shaderManager;
     }
 
     public static void recordPendingColorClear(ContextState st, long tex, float r, float g, float b, float a) {
@@ -114,7 +112,7 @@ public final class FBOClearTracker {
             snapshotFlushGenerations(st);
             return;
         }
-        final ShaderManager.ProgramObject prog = shaderManager.getProgram(st.boundProgram);
+        final ShaderManager.ProgramObject prog = st.boundProgramObj;
         if (prog == null || !prog.linked) {
             snapshotFlushGenerations(st);
             return;

@@ -4,7 +4,6 @@ import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
-import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
@@ -97,9 +96,8 @@ class NativeTextureStripeUploadTest {
         final int height = 3;
         final int texture = 9100 + format;
         final ContextState state = new ContextState();
-        final ShaderManager shaders = new ShaderManager(device);
         final TextureOps operations = new TextureOps(device, frames, resources,
-            new FBOClearTracker(frames, resources, shaders));
+            new FBOClearTracker(frames, resources));
         final IntBuffer integers = MemoryUtilities.memAllocInt(width * height + 3);
         final ByteBuffer actual = MemoryUtilities.memAlloc(width * height * 4);
         try {
@@ -140,7 +138,6 @@ class NativeTextureStripeUploadTest {
             if (frames.isFrameActive()) frames.endFrame();
             releaseState(state);
             operations.shutdown();
-            shaders.shutdown();
             resources.deleteTexture(texture);
             MemoryUtilities.memFree(integers);
             MemoryUtilities.memFree(actual);
