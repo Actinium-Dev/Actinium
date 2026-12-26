@@ -688,10 +688,24 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     }
 
     @Override
+    public void texImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, long pixelBufferOffset) {
+        if (recordProxy(target, level, internalFormat, width, 1, 1)) return;
+        if (gles != null) GlesPixelTransfer.texImage2D(GL11C.GL_TEXTURE_2D, level, internalFormat, width, 1, border, format, type, pixelBufferOffset);
+        else GL11C.glTexImage1D(target, level, internalFormat, width, border, format, type, pixelBufferOffset);
+    }
+
+    @Override
     public void texImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, ByteBuffer pixels) {
         if (recordProxy(target, level, internalFormat, width, height, depth)) return;
         if (gles != null) GlesPixelTransfer.texImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels);
         else GL12C.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels);
+    }
+
+    @Override
+    public void texImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, long pixelBufferOffset) {
+        if (recordProxy(target, level, internalFormat, width, height, depth)) return;
+        if (gles != null) GlesPixelTransfer.texImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixelBufferOffset);
+        else GL12C.glTexImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixelBufferOffset);
     }
 
     @Override
@@ -708,6 +722,12 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     }
 
     @Override
+    public void texSubImage1D(int target, int level, int xoffset, int width, int format, int type, long pboOffset) {
+        if (gles != null) GlesPixelTransfer.texSubImage2D(GL11C.GL_TEXTURE_2D, level, xoffset, 0, width, 1, format, type, pboOffset);
+        else GL11C.glTexSubImage1D(target, level, xoffset, width, format, type, pboOffset);
+    }
+
+    @Override
     public void texSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, long pboOffset) {
         if (gles != null) GlesPixelTransfer.texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pboOffset);
         else GL11C.glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pboOffset);
@@ -718,6 +738,12 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
             ByteBuffer pixels) {
         if (gles != null) GlesPixelTransfer.texSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels);
         else GL12C.glTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels);
+    }
+
+    @Override
+    public void texSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type, long pboOffset) {
+        if (gles != null) GlesPixelTransfer.texSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pboOffset);
+        else GL12C.glTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pboOffset);
     }
 
     @Override
@@ -1020,14 +1046,22 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     @Override
     public void deleteShader(int shader) {
         GL20C.glDeleteShader(shader);
+        if (gles != null) gles.uniformDefaults.forgetIfDeleted(shader);
     }
 
     @Override
     public void shaderSource(int shader, CharSequence source) {
-        if (gles != null) {
-            int stage = GL20C.glGetShaderi(shader, GL20C.GL_SHADER_TYPE);
-            source = SpirvShaderTranslator.toGLES(source.toString(), stage, "shader_" + shader);
+        if (gles == null) {
+            uploadSource(shader, source);
+            return;
         }
+        final int stage = GL20C.glGetShaderi(shader, GL20C.GL_SHADER_TYPE);
+        final var translated = SpirvShaderTranslator.toGLES(source.toString(), stage, "shader_" + shader);
+        uploadSource(shader, translated.source());
+        gles.uniformDefaults.sourced(shader, translated.uniformDefaults());
+    }
+
+    private void uploadSource(int shader, CharSequence source) {
         if (!amdShaderSourceWorkaround) {
             GL20C.glShaderSource(shader, source);
             return;
@@ -1047,6 +1081,7 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     @Override
     public void compileShader(int shader) {
         GL20C.glCompileShader(shader);
+        if (gles != null) gles.uniformDefaults.compiled(shader);
     }
 
     @Override
@@ -1057,6 +1092,7 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     @Override
     public void deleteProgram(int program) {
         GL20C.glDeleteProgram(program);
+        if (gles != null) gles.uniformDefaults.programDeleted(program);
     }
 
     @Override
@@ -1067,16 +1103,19 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     @Override
     public void detachShader(int program, int shader) {
         GL20C.glDetachShader(program, shader);
+        if (gles != null) gles.uniformDefaults.forgetIfDeleted(shader);
     }
 
     @Override
     public void linkProgram(int program) {
-        GL20C.glLinkProgram(program);
+        if (gles != null) gles.uniformDefaults.link(program);
+        else GL20C.glLinkProgram(program);
     }
 
     @Override
     public void useProgram(int program) {
         GL20C.glUseProgram(program);
+        if (gles != null) gles.uniformDefaults.programBound();
     }
 
     @Override

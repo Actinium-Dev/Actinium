@@ -10,6 +10,7 @@ import com.gtnewhorizons.angelica.spirv.link.BindingPolicy;
 import com.gtnewhorizons.angelica.spirv.patch.SpirvPatcher;
 import com.gtnewhorizons.angelica.spirv.reflect.SpirvReflector;
 import com.gtnewhorizons.angelica.spirv.reflect.StageReflection;
+import com.gtnewhorizons.angelica.spirv.transform.PrecisePositionChain;
 import com.gtnewhorizons.angelica.spirv.transform.ShaderTransform;
 import com.gtnewhorizons.angelica.spirv.transform.TransformOptions;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
@@ -29,13 +30,11 @@ public final class PrewarmCache<M> {
     public record Stage<M>(byte[] spirv, StageReflection reflection, M bindingMap, Set<String> boolUniforms,
                            Map<String, int[]> uniformDefaults, String source) {}
 
-    public record Hit<M>(ByteBuffer spirv, StageReflection reflection, M bindingMap, Set<String> boolUniforms,
-                         Map<String, int[]> uniformDefaults, String transformedSource) {}
-
     /** Keeps the disk format and binding map specific to the backend. */
     public interface Store<M> {
-        /** Identifies the source, uniform layouts and toolchain used to compile a stage. */
-        ShaderDiskCache.Key prewarmKey(String source, int glShaderType, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass);
+        /** Identifies the source, uniform layouts, toolchain and position mode used to compile a stage. */
+        ShaderDiskCache.Key prewarmKey(String source, int glShaderType, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass,
+                                      boolean positionChain);
 
         /** Returns a decoded stage or null when the backend needs to compile it. */
         Stage<M> load(ShaderDiskCache.Key key, int glShaderType);
@@ -45,9 +44,10 @@ public final class PrewarmCache<M> {
     }
 
     public record SourceKey(String source, int glShaderType, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass,
-                            boolean precisePosition) {
-        public SourceKey(String source, int glShaderType, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass) {
-            this(source, glShaderType, perFrame, perPass, glShaderType == GL20.GL_VERTEX_SHADER && BackendOptions.precisePosition());
+                            boolean precisePosition, boolean positionChain) {
+        public SourceKey(String source, int glShaderType, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass,
+                         boolean positionChain) {
+            this(source, glShaderType, perFrame, perPass, glShaderType == GL20.GL_VERTEX_SHADER && BackendOptions.precisePosition(), positionChain);
         }
     }
 
@@ -70,29 +70,27 @@ public final class PrewarmCache<M> {
         synchronized (cache) { cache.clear(); }
     }
 
-    public Hit<M> lookup(SourceKey key) {
-        final Stage<M> stage;
+    /** Returns the shared heap entry. Callers must copy its SPIR-V bytes before patching them. */
+    public Stage<M> lookup(SourceKey key) {
         synchronized (cache) {
-            stage = cache.getAndMoveToFirst(key);
+            return cache.getAndMoveToFirst(key);
         }
-        if (stage == null) return null;
-        // Each link patches its own SPIR-V locations in place.
-        return new Hit<>(ShaderCacheIO.toNative(stage.spirv()), stage.reflection(), stage.bindingMap(),
-            stage.boolUniforms(), stage.uniformDefaults(), stage.source());
     }
 
-    public void prewarm(String source, GLSLParser.Translation_unitContext bodyTree, int headerLen, int glShaderType) {
+    public void prewarm(String source, GLSLParser.Translation_unitContext bodyTree, int headerLen, int glShaderType,
+                        boolean positionChain) {
         final boolean graphics = ShaderTransform.isGraphics(glShaderType);
         if (!graphics && glShaderType != GL43.GL_COMPUTE_SHADER && glShaderType != GL32.GL_GEOMETRY_SHADER) return;
 
         final PerFrameUniformBlock perFrame = GLSMHooks.perFrameUniformBlock;
         final PerFrameUniformBlock perPass = GLSMHooks.perPassUniformBlock;
-        final SourceKey key = new SourceKey(source, glShaderType, perFrame, perPass);
+        final SourceKey key = new SourceKey(source, glShaderType, perFrame, perPass, positionChain);
         synchronized (cache) {
             if (cache.containsKey(key)) return;
         }
 
-        final ShaderDiskCache.Key diskKey = ShaderDiskCache.isEnabled() ? store.prewarmKey(source, glShaderType, perFrame, perPass) : null;
+        final ShaderDiskCache.Key diskKey = ShaderDiskCache.isEnabled()
+            ? store.prewarmKey(source, glShaderType, perFrame, perPass, positionChain) : null;
         if (diskKey != null) {
             final Stage<M> cached = store.load(diskKey, glShaderType);
             if (cached != null) {
@@ -106,8 +104,8 @@ public final class PrewarmCache<M> {
         final ShaderTransform.Transformed transformed = bodyTree != null
             ? ShaderTransform.applyPrewarmTransformsFull(options, source, bodyTree, headerLen, glShaderType, perFrame, perPass)
             : ShaderTransform.applyPrewarmTransformsFull(options, source, glShaderType, perFrame, perPass);
-        final SpirvCompiler.Result result = SpirvCompiler.compile(transformed.source(), ShaderTransform.shaderKindFor(glShaderType),
-            "prewarm", options.compileOptions(), diskKey == null);
+        final SpirvCompiler.Result result = PrecisePositionChain.apply(SpirvCompiler.compile(transformed.source(),
+            ShaderTransform.shaderKindFor(glShaderType), "prewarm", options.compileOptions(), diskKey == null), positionChain);
         final ByteBuffer spirv = result.spirv();
         if (spirv == null) return;
 

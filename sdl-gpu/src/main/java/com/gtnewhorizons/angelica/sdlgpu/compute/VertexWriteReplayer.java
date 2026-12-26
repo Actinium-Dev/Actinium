@@ -54,6 +54,8 @@ public final class VertexWriteReplayer {
     private final long[] samplerOverrides = new long[TEXTURE_UNITS];
     private final int[] savedImages = new int[ContextState.MAX_IMAGE_UNITS];
     private final int[] savedLevels = new int[ContextState.MAX_IMAGE_UNITS];
+    private final int[] savedLayers = new int[ContextState.MAX_IMAGE_UNITS];
+    private final boolean[] savedLayered = new boolean[ContextState.MAX_IMAGE_UNITS];
     private final int[] savedAccess = new int[ContextState.MAX_IMAGE_UNITS];
     private final int[] savedTextures = new int[TEXTURE_UNITS];
     private final InvocationDispatch.IntUniformWriter invocationBaseWriter = (st, location, value) -> putIntVector(st, location, 1, value, 0, 0, 0);
@@ -81,9 +83,8 @@ public final class VertexWriteReplayer {
             while (start < size) {
                 final Capture first = ((Capture) array[start]);
                 final Replay replay = first.replay;
-                int end = start;
-                while (end < size && ((Capture) array[end]).replay == replay && Arrays.equals(((Capture) array[end]).imageTextures, first.imageTextures)
-                    && Arrays.equals(((Capture) array[end]).packRwStorage, first.packRwStorage)) end++;
+                int end = start + 1;
+                while (end < size && sharesImageBindings(first, (Capture) array[end])) end++;
                 replayRun(st, replay, start, end);
                 start = end;
             }
@@ -96,6 +97,20 @@ public final class VertexWriteReplayer {
             uniformValueCount = 0;
             flushing = false;
         }
+    }
+
+    private static boolean sharesImageBindings(Capture first, Capture next) {
+        if (next.replay != first.replay || !Arrays.equals(first.imageTextures, next.imageTextures)
+            || !Arrays.equals(first.packRwStorage, next.packRwStorage)) return false;
+        // A sampler entering or leaving a writable image changes both the pipeline and its storage view.
+        for (int i = 0; i < first.samplerTextures.length; i++) {
+            if (first.samplerTextures[i] == next.samplerTextures[i]) continue;
+            for (int j = 0; j < first.replay.setup.writtenImageCount(); j++) {
+                final int image = first.imageTextures[j];
+                if (image != 0 && (image == first.samplerTextures[i] || image == next.samplerTextures[i])) return false;
+            }
+        }
+        return true;
     }
 
     private void replayRun(ContextState st, Replay replay, int start, int end) {
@@ -111,6 +126,8 @@ public final class VertexWriteReplayer {
         final int written = replay.setup.writtenImageCount();
         System.arraycopy(st.boundStorageTextureByUnit, 0, savedImages, 0, imageCount);
         System.arraycopy(st.boundStorageTextureLevel, 0, savedLevels, 0, imageCount);
+        System.arraycopy(st.boundStorageTextureLayer, 0, savedLayers, 0, imageCount);
+        System.arraycopy(st.boundStorageTextureLayered, 0, savedLayered, 0, imageCount);
         System.arraycopy(st.boundStorageTextureAccess, 0, savedAccess, 0, imageCount);
         for (int i = 0; i < replay.samplerUnits.length; i++)
             savedTextures[i] = st.boundTextures[replay.samplerUnits[i]];
@@ -124,6 +141,8 @@ public final class VertexWriteReplayer {
             for (int i = 0; i < imageCount; i++) {
                 st.boundStorageTextureByUnit[i] = imageTextures[i];
                 st.boundStorageTextureLevel[i] = 0;
+                st.boundStorageTextureLayer[i] = 0;
+                st.boundStorageTextureLayered[i] = true;
                 st.boundStorageTextureAccess[i] = imageAccess(i, written);
             }
             for (int i = start; i < end; i++) {
@@ -140,10 +159,14 @@ public final class VertexWriteReplayer {
             }
             try {
                 final Object[] capturesArray2 = captures.elements();
+                boolean samplersBound = true;
                 for (int i = start; i < end; i++) {
-                    final Capture c = ((Capture) capturesArray2[i]);
-                    if (i > start && applySamplerTextures(st, replay, c)) computeBinder.rebindSamplers(pass, st);
-                    dispatch(st, pass, replay, c);
+                    final Capture c = (Capture) capturesArray2[i];
+                    if (i > start && applySamplerTextures(st, replay, c)) {
+                        samplersBound = computeBinder.rebindSamplers(pass, st);
+                    }
+                    if (samplersBound) dispatch(st, pass, replay, c);
+                    else applyUniforms(st, replay);
                 }
             } finally {
                 computeBinder.endBatchedComputeDispatch(pass);
@@ -153,11 +176,14 @@ public final class VertexWriteReplayer {
             computeBinder.setUniformBlockOverrides(null);
             System.arraycopy(savedImages, 0, st.boundStorageTextureByUnit, 0, imageCount);
             System.arraycopy(savedLevels, 0, st.boundStorageTextureLevel, 0, imageCount);
+            System.arraycopy(savedLayers, 0, st.boundStorageTextureLayer, 0, imageCount);
+            System.arraycopy(savedLayered, 0, st.boundStorageTextureLayered, 0, imageCount);
             System.arraycopy(savedAccess, 0, st.boundStorageTextureAccess, 0, imageCount);
             for (int i = 0; i < replay.samplerUnits.length; i++) {
                 st.boundTextures[replay.samplerUnits[i]] = savedTextures[i];
                 samplerOverrides[replay.samplerUnits[i]] = 0L;
             }
+            st.samplerBindGen++;
             computeBinder.setSamplerOverrides(null);
         }
     }
@@ -376,6 +402,16 @@ public final class VertexWriteReplayer {
         return pending > 0;
     }
 
+    public boolean pendingCapturesUse(int glId) {
+        if (glId == 0) return false;
+        for (int i = 0; i < pending; i++) {
+            final Capture capture = captures.get(i);
+            for (int texture : capture.samplerTextures) if (texture == glId) return true;
+            for (int texture : capture.imageTextures) if (texture == glId) return true;
+        }
+        return false;
+    }
+
     public void noteIndirectDraw() {
         LOG.warn("An indirect draw used a program whose vertex shader writes images; those writes are dropped");
     }
@@ -425,6 +461,11 @@ public final class VertexWriteReplayer {
         public Replay(VertexWriteReplaySetup setup) {
             this.replayProgram = setup.replayProgram();
             this.setup = setup;
+        }
+
+        /** Location and value caches belong to the executable that resolved them. */
+        public Replay forRelink() {
+            return new Replay(setup);
         }
 
         IntSupplier[] images() {
@@ -549,6 +590,7 @@ public final class VertexWriteReplayer {
                 changed = true;
             }
         }
+        if (changed) st.samplerBindGen++;
         return changed;
     }
 

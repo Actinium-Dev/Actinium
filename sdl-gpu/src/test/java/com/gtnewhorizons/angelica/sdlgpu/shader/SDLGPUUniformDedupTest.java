@@ -63,7 +63,7 @@ class SDLGPUUniformDedupTest {
 
     @AfterEach
     void tearDown() {
-        st.releaseUniformStaging(prog);
+        st.releaseAllUniformStaging();
         MemoryUtilities.nmemFree(st.vboBindingsAddr);
         st.eboBinding.free();
         st.cachedViewport.free();
@@ -71,6 +71,23 @@ class SDLGPUUniformDedupTest {
         st.cachedBlendColor.free();
         st.fragSamplerBindings.free();
         st.vertSamplerBindings.free();
+    }
+
+    @Test
+    void contextReleaseFreesEveryExecutableAndDiscardsTheCachedStaging() {
+        ShaderManager.ProgramObject other = new ShaderManager.ProgramObject();
+        other.fragmentUboSize = 16;
+        UniformStaging last = st.uniformStaging(other);
+        st.uniformBlocks[0].staging(16);
+
+        st.releaseAllUniformStaging();
+
+        assertNull(us.vsUniformBuf);
+        assertNull(us.fsUniformBuf);
+        assertNull(last.fsUniformBuf);
+        assertNull(st.uniformBlocks[0].bytes());
+        assertNotSame(last, st.uniformStaging(other));
+        assertNotSame(us, st.uniformStaging(prog));
     }
 
     @Test
@@ -261,7 +278,7 @@ class SDLGPUUniformDedupTest {
 
             ShaderManager.prewarmSpirv(second, GL20.GL_VERTEX_SHADER);
             final var cached = ShaderStageSerializer.decode(ShaderDiskCache.get(
-                ShaderManager.prewarmKey(second, GL20.GL_VERTEX_SHADER, null, null)));
+                ShaderManager.prewarmKey(second, GL20.GL_VERTEX_SHADER, null, null, false)));
             assertNotNull(cached);
             assertArrayEquals(new int[]{Float.floatToRawIntBits(3f)}, cached.uniformDefaults().get("gain"));
             ShaderManager.clearPrewarmCache();

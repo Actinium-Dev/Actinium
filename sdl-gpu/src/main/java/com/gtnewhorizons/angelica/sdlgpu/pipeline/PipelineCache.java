@@ -915,7 +915,7 @@ public final class PipelineCache {
                         isSignedType(vao.attribType[i])));
                 }
                 if (!attribs.isEmpty()) {
-                    final ShaderManager.VertexVariant v = resolver.resolve(cs.boundProgram, variantKey, attribs);
+                    final ShaderManager.VertexVariant v = resolver.resolve(cs.boundProgram, cs.boundProgramObj, variantKey, attribs);
                     if (v != null) {
                         variantShader = v.sdlShader;
                         variantBaseType = v.inputBaseType;

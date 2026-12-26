@@ -59,7 +59,7 @@ public final class GeometryDispatcher implements AutoCloseable {
         this.shaders = shaders;
         this.uniforms = uniforms;
         this.compute = compute;
-        this.clears = new FBOClearTracker(frames, resources, shaders);
+        this.clears = new FBOClearTracker(frames, resources);
         this.bufferWritten = resources::markBufferContentsDefined;
     }
 

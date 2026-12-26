@@ -66,9 +66,8 @@ public final class TextureOps {
         }
         if (meta == null || level >= meta.levels()) return false;
         if (src == null || texHandle == 0 || frameManager.getCommandBuffer() == 0) return false;
-        if (meta.glFormat() == GL30.GL_RG16 || meta.glFormat() == GL30.GL_RGB16F)
-            fboClearTracker.materializePendingClearForTexture(st, texHandle);
-        final boolean defer = resourceManager.shouldDeferTextureUpload(st, glId);
+        final boolean clearResolved = fboClearTracker.resolvePendingClearBeforeUpload(st, texHandle, meta, level, x, y, w, h);
+        final boolean defer = !clearResolved && resourceManager.shouldDeferTextureUpload(st, glId, texHandle);
         final long cp = defer ? 0L : frameManager.ensureCopyPass();
         if (!defer && cp == 0) return false;
         final ByteBuffer prepped = st.pixelUploads.prepare(srcFormat, srcType, meta, src, w, h, 1, false, st.pixelStore);
@@ -240,6 +239,7 @@ public final class TextureOps {
             final var src = SDL_GPUTextureLocation.calloc(stack).texture(srcTex).mip_level(srcLevel).x(srcX).y(srcY);
             final var dst = SDL_GPUTextureLocation.calloc(stack).texture(dstTex).mip_level(dstLevel).x(dstX).y(dstY);
             SDL_CopyGPUTextureToTexture(cp, src, dst, w, h, 1, false);
+            resourceManager.markTextureUsed(srcTex);
             resourceManager.markTextureWritten(dstTex);
         }
     }
@@ -262,6 +262,7 @@ public final class TextureOps {
             info.flip_mode(flipMode);
             frameManager.noteBlit();
             SDL_BlitGPUTexture(cb, info);
+            resourceManager.markTextureUsed(srcTex);
             resourceManager.markTextureWritten(dstTex);
         }
     }

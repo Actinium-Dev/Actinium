@@ -152,7 +152,7 @@ public final class FullscreenPass {
             if (fragmentShader == 0) LOG.error("{}: fragment SDL shader creation failed", label);
             return fragmentShader;
         } finally {
-            shaderManager.releaseProgramFinal(prog);
+            shaderManager.deleteProgram(prog);
             shaderManager.deleteShader(fs);
         }
     }

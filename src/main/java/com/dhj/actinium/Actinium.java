@@ -4,6 +4,7 @@ import java.util.Map;
 import java.util.LinkedHashMap;
 
 import com.dhj.actinium.command.ShaderSettingsCommand;
+import com.dhj.actinium.command.UniformReadout;
 import com.dhj.actinium.command.TogglePassCommand;
 import com.dhj.actinium.compat.MissingModelCompat;
 import com.dhj.actinium.compat.chunkanimator.ChunkAnimatorCompat;
@@ -336,6 +337,7 @@ public class Actinium {
     public void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase == TickEvent.Phase.END && !Minecraft.getMinecraft().isGamePaused()) {
             DynamicLights.tick();
+            UniformReadout.onClientTick(Minecraft.getMinecraft());
         }
     }
 

@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL43;
 
 import java.nio.ByteBuffer;
@@ -50,6 +51,20 @@ class ShaderTransformTest {
         assertTrue(passBlock.readOnly());
         assertEquals("frameTime", frameBlock.members().get(0).name());
         assertEquals("projection", passBlock.members().get(0).name());
+    }
+
+    @Test
+    void tessellationStagesCompileWithTheirOwnShaderKind() {
+        final String control = HEADER + """
+            layout(vertices = 3) out;
+            void main() { gl_out[gl_InvocationID].gl_Position = gl_in[gl_InvocationID].gl_Position; }
+            """;
+        final String evaluation = HEADER + """
+            layout(triangles) in;
+            void main() { gl_Position = gl_in[0].gl_Position; }
+            """;
+        memFree(compileOrFail(control, ShaderTransform.shaderKindFor(GL40.GL_TESS_CONTROL_SHADER)));
+        memFree(compileOrFail(evaluation, ShaderTransform.shaderKindFor(GL40.GL_TESS_EVALUATION_SHADER)));
     }
 
     @ParameterizedTest

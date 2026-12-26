@@ -3,6 +3,7 @@ package com.gtnewhorizons.angelica.sdlgpu.shader;
 import com.gtnewhorizons.angelica.glsm.backend.BackendOptions;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
 import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
+import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileUtil;
 import com.gtnewhorizons.angelica.sdlgpu.shader.msl.MslCrossCompile;
 import com.gtnewhorizons.angelica.spirv.reflect.VsInput;
@@ -102,11 +103,11 @@ class ClipZRemapTest {
             for (boolean precise : new boolean[]{true, false}) {
                 setPrecision(precise);
                 final var transform = ShaderManager.transformDiskKey(vertex, type, null, null);
-                final var prewarm = ShaderManager.prewarmKey(vertex, type, null, null);
+                final var prewarm = ShaderManager.prewarmKey(vertex, type, null, null, false);
                 assertNull(ShaderDiskCache.get(transform));
                 assertNull(ShaderDiskCache.get(prewarm));
 
-                final ShaderManager shaders = new ShaderManager(null);
+                final ShaderManager shaders = new ShaderManager(new Device());
                 final int shader = shaders.createShader(type);
                 try {
                     shaders.shaderSource(shader, vertex);

@@ -11,6 +11,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL32;
+import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.util.shaderc.Shaderc;
 import org.taumc.glsl.grammar.GLSLParser;
@@ -28,6 +29,8 @@ public final class ShaderTransform {
     public static int shaderKindFor(int glShaderType) {
         if (glShaderType == GL20.GL_VERTEX_SHADER) return Shaderc.shaderc_vertex_shader;
         if (glShaderType == GL32.GL_GEOMETRY_SHADER) return Shaderc.shaderc_geometry_shader;
+        if (glShaderType == GL40.GL_TESS_CONTROL_SHADER) return Shaderc.shaderc_tess_control_shader;
+        if (glShaderType == GL40.GL_TESS_EVALUATION_SHADER) return Shaderc.shaderc_tess_evaluation_shader;
         if (glShaderType == GL43.GL_COMPUTE_SHADER) return Shaderc.shaderc_compute_shader;
         return Shaderc.shaderc_fragment_shader;
     }
@@ -84,8 +87,12 @@ public final class ShaderTransform {
         }
         final GlslVulkanPreprocess.Metadata meta = GlslVulkanPreprocess.collectEdits(index, glShaderType, debugName,
             options.samplerlessReadonlyImages(), edits);
-        if (glShaderType == GL20.GL_VERTEX_SHADER && options.clipZRemap() && !ClipZRemap.collectEdits(tree, edits)) {
-            LOG.warn("No main() found in vertex shader '{}'; its clip-space depth stays in OpenGL's -1..1 range", debugName);
+        if (glShaderType == GL20.GL_VERTEX_SHADER) {
+            // At the same insertion point, gl_PerVertex must precede precise gl_Position.
+            ClipDistanceDeclaration.collectEdits(index, edits);
+            if (options.clipZRemap() && !ClipZRemap.collectEdits(tree, edits)) {
+                LOG.warn("No main() found in vertex shader '{}'; its clip-space depth stays in OpenGL's -1..1 range", debugName);
+            }
         }
         final List<TextureDeclarations.Declaration> declarations = TextureDeclarations.collect(index);
         final Set<String> strippedSamplers = options.stripUnusedSamplers()

@@ -113,6 +113,7 @@ public final class SampledTextureViews {
         if (view.version == resources.textureWriteVersion(source)) return;
         long cp = frames.ensureCopyPass();
         resources.flushBatchedUploads(cp);
+        resources.markTextureUsed(source);
         if (stencil) {
             frames.endCopyPassIfActive();
             for (int level = 0; level < levels; level++) {
@@ -134,6 +135,7 @@ public final class SampledTextureViews {
 
     public long handle(int id) {
         long source = resources.getTextureHandle(id);
+        resources.markTextureUsed(source);
         if (!active) return source;
         View view = views.get(source);
         return view == null ? source : view.texture;

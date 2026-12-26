@@ -332,7 +332,8 @@ public record LWJGL3Service(
 
     @Override
     public void glCompileShader(int shader) {
-        GL20C.glCompileShader(shader);
+        if (gles) GLSMPrograms.glCompileShader(shader);
+        else GL20C.glCompileShader(shader);
     }
 
     @Override
@@ -348,7 +349,8 @@ public record LWJGL3Service(
 
     @Override
     public void glDeleteShader(int shader) {
-        GL20C.glDeleteShader(shader);
+        if (gles) GLSMPrograms.glDeleteShader(shader);
+        else GL20C.glDeleteShader(shader);
     }
 
     @Override

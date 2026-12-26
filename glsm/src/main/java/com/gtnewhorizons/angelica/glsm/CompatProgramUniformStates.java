@@ -12,20 +12,13 @@ import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
  */
 final class CompatProgramUniformStates {
 
-    /** State entries keyed by their OpenGL program identifier. */
     private final Int2ObjectOpenHashMap<CompatProgramUniformState> states = new Int2ObjectOpenHashMap<>();
     private final Int2LongOpenHashMap lifecycleEpochs = new Int2LongOpenHashMap();
     private long nextLifecycleEpoch;
 
-    /**
-     * Removes all cached locations and upload generations for a program before linking or deleting it.
-     */
+    /** Retire the name while contexts still drawing with the previous executable retain their own reference. */
     synchronized long invalidate(int program) {
-        CompatProgramUniformState state = states.remove(program);
-        if (state != null) {
-            state.invalidate();
-        }
-
+        states.remove(program);
         long lifecycleEpoch = ++nextLifecycleEpoch;
         lifecycleEpochs.put(program, lifecycleEpoch);
         return lifecycleEpoch;
@@ -38,25 +31,19 @@ final class CompatProgramUniformStates {
      * @param lifecycleEpoch returned before the link began
      * @param locations in {@link CompatUniformManager} index order
      */
-    synchronized boolean storeLinkedProgram(int program, long lifecycleEpoch, int[] locations) {
+    synchronized CompatProgramUniformState storeLinkedProgram(int program, long lifecycleEpoch, int[] locations) {
         if (lifecycleEpochs.getOrDefault(program, 0L) != lifecycleEpoch) {
-            return false;
+            return null;
         }
 
-        boolean hasAny = false;
         for (int location : locations) {
             if (location != -1) {
-                hasAny = true;
-                break;
+                CompatProgramUniformState state = new CompatProgramUniformState(locations);
+                states.put(program, state);
+                return state;
             }
         }
-
-        if (hasAny) {
-            states.put(program, new CompatProgramUniformState(locations));
-            return true;
-        }
-
-        return false;
+        return null;
     }
 
     /**

@@ -184,7 +184,7 @@ class NativeBufferUploadTest {
     @Test
     void sharedCubeRelativeReferencesUseTheDrawPartBaseAcrossUploads() {
         final ShaderManager shaders = new ShaderManager(device);
-        final ComputeBinder compute = new ComputeBinder(frames, resources, shaders, new SamplerBinder(device, resources, shaders));
+        final ComputeBinder compute = new ComputeBinder(frames, resources, shaders, new SamplerBinder(device, resources));
         final SdlGpuCubeInstancesImpl stream = new SdlGpuCubeInstancesImpl(new SDLGPURenderBackend(), compute,
             resources, frames, ContextState::new,
             ignored -> {}, resources::deleteBuffer, 1024, device.getDriverName());

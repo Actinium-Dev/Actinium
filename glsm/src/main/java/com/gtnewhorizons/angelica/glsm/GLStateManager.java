@@ -1396,6 +1396,8 @@ public class GLStateManager {
 
     public static void glTexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type, ByteBuffer pixels) { GLSMTextures.glTexImage2D(target, level, internalformat, width, height, border, format, type, pixels); }
 
+    public static void glTexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type, ShortBuffer pixels) { GLSMTextures.glTexImage2D(target, level, internalformat, width, height, border, format, type, pixels); }
+
     public static void glTexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type, long pixels_buffer_offset) { GLSMTextures.glTexImage2D(target, level, internalformat, width, height, border, format, type, pixels_buffer_offset); }
 
             public static void glTexCoord1f(float s) { GLSMCurrentAttribs.glTexCoord1f(s); }
@@ -3176,14 +3178,41 @@ public class GLStateManager {
 
     public static void glUseProgram(int program) { GLSMPrograms.glUseProgram(program); }
 
-    // Missing GL commands from Mesa cross-check
-            public static void glTexImage1D(int target, int level, int internalformat, int width, int border, int format, int type, ByteBuffer pixels) { GLSMTextures.glTexImage1D(target, level, internalformat, width, border, format, type, pixels); }
+    public static void glTexImage1D(int target, int level, int internalformat, int width, int border, int format, int type, ByteBuffer pixels) { GLSMTextures.glTexImage1D(target, level, internalformat, width, border, format, type, pixels); }
 
-            public static void glTexImage3D(int target, int level, int internalformat, int width, int height, int depth, int border, int format, int type, ByteBuffer pixels) { GLSMTextures.glTexImage3D(target, level, internalformat, width, height, depth, border, format, type, pixels); }
+    public static void glTexImage1D(int target, int level, int internalformat, int width, int border, int format, int type, ShortBuffer pixels) { GLSMTextures.glTexImage1D(target, level, internalformat, width, border, format, type, pixels); }
 
-            public static void glTexImage3D(int target, int level, int internalformat, int width, int height, int depth, int border, int format, int type, IntBuffer pixels) { GLSMTextures.glTexImage3D(target, level, internalformat, width, height, depth, border, format, type, pixels); }
+    public static void glTexImage1D(int target, int level, int internalformat, int width, int border, int format, int type, IntBuffer pixels) { GLSMTextures.glTexImage1D(target, level, internalformat, width, border, format, type, pixels); }
 
-            public static void glTexSubImage1D(int target, int level, int xoffset, int width, int format, int type, ByteBuffer pixels) { GLSMTextures.glTexSubImage1D(target, level, xoffset, width, format, type, pixels); }
+    public static void glTexImage1D(int target, int level, int internalformat, int width, int border, int format, int type, FloatBuffer pixels) { GLSMTextures.glTexImage1D(target, level, internalformat, width, border, format, type, pixels); }
+
+    public static void glTexImage1D(int target, int level, int internalformat, int width, int border, int format, int type, DoubleBuffer pixels) { GLSMTextures.glTexImage1D(target, level, internalformat, width, border, format, type, pixels); }
+
+    public static void glTexImage1D(int target, int level, int internalformat, int width, int border, int format, int type, long pixelBufferOffset) { GLSMTextures.glTexImage1D(target, level, internalformat, width, border, format, type, pixelBufferOffset); }
+
+    public static void glTexImage3D(int target, int level, int internalformat, int width, int height, int depth, int border, int format, int type, ByteBuffer pixels) { GLSMTextures.glTexImage3D(target, level, internalformat, width, height, depth, border, format, type, pixels); }
+
+    public static void glTexImage3D(int target, int level, int internalformat, int width, int height, int depth, int border, int format, int type, IntBuffer pixels) { GLSMTextures.glTexImage3D(target, level, internalformat, width, height, depth, border, format, type, pixels); }
+
+    public static void glTexImage3D(int target, int level, int internalformat, int width, int height, int depth, int border, int format, int type, ShortBuffer pixels) { GLSMTextures.glTexImage3D(target, level, internalformat, width, height, depth, border, format, type, pixels); }
+
+    public static void glTexImage3D(int target, int level, int internalformat, int width, int height, int depth, int border, int format, int type, FloatBuffer pixels) { GLSMTextures.glTexImage3D(target, level, internalformat, width, height, depth, border, format, type, pixels); }
+
+    public static void glTexImage3D(int target, int level, int internalformat, int width, int height, int depth, int border, int format, int type, DoubleBuffer pixels) { GLSMTextures.glTexImage3D(target, level, internalformat, width, height, depth, border, format, type, pixels); }
+
+    public static void glTexImage3D(int target, int level, int internalformat, int width, int height, int depth, int border, int format, int type, long pixelBufferOffset) { GLSMTextures.glTexImage3D(target, level, internalformat, width, height, depth, border, format, type, pixelBufferOffset); }
+
+    public static void glTexSubImage1D(int target, int level, int xoffset, int width, int format, int type, ByteBuffer pixels) { GLSMTextures.glTexSubImage1D(target, level, xoffset, width, format, type, pixels); }
+
+    public static void glTexSubImage1D(int target, int level, int xoffset, int width, int format, int type, ShortBuffer pixels) { GLSMTextures.glTexSubImage1D(target, level, xoffset, width, format, type, pixels); }
+
+    public static void glTexSubImage1D(int target, int level, int xoffset, int width, int format, int type, IntBuffer pixels) { GLSMTextures.glTexSubImage1D(target, level, xoffset, width, format, type, pixels); }
+
+    public static void glTexSubImage1D(int target, int level, int xoffset, int width, int format, int type, FloatBuffer pixels) { GLSMTextures.glTexSubImage1D(target, level, xoffset, width, format, type, pixels); }
+
+    public static void glTexSubImage1D(int target, int level, int xoffset, int width, int format, int type, DoubleBuffer pixels) { GLSMTextures.glTexSubImage1D(target, level, xoffset, width, format, type, pixels); }
+
+    public static void glTexSubImage1D(int target, int level, int xoffset, int width, int format, int type, long pixelBufferOffset) { GLSMTextures.glTexSubImage1D(target, level, xoffset, width, format, type, pixelBufferOffset); }
 
     public static void glLineWidth(float width) { GLSMRasterizer.glLineWidth(width); }
 
@@ -3247,6 +3276,12 @@ public class GLStateManager {
 
     public static void glTexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, ByteBuffer pixels) { GLSMTextures.glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels); }
 
+    public static void glTexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, ShortBuffer pixels) { GLSMTextures.glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels); }
+
+    public static void glTexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, FloatBuffer pixels) { GLSMTextures.glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels); }
+
+    public static void glTexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, DoubleBuffer pixels) { GLSMTextures.glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels); }
+
     public static void glTexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, IntBuffer pixels) { GLSMTextures.glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels); }
 
     public static void glTexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, long pixels_buffer_offset) { GLSMTextures.glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels_buffer_offset); }
@@ -3259,7 +3294,17 @@ public class GLStateManager {
 
     public static void trimTextureStaging() { GLSMTextures.trimTextureStaging(); }
 
-            public static void glTexSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type, ByteBuffer pixels) { GLSMTextures.glTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels); }
+    public static void glTexSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type, ByteBuffer pixels) { GLSMTextures.glTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels); }
+
+    public static void glTexSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type, ShortBuffer pixels) { GLSMTextures.glTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels); }
+
+    public static void glTexSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type, IntBuffer pixels) { GLSMTextures.glTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels); }
+
+    public static void glTexSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type, FloatBuffer pixels) { GLSMTextures.glTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels); }
+
+    public static void glTexSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type, DoubleBuffer pixels) { GLSMTextures.glTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels); }
+
+    public static void glTexSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type, long pixelBufferOffset) { GLSMTextures.glTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixelBufferOffset); }
 
             public static void glCopyTexImage1D(int target, int level, int internalFormat, int x, int y, int width, int border) { GLSMTextures.glCopyTexImage1D(target, level, internalFormat, x, y, width, border); }
 
@@ -4069,9 +4114,9 @@ public class GLStateManager {
     /**
      * If a program has a fragment shader but no vertex shader, generate a passthrough vertex shader from the fragment's in declarations and attach it.
      */
-    static void generateVertexShaderIfNeeded(int program) {
+    static int generateVertexShaderIfNeeded(int program) {
         final int shaderCount = RENDER_BACKEND.getProgrami(program, GL20.GL_ATTACHED_SHADERS);
-        if (shaderCount == 0 || shaderCount > SHADER_BUF.capacity()) return;
+        if (shaderCount == 0 || shaderCount > SHADER_BUF.capacity()) return 0;
 
         SHADER_BUF.clear().limit(shaderCount);
         RENDER_BACKEND.getAttachedShaders(program, null, SHADER_BUF);
@@ -4089,10 +4134,9 @@ public class GLStateManager {
             }
         }
 
-        if (hasVertex || fragmentShader == 0) return;
+        if (hasVertex || fragmentShader == 0) return 0;
 
-        final String fragSource = RENDER_BACKEND.getShaderSource(fragmentShader, 65536);
-        final String vertSource = CompatShaderTransformer.generatePassthroughVertexShader(fragSource);
+        final String vertSource = GLSMPrograms.passthroughVertexSource(fragmentShader);
 
         final int vertShader = RENDER_BACKEND.createShader(GL20.GL_VERTEX_SHADER);
         try {
@@ -4101,10 +4145,11 @@ public class GLStateManager {
             if (RENDER_BACKEND.getShaderi(vertShader, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
                 final String log = RENDER_BACKEND.getShaderInfoLog(vertShader, 8192);
                 LOGGER.warn("CompatShaderTransformer: Generated passthrough vertex shader failed to compile:\n{}\nSource:\n{}", log, vertSource);
-                return;
+                return 0;
             }
             LOGGER.debug("CompatShaderTransformer: Generated passthrough vertex shader for fragment-only program {}", program);
             RENDER_BACKEND.attachShader(program, vertShader);
+            return vertShader;
         } finally {
             RENDER_BACKEND.deleteShader(vertShader);
         }

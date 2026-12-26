@@ -31,6 +31,7 @@ public final class SpirvPatcher {
     private SpirvPatcher() {}
 
     public static <M> M remap(ByteBuffer spirv, BindingPolicy<M> policy, int glShaderType) {
+        policy.prepareModule(spirv);
         final BindingAssignment<M> assignment = SpirvReflector.withSpvc(spirv, null, (compiler, resources, stack) -> {
             if (glShaderType == GL20.GL_FRAGMENT_SHADER) {
                 final IntOpenHashSet inactive = new IntOpenHashSet();

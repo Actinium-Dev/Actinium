@@ -87,6 +87,10 @@ class StubRenderBackend extends RenderBackend {
     @Override public void texImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, FloatBuffer pixels) { throw new UnsupportedOperationException(); }
     @Override public void texImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, IntBuffer pixels) { throw new UnsupportedOperationException(); }
     @Override public void texImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, long pixelBufferOffset) { throw new UnsupportedOperationException(); }
+    @Override public void texImage1D(int target, int level, int internalFormat, int width, int border, int format, int type, long pixelBufferOffset) { throw new UnsupportedOperationException(); }
+    @Override public void texImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, long pixelBufferOffset) { throw new UnsupportedOperationException(); }
+    @Override public void texSubImage1D(int target, int level, int xoffset, int width, int format, int type, long pboOffset) { throw new UnsupportedOperationException(); }
+    @Override public void texSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type, long pboOffset) { throw new UnsupportedOperationException(); }
     @Override public void texSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, ByteBuffer pixels) { throw new UnsupportedOperationException(); }
     @Override public void texSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, IntBuffer pixels) { throw new UnsupportedOperationException(); }
     @Override public void copyTexSubImage2D(int target, int level, int xoffset, int yoffset, int x, int y, int width, int height) { throw new UnsupportedOperationException(); }

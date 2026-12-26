@@ -535,6 +535,7 @@ tasks.named('preRunServer').configure {
 tasks.named('assemble').configure {
     dependsOn productionJar
     dependsOn ':moltenvk:distJar'
+    dependsOn ':kosmickrisp:distJar'
 }
 
 tasks.named('runServer', JavaExec).configure {

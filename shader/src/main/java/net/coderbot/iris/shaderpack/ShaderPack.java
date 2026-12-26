@@ -20,6 +20,7 @@ import net.coderbot.iris.Iris;
 import net.coderbot.iris.features.FeatureFlags;
 import net.coderbot.iris.gl.buffer.ShaderStorageInfo;
 import net.coderbot.iris.gl.image.ImageInformation;
+import net.coderbot.iris.gl.shader.ShaderCompileException;
 import net.coderbot.iris.gl.texture.PixelFormat;
 import net.coderbot.iris.gl.texture.PixelType;
 import net.coderbot.iris.gl.texture.TextureDefinition;
@@ -92,6 +93,7 @@ public class ShaderPack {
 
 	private final ProgramSet base;
 	private final Set<FeatureFlags> activeFeatures;
+	@Getter private final List<String> missingFeatures;
 
 	private final Map<String, String> dimensionMap;
     private final Object2ObjectLinkedOpenHashMap<String, ProgramSet> dimensionProgramSets;
@@ -185,8 +187,8 @@ public class ShaderPack {
 
 			// Scan for all world{ID} folders to support old OptiFine packs with dimension IDs
             Set<String> foundFolders = new ObjectOpenHashSet<>();
-			try {
-				Files.list(root)
+			try (var paths = Files.list(root)) {
+				paths
 					.filter(Files::isDirectory)
 					.map(Path::getFileName)
 					.map(Path::toString)
@@ -230,11 +232,10 @@ public class ShaderPack {
 		this.sourceFiles = starts.build();
 		IncludeGraph graph = new IncludeGraph(root, sourceFiles);
 		if (!graph.getFailures().isEmpty()) {
-			graph.getFailures().forEach((path, error) -> {
-				Iris.logger.error("{}", error.toString());
-			});
-
-			throw new IOException("Failed to resolve some #include directives, see previous messages for details");
+			var failures = graph.getFailures().values();
+			String log = failures.stream().map(Object::toString).collect(Collectors.joining("\n"));
+			throw new IOException("Failed to resolve #include directives",
+				new ShaderCompileException(failures.iterator().next().getFile(), log));
 		}
 
 		final String shaderPropertiesSource = readProperties(root, "shaders.properties");
@@ -288,11 +289,9 @@ public class ShaderPack {
 			activeFeatures.add(FeatureFlags.getValue(flag));
 		}
 
-		List<FeatureFlags> invalidFlagList = shaderProperties.getRequiredFeatureFlags().stream().filter(FeatureFlags::isInvalid).map(FeatureFlags::getValue).collect(Collectors.toList());
-		List<String> invalidFeatureFlags = invalidFlagList.stream().map(FeatureFlags::getHumanReadableName).collect(Collectors.toList());
-
-		if (!invalidFeatureFlags.isEmpty()) {
-			throw new IOException("Unsupported required shader pack features: " + invalidFeatureFlags);
+		this.missingFeatures = FeatureFlags.missingFeatures(shaderProperties.getRequiredFeatureFlags());
+		if (!missingFeatures.isEmpty()) {
+			Iris.logger.warn("Shader pack requires unsupported features: " + String.join(", ", missingFeatures));
 		}
 
 		this.profiles = ProfileSet.fromTree(shaderProperties.getProfiles(), this.shaderPackOptions.getOptionSet());
@@ -981,7 +980,14 @@ public class ShaderPack {
 			}
 		}
 
-		return path -> preprocessed.containsKey(path) ? preprocessed.get(path) : sourceProvider.apply(path);
+		return path -> {
+			if (preprocessed.containsKey(path)) return preprocessed.get(path);
+			try {
+				return sourceProvider.apply(path);
+			} catch (RuntimeException e) {
+				throw ShaderCompileException.wrap(path.getPathString(), e);
+			}
+		};
 	}
 
     public Optional<CustomTextureData> getCustomNoiseTexture() {
