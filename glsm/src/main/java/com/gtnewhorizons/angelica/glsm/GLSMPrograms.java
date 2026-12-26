@@ -239,7 +239,16 @@ public final class GLSMPrograms {
     }
 
     public static int glCreateProgram() {
+        GLStateManager.requireContext("glCreateProgram");
         final int program = RENDER_BACKEND.createProgram();
+        if (program != 0 && ctx().activeProgram == program) {
+            final var paused = DisplayListManager.pauseRecording();
+            try {
+                glUseProgram(0);
+            } finally {
+                if (paused != null) DisplayListManager.resumeRecording(paused);
+            }
+        }
         if (program != 0) CompatUniformManager.beforeLinkProgram(program);
         CaptureResources.created("program", program);
         programLifetimeGeneration++;

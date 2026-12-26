@@ -131,7 +131,7 @@ public class DSAARB extends DSAUnsupported {
 
     @Override
     public int createFramebuffer() {
-        return RENDER_BACKEND.createFramebuffers();
+        return GLSMFramebuffer.resetReissuedFramebuffer(RENDER_BACKEND.createFramebuffers());
     }
 
     @Override

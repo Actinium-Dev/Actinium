@@ -170,7 +170,7 @@ public final class GLSMDepthStencilAlpha {
             }
         }
         final boolean caching = isCachingEnabled();
-        if (BYPASS_CACHE || !caching || ctx().stencilState.getFuncFront() != func || ctx().stencilState.getRefFront() != ref || ctx().stencilState.getValueMaskFront() != mask) {
+        if (BYPASS_CACHE || !caching || stencilFuncDiffers(GL11.GL_FRONT_AND_BACK, func, ref, mask)) {
             if (!isCompareFunc(func)) {
                 recordError(GL11.GL_INVALID_ENUM);
                 return;
@@ -193,7 +193,7 @@ public final class GLSMDepthStencilAlpha {
             }
         }
         final boolean caching = isCachingEnabled();
-        if (BYPASS_CACHE || !caching || ctx().stencilState.getWriteMaskFront() != mask) {
+        if (BYPASS_CACHE || !caching || stencilMaskDiffers(GL11.GL_FRONT_AND_BACK, mask)) {
             beforeUncapturedStateChange();
             if (caching) {
                 mod(ctx().stencilState).setWriteMask(mask);
@@ -212,7 +212,7 @@ public final class GLSMDepthStencilAlpha {
             }
         }
         final boolean caching = isCachingEnabled();
-        if (BYPASS_CACHE || !caching || ctx().stencilState.getFailOpFront() != fail || ctx().stencilState.getZFailOpFront() != zfail || ctx().stencilState.getZPassOpFront() != zpass) {
+        if (BYPASS_CACHE || !caching || stencilOpDiffers(GL11.GL_FRONT_AND_BACK, fail, zfail, zpass)) {
             if (!isStencilOp(fail) || !isStencilOp(zfail) || !isStencilOp(zpass)) {
                 recordError(GL11.GL_INVALID_ENUM);
                 return;
@@ -243,6 +243,12 @@ public final class GLSMDepthStencilAlpha {
         }
     }
 
+    private static boolean stencilFuncDiffers(int face, int func, int ref, int mask) {
+        final StencilStateStack state = ctx().stencilState;
+        return (face != GL11.GL_BACK && (state.getFuncFront() != func || state.getRefFront() != ref || state.getValueMaskFront() != mask))
+            || (face != GL11.GL_FRONT && (state.getFuncBack() != func || state.getRefBack() != ref || state.getValueMaskBack() != mask));
+    }
+
     public static void glStencilFuncSeparate(int face, int func, int ref, int mask) {
         final RecordMode mode = DisplayListManager.getRecordMode();
         if (mode != RecordMode.NONE) {
@@ -256,16 +262,7 @@ public final class GLSMDepthStencilAlpha {
             return;
         }
         final boolean caching = isCachingEnabled();
-        boolean needsUpdate = BYPASS_CACHE || !caching;
-        if (!needsUpdate) {
-            if (face == GL11.GL_FRONT || face == GL11.GL_FRONT_AND_BACK) {
-                needsUpdate = ctx().stencilState.getFuncFront() != func || ctx().stencilState.getRefFront() != ref || ctx().stencilState.getValueMaskFront() != mask;
-            }
-            if (!needsUpdate && (face == GL11.GL_BACK || face == GL11.GL_FRONT_AND_BACK)) {
-                needsUpdate = ctx().stencilState.getFuncBack() != func || ctx().stencilState.getRefBack() != ref || ctx().stencilState.getValueMaskBack() != mask;
-            }
-        }
-        if (needsUpdate) {
+        if (BYPASS_CACHE || !caching || stencilFuncDiffers(face, func, ref, mask)) {
             beforeUncapturedStateChange();
             if (caching) {
                 if (face == GL11.GL_FRONT || face == GL11.GL_FRONT_AND_BACK) {
@@ -283,6 +280,12 @@ public final class GLSMDepthStencilAlpha {
         }
     }
 
+    private static boolean stencilMaskDiffers(int face, int mask) {
+        final StencilStateStack state = ctx().stencilState;
+        return (face != GL11.GL_BACK && (state.getWriteMaskFront() != mask))
+            || (face != GL11.GL_FRONT && (state.getWriteMaskBack() != mask));
+    }
+
     public static void glStencilMaskSeparate(int face, int mask) {
         final RecordMode mode = DisplayListManager.getRecordMode();
         if (mode != RecordMode.NONE) {
@@ -296,16 +299,7 @@ public final class GLSMDepthStencilAlpha {
             return;
         }
         final boolean caching = isCachingEnabled();
-        boolean needsUpdate = BYPASS_CACHE || !caching;
-        if (!needsUpdate) {
-            if (face == GL11.GL_FRONT || face == GL11.GL_FRONT_AND_BACK) {
-                needsUpdate = ctx().stencilState.getWriteMaskFront() != mask;
-            }
-            if (!needsUpdate && (face == GL11.GL_BACK || face == GL11.GL_FRONT_AND_BACK)) {
-                needsUpdate = ctx().stencilState.getWriteMaskBack() != mask;
-            }
-        }
-        if (needsUpdate) {
+        if (BYPASS_CACHE || !caching || stencilMaskDiffers(face, mask)) {
             beforeUncapturedStateChange();
             if (caching) {
                 if (face == GL11.GL_FRONT || face == GL11.GL_FRONT_AND_BACK) {
@@ -317,6 +311,12 @@ public final class GLSMDepthStencilAlpha {
             }
             RENDER_BACKEND.stencilMaskSeparate(face, mask);
         }
+    }
+
+    private static boolean stencilOpDiffers(int face, int sfail, int dpfail, int dppass) {
+        final StencilStateStack state = ctx().stencilState;
+        return (face != GL11.GL_BACK && (state.getFailOpFront() != sfail || state.getZFailOpFront() != dpfail || state.getZPassOpFront() != dppass))
+            || (face != GL11.GL_FRONT && (state.getFailOpBack() != sfail || state.getZFailOpBack() != dpfail || state.getZPassOpBack() != dppass));
     }
 
     public static void glStencilOpSeparate(int face, int sfail, int dpfail, int dppass) {
@@ -332,16 +332,7 @@ public final class GLSMDepthStencilAlpha {
             return;
         }
         final boolean caching = isCachingEnabled();
-        boolean needsUpdate = BYPASS_CACHE || !caching;
-        if (!needsUpdate) {
-            if (face == GL11.GL_FRONT || face == GL11.GL_FRONT_AND_BACK) {
-                needsUpdate = ctx().stencilState.getFailOpFront() != sfail || ctx().stencilState.getZFailOpFront() != dpfail || ctx().stencilState.getZPassOpFront() != dppass;
-            }
-            if (!needsUpdate && (face == GL11.GL_BACK || face == GL11.GL_FRONT_AND_BACK)) {
-                needsUpdate = ctx().stencilState.getFailOpBack() != sfail || ctx().stencilState.getZFailOpBack() != dpfail || ctx().stencilState.getZPassOpBack() != dppass;
-            }
-        }
-        if (needsUpdate) {
+        if (BYPASS_CACHE || !caching || stencilOpDiffers(face, sfail, dpfail, dppass)) {
             beforeUncapturedStateChange();
             if (caching) {
                 if (face == GL11.GL_FRONT || face == GL11.GL_FRONT_AND_BACK) {

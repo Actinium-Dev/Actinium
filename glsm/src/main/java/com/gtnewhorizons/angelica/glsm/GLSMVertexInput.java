@@ -238,6 +238,12 @@ public final class GLSMVertexInput {
 
     public static void glDeleteVertexArrays(int array) {
         rejectExitCapture();
+        forgetVertexArray(array);
+        RENDER_BACKEND.deleteVertexArrays(array);
+        CaptureResources.deleted("vertex_array", array);
+    }
+
+    private static void forgetVertexArray(int array) {
         final GLContextState glCtx = ctx();
         glCtx.vaos.onDeleteVertexArray(array);
         if (array == glCtx.boundVAO) {
@@ -245,8 +251,6 @@ public final class GLSMVertexInput {
             glCtx.vaos.onBindVertexArrayPre(glCtx.defaultVAO);
             RENDER_BACKEND.bindVertexArray(glCtx.defaultVAO);
         }
-        RENDER_BACKEND.deleteVertexArrays(array);
-        CaptureResources.deleted("vertex_array", array);
     }
 
     public static void glDeleteVertexArrays(IntBuffer arrays) {
@@ -258,9 +262,10 @@ public final class GLSMVertexInput {
     }
 
     public static int glGenVertexArrays() {
+        GLStateManager.requireContext("glGenVertexArrays");
         final int array = RENDER_BACKEND.genVertexArrays();
         CaptureResources.created("vertex_array", array);
-        ctx().vaos.onDeleteVertexArray(array);
+        if (array != 0) forgetVertexArray(array);
         return array;
     }
 

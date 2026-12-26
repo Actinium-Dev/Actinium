@@ -2886,9 +2886,10 @@ public class GLStateManager {
             case GL11.GL_TEXTURE_MAG_FILTER -> info.getMagFilter();
             case GL11.GL_TEXTURE_WRAP_S -> info.getWrapS();
             case GL11.GL_TEXTURE_WRAP_T -> info.getWrapT();
+            case GL12.GL_TEXTURE_BASE_LEVEL -> info.getBaseLevel();
             case GL12.GL_TEXTURE_MAX_LEVEL -> info.getMaxLevel();
-            case GL12.GL_TEXTURE_MIN_LOD -> info.getMinLod();
-            case GL12.GL_TEXTURE_MAX_LOD -> info.getMaxLod();
+            case GL12.GL_TEXTURE_MIN_LOD -> LegacyQueries.lround(info.getMinLod());
+            case GL12.GL_TEXTURE_MAX_LOD -> LegacyQueries.lround(info.getMaxLod());
             default -> {
                 if (isRecordingDisplayList()) {
                     throw new IllegalStateException(String.format(

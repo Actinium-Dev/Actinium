@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.lwjgl.BufferUtils;
@@ -10,6 +11,23 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30;
 
 class NativeMipSamplingTest extends MipSamplingFixture {
+    @Test
+    void floatMaxLevelAndFilterChangesReachTheSampledMipChain() {
+        images(GL30.GL_R32F);
+        int program = sampledProgram(Stage.FRAGMENT, "uniform sampler2D src;",
+            "vec4(textureLod(src, vec2(.5), 1.25).r, textureLod(src, vec2(.5), 6).r, 0, 1)");
+        backend.uniform1i(backend.getUniformLocation(program, "src"), 0);
+        backend.texParameterf(TARGET, GL12.GL_TEXTURE_MAX_LEVEL, 1.5f);
+        assertSample(Stage.FRAGMENT, .125f, .625f);
+        backend.texParameterf(TARGET, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST_MIPMAP_LINEAR);
+        backend.texParameterf(TARGET, GL12.GL_TEXTURE_MAX_LOD, 1.5f);
+        assertSample(Stage.FRAGMENT, .25f, .375f);
+        backend.texParameteri(TARGET, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST_MIPMAP_NEAREST);
+        backend.texParameteri(TARGET, GL12.GL_TEXTURE_MAX_LOD, 1000);
+        backend.texParameteri(TARGET, GL12.GL_TEXTURE_MAX_LEVEL, 1000);
+        assertSample(Stage.FRAGMENT, .125f, .375f);
+    }
+
     @ParameterizedTest
     @EnumSource(value = Stage.class, names = {"VERTEX", "FRAGMENT"})
     void imageUnitsStartAtZeroUnlessAnExplicitBindingOverridesIt(Stage stage) {

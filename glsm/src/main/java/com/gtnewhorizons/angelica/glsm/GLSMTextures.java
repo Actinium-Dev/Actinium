@@ -1098,9 +1098,20 @@ public final class GLSMTextures {
                 || pname == GL11.GL_TEXTURE_WRAP_S || pname == GL11.GL_TEXTURE_WRAP_T) {
             return updateTexParameteriCache(info, pname, (int) param);
         }
+        if (pname == GL12.GL_TEXTURE_BASE_LEVEL || pname == GL12.GL_TEXTURE_MAX_LEVEL) {
+            return updateTexParameteriCache(info, pname, LegacyQueries.lround(param));
+        }
         if (!acceptTexParameter(GL11.GL_TEXTURE_2D, pname, (int) param)) return false;
         if (info == null) return true;
         switch (pname) {
+            case GL12.GL_TEXTURE_MIN_LOD -> {
+                if (info.getMinLod() == param && isCachingEnabled()) return false;
+                info.setMinLod(param);
+            }
+            case GL12.GL_TEXTURE_MAX_LOD -> {
+                if (info.getMaxLod() == param && isCachingEnabled()) return false;
+                info.setMaxLod(param);
+            }
             case EXTTextureFilterAnisotropic.GL_TEXTURE_MAX_ANISOTROPY_EXT -> {
                 if (info.getMaxAnisotropy() == param && isCachingEnabled()) return false;
                 info.setMaxAnisotropy(param);
@@ -1140,6 +1151,10 @@ public final class GLSMTextures {
             }
 
             return switch (pname) {
+                case GL12.GL_TEXTURE_BASE_LEVEL -> info.getBaseLevel();
+                case GL12.GL_TEXTURE_MAX_LEVEL -> info.getMaxLevel();
+                case GL12.GL_TEXTURE_MIN_LOD -> info.getMinLod();
+                case GL12.GL_TEXTURE_MAX_LOD -> info.getMaxLod();
                 case EXTTextureFilterAnisotropic.GL_TEXTURE_MAX_ANISOTROPY_EXT -> info.getMaxAnisotropy();
                 case GL14.GL_TEXTURE_LOD_BIAS -> info.getLodBias();
                 default -> {
@@ -1175,19 +1190,26 @@ public final class GLSMTextures {
         gpuCheckpoint(GpuCommandType.CLEAR_TEX_IMAGE);
     }
 
-    public static int glGenSamplers() { return RENDER_BACKEND.genSamplers(); }
+    public static int glGenSamplers() {
+        requireContext("glGenSamplers");
+        return RenderSystem.newSampler();
+    }
 
     public static void glGenSamplers(IntBuffer samplers) {
         requireContext("glGenSamplers");
-        for (int i = samplers.position(); i < samplers.limit(); i++) samplers.put(i, RENDER_BACKEND.genSamplers());
+        for (int i = samplers.position(); i < samplers.limit(); i++) samplers.put(i, RenderSystem.newSampler());
     }
 
     public static void glGenSamplers(int[] samplers) {
         requireContext("glGenSamplers");
-        for (int i = 0; i < samplers.length; i++) samplers[i] = RENDER_BACKEND.genSamplers();
+        for (int i = 0; i < samplers.length; i++) samplers[i] = RenderSystem.newSampler();
     }
 
-    public static void glDeleteSamplers(int sampler) { rejectExitCapture(); RENDER_BACKEND.deleteSamplers(sampler); }
+    public static void glDeleteSamplers(int sampler) {
+        rejectExitCapture();
+        RENDER_BACKEND.deleteSamplers(sampler);
+        RenderSystem.forgetSampler(sampler);
+    }
 
     public static void glDeleteSamplers(IntBuffer samplers) {
         for (int i = samplers.position(); i < samplers.limit(); i++) glDeleteSamplers(samplers.get(i));

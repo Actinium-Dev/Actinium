@@ -1332,13 +1332,16 @@ public class SDLGPURenderBackend extends RenderBackend {
         polygonOffsetClamp(factor, units, 0.0f);
     }
 
+    private static final float DEPTH_BIAS_PER_OFFSET_UNIT = 2.0f;
+
     @Override
     public void polygonOffsetClamp(float factor, float units, float clamp) {
         final ContextState cs = s();
-        if (factor == cs.pipeline.depthBiasSlopeFactor && units == cs.pipeline.depthBiasConstant && clamp == cs.pipeline.depthBiasClamp)
+        final float constant = units * DEPTH_BIAS_PER_OFFSET_UNIT;
+        if (factor == cs.pipeline.depthBiasSlopeFactor && constant == cs.pipeline.depthBiasConstant && clamp == cs.pipeline.depthBiasClamp)
             return;
         cs.pipeline.depthBiasSlopeFactor = factor;
-        cs.pipeline.depthBiasConstant = units;
+        cs.pipeline.depthBiasConstant = constant;
         cs.pipeline.depthBiasClamp = clamp;
         cs.pipeline.markOutputDirty();
     }
@@ -1419,7 +1422,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void clear(int mask) {
         final ContextState st = s();
-        if (!frameManager.isFrameActive()) return;
+        if (st.rasterizerDiscard || !frameManager.isFrameActive()) return;
         boolean wantColor = (mask & GL11.GL_COLOR_BUFFER_BIT) != 0;
         boolean wantDepth = (mask & GL11.GL_DEPTH_BUFFER_BIT) != 0;
         boolean wantStencil = (mask & GL11.GL_STENCIL_BUFFER_BIT) != 0;

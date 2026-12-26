@@ -1123,6 +1123,7 @@ public final class GLSMDraws {
 
     private static void pushDebugGroup(int source, int id, CharSequence message, int bytes) {
         rejectExitCapture();
+        if (!GLStateManager.isMainThread() && !RENDER_BACKEND.hasContextOnThread()) return;
         if (source != GL43.GL_DEBUG_SOURCE_APPLICATION && source != GL43.GL_DEBUG_SOURCE_THIRD_PARTY) {
             recordError(GL11.GL_INVALID_ENUM);
             return;
@@ -1142,6 +1143,7 @@ public final class GLSMDraws {
 
     public static void glPopDebugGroup() {
         rejectExitCapture();
+        if (!GLStateManager.isMainThread() && !RENDER_BACKEND.hasContextOnThread()) return;
         final GLContextState glCtx = ctx();
         if (glCtx.debugGroupDepth == 0) {
             recordError(GL11.GL_STACK_UNDERFLOW);
