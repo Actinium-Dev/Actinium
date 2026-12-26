@@ -58,6 +58,23 @@ class GLSM_IndexedBufferQuery_GLTest extends GLStateManagerIntegrationFixture {
                 GL30.GL_TRANSFORM_FEEDBACK_BUFFER_SIZE, GL30.GL_MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS, 0));
     }
 
+    @Test
+    void unsupportedTargetsReportOneErrorWithoutQueryingTheDriver() {
+        var caps = GL.getCapabilities();
+        boolean storage = caps.OpenGL43 || caps.GL_ARB_shader_storage_buffer_object;
+        boolean atomic = caps.OpenGL42 || caps.GL_ARB_shader_atomic_counters;
+        assumeTrue(!storage || !atomic);
+        if (!storage) assertUnsupportedBinding(GL43.GL_SHADER_STORAGE_BUFFER);
+        if (!atomic) assertUnsupportedBinding(GL42.GL_ATOMIC_COUNTER_BUFFER);
+    }
+
+    private static void assertUnsupportedBinding(int target) {
+        GLSMBuffers.glBindBufferBase(target, 0, 0);
+        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        assertEquals(GL11.GL_INVALID_VALUE, GLSMQueries.glGetError());
+        assertEquals(GL11.GL_NO_ERROR, GLSMQueries.glGetError());
+    }
+
     @ParameterizedTest
     @MethodSource("indexedTargets")
     void rangeQueriesPreserveBothBindingsOnErrorsAndClearOnDelete(IndexedTarget t) {

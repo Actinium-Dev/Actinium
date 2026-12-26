@@ -154,7 +154,7 @@ public class RenderSystem {
         supportsImageLoadStore = glesVersion >= 310 || GLStateManager.capabilities.OpenGL42
                 || GLStateManager.capabilities.GL_ARB_shader_image_load_store
                 || GLStateManager.capabilities.GL_EXT_shader_image_load_store;
-        supportsSSBO = glesVersion >= 310 || GLStateManager.capabilities.OpenGL43 || GLStateManager.capabilities.GL_ARB_shader_storage_buffer_object;
+        supportsSSBO = supportsIndexedBufferTarget(GL43.GL_SHADER_STORAGE_BUFFER);
         supportsBufferStorage = !isGLES && (GLStateManager.capabilities.OpenGL44 || GLStateManager.capabilities.GL_ARB_buffer_storage);
         supportsClearTexture = isGLES || GLStateManager.capabilities.OpenGL44 || GLStateManager.capabilities.GL_ARB_clear_texture;
         supportsStencilTexturing = glesVersion >= 310 || GLStateManager.capabilities.OpenGL43 || GLStateManager.capabilities.GL_ARB_stencil_texturing;
@@ -534,6 +534,21 @@ public class RenderSystem {
 
     public static boolean supportsSSBO() {
         return supportsSSBO;
+    }
+
+    static boolean supportsIndexedBufferTarget(int target) {
+        if (target != GL43.GL_SHADER_STORAGE_BUFFER && target != GL42.GL_ATOMIC_COUNTER_BUFFER) return true;
+        if (isGLES()) return glesVersion >= 310;
+        // Indexed bindings can be queried before renderer initialization.
+        final ContextCapabilities caps = GLStateManager.capabilities;
+        if (target == GL43.GL_SHADER_STORAGE_BUFFER) {
+            return caps != null
+                ? caps.OpenGL43 || caps.GL_ARB_shader_storage_buffer_object
+                : LWJGL.isOpenGLVersionSupported(4, 3) || LWJGL.isExtensionSupported(GLExtension.ARB_shader_storage_buffer_object);
+        }
+        return caps != null
+            ? caps.OpenGL42 || caps.GL_ARB_shader_atomic_counters
+            : LWJGL.isOpenGLVersionSupported(4, 2) || LWJGL.isExtensionSupported(GLExtension.ARB_shader_atomic_counters);
     }
 
     public static boolean supportsBufferStorage() {

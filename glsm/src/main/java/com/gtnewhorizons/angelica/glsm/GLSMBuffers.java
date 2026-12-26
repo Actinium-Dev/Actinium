@@ -661,6 +661,9 @@ public final class GLSMBuffers {
     private record IndexedLimits(int count, int offsetAlignment, int sizeAlignment) {}
 
     private static IndexedLimits loadIndexedLimits(int target) {
+        if (!RenderSystem.supportsIndexedBufferTarget(target)) {
+            return new IndexedLimits(0, 1, 1);
+        }
         return switch (target) {
             case GL31.GL_UNIFORM_BUFFER -> new IndexedLimits(RENDER_BACKEND.getInteger(GL31.GL_MAX_UNIFORM_BUFFER_BINDINGS),
                 RENDER_BACKEND.getInteger(GL31.GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT), 1);

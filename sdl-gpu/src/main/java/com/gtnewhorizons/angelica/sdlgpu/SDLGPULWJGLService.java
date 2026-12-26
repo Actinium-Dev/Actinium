@@ -75,6 +75,7 @@ public final class SDLGPULWJGLService implements LWJGLService {
                  KHR_debug
                  -> true;
             case ARB_timer_query,
+                 ARB_shader_atomic_counters,
                  ARB_debug_output,
                  AMD_debug_output,
                  ARB_compatibility,
