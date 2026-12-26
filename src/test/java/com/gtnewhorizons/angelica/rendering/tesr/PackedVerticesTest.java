@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.rendering.tesr;
 
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraft.client.renderer.vertex.VertexFormat;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL11;
 
@@ -16,6 +17,27 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PackedVerticesTest {
+    @Test
+    void itemVerticesMatchTheFormatWalkerWhenReusingALightmappedBuffer() {
+        final SharedVertexLayout.PackedVertices vertices = new SharedVertexLayout.PackedVertices();
+        final BufferBuilder buffer = new BufferBuilder(256);
+        buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.BLOCK);
+        buffer.pos(1, 2, 3).color(40, 50, 60, 70).tex(0.5, 0.75).lightmap(128, 240).endVertex();
+        buffer.pos(4, 5, 6).color(10, 20, 30, 40).tex(0.0, 0.25).lightmap(160, 224).endVertex();
+        final int[] previous = borrow(vertices, buffer);
+        vertices.reset();
+        buffer.finishDrawing();
+
+        buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.ITEM);
+        buffer.pos(-1.25, 2, 3).color(23, 45, 67, 89).tex(0.5, 0.25).normal(0, -1, 0).endVertex();
+        buffer.pos(4, 5.75, -6).color(255, 254, 253, 252).tex(0.125, 1).normal(1, 0, -1).endVertex();
+        final int[] expected = new int[previous.length];
+        SharedVertexLayout.pack(buffer.getByteBuffer(), new VertexFormat(DefaultVertexFormats.ITEM),
+            buffer.getVertexCount(), expected);
+        assertSame(previous, borrow(vertices, buffer));
+        assertArrayEquals(expected, previous);
+    }
+
     @Test
     void consecutiveEqualSizedDrawsReuseCapacityAndReplaceTheirContents() {
         final SharedVertexLayout.PackedVertices vertices = new SharedVertexLayout.PackedVertices();

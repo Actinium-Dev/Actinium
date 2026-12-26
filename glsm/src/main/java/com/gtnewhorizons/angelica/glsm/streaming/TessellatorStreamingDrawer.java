@@ -769,16 +769,23 @@ public class TessellatorStreamingDrawer {
         repackCapacity = newCapacity;
     }
 
-    /**
-     * Copies the built-in layouts in their registered element order. Custom formats keep their writers.
-     */
     static int packRawVertices(IntBuffer destination, int[] rawBuffer, int rawBufferIndex, int flags) {
         if (!supportsRawPacking(flags)) {
             return -1;
         }
 
         destination.clear();
-        if (flags == VertexFlags.COLOR_BIT) {
+        if (flags == (VertexFlags.TEXTURE_BIT | VertexFlags.COLOR_BIT | VertexFlags.NORMAL_BIT)) {
+            for (int index = 0; index < rawBufferIndex; index += RAW_VERTEX_STRIDE_INTS) {
+                destination.put(rawBuffer[index])
+                    .put(rawBuffer[index + 1])
+                    .put(rawBuffer[index + 2])
+                    .put(rawBuffer[index + 3])
+                    .put(rawBuffer[index + 4])
+                    .put(rawBuffer[index + 5])
+                    .put(rawBuffer[index + 6]);
+            }
+        } else if (flags == VertexFlags.COLOR_BIT) {
             for (int index = 0; index < rawBufferIndex; index += RAW_VERTEX_STRIDE_INTS) {
                 destination.put(rawBuffer, index, 3);
                 destination.put(rawBuffer[index + 5]);

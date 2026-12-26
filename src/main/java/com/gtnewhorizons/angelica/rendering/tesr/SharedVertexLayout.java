@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.client.renderer.vertex.VertexFormatElement;
 
@@ -9,12 +10,6 @@ import java.util.Arrays;
 /**
  * Converts vanilla vertex storage into the shared eight-int layout the batched entity and block
  * entity draws read.
- *
- * <p>Vanilla stores each vertex in the element order and stride of the active format, which is
- * usually not the shared layout: {@code POSITION_TEX_NORMAL} is six ints, {@code BLOCK} is seven
- * with the colour before the texture coordinate. Every attribute therefore has to be copied into
- * its fixed slot. Reading the vanilla bytes as if they were already eight-int vertices would shift
- * the texture coordinate into the colour slot and the normal into the lightmap slot.</p>
  *
  * <table>
  *   <caption>Per-vertex int slots</caption>
@@ -72,6 +67,10 @@ public final class SharedVertexLayout {
             return;
         }
         final int stride = format.getSize();
+        if (format == DefaultVertexFormats.ITEM && stride == 7 * Integer.BYTES) {
+            packItem(source, vertexCount, destination, clearMissing);
+            return;
+        }
         int elementOffset = 0;
         int writtenSlots = 0;
         for (int i = 0, n = format.getElementCount(); i < n; i++) {
@@ -106,9 +105,7 @@ public final class SharedVertexLayout {
                 writtenSlots |= 0b01000000;
                 for (int vertex = 0; vertex < vertexCount; vertex++) {
                     final int at = vertex * stride + offsetInVertex;
-                    destination[vertex * VERTEX_INTS + NORMAL] = (source.get(at) & 0xFF)
-                        | (source.get(at + 1) & 0xFF) << 8
-                        | (source.get(at + 2) & 0xFF) << 16;
+                    destination[vertex * VERTEX_INTS + NORMAL] = readNormal(source, at);
                 }
             } else if (usage == VertexFormatElement.EnumUsage.UV && element.getIndex() == 1) {
                 writtenSlots |= 0b10000000;
@@ -127,6 +124,26 @@ public final class SharedVertexLayout {
                 }
             }
         }
+    }
+
+    /** ITEM stores color before UV and has no lightmap. Read each vertex in one pass. */
+    private static void packItem(ByteBuffer source, int vertexCount, int[] destination, boolean clearMissing) {
+        for (int vertex = 0; vertex < vertexCount; vertex++) {
+            int at = vertex * (7 * Integer.BYTES);
+            int base = vertex * VERTEX_INTS;
+            destination[base + POSITION] = source.getInt(at);
+            destination[base + POSITION + 1] = source.getInt(at + 4);
+            destination[base + POSITION + 2] = source.getInt(at + 8);
+            destination[base + COLOR] = source.getInt(at + 12);
+            destination[base + TEXTURE] = source.getInt(at + 16);
+            destination[base + TEXTURE + 1] = source.getInt(at + 20);
+            destination[base + NORMAL] = readNormal(source, at + 24);
+            if (clearMissing) destination[base + LIGHTMAP] = 0;
+        }
+    }
+
+    private static int readNormal(ByteBuffer source, int at) {
+        return (source.get(at) & 0xFF) | (source.get(at + 1) & 0xFF) << 8 | (source.get(at + 2) & 0xFF) << 16;
     }
 
     /** Retains temporary packing capacity while keeping arrays returned to snapshot callers independent. */
