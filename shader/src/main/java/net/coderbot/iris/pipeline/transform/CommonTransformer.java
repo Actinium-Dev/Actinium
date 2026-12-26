@@ -14,6 +14,7 @@ import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLParser;
 
 public class CommonTransformer {
+	static final String LEGACY_TEXTURE = "actinium_renamed_texture";
 
 	public static void transform(Transformer root, Parameters parameters, boolean core, int glslVersion) {
 		root.rename("gl_FogFragCoord", "iris_FogFragCoord");
@@ -69,23 +70,22 @@ public class CommonTransformer {
 			root.rename("texture", "gtexture");
 		}
 
-		final String legacyTexture = "actinium_renamed_texture";
-		final boolean[] renameTexture = {root.hasVariable(legacyTexture)};
+		final boolean[] renameTexture = {root.hasVariable(LEGACY_TEXTURE)};
 		final boolean[] renameGcolor = {root.containsCall("gcolor") && root.hasVariable("gcolor")};
 		root.mutateTree(tree -> {
 			final var target = findGlobalSampler(tree, "gtexture");
-			final var texture = findGlobalSampler(tree, legacyTexture);
+			final var texture = findGlobalSampler(tree, LEGACY_TEXTURE);
 			final var color = findGlobalSampler(tree, "gcolor");
 			renameTexture[0] &= texture != null;
 			renameGcolor[0] &= color != null;
-			if (hasLocalDeclaration(tree, "gtexture") || hasLocalDeclaration(tree, legacyTexture)
+			if (hasLocalDeclaration(tree, "gtexture") || hasLocalDeclaration(tree, LEGACY_TEXTURE)
 				|| hasLocalDeclaration(tree, "gcolor")) {
 				renameTexture[0] = false;
 				renameGcolor[0] = false;
 				return;
 			}
 			if (target != null) {
-				if (texture != null) renameTexture[0] &= removeMatchingSampler(tree, legacyTexture, target);
+				if (texture != null) renameTexture[0] &= removeMatchingSampler(tree, LEGACY_TEXTURE, target);
 				if (color != null) renameGcolor[0] &= removeMatchingSampler(tree, "gcolor", target);
 			} else if (renameTexture[0] && renameGcolor[0]) {
 				if (texture.type().equals(color.type())) {
@@ -96,7 +96,7 @@ public class CommonTransformer {
 				}
 			}
 		});
-		if (renameTexture[0]) root.rename(legacyTexture, "gtexture");
+		if (renameTexture[0]) root.rename(LEGACY_TEXTURE, "gtexture");
 		if (renameGcolor[0]) root.rename("gcolor", "gtexture");
 
 		root.rename("gl_Fog", "iris_Fog");

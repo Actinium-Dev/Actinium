@@ -88,14 +88,16 @@ public final class FinalPassInputs {
 
     /** Generates levels from the image the final program will sample, including an upscaled scene. */
     public void setupMipmapping(int index) {
-        int texture = texture(index);
-        if (texture == replacement) {
-            replacementFilter = RenderSystem.getTexParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER);
+        RenderTarget target = targets.get(index);
+        if (replacement == 0 || index != inputs.scene()) {
+            target.setupMipmapping(flipped.contains(index));
+            return;
         }
-        RenderSystem.generateMipmaps(texture, GL11.GL_TEXTURE_2D);
-        int filter = targets.get(index).getInternalFormat().allowsLinearFiltering()
+        replacementFilter = RenderSystem.getTexParameteri(replacement, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER);
+        RenderSystem.generateMipmaps(replacement, GL11.GL_TEXTURE_2D);
+        int filter = target.getInternalFormat().allowsLinearFiltering()
             ? GL11.GL_LINEAR_MIPMAP_LINEAR : GL11.GL_NEAREST_MIPMAP_NEAREST;
-        RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
+        RenderSystem.texParameteri(replacement, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
     }
 
     /** Drops the host's borrowed texture even when the final shader fails. */

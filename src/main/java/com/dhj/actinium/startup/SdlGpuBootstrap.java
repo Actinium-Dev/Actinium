@@ -62,7 +62,7 @@ public final class SdlGpuBootstrap {
         var options = ActiniumRuntime.options();
         var advanced = options.advanced;
         String guardDriver = BackendOptions.sdlGpuDriver(advanced.renderBackendDriver);
-        if (MacVulkanDriver.MACOS) guardDriver += "/" + advanced.macVulkanDriver.name();
+        if (MacVulkanDriver.MACOS) guardDriver += "/" + advanced.macVulkanDriver.name() + "/" + advanced.sdlGpuMetalVersion;
         boolean guardTripped = BackendStartGuard.begin(new File("config/actinium"), advanced.renderBackendSdlGpu,
             SystemProperties.SDL_GPU_OVERRIDE != null, SDLGPUGate.REQUIREMENTS_REVISION, guardDriver);
         if (guardTripped) {
@@ -74,7 +74,7 @@ public final class SdlGpuBootstrap {
             }
         }
         BackendOptions.latch(advanced.renderBackendSdlGpu, advanced.renderBackendDriver, advanced.macVulkanDriver.driver(),
-            advanced.glVersion, advanced.sdlGpuPrecisePosition);
+            advanced.glVersion, advanced.sdlGpuPrecisePosition, advanced.sdlGpuMetalVersion);
         GLSMConfig.sdlGpuDebug = options.debug.enableLwjglDebug();
         GLSMConfig.sdlGpuFramesInFlight = advanced.sdlGpuFramesInFlight;
         GLSMConfig.sdlGpuPresenterThread = advanced.sdlGpuPresenterThread;
@@ -124,11 +124,11 @@ public final class SdlGpuBootstrap {
         GLStateManager.glClear(GL11.GL_COLOR_BUFFER_BIT);
     }
 
-    record StartupSettings(boolean sdlGpu, String driver, MacVulkanDriverChoice macVulkanDriver, int glVersion,
+    record StartupSettings(boolean sdlGpu, String driver, MacVulkanDriverChoice macVulkanDriver, int metalVersion, int glVersion,
                            int framesInFlight, boolean presenterThread, boolean initializeFragmentOutputs, boolean precisePosition) {
         static StartupSettings capture(SodiumGameOptions.AdvancedSettings options) {
             return new StartupSettings(options.renderBackendSdlGpu, options.renderBackendDriver, options.macVulkanDriver,
-                options.glVersion, options.sdlGpuFramesInFlight, options.sdlGpuPresenterThread, options.sdlGpuInitializeFragmentOutputs,
+                options.sdlGpuMetalVersion, options.glVersion, options.sdlGpuFramesInFlight, options.sdlGpuPresenterThread, options.sdlGpuInitializeFragmentOutputs,
                 options.sdlGpuPrecisePosition);
         }
 

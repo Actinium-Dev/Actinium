@@ -1,7 +1,16 @@
 package net.coderbot.iris.pipeline;
 
-/** Tracks the light angle used to build the latest shadow terrain lists. */
+import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
+import org.joml.Vector3d;
+import org.joml.Vector3dc;
+
+/** Tracks the last submitted search separately from the terrain actually drawn. */
 final class ShadowSearchTracker {
+    private static final long MAX_SNAPSHOT_AGE_NANOS = 250_000_000L;
+    private final Vector3d snapshotOrigin = new Vector3d();
+    private final Matrix4f snapshotProjection = new Matrix4f();
+    private long snapshotNanos;
     private boolean searchPending;
     private float searchedShadowAngle = Float.NaN;
 
@@ -17,14 +26,7 @@ final class ShadowSearchTracker {
         return distance > angleMilliDegrees / 360_000.0f * scale;
     }
 
-    /**
-     * Records the terrain searches the shadow pass submitted, using the submission counter sampled around the
-     * renderer call that submits them.
-     *
-     * @param submissionsBefore counter value sampled before the call
-     * @param submissionsAfter  counter value sampled after the call; only an increase means a search was submitted
-     * @param shadowAngle       shadow angle the submitted search built its frustum from
-     */
+    /** Camera movement and chunk uploads can submit a search inside terrain setup. */
     void recordSubmissions(int submissionsBefore, int submissionsAfter, float shadowAngle) {
         if (submissionsAfter <= submissionsBefore) {
             return;
@@ -39,5 +41,26 @@ final class ShadowSearchTracker {
         float angle = asynchronous && searchPending ? searchedShadowAngle : currentShadowAngle;
         this.searchPending = false;
         return angle;
+    }
+
+    void recordSnapshot(long frameNanos, Vector3dc camera, float interval, Matrix4fc projection) {
+        snapshotNanos = frameNanos;
+        snapshotProjection.set(projection);
+        snapshotOrigin.set(gridOrigin(camera.x(), interval), gridOrigin(camera.y(), interval), gridOrigin(camera.z(), interval));
+    }
+
+    /** Check before angleForFrame consumes the pending search. */
+    boolean canReuseSnapshot(long frameNanos, boolean asynchronous, Vector3dc camera, float interval, Matrix4fc projection) {
+        return !(asynchronous && searchPending)
+            && frameNanos - snapshotNanos < MAX_SNAPSHOT_AGE_NANOS
+            && snapshotProjection.equals(projection)
+            && snapshotOrigin.equals(gridOrigin(camera.x(), interval), gridOrigin(camera.y(), interval), gridOrigin(camera.z(), interval));
+    }
+
+    private static double gridOrigin(double position, float interval) {
+        if (interval == 0.0F) return position;
+        // Match the signed remainder in ShadowMatrices.snapModelViewToGrid, including negative cells.
+        float coordinate = (float) position;
+        return coordinate - coordinate % interval;
     }
 }

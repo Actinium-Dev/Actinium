@@ -22,6 +22,7 @@ import net.coderbot.iris.postprocess.BufferFlipper;
 import net.coderbot.iris.postprocess.CompositeRenderer;
 import net.coderbot.iris.postprocess.FullScreenQuadRenderer;
 import net.coderbot.iris.postprocess.ProgramBuildContext;
+import net.coderbot.iris.rendertarget.RenderTargets;
 import net.coderbot.iris.shaderpack.ComputeSource;
 import net.coderbot.iris.shaderpack.ProgramSource;
 import org.joml.Matrix4f;
@@ -31,10 +32,13 @@ import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
+import org.mockito.MockMakers;
 
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.withSettings;
 
 class ShaderPipelineStateIntegrationTest extends GLStateManagerIntegrationFixture {
     @BeforeAll
@@ -172,9 +176,10 @@ class ShaderPipelineStateIntegrationTest extends GLStateManagerIntegrationFixtur
     void interruptedCompositeReleasesBothMatricesAndQuadBindings() {
         // One compute-only pass with no work. Resolving its absent stage fails inside the
         // actual pass loop, after the quad has acquired the projection and model-view stacks.
+        RenderTargets targets = mock(RenderTargets.class, withSettings().mockMaker(MockMakers.SUBCLASS));
         CompositeRenderer composite = new CompositeRenderer(new ProgramSource[]{null},
             new ComputeSource[][]{new ComputeSource[0]}, new BufferFlipper(),
-            new ProgramBuildContext(null, null, null, null, null, null, null, null, null, null, null),
+            new ProgramBuildContext(targets, null, null, null, null, null, null, null, null, null, null),
             new Int2BooleanOpenHashMap(), null, "interrupted", null);
         assertTrue(composite.hasPasses());
         GLStateManager.enableDepthTest();

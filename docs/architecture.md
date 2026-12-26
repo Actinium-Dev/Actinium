@@ -527,6 +527,12 @@ HUD 在 `RenderTickEvent.END` 绘制，此时 StellarCore/Gnetum 的 HUD 缓存�
 
 ## shader/ 子项目（Iris 风格光影管线）
 
+`RenderTarget` 分别记录主、副纹理的 mipmap 是否需要更新。普通绘制只标记写入的一侧，compute 和 image 写入会使相关目标的两侧都需要更新。后续通道首次请求该侧的 mipmap 时再生成，切换过滤模式时保留已有的有效层级。
+
+二维整数颜色目标需要保留完整的像素值。桌面 OpenGL 和 GLES 使用最近邻逐级复制，结束后恢复读写帧缓冲、裁剪和纹理绑定。SDL GPU 使用整数图像计算着色器，从上一层选取与目标像素中心对应的像素，按纹理的基准层和最大层限制写入范围。
+
+`ShadowRenderer` 在绘制地形后、绘制实体前保存地形阴影的深度与颜色。复用时先恢复这些纹理及对应的光照角度，再绘制当前帧的实体。更换世界、投影或阴影网格原点、地形列表失效和异步搜索结果到达都会触发重绘。地形快照最多复用 250 毫秒。将阴影列表重建角度设为 0 可逐帧重绘。体素化、启用 DH 远景渲染或要求保留阴影颜色的光影包也会逐帧绘制地形。
+
 源码含多个命名空间：`net.coderbot.iris`（主体）、`net.irisshaders.iris.api.v0`（对外公共 API）、
 `kroppeb.stareval`（自带表达式解析器，供 `#define` 常量表达式与自定义 uniform 解析）、
 `com.github.bsideup.jabel`（Jabel 降级工具）与少量 `com.gtnewhorizons.angelica.*` 补充类。

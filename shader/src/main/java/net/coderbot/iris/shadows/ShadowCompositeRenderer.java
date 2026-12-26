@@ -203,7 +203,9 @@ public class ShadowCompositeRenderer {
                     }
 
                     if (ranCompute) {
-                        RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+                        RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT
+                            | GL42.GL_TEXTURE_UPDATE_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+                        renderTargets.markAllDirty();
                     }
 
                     Program.unbind();
@@ -241,6 +243,14 @@ public class ShadowCompositeRenderer {
                         ShaderRenderCaptures.program("raster", renderPass.program.getProgramId(), renderPass.drawBuffers);
                         this.customUniforms.push(renderPass.program);
                         quad.renderQuad();
+                        if (renderPass.program.getActiveImages() > 0 || renderPass.preRasterCompute != null) {
+                            RenderSystem.imageMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL42.GL_TEXTURE_UPDATE_BARRIER_BIT);
+                            renderTargets.markAllDirty();
+                        } else {
+                            for (int buffer : renderPass.drawBuffers) {
+                                renderTargets.get(buffer).markDirty(!renderPass.stageReadsFromAlt.contains(buffer));
+                            }
+                        }
                     } catch (RuntimeException | Error failure) {
                         drawFailure = failure;
                         throw failure;

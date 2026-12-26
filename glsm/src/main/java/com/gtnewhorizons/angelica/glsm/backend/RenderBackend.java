@@ -118,7 +118,6 @@ public abstract class RenderBackend {
     public boolean requiresSamplerAliasDedup() { return false; }
 
     /** Uninitialized shader locals need explicit zero initializers. */
-    public boolean requiresLocalZeroInit() { return false; }
 
     /** The shader must neutralize disabled planes when native clip distances are always active. */
     public boolean requiresClipDistanceMask() { return false; }

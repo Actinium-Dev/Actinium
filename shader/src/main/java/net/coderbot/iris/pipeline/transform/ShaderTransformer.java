@@ -255,9 +255,7 @@ public class ShaderTransformer {
                 StorageImageLayouts.addFormats(transformer, computeParameters.getColorImageFormats());
             }
         }
-        if (RenderSystem.requiresLocalZeroInit()) {
-            LocalZeroInitTransformer.transformGrouped(computeTypes);
-        }
+        ZeroInitTransformer.transform(transformer);
 
         final var extensions = versionPattern.matcher(GlslTransformUtils.getFormattedShader(parsedShader.pre(), "")).replaceFirst("").trim();
 
@@ -372,13 +370,11 @@ public class ShaderTransformer {
             SamplerToStorageImageRewriter.transformGrouped(types, parameters);
         }
         if (RenderSystem.isGLES()) StorageImageLayouts.prepareGlesImages(types.values(), glesImageFormats);
-        if (RenderSystem.requiresLocalZeroInit()) {
-            LocalZeroInitTransformer.transformGrouped(types);
-        }
         for (var entry : types.entrySet()) {
             final PatchShaderType shaderType = entry.getKey();
             parameters.type = shaderType.glShaderType;
             final Transformer transformer = entry.getValue();
+            ZeroInitTransformer.transform(transformer);
             String header = prepatched.get(shaderType);
 
             if (patchType == Patch.CELERITAS_TERRAIN && shaderType == PatchShaderType.VERTEX) {

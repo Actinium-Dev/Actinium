@@ -19,6 +19,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLDebug;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.StateSet;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
@@ -147,6 +148,8 @@ public class ShadowRenderer {
 	private int renderedShadowTileEntities = 0;
 	private int celeritasShadowFrame = 0;
 	private final ShadowSearchTracker shadowSearchTracker = new ShadowSearchTracker();
+	private WorldClient terrainSnapshotWorld;
+	private float terrainSnapshotAngle;
 	private Profiler profiler;
     private final ObjectArrayList<Entity> renderedEntitiesList = new ObjectArrayList<>(64);
 	private final MatrixStack shadowModelView = new MatrixStack();
@@ -329,6 +332,7 @@ public class ShadowRenderer {
 	}
 
 	private void generateMipmaps() {
+		targets.markAllDirty();
 		GLSMTextures.glActiveTexture(GL13.GL_TEXTURE4);
         final var mipmapPassesSize = mipmapPasses.size();
         final Object[] mipmapPassesArray = mipmapPasses.elements();
@@ -1020,10 +1024,10 @@ public class ShadowRenderer {
 			globalTileEntities.clear();
 
 			final float currentShadowAngle = getShadowAngle();
-			activeShadowAngle = shadowSearchTracker.angleForFrame(currentShadowAngle,
-					celeritasRenderer != null && celeritasRenderer.isShadowSearchAsync());
-			final MatrixStack modelView = getShadowModelView(activeShadowAngle);
-			MODELVIEW.set(modelView.peek().getModel());
+			final boolean asynchronous = celeritasRenderer != null && celeritasRenderer.isShadowSearchAsync();
+			final long frameNanos = System.nanoTime();
+			final WorldClient world = getLevel();
+			final Vector3d anchor = getShadowCameraAnchor();
 
 			final Matrix4f shadowProjection;
 			if (this.fov != null) {
@@ -1032,6 +1036,16 @@ public class ShadowRenderer {
 				shadowProjection = ShadowMatrices.createOrthoMatrix(halfPlaneLength, nearPlane < 0 ? -DHCompat.getRenderDistance() : nearPlane, farPlane < 0 ? DHCompat.getRenderDistance() : farPlane);
 			}
 
+			boolean relayTerrain = celeritasRenderer == null || !canReuseShadowGraph()
+				|| IrisVideoSettings.shadowGraphAngleMilliDegrees == 0
+				|| (shouldRenderDH && DHCompat.hasRenderingEnabled()) || targets.hasPersistentColors()
+				|| !targets.isTerrainSnapshotValid() || world != terrainSnapshotWorld
+				|| !shadowSearchTracker.canReuseSnapshot(frameNanos, asynchronous, anchor, intervalSize, shadowProjection);
+			if (relayTerrain) targets.invalidateTerrainSnapshot();
+			final float frameShadowAngle = shadowSearchTracker.angleForFrame(currentShadowAngle, asynchronous);
+			activeShadowAngle = relayTerrain ? frameShadowAngle : terrainSnapshotAngle;
+			final MatrixStack modelView = getShadowModelView(activeShadowAngle);
+			MODELVIEW.set(modelView.peek().getModel());
 			PROJECTION.set(shadowProjection);
 			final boolean rendersBlockEntities = shouldRenderBlockEntities || shouldRenderLightBlockEntities;
 			InternalShadowRenderingState.begin(MODELVIEW, PROJECTION, shouldRenderEntities, shouldRenderPlayer, rendersBlockEntities);
@@ -1095,13 +1109,38 @@ public class ShadowRenderer {
 								GLSMPerfDebug.end(GLSMPerfDebug.Stage.SHADOW_SETUP_TERRAIN, setupTerrainStart);
 							}
 						}
-						shadowSearchTracker.recordSubmissions(shadowSearchesBefore, celeritasRenderer.getShadowSearchSubmissions(), currentShadowAngle);
+						final int shadowSearchesAfter = celeritasRenderer.getShadowSearchSubmissions();
+						shadowSearchTracker.recordSubmissions(shadowSearchesBefore, shadowSearchesAfter, currentShadowAngle);
+						if (!relayTerrain && shadowSearchesAfter != shadowSearchesBefore) {
+							targets.invalidateTerrainSnapshot();
+							relayTerrain = true;
+							activeShadowAngle = frameShadowAngle;
+							MODELVIEW.set(getShadowModelView(activeShadowAngle).peek().getModel());
+							InternalShadowRenderingState.update(MODELVIEW, PROJECTION);
+						}
 						celeritasRenderer.setCurrentViewport(terrainViewport);
 					}
 
 					profiler.endStartSection("terrain");
 
 					glState.setup(targets.getDepthSourceFb(), resolution, PROJECTION, ShadowRenderer::restoreWorldTarget);
+
+					GLDebug.pushGroup(relayTerrain ? "shadow:terrain" : "shadow:terrain_restore");
+					try {
+						if (relayTerrain) {
+							drawOpaqueShadowTerrain(renderingPipeline, entityX, entityY, entityZ, perfDebugEnabled);
+							if (shouldRenderTerrain) {
+								targets.captureTerrainSnapshot();
+								terrainSnapshotWorld = world;
+								shadowSearchTracker.recordSnapshot(frameNanos, anchor, intervalSize, shadowProjection);
+								terrainSnapshotAngle = activeShadowAngle;
+							}
+						} else {
+							targets.restoreTerrainSnapshot();
+						}
+					} finally {
+						GLDebug.popGroup();
+					}
 
 					drawShadowLayers(levelRenderer, renderingPipeline, celeritasRenderer, modelView,
 						entityX, entityY, entityZ, perfDebugEnabled);
@@ -1154,17 +1193,14 @@ public class ShadowRenderer {
 		}
 	}
 
-	private void drawShadowLayers(EntityRenderer levelRenderer, WorldRenderingPipeline renderingPipeline,
-								  WorldRendererCompat celeritasRenderer, MatrixStack modelView,
-								  double entityX, double entityY, double entityZ, boolean perfDebugEnabled) {
-		final Minecraft mc = Minecraft.getMinecraft();
-		final float tickDelta = CapturedRenderingState.INSTANCE.getTickDelta();
+	private void drawOpaqueShadowTerrain(WorldRenderingPipeline renderingPipeline,
+										 double entityX, double entityY, double entityZ, boolean perfDebugEnabled) {
 		if (shouldRenderDH) {
 			DHCompat.renderShadow(false);
 		}
 
 		if (shouldRenderTerrain) {
-			mc.renderEngine.bindTexture(TextureMap.LOCATION_BLOCKS_TEXTURE);
+			Minecraft.getMinecraft().renderEngine.bindTexture(TextureMap.LOCATION_BLOCKS_TEXTURE);
 			final long opaqueTerrainStart = perfDebugEnabled
 				? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.SHADOW_OPAQUE_TERRAIN) : 0L;
 			try {
@@ -1176,6 +1212,13 @@ public class ShadowRenderer {
 				}
 			}
 		}
+	}
+
+	private void drawShadowLayers(EntityRenderer levelRenderer, WorldRenderingPipeline renderingPipeline,
+								  WorldRendererCompat celeritasRenderer, MatrixStack modelView,
+								  double entityX, double entityY, double entityZ, boolean perfDebugEnabled) {
+		final Minecraft mc = Minecraft.getMinecraft();
+		final float tickDelta = CapturedRenderingState.INSTANCE.getTickDelta();
 
 		GLSMRasterizer.glViewport(0, 0, resolution, resolution);
 

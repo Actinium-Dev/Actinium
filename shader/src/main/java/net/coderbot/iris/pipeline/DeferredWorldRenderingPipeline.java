@@ -695,8 +695,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
             return builder.build();
         };
+        // Shadow composites have already flipped their outputs. Terrain still precedes them and writes the main pair.
         final GlFramebuffer celeritasShadowFb = (shadowRenderTargets != null && shadowRenderer != null)
-            ? shadowRenderTargets.createShadowFramebuffer(shadowRenderTargets.snapshot(), new int[]{0, 1})
+            ? shadowRenderTargets.createFramebufferWritingToMain(new int[]{0, 1})
             : null;
 
         this.celeritasTerrainPipeline = new CeleritasTerrainPipeline(createTerrainSamplers,

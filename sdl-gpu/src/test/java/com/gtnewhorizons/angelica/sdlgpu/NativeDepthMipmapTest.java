@@ -7,9 +7,12 @@ import com.gtnewhorizons.angelica.glsm.backend.RenderBackendCandidates;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
@@ -34,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @Tag("sdl-gpu-device")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class NativeDepthMipmapTest {
     private static final int TARGET = GL11.GL_TEXTURE_2D;
     private final SDLGPURenderBackend backend = new SDLGPURenderBackend() {
@@ -89,6 +93,78 @@ class NativeDepthMipmapTest {
         } finally {
             backend.deleteTextures(texture);
             backend.onFrameEnd();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {GL14.GL_DEPTH_COMPONENT24, GL30.GL_DEPTH_COMPONENT32F, GL30.GL_DEPTH24_STENCIL8, GL30.GL_DEPTH32F_STENCIL8})
+    @Order(2)
+    void restoresDrawnDepthAfterMipGenerationAndClear(int format) {
+        backend.onFrameBegin();
+        int source = backend.createTextures(TARGET);
+        int saved = backend.createTextures(TARGET);
+        int framebuffer = backend.genFramebuffers();
+        int vao = backend.genVertexArrays();
+        int program = backend.createProgram();
+        try {
+            backend.textureStorage2D(source, 2, format, 2, 2);
+            backend.textureStorage2D(saved, 1, format, 2, 2);
+            backend.bindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
+            backend.drawBuffers(GL11.GL_NONE);
+            int attachment = format == GL30.GL_DEPTH24_STENCIL8 || format == GL30.GL_DEPTH32F_STENCIL8
+                ? GL30.GL_DEPTH_STENCIL_ATTACHMENT : GL30.GL_DEPTH_ATTACHMENT;
+            backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, attachment, TARGET, source, 0);
+            backend.viewport(0, 0, 2, 2);
+            backend.clearDepth(1);
+            backend.clear(GL11.GL_DEPTH_BUFFER_BIT);
+            backend.bindVertexArray(vao);
+            attachShader(program, GL20.GL_VERTEX_SHADER, """
+                #version 430 core
+                void main() {
+                    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+                    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+                }
+                """);
+            attachShader(program, GL20.GL_FRAGMENT_SHADER, """
+                #version 430 core
+                void main() { gl_FragDepth = gl_FragCoord.x < 1.0 ? 0.7 : 0.35; }
+                """);
+            backend.linkProgram(program);
+            assertEquals(1, backend.getProgrami(program, GL20.GL_LINK_STATUS), () -> backend.getProgramInfoLog(program, 4096));
+            backend.useProgram(program);
+            backend.enable(GL11.GL_DEPTH_TEST);
+            backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+            backend.disable(GL11.GL_DEPTH_TEST);
+            backend.copyImageSubData(source, TARGET, 0, 0, 0, 0, saved, TARGET, 0, 0, 0, 0, 2, 2, 1);
+            backend.generateTextureMipmap(source);
+            backend.clear(GL11.GL_DEPTH_BUFFER_BIT);
+            assertDepth(source, 1, 1, 1, 1);
+            backend.copyImageSubData(saved, TARGET, 0, 0, 0, 0, source, TARGET, 0, 0, 0, 0, 2, 2, 1);
+            assertDepth(source, .7f, .35f, .7f, .35f);
+            var mip = BufferUtils.createByteBuffer(Float.BYTES);
+            backend.getTextureImage(source, 1, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, mip);
+            assertEquals(.525f, mip.getFloat(0), 1e-6f);
+        } finally {
+            backend.disable(GL11.GL_DEPTH_TEST);
+            backend.useProgram(0);
+            backend.deleteProgram(program);
+            backend.deleteVertexArrays(vao);
+            backend.deleteFramebuffers(framebuffer);
+            backend.deleteTextures(saved);
+            backend.deleteTextures(source);
+            backend.onFrameEnd();
+        }
+    }
+
+    private void attachShader(int program, int stage, String source) {
+        int shader = backend.createShader(stage);
+        try {
+            backend.shaderSource(shader, source);
+            backend.compileShader(shader);
+            assertEquals(1, backend.getShaderi(shader, GL20.GL_COMPILE_STATUS), () -> backend.getShaderInfoLog(shader, 4096));
+            backend.attachShader(program, shader);
+        } finally {
+            backend.deleteShader(shader);
         }
     }
 
@@ -451,6 +527,8 @@ class NativeDepthMipmapTest {
         }
     }
 
+    // Exercise texture uploads before the first depth-only draw on a fresh device.
+    @Order(1)
     @Test
     void startsFromTheFirstDefinedMutableImageAtANonzeroBase() {
         backend.onFrameBegin();

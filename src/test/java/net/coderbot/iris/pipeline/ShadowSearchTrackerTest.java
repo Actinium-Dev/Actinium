@@ -1,5 +1,7 @@
 package net.coderbot.iris.pipeline;
 
+import org.joml.Matrix4f;
+import org.joml.Vector3d;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -68,6 +70,39 @@ class ShadowSearchTrackerTest {
 
         assertEquals(0.42f, tracker.angleForFrame(0.75f, true));
         assertEquals(0.75f, tracker.angleForFrame(0.75f, true));
+    }
+
+    @Test
+    void asyncPublicationInvalidatesThePreviousTerrainButSyncResultsWereAlreadyDrawn() {
+        ShadowSearchTracker tracker = new ShadowSearchTracker();
+        Vector3d camera = new Vector3d(-4.5, 120, 15);
+        Matrix4f projection = new Matrix4f();
+        tracker.recordSubmissions(7, 8, 0.42f);
+        tracker.recordSnapshot(0, camera, 4, projection);
+        assertTrue(tracker.canReuseSnapshot(1, false, camera, 4, projection));
+        assertFalse(tracker.canReuseSnapshot(1, true, camera, 4, projection));
+        assertEquals(0.42f, tracker.angleForFrame(0.43f, true));
+        tracker.recordSnapshot(1, camera, 4, projection);
+        assertTrue(tracker.canReuseSnapshot(2, true, camera, 4, projection));
+    }
+
+    @Test
+    void snapshotRequiresTheSameShadowGridAndProjectionAndExpiresWithoutCameraMotion() {
+        ShadowSearchTracker tracker = new ShadowSearchTracker();
+        Vector3d camera = new Vector3d(-4.5, 120, 15);
+        Matrix4f projection = new Matrix4f();
+        tracker.recordSnapshot(0, camera, 4, projection);
+        camera.x = -7.5;
+        assertTrue(tracker.canReuseSnapshot(16_000_000, true, camera, 4, projection));
+        assertFalse(tracker.canReuseSnapshot(300_000_000, true, camera, 4, projection));
+        camera.x = -8.5;
+        assertFalse(tracker.canReuseSnapshot(16_000_000, true, camera, 4, projection));
+        tracker.recordSnapshot(0, camera, 0, projection);
+        camera.z += 0.25;
+        assertFalse(tracker.canReuseSnapshot(16_000_000, true, camera, 0, projection));
+        tracker.recordSnapshot(0, camera, 0, projection);
+        projection.scale(0.5f);
+        assertFalse(tracker.canReuseSnapshot(16_000_000, true, camera, 0, projection));
     }
 
     @Test
