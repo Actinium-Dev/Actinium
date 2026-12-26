@@ -126,6 +126,7 @@ class MixinLateTest {
                 "mixins.actinium.dragoncore.json",
                 "mixins.actinium.dsurround.json",
                 "mixins.actinium.mekanism.json",
+                "mixins.actinium.mekceumoremachine.json",
                 "mixins.actinium.loliasm.json",
                 "mixins.actinium.mekeng.json",
                 "mixins.actinium.libvulpes.json",

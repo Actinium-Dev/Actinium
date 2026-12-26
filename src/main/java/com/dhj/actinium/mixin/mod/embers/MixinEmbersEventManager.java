@@ -1,6 +1,6 @@
 package com.dhj.actinium.mixin.mod.embers;
 
-import com.dhj.actinium.compat.embers.EmbersTileEntityIteration;
+import com.dhj.actinium.world.TileEntitySnapshots;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import net.minecraft.tileentity.TileEntity;
 import org.spongepowered.asm.mixin.Mixin;
@@ -16,6 +16,6 @@ public abstract class MixinEmbersEventManager {
             allow = 1
     )
     private List<TileEntity> actinium$snapshotLoadedTileEntities(List<TileEntity> loaded) {
-        return EmbersTileEntityIteration.snapshot(loaded);
+        return TileEntitySnapshots.snapshot(loaded);
     }
 }
