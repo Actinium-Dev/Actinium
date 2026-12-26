@@ -45,6 +45,27 @@ public final class PixelOps {
         return sdlFormat == SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT || sdlFormat == SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT;
     }
 
+    public record DepthStencilClear(float depth, int stencil) {}
+
+    /** GL supplies one native-order pixel, independent of the unpack row and image strides. */
+    public static DepthStencilClear depthStencilClear(int format, int type, ByteBuffer data) {
+        if (data == null) return new DepthStencilClear(0, 0);
+        final ByteBuffer pixel = data.slice().order(ByteOrder.nativeOrder());
+        if (format == GL11.GL_STENCIL_INDEX) {
+            final long index = type == GL11.GL_FLOAT || type == GL30.GL_HALF_FLOAT
+                ? Math.round(ColorUpload.component(pixel, 0, type, 0))
+                : ColorUpload.integerComponent(pixel, 0, type, 0);
+            return new DepthStencilClear(0, (int) index & 0xff);
+        }
+        if (type == GL30.GL_UNSIGNED_INT_24_8) {
+            final int packed = pixel.getInt(0);
+            return new DepthStencilClear((packed >>> 8) / 16777215f, packed & 0xff);
+        }
+        final boolean packedFloat = type == GL30.GL_FLOAT_32_UNSIGNED_INT_24_8_REV;
+        final double depth = packedFloat ? pixel.getFloat(0) : ColorUpload.component(pixel, 0, type, 0);
+        return new DepthStencilClear((float) Math.clamp(depth, 0.0, 1.0), packedFloat ? pixel.getInt(4) & 0xff : 0);
+    }
+
     public static int depthBits(int sdlFormat) {
         return switch (sdlFormat) {
             case SDL_GPU_TEXTUREFORMAT_D16_UNORM -> 16;
@@ -164,6 +185,7 @@ public final class PixelOps {
                  SDL_GPU_TEXTUREFORMAT_R8_UINT, SDL_GPU_TEXTUREFORMAT_R8_INT,
                  SDL_GPU_TEXTUREFORMAT_A8_UNORM -> 1;
             case SDL_GPU_TEXTUREFORMAT_R8G8_UNORM, SDL_GPU_TEXTUREFORMAT_R8G8_SNORM,
+                 SDL_GPU_TEXTUREFORMAT_B5G6R5_UNORM, SDL_GPU_TEXTUREFORMAT_B5G5R5A1_UNORM, SDL_GPU_TEXTUREFORMAT_B4G4R4A4_UNORM,
                  SDL_GPU_TEXTUREFORMAT_R16_UNORM, SDL_GPU_TEXTUREFORMAT_R16_SNORM,
                  SDL_GPU_TEXTUREFORMAT_R16_FLOAT, SDL_GPU_TEXTUREFORMAT_R16_UINT,
                  SDL_GPU_TEXTUREFORMAT_R16_INT, SDL_GPU_TEXTUREFORMAT_R8G8_UINT,

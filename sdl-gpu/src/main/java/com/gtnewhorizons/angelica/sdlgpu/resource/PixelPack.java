@@ -43,18 +43,14 @@ public final class PixelPack {
     private static final int CH_L_RG = 7;
     private static final int REBASE_IDENTITY = CH_R | (CH_G << 4) | (CH_B << 8) | (CH_A << 12);
 
-    private static final int OK = 0;
-    private static final int INVALID_ENUM = 1;
-    private static final int INVALID_OPERATION = 2;
-
     private static final float MAX_RGB9E5 = 65408.0f;
 
     public static void validate(int format, int type) {
         final int err = checkFormatAndType(format, type);
-        if (err == INVALID_ENUM) {
+        if (err == GL11.GL_INVALID_ENUM) {
             throw new IllegalArgumentException("GL_INVALID_ENUM: pack format 0x" + Integer.toHexString(format) + " type 0x" + Integer.toHexString(type));
         }
-        if (err == INVALID_OPERATION) {
+        if (err == GL11.GL_INVALID_OPERATION) {
             throw new IllegalArgumentException("GL_INVALID_OPERATION: pack format 0x" + Integer.toHexString(format) + " type 0x" + Integer.toHexString(type));
         }
     }
@@ -569,7 +565,7 @@ public final class PixelPack {
         return (int) (long) Math.rint(x * (float) max);
     }
 
-    private static int floatToSnorm(float x, int bits) {
+    static int floatToSnorm(float x, int bits) {
         final long max = maxUnsigned(bits - 1);
         if (x < -1.0f) return (int) -max;
         if (x > 1.0f) return (int) max;
@@ -729,7 +725,7 @@ public final class PixelPack {
         return bgra ? bgraOffset(ch) : ch;
     }
 
-    private static boolean layoutMatches(int fmt, int format, int type) {
+    static boolean layoutMatches(int fmt, int format, int type) {
         return switch (fmt) {
             case SDL_GPU_TEXTUREFORMAT_R8_UNORM -> format == GL11.GL_RED && type == GL11.GL_UNSIGNED_BYTE;
             case SDL_GPU_TEXTUREFORMAT_R8G8_UNORM -> format == GL30.GL_RG && type == GL11.GL_UNSIGNED_BYTE;
@@ -923,35 +919,36 @@ public final class PixelPack {
         return isBaseType(type) || GLTypes.packedTexelBytes(type) != 0;
     }
 
-    private static int checkFormatAndType(int format, int type) {
-        if (!isKnownFormat(format) || !isKnownType(type)) return INVALID_ENUM;
+    /** Returns the GL error for a client pixel layout so callers can latch it before writing. */
+    public static int checkFormatAndType(int format, int type) {
+        if (!isKnownFormat(format) || !isKnownType(type)) return GL11.GL_INVALID_ENUM;
         if (format == GL30.GL_DEPTH_STENCIL && type != GL30.GL_UNSIGNED_INT_24_8 && type != GL30.GL_FLOAT_32_UNSIGNED_INT_24_8_REV) {
-            return INVALID_ENUM;
+            return GL11.GL_INVALID_ENUM;
         }
         switch (type) {
             case GL12.GL_UNSIGNED_BYTE_3_3_2, GL12.GL_UNSIGNED_BYTE_2_3_3_REV,
                  GL12.GL_UNSIGNED_SHORT_5_6_5, GL12.GL_UNSIGNED_SHORT_5_6_5_REV -> {
-                return (format == GL11.GL_RGB || format == GL30.GL_RGB_INTEGER) ? OK : INVALID_OPERATION;
+                return (format == GL11.GL_RGB || format == GL30.GL_RGB_INTEGER) ? GL11.GL_NO_ERROR : GL11.GL_INVALID_OPERATION;
             }
             case GL12.GL_UNSIGNED_SHORT_4_4_4_4, GL12.GL_UNSIGNED_SHORT_4_4_4_4_REV,
                  GL12.GL_UNSIGNED_INT_8_8_8_8, GL12.GL_UNSIGNED_INT_8_8_8_8_REV,
                  GL12.GL_UNSIGNED_SHORT_5_5_5_1, GL12.GL_UNSIGNED_SHORT_1_5_5_5_REV,
                  GL12.GL_UNSIGNED_INT_10_10_10_2, GL12.GL_UNSIGNED_INT_2_10_10_10_REV -> {
                 return (format == GL11.GL_RGBA || format == GL12.GL_BGRA
-                    || format == GL30.GL_RGBA_INTEGER || format == GL30.GL_BGRA_INTEGER) ? OK : INVALID_OPERATION;
+                    || format == GL30.GL_RGBA_INTEGER || format == GL30.GL_BGRA_INTEGER) ? GL11.GL_NO_ERROR : GL11.GL_INVALID_OPERATION;
             }
             case GL30.GL_UNSIGNED_INT_24_8, GL30.GL_FLOAT_32_UNSIGNED_INT_24_8_REV -> {
-                return format == GL30.GL_DEPTH_STENCIL ? OK : INVALID_OPERATION;
+                return format == GL30.GL_DEPTH_STENCIL ? GL11.GL_NO_ERROR : GL11.GL_INVALID_OPERATION;
             }
             case GL30.GL_UNSIGNED_INT_10F_11F_11F_REV -> {
-                return format == GL11.GL_RGB ? OK : INVALID_OPERATION;
+                return format == GL11.GL_RGB ? GL11.GL_NO_ERROR : GL11.GL_INVALID_OPERATION;
             }
             case GL30.GL_UNSIGNED_INT_5_9_9_9_REV -> {
-                return format == GL11.GL_RGB ? OK : INVALID_ENUM;
+                return format == GL11.GL_RGB ? GL11.GL_NO_ERROR : GL11.GL_INVALID_ENUM;
             }
             default -> {
-                if (GLTypes.isIntegerFormat(format)) return isIntegerBaseType(type) ? OK : INVALID_ENUM;
-                return isBaseType(type) ? OK : INVALID_ENUM;
+                if (GLTypes.isIntegerFormat(format)) return isIntegerBaseType(type) ? GL11.GL_NO_ERROR : GL11.GL_INVALID_ENUM;
+                return isBaseType(type) ? GL11.GL_NO_ERROR : GL11.GL_INVALID_ENUM;
             }
         }
     }

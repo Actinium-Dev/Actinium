@@ -1,14 +1,18 @@
 package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement.Usage;
-import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
 import com.gtnewhorizons.angelica.glsm.debug.capture.ShaderCapture;
+import com.gtnewhorizons.angelica.glsm.shader.ConstantInts;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
+import com.gtnewhorizons.angelica.glsm.shader.ZeroValues;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.antlr.v4.runtime.Token;
 import org.antlr.v4.runtime.misc.Interval;
 import org.apache.logging.log4j.LogManager;
@@ -18,6 +22,7 @@ import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLLexer;
 import org.taumc.glsl.grammar.GLSLParser;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
@@ -182,7 +187,9 @@ public class CompatShaderTransformer {
     static ShaderDiskCache.Key diskKey(String source, boolean isFragment) {
         // Previously evaluated conditionals may have selected the wrong branch, even without a normal scale.
         final String layer;
-        if (source.contains("define") && CONDITIONAL_DIRECTIVE.matcher(source).find()) {
+        if (source.contains("gl_TextureMatrix")) {
+            layer = "compat6";
+        } else if (source.contains("define") && CONDITIONAL_DIRECTIVE.matcher(source).find()) {
             layer = "compat5";
         } else if (source.contains("gl_NormalScale")) {
             layer = "compat4";
@@ -1099,11 +1106,12 @@ public class CompatShaderTransformer {
 
         // Expression replacements
         transformer.replaceExpression("gl_ModelViewProjectionMatrix", "(actinium_ProjectionMatrix * actinium_ModelViewMatrix)");
-        transformer.replaceExpression("gl_TextureMatrix[0]", "mat4(1.0)");
+        if (transformer.containsCall("gl_TextureMatrix")) transformer.injectVariable("uniform mat4 iris_TextureMatrix;");
+        transformer.replaceExpression("gl_TextureMatrix[0]", "iris_TextureMatrix");
         transformer.replaceExpression("gl_TextureMatrix[1]", "actinium_LightmapTextureMatrix");
         transformer.replaceExpression(
                 "gl_TextureMatrix",
-                "mat4[8](mat4(1.0), actinium_LightmapTextureMatrix, mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0))");
+                "mat4[8](iris_TextureMatrix, actinium_LightmapTextureMatrix, mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0))");
     }
 
     /**
@@ -1208,70 +1216,187 @@ public class CompatShaderTransformer {
         return source;
     }
 
-    // Patterns for parsing fragment shader in declarations to generate passthrough vertex shaders
-    private static final Pattern FRAG_IN_COLOR = Pattern.compile("\\bin\\s+vec4\\s+actinium_FrontColor\\b");
-    private static final Pattern FRAG_IN_TEXCOORD = Pattern.compile("\\bin\\s+vec4\\s+actinium_TexCoord(\\d+)\\b");
-    private static final Pattern FRAG_IN_FOGCOORD = Pattern.compile("\\bin\\s+float\\s+actinium_FogFragCoord\\b");
+    private static final String FRONT_COLOR = "actinium_FrontColor";
+    private static final String FOG_FRAG_COORD = "actinium_FogFragCoord";
+    private static final String TEX_COORD = "actinium_TexCoord";
 
-    /**
-     * Generate a passthrough vertex shader for a fragment-only program.
-     */
+    public static boolean isBuiltinVarying(String name) {
+        return FRONT_COLOR.equals(name) || FOG_FRAG_COORD.equals(name)
+            || name.startsWith(TEX_COORD) && name.length() == TEX_COORD.length() + 1 && Character.isDigit(name.charAt(TEX_COORD.length()));
+    }
+
     public static String generatePassthroughVertexShader(String fragmentSource) {
-        final StringBuilder sb = new StringBuilder(512);
-        sb.append("#version 330 core\n\n");
+        final int version = Math.max(GlslTransformUtils.declaredVersion(fragmentSource), 330);
+        final String declarations = GlslTransformUtils.withoutDirectives(fragmentSource);
+        final PassthroughOutputs outputs = new PassthroughOutputs(new ShaderIndex(GlslTransformUtils.parseFullQuiet(declarations), declarations));
+        return "#version " + version + " core\n"
+            + (outputs.located && version < 410 ? "#extension GL_ARB_separate_shader_objects : require\n" : "")
+            + "\nlayout(location = 0) in vec4 a_Position;\n"
+            + "uniform mat4 actinium_ModelViewMatrix;\n"
+            + "uniform mat4 actinium_ProjectionMatrix;\n"
+            + outputs.inputs + outputs.declarations
+            + "\nvoid main() {\n"
+            + "  gl_Position = actinium_ProjectionMatrix * actinium_ModelViewMatrix * a_Position;\n"
+            + outputs.assignments
+            + "}\n";
+    }
 
-        // Always have position
-        sb.append("layout(location = 0) in vec4 a_Position;\n");
+    private static final class PassthroughOutputs {
+        private final ShaderIndex index;
+        private final ConstantInts constants;
+        private final ZeroValues zeros;
+        private final Set<String> names = new ObjectOpenHashSet<>();
+        private final Set<String> structs = new ObjectOpenHashSet<>();
+        private final StringBuilder inputs = new StringBuilder();
+        private final StringBuilder declarations = new StringBuilder();
+        private final StringBuilder assignments = new StringBuilder();
+        private boolean located;
 
-        // Matrix uniforms for position transform
-        sb.append("uniform mat4 actinium_ModelViewMatrix;\n");
-        sb.append("uniform mat4 actinium_ProjectionMatrix;\n");
-
-        final StringBuilder varyings = new StringBuilder();
-        final StringBuilder assignments = new StringBuilder();
-        if (FRAG_IN_COLOR.matcher(fragmentSource).find()) {
-            sb.append("layout(location = 1) in vec4 a_Color;\n");
-            varyings.append("out vec4 actinium_FrontColor;\n");
-            assignments.append("  actinium_FrontColor = a_Color;\n");
-        }
-
-        final Matcher texCoordMatcher = FRAG_IN_TEXCOORD.matcher(fragmentSource);
-        final IntSet texCoordIndices = new IntOpenHashSet();
-        while (texCoordMatcher.find()) {
-            texCoordIndices.add(Integer.parseInt(texCoordMatcher.group(1)));
-        }
-        for (var iterator = texCoordIndices.iterator(); iterator.hasNext(); ) {
-            int i = iterator.nextInt();
-            // Each texcoord index is a legacy texture unit; map it to its own attribute slot
-            // (0→2, 1→3, 2→5, 3→6) so multiple UV sets never collide (issue #175).
-            final int location = Usage.uvAttributeLocation(i);
-            if (location < 0) {
-                // Units beyond 3 have no attribute slot in the fixed-function pipeline, so the data
-                // cannot be sourced at all. Skipping is deliberate and loud: the fragment stage's
-                // actinium_TexCoord<i> input is left without a matching output, so the program fails
-                // to link instead of silently sampling a constant texel (issue #175's failure mode).
-                LOGGER.warn(
-                    "Passthrough vertex shader requested actinium_TexCoord{} but only legacy texture units 0..3 have a UV attribute slot; skipping it, so the program will fail to link rather than sample wrong coordinates",
-                    i);
-                continue;
+        private PassthroughOutputs(ShaderIndex index) {
+            this.index = index;
+            this.constants = new ConstantInts(index);
+            this.zeros = new ZeroValues(index, constants);
+            for (GLSLParser.DeclarationContext declaration : index.globalDeclarations()) {
+                if (declaration.LEFT_BRACE() != null) {
+                    final String name = declaration.IDENTIFIER(0).getText();
+                    if (ShaderIndex.hasStorageQualifier(declaration.type_qualifier(), "in") && !name.startsWith("gl_") && names.add(name)) {
+                        addOrLeaveOut(name, () -> addBlock(declaration, name));
+                    }
+                } else if (declaration.init_declarator_list() != null) {
+                    addVariables(declaration.init_declarator_list());
+                }
             }
-            sb.append("layout(location = ").append(location).append(") in vec4 a_TexCoord").append(i).append(";\n");
-            varyings.append("out vec4 actinium_TexCoord").append(i).append(";\n");
-            assignments.append("  actinium_TexCoord").append(i).append(" = a_TexCoord").append(i).append(";\n");
         }
 
-        if (FRAG_IN_FOGCOORD.matcher(fragmentSource).find()) {
-            varyings.append("out float actinium_FogFragCoord;\n");
-            assignments.append("  actinium_FogFragCoord = abs((actinium_ModelViewMatrix * a_Position).z);\n");
+        private void addVariables(GLSLParser.Init_declarator_listContext list) {
+            final GLSLParser.Fully_specified_typeContext type = list.single_declaration().fully_specified_type();
+            if (!ShaderIndex.hasStorageQualifier(type.type_qualifier(), "in")) return;
+            for (GLSLParser.Typeless_declarationContext declarator : ShaderIndex.declarators(list)) {
+                final String name = declarator.IDENTIFIER().getText();
+                if (!name.startsWith("gl_") && names.add(name)) addOrLeaveOut(name, () -> addVariable(type, declarator, name));
+            }
         }
 
-        sb.append(varyings);
-        sb.append("\nvoid main() {\n");
-        sb.append("  gl_Position = actinium_ProjectionMatrix * actinium_ModelViewMatrix * a_Position;\n");
-        sb.append(assignments);
-        sb.append("}\n");
+        private static void addOrLeaveOut(String name, Runnable add) {
+            try {
+                add.run();
+            } catch (UnsupportedOperationException e) {
+                LOGGER.warn("The generated vertex shader does not write fragment input '{}': {}", name, e.getMessage());
+            }
+        }
 
-        return sb.toString();
+        private void addVariable(GLSLParser.Fully_specified_typeContext type, GLSLParser.Typeless_declarationContext declarator, String name) {
+            final String base = zeros.typeName(type.type_specifier());
+            final int[] sizes = zeros.sizes(declarator.array_specifier(), type.type_specifier().array_specifier());
+            final String zero = zeros.zero(base, sizes);
+            final StringBuilder declaration = appendMember(new StringBuilder(), type.type_qualifier(), base, name, sizes);
+            final String builtin = sizes.length == 0 ? builtinValue(name, base) : null;
+            addStruct(base);
+            declarations.append(declaration).append('\n');
+            assignments.append("  ").append(name).append(" = ").append(builtin != null ? builtin : zero).append(";\n");
+        }
+
+        private void addBlock(GLSLParser.DeclarationContext block, String name) {
+            final List<String> memberAssignments = new ObjectArrayList<>();
+            ZeroValues.forEachField(block.struct_declaration_list(), (member, field) ->
+                memberAssignments.add(field.IDENTIFIER().getText() + " = " + zeros.zero(zeros.typeName(member.type_specifier()), zeros.sizes(member, field))));
+            final int[] sizes = zeros.sizes(block.array_specifier(), null);
+            final StringBuilder declaration = appendQualifiers(new StringBuilder(), block.type_qualifier()).append(name).append(" { ");
+            ZeroValues.forEachField(block.struct_declaration_list(), (member, field) -> appendField(declaration, member, field));
+            declarations.append(declaration).append('}');
+            if (block.IDENTIFIER().size() < 2) {
+                declarations.append(";\n");
+                for (String member : memberAssignments) assignments.append("  ").append(member).append(";\n");
+                return;
+            }
+            ZeroValues.appendDimensions(declarations.append(' ').append(block.IDENTIFIER(1).getText()), sizes, 0).append(";\n");
+            assignElements(block.IDENTIFIER(1).getText(), sizes, 0, memberAssignments);
+        }
+
+        private void appendField(StringBuilder out, GLSLParser.Struct_declarationContext member, GLSLParser.Struct_declaratorContext field) {
+            final String base = zeros.typeName(member.type_specifier());
+            addStruct(base);
+            appendMember(out, member.type_qualifier(), base, field.IDENTIFIER().getText(), zeros.sizes(member, field)).append(' ');
+        }
+
+        private void assignElements(String element, int[] sizes, int dimension, List<String> memberAssignments) {
+            if (dimension == sizes.length) {
+                for (String member : memberAssignments) assignments.append("  ").append(element).append('.').append(member).append(";\n");
+                return;
+            }
+            for (int i = 0; i < sizes[dimension]; i++) assignElements(element + "[" + i + "]", sizes, dimension + 1, memberAssignments);
+        }
+
+        private void addStruct(String name) {
+            final GLSLParser.Struct_specifierContext struct = index.structs().get(name);
+            if (struct == null || !structs.add(name)) return;
+            final StringBuilder members = new StringBuilder();
+            ZeroValues.forEachField(struct.struct_declaration_list(), (member, field) -> appendField(members, member, field));
+            declarations.append("struct ").append(name).append(" { ").append(members).append("};\n");
+        }
+
+        private StringBuilder appendMember(StringBuilder out, GLSLParser.Type_qualifierContext qualifier, String type, String name, int[] sizes) {
+            appendQualifiers(out, qualifier).append(type).append(' ').append(name);
+            return ZeroValues.appendDimensions(out, sizes, 0).append(';');
+        }
+
+        private StringBuilder appendQualifiers(StringBuilder out, GLSLParser.Type_qualifierContext qualifier) {
+            if (qualifier == null) return out;
+            for (GLSLParser.Single_type_qualifierContext q : qualifier.single_type_qualifier()) {
+                if (q.precision_qualifier() != null) continue;
+                if (q.layout_qualifier() != null) appendLayout(out, q.layout_qualifier());
+                else out.append("in".equals(q.getText()) ? "out" : q.getText()).append(' ');
+            }
+            return out;
+        }
+
+        private void appendLayout(StringBuilder out, GLSLParser.Layout_qualifierContext layout) {
+            String separator = "layout(";
+            for (GLSLParser.Layout_qualifier_idContext id : layout.layout_qualifier_id_list().layout_qualifier_id()) {
+                final String name = id.getChild(0).getText();
+                out.append(separator).append(name);
+                separator = ", ";
+                located |= "location".equals(name);
+                if (id.constant_expression() == null) continue;
+                final Integer value = constants.value(id.constant_expression());
+                if (value == null) throw new UnsupportedOperationException("the " + name + " " + id.constant_expression().getText() + " of a stage input is not a constant expression");
+                out.append(" = ").append(value);
+            }
+            out.append(") ");
+        }
+
+        private String builtinValue(String name, String type) {
+            if (FOG_FRAG_COORD.equals(name)) return "float".equals(type) ? "abs((actinium_ModelViewMatrix * a_Position).z)" : null;
+            final String swizzle = switch (type) {
+                case "vec2" -> ".xy";
+                case "vec3" -> ".xyz";
+                case "vec4" -> "";
+                default -> null;
+            };
+            if (swizzle == null) return null;
+            final String value = switch (name) {
+                case FRONT_COLOR -> {
+                    inputs.append("layout(location = 1) in vec4 a_Color;\n");
+                    yield "a_Color";
+                }
+                case TEX_COORD + 0 -> texCoord(0, "iris_TextureMatrix");
+                case TEX_COORD + 1 -> texCoord(1, "actinium_LightmapTextureMatrix");
+                case TEX_COORD + 2 -> texCoord(2, null);
+                case TEX_COORD + 3 -> texCoord(3, null);
+                case TEX_COORD + 4, TEX_COORD + 5, TEX_COORD + 6, TEX_COORD + 7 ->
+                    throw new UnsupportedOperationException("legacy texture coordinate has no UV attribute slot");
+                default -> null;
+            };
+            return value == null ? null : value + swizzle;
+        }
+
+        private String texCoord(int unit, String matrix) {
+            final String attribute = "a_TexCoord" + unit;
+            inputs.append("layout(location = ").append(Usage.uvAttributeLocation(unit)).append(") in vec4 ").append(attribute).append(";\n");
+            if (matrix == null) return attribute;
+            inputs.append("uniform mat4 ").append(matrix).append(";\n");
+            return "(" + matrix + " * " + attribute + ")";
+        }
     }
 
     /** Ensure #version is at least 330 core, strip 'compatibility' profile. */

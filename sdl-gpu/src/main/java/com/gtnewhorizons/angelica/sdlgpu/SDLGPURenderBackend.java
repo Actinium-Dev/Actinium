@@ -7,6 +7,7 @@ import com.gtnewhorizons.angelica.glsm.GLContextState;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLTypes;
 import com.gtnewhorizons.angelica.glsm.backend.BackendOptions;
 import com.gtnewhorizons.angelica.glsm.backend.DebugMessageHandler;
 import com.gtnewhorizons.angelica.glsm.backend.GLDebugMessageListener;
@@ -91,6 +92,7 @@ import com.gtnewhorizons.angelica.sdlgpu.util.DebugLabels;
 import com.gtnewhorizons.angelica.sdlgpu.util.DebugMessageRelay;
 import com.gtnewhorizons.angelica.glsm.threading.ThreadRegistry;
 import com.gtnewhorizons.angelica.spirv.link.UniformMemberInfo;
+import com.gtnewhorizons.angelica.spirv.link.UniformNames;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -120,6 +122,7 @@ import org.lwjgl.sdl.SDLError;
 import org.lwjgl.sdl.SDLGPU;
 import org.lwjgl.sdl.SDLTimer;
 import org.lwjgl.sdl.SDL_GPUBufferLocation;
+import org.lwjgl.sdl.SDL_GPUDepthStencilTargetInfo;
 import org.lwjgl.sdl.SDL_GPUTextureLocation;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.Pointer;
@@ -165,6 +168,9 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FRONTFACE_CLOCKWISE;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERSTAGE_FRAGMENT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERSTAGE_VERTEX;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_LOADOP_CLEAR;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_LOADOP_LOAD;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_STOREOP_STORE;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_INVALID;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
@@ -930,6 +936,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     private void flushAndSubmitMidFrame() {
         final ContextState st = s();
+        if (frameManager.isFrameActive()) fboClearTracker.materializeAllPendingClears(st);
         drainDeferredPersistentRegions(st);
         pipelineApplier.flushAttribRingChunk(st);
         resourceManager.flushUploadArena();
@@ -1170,6 +1177,12 @@ public class SDLGPURenderBackend extends RenderBackend {
             case GL11.GL_CULL_FACE -> {
                 if (cs.pipeline.cullEnabled != on) {
                     cs.pipeline.cullEnabled = on;
+                    cs.pipeline.markOutputDirty();
+                }
+            }
+            case GL32.GL_DEPTH_CLAMP -> {
+                if (cs.pipeline.depthClampEnabled != on) {
+                    cs.pipeline.depthClampEnabled = on;
                     cs.pipeline.markOutputDirty();
                 }
             }
@@ -3432,11 +3445,12 @@ public class SDLGPURenderBackend extends RenderBackend {
                 } else {
                     glType = GL20.GL_FLOAT_VEC4;
                 }
-                if (prog.boolUniforms.contains(name)) {
+                if (prog.boolUniforms.contains(UniformNames.withoutIndices(name))) {
                     glType = FormatMap.remapUnsignedIntToBool(glType);
                 }
             }
-            result.add(new UniformEntry(name, glType, arrayLen));
+            final String activeName = prog.arrayLenBySlot[loc] > 0 ? name + "[0]" : name;
+            result.add(new UniformEntry(activeName, glType, arrayLen));
         }
         result.sort(Comparator.comparing(UniformEntry::name));
         final List<UniformEntry> immutable = Collections.unmodifiableList(result);
@@ -3545,7 +3559,8 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int base = location - index;
         final float[] data = s().uniformStaging(prog).uniformDataBySlot[base];
         final int count = Math.min(params.remaining(), info.vectorSize() * info.columns());
-        final boolean bool = prog.boolUniforms.contains(prog.locationName[base]);
+        final String name = prog.locationName[base];
+        final boolean bool = name != null && prog.boolUniforms.contains(UniformNames.withoutIndices(name));
         final int start = index * info.wordsPerElement();
         for (int i = 0; i < count; i++) {
             final int offset = start + (info.baseType() == Spvc.SPVC_BASETYPE_FP64 ? 2 * i : i);
@@ -5595,6 +5610,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             case GL11.GL_BLEND -> cs.pipeline.blendEnabledPerDrawBuffer[0];
             case GL11.GL_CULL_FACE -> cs.pipeline.cullEnabled;
             case GL11.GL_POLYGON_OFFSET_FILL -> cs.pipeline.polygonOffsetFillEnabled;
+            case GL32.GL_DEPTH_CLAMP -> cs.pipeline.depthClampEnabled;
             case GL11.GL_SCISSOR_TEST -> cs.scissorEnabled;
             case GL11.GL_STENCIL_TEST -> cs.pipeline.stencilTestEnabled;
             case GL11.GL_DEPTH_WRITEMASK -> cs.pipeline.depthWriteEnabled;
@@ -6141,17 +6157,54 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void clearTexSubImage(int texture, int level, int x, int y, int z, int width, int height, int depth, int format, int type, ByteBuffer data) {
         if (width == 0 || height == 0 || depth == 0) return;
         final ResourceManager.TextureMeta meta = requireTextureRegion(texture, level, x, y, z, width, height, depth);
+        if (!validateTextureClear(meta, format, type, data)) return;
+        clearTextureRegion(texture, level, meta, x, y, z, width, height, depth, format, type, data);
+    }
+
+    private static boolean validateTextureClear(ResourceManager.TextureMeta meta, int format, int type, ByteBuffer data) {
+        final int error = PixelPack.checkFormatAndType(format, type);
+        if (error != GL11.GL_NO_ERROR) {
+            s().recordError(error);
+            return false;
+        }
+        final int storage = meta.sdlFormat();
+        if (CompressedTextureFormats.isCompressedSdl(storage)) {
+            s().recordError(GL11.GL_INVALID_OPERATION);
+            return false;
+        }
+        if (data == null) return true;
+        final boolean depthStorage = PixelOps.isDepthFormat(storage);
+        final boolean depthPixel = PixelPack.isDepthFormat(format) || PixelPack.isDepthStencilFormat(format) || PixelPack.isStencilFormat(format);
+        if (depthStorage != depthPixel || (depthStorage && format != PixelPack.glBaseFormat(meta.glFormat()))
+            || PixelOps.isSdlFormatInteger(storage) != GLTypes.isIntegerFormat(format)) {
+            s().recordError(GL11.GL_INVALID_OPERATION);
+            return false;
+        }
+        if (data.remaining() < PixelOps.glPixelSize(format, type)) {
+            throw new IllegalArgumentException("Texture clear pixel is incomplete");
+        }
+        return true;
+    }
+
+    private void clearTextureRegion(int texture, int level, ResourceManager.TextureMeta meta,
+        int x, int y, int z, int width, int height, int depth, int format, int type, ByteBuffer data) {
+        if (PixelOps.isDepthFormat(meta.sdlFormat())) {
+            clearDepthTextureRegion(resourceManager.getTextureHandle(texture), level, meta, x, y, z, width, height, depth,
+                PixelOps.depthStencilClear(format, type, data));
+            return;
+        }
+        final int texelBytes = PixelOps.sdlFormatTexelBytes(meta.sdlFormat());
+        if (data == null) {
+            // Zero every logical channel before the converter supplies any backing alpha for promoted RGB.
+            format = PixelOps.isSdlFormatInteger(meta.sdlFormat()) ? GL30.GL_RGBA_INTEGER : GL11.GL_RGBA;
+            type = GL11.GL_UNSIGNED_BYTE;
+        }
         final int sourceBytes = PixelOps.glPixelSize(format, type);
         final ByteBuffer pixel = MemoryUtilities.memCalloc(sourceBytes);
         ByteBuffer converted = null;
         try {
-            if (data != null) {
-                if (data.remaining() < sourceBytes)
-                    throw new IllegalArgumentException("Texture clear pixel is incomplete");
-                MemoryUtilities.memCopy(data.slice(data.position(), sourceBytes), pixel);
-            }
+            if (data != null) MemoryUtilities.memCopy(data.slice(data.position(), sourceBytes), pixel);
             converted = s().pixelUploads.prepare(format, type, meta, pixel, 1, 1, 1, false, null);
-            final int texelBytes = PixelOps.sdlFormatTexelBytes(meta.sdlFormat());
             final int rowBytes = Math.multiplyExact(width, texelBytes);
             final int rows = Math.min(height, Math.max(1, 65536 / rowBytes));
             final ByteBuffer stripe = MemoryUtilities.memAlloc(Math.multiplyExact(rowBytes, rows));
@@ -6167,6 +6220,110 @@ public class SDLGPURenderBackend extends RenderBackend {
         } finally {
             if (converted != null) s().pixelUploads.release(converted, pixel);
             MemoryUtilities.memFree(pixel);
+        }
+    }
+
+    private void clearDepthTextureRegion(long handle, int level, ResourceManager.TextureMeta meta,
+            int x, int y, int z, int width, int height, int depth, PixelOps.DepthStencilClear value) {
+        final boolean stencil = PixelOps.isDepthStencilFormat(meta.sdlFormat());
+        final boolean writeDepth = PixelPack.glBaseFormat(meta.glFormat()) != GL11.GL_STENCIL_INDEX;
+        final int mipWidth = PixelOps.mipLevelSize(meta.width(), level);
+        final int mipHeight = TextureTransfers.mipHeight(meta, level);
+        final boolean needsWideLayer = z + depth > 256;
+        if (needsWideLayer && stencil && !resourceManager.copiesStencilMipPlane()) {
+            throw new UnsupportedOperationException("SDL cannot address stencil attachment layers above 255 on this driver");
+        }
+        fboClearTracker.resolvePendingClearBeforeUpload(s(), handle, meta, level, x, y, width, height);
+
+        // SDL attachment layers are bytes. Texture copies also isolate packed stencil mips on drivers that copy both planes.
+        final boolean isolateStencil = stencil && resourceManager.copiesStencilMipPlane()
+            && (meta.levels() > 1 || TextureTransfers.layered(meta.glTarget()));
+        if (needsWideLayer || isolateStencil) {
+            final long scratch = resourceManager.createScratchTexture(meta.sdlFormat(), width, height, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
+            try (var stack = MemoryStack.stackPush()) {
+                clearDepthLayers(scratch, 0, meta.sdlFormat(), width, height, 0, 0, 0, width, height, 1, true, value);
+                final long pass = frameManager.ensureCopyPass();
+                if (pass == 0) throw new IllegalStateException("Failed to begin depth clear copy: " + SDLError.SDL_GetError());
+                final var src = SDL_GPUTextureLocation.calloc(stack).texture(scratch);
+                final var dst = SDL_GPUTextureLocation.calloc(stack).texture(handle).mip_level(level).x(x).y(y);
+                for (int layer = z; layer < z + depth; layer++) {
+                    SDL_CopyGPUTextureToTexture(pass, src, dst.layer(layer), width, height, 1, false);
+                }
+                resourceManager.markTextureWritten(handle);
+            } finally {
+                resourceManager.releaseTextureHandle(scratch);
+            }
+        } else {
+            clearDepthLayers(handle, level, meta.sdlFormat(), mipWidth, mipHeight, x, y, z, width, height, depth, writeDepth, value);
+        }
+        resourceManager.markTextureContentDefined(handle);
+    }
+
+    private void clearDepthLayers(long handle, int level, int format, int mipWidth, int mipHeight,
+            int x, int y, int z, int width, int height, int depth, boolean writeDepth, PixelOps.DepthStencilClear value) {
+        final FrameState frame = frameManager.frame();
+        final boolean full = width == mipWidth && height == mipHeight;
+        final boolean stencil = PixelOps.isDepthStencilFormat(format);
+        if (frame.commandBuffer != 0 && full && z == 0 && depth == 1) {
+            fboClearTracker.clearDepthStencilLevel(handle, level, writeDepth, value.depth(), stencil, value.stencil());
+            return;
+        }
+        try (var stack = MemoryStack.stackPush()) {
+            final var target = SDL_GPUDepthStencilTargetInfo.calloc(stack).texture(handle).mip_level((byte) level)
+                .load_op(full && writeDepth ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD)
+                .clear_depth(value.depth()).store_op(SDL_GPU_STOREOP_STORE);
+            if (stencil) {
+                target.stencil_load_op(full ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD)
+                    .clear_stencil((byte) value.stencil()).stencil_store_op(SDL_GPU_STOREOP_STORE);
+            }
+            for (int layer = z; layer < z + depth; layer++) {
+                target.layer((byte) layer);
+                if (frame.commandBuffer != 0) {
+                    frameManager.beginRenderPass(null, target);
+                } else {
+                    // Before the first frame, earlier texture uploads live on the pending upload command buffer.
+                    frameManager.endCopyPassIfActive();
+                    final long commands = frameManager.getCommandBuffer(frame);
+                    if (commands == 0) throw new IllegalStateException("No command buffer for depth clear");
+                    frame.renderPass = SDLGPU.SDL_BeginGPURenderPass(commands, null, target);
+                    if (frame.renderPass == 0) throw new IllegalStateException("Failed to begin depth clear: " + SDLError.SDL_GetError());
+                    resourceManager.markTextureWritten(handle);
+                }
+                try {
+                    if (!full) clearDepthRectangle(format, mipWidth, mipHeight, x, y, width, height, writeDepth, stencil, value);
+                } finally {
+                    frameManager.endRenderPassIfActive(FrameManager.PASS_END_CLEAR);
+                }
+            }
+        }
+    }
+
+    private void clearDepthRectangle(int format, int mipWidth, int mipHeight, int x, int y, int width, int height,
+            boolean depth, boolean stencil, PixelOps.DepthStencilClear value) {
+        final ContextState state = s();
+        final boolean enabled = state.scissorEnabled;
+        final int oldX = state.scissorX, oldY = state.scissorY, oldW = state.scissorW, oldH = state.scissorH;
+        final float oldDepth = state.depthClearValue;
+        final int oldStencil = state.stencilClearValue, oldMask = state.pipeline.stencilWriteMask;
+        final var target = new AttachmentClear.Target();
+        target.depthFormat = format;
+        target.width = mipWidth;
+        target.height = mipHeight;
+        try {
+            state.scissorEnabled = true;
+            scissor(x, y, width, height);
+            state.depthClearValue = value.depth();
+            state.stencilClearValue = value.stencil();
+            state.pipeline.stencilWriteMask = 0xff;
+            if (!attachmentClear.clearInPass(state, frameManager.frame(), target, false, depth, stencil)) {
+                throw new IllegalStateException("Failed to clear SDL depth texture region");
+            }
+        } finally {
+            state.scissorEnabled = enabled;
+            scissor(oldX, oldY, oldW, oldH);
+            state.depthClearValue = oldDepth;
+            state.stencilClearValue = oldStencil;
+            state.pipeline.stencilWriteMask = oldMask;
         }
     }
 
@@ -6395,24 +6552,26 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     @Override
-    public void clearTexImage(int texture, int level, int format, int type) {
+    public void clearTexImage(int texture, int level, int format, int type, ByteBuffer data) {
         final long texHandle = resourceManager.getTextureHandle(texture);
         if (texHandle == 0 || frameManager.getCommandBuffer() == 0) return;
         final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(texture);
-        if (meta == null || level >= meta.levels()) return;
+        if (meta == null || level < 0 || level >= meta.levels()) return;
+        if (!validateTextureClear(meta, format, type, data)) return;
         final int mipW = PixelOps.mipLevelSize(meta.width(), level);
         final int mipH = TextureTransfers.mipHeight(meta, level);
         final int mipD = TextureTransfers.mipDepth(meta, level);
-        if (TextureTransfers.layered(meta.glTarget()) || meta.glFormat() == GL30.GL_RGB16F || meta.glFormat() == GL30.GL_RG16) {
-            clearTexSubImage(texture, level, 0, 0, 0, mipW, mipH, mipD, format, type, null);
+        if (data != null || PixelOps.isDepthFormat(meta.sdlFormat()) || TextureTransfers.layered(meta.glTarget())
+                || meta.glFormat() == GL30.GL_RGB16F || meta.glFormat() == GL30.GL_RG16) {
+            clearTextureRegion(texture, level, meta, 0, 0, 0, mipW, mipH, mipD, format, type, data);
             return;
         }
         final int bpp = PixelOps.sdlFormatTexelBytes(meta.sdlFormat());
         if (mipW <= 0 || mipH <= 0 || bpp <= 0) return;
         fboClearTracker.resolvePendingClearBeforeUpload(s(), texHandle, meta, level, 0, 0, mipW, mipH);
 
-        if (level == 0 && mipD > 1 && PixelOps.isSdlFormatUnsignedInteger(meta.sdlFormat())
-            && image3DClear.clear(texture, mipW, mipH, mipD)) {
+        if (mipD > 1 && PixelOps.isSdlFormatUnsignedInteger(meta.sdlFormat())
+            && image3DClear.clear(texture, level, mipW, mipH, mipD)) {
             return;
         }
 

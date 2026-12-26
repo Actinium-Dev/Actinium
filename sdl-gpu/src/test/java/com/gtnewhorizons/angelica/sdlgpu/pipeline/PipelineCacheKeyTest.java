@@ -43,6 +43,7 @@ class PipelineCacheKeyTest {
         return Stream.of(
             change("blend enable", NONE, b -> b.blendEnabledPerDrawBuffer[0] = true),
             change("depth test with a depth target", c -> c.hasDepthTarget = true, b -> b.depthTestEnabled = true),
+            change("depth clamp", NONE, b -> b.depthClampEnabled = true),
             change("cull enable", NONE, b -> b.cullEnabled = true),
             change("primitive type", NONE, b -> b.primitiveType = SDL_GPU_PRIMITIVETYPE_LINELIST),
             change("blend factors", NONE, b -> b.setBlendFactors(SDL_GPU_BLENDFACTOR_SRC_ALPHA, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ZERO)),

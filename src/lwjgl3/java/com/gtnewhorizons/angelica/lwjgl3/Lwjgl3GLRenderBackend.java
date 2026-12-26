@@ -6,6 +6,7 @@ import com.gtnewhorizons.angelica.glsm.DepthPeel;
 import com.gtnewhorizons.angelica.glsm.GLESCaps;
 import com.gtnewhorizons.angelica.glsm.GLContextState;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLTypes;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.backend.DebugMessageHandler;
 import com.gtnewhorizons.angelica.glsm.backend.GLDebugMessageListener;
@@ -49,8 +50,10 @@ import org.lwjgl.opengl.GLDebugMessageCallback;
 import org.lwjgl.opengl.ARBBaseInstance;
 import org.lwjgl.system.JNI;
 import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.system.Pointer;
 
+import java.lang.ref.Reference;
 import java.nio.ByteBuffer;
 import java.nio.DoubleBuffer;
 import java.nio.FloatBuffer;
@@ -2267,17 +2270,24 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     }
 
     @Override
-    public void clearTexImage(int texture, int level, int format, int type) {
+    public void clearTexImage(int texture, int level, int format, int type, ByteBuffer data) {
         if (gles != null) {
+            if (data != null && data.remaining() < GLTypes.pixelBytes(format, type)) {
+                throw new IllegalArgumentException("Texture clear pixel is incomplete");
+            }
             if (gles.clearTexImage != 0) {
-                JNI.callPV(texture, level, format, type, 0L, gles.clearTexImage);
+                try {
+                    JNI.callPV(texture, level, format, type, MemoryUtil.memAddressSafe(data), gles.clearTexImage);
+                } finally {
+                    Reference.reachabilityFence(data);
+                }
             } else {
-                GlesTextureClear.clear(texture, level);
+                GlesTextureClear.clear(texture, level, format, type, data);
             }
         } else if (caps.OpenGL44) {
-            GL44C.glClearTexImage(texture, level, format, type, (ByteBuffer) null);
+            GL44C.glClearTexImage(texture, level, format, type, data);
         } else {
-            ARBClearTexture.glClearTexImage(texture, level, format, type, (ByteBuffer) null);
+            ARBClearTexture.glClearTexImage(texture, level, format, type, data);
         }
     }
 

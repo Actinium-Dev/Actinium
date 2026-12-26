@@ -16,6 +16,7 @@ import java.nio.IntBuffer;
 import java.util.Arrays;
 
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memCopy;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memGetAddress;
@@ -142,8 +143,8 @@ final class ConvertedDraws {
         return ElementPlan.FORWARD;
     }
 
-    static boolean convertsClientElements(GLContextState glCtx, int mode, int type) {
-        return rewrites(glCtx, mode, type, indexAction(type));
+    static boolean isIndexType(int type) {
+        return (indexAction(type) & VALID_INDEX) != 0;
     }
 
     static boolean splitsMultiElements(GLContextState glCtx, int mode, int type, long pIndices, int drawcount) {
@@ -260,6 +261,8 @@ final class ConvertedDraws {
                 : rewritesRestartIndex(indexAction(type), outType, restart, restartIndex);
             if (rewrite) {
                 PrimitiveConverter.rewriteRestart(src, type, count, restartIndex, dst, outType);
+            } else if (outType == type) {
+                memCopy(src, dst, (long) count * outSize);
             } else {
                 PrimitiveConverter.widen(src, type, count, 0, dst, outType);
             }

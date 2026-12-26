@@ -161,6 +161,15 @@ final class GlesPixelFormats {
             case GL30C.GL_HALF_FLOAT -> Float.float16ToFloat(source.getShort(pixel + channel * 2));
             case GL11C.GL_FLOAT -> source.getFloat(pixel + channel * 4);
             case GL11C.GL_DOUBLE -> source.getDouble(pixel + channel * 8);
+            case GL30C.GL_UNSIGNED_INT_10F_11F_11F_REV -> {
+                // The unsigned fields use the half-float exponent and a shorter mantissa.
+                int bits = source.getInt(pixel) >>> (11 * channel);
+                yield Float.float16ToFloat((short) (channel == 2 ? bits << 5 : (bits & 2047) << 4));
+            }
+            case GL30C.GL_UNSIGNED_INT_5_9_9_9_REV -> {
+                int bits = source.getInt(pixel);
+                yield Math.scalb((float) ((bits >>> (9 * channel)) & 511), (bits >>> 27) - 24);
+            }
             default -> {
                 int word = switch (GLTypes.packedTexelBytes(type)) {
                     case 1 -> Byte.toUnsignedInt(source.get(pixel));

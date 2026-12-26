@@ -11,6 +11,8 @@ import com.gtnewhorizons.angelica.sdlgpu.sampler.MovedSamplerCopies;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerLookup;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeImageAccess;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeImageAccess.Alias;
+import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeImageAccess.ReadAlias;
+import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeImageAccess.SliceWrite;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.ComputeAliasVariant;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.ProgramObject;
@@ -32,7 +34,8 @@ import static org.lwjgl.sdl.SDLGPU.*;
 /** GL image views used by one compute pass. SDL read-only slots expose a whole texture. */
 final class ComputeImageBindings {
     private record View(int texture, int mip, int layer, int target) {}
-    private record Copy(View view, long original, long temporary, int width, int height, int depth, boolean write, boolean volume) {}
+    private enum CopyUse { READ, WRITE, SIZE_ONLY }
+    private record Copy(View view, long original, long temporary, int width, int height, int depth, CopyUse use, boolean volume) {}
 
     private final FrameManager frames;
     private final ResourceManager resources;
@@ -96,12 +99,12 @@ final class ComputeImageBindings {
             for (int j = 0; j < writers.length; j++) {
                 if (prog.computeImageAccess.supportsLiveImageRead()
                     && readers[i].equals(writers[j]) && (prog.computeImageAccess.access(j) & ComputeImageAccess.WRITE) != 0)
-                    aliases.add(new Alias(map.samplerNames().length + i, j, 0));
+                    aliases.add(new ReadAlias(map.samplerNames().length + i, j, 0));
             }
         }
         for (var entry : usage.int2IntEntrySet()) {
             final int id = entry.getIntKey();
-            final int required = entry.getIntValue();
+            final int required = resources.backingUsage(resources.getTextureMeta(id), entry.getIntValue());
             final long original = resources.getTextureHandle(id);
             if (st.pendingColorTextures.contains(original) || st.pendingDepthTextures.contains(original)
                 || st.pendingStencilTextures.contains(original)) {
@@ -126,7 +129,7 @@ final class ComputeImageBindings {
             if (view == null) continue;
             final var meta = resources.getTextureMeta(view.texture);
             if (view.mip != 0 || view.target != meta.glTarget()) {
-                readHandles[i] = copy(view, false);
+                readHandles[i] = copy(view, CopyUse.READ);
             } else {
                 readHandles[i] = resources.getTextureHandle(view.texture);
             }
@@ -134,12 +137,16 @@ final class ComputeImageBindings {
         for (int i = 0; i < writers.length; i++) {
             final View view = writers[i];
             if (view == null) continue;
-            boolean separate = sampled[i] || (prog.computeImageAccess.access(i) & ComputeImageAccess.READ) != 0
-                && (resources.getTextureMeta(view.texture).usage() & SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE) == 0;
+            final var meta = resources.getTextureMeta(view.texture);
+            boolean separate = sampled[i] || (meta.usage() & SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE) == 0
+                || (prog.computeImageAccess.access(i) & ComputeImageAccess.READ) != 0
+                    && (meta.usage() & SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE) == 0;
             for (View reader : readers) if (reader != null && reader.texture == view.texture) separate = true;
-            if (separate || (view.target != resources.getTextureMeta(view.texture).glTarget()
-                && resources.getTextureMeta(view.texture).glTarget() == GL12.GL_TEXTURE_3D)) {
-                writeHandles[i] = copy(view, true);
+            if (meta.glTarget() == GL12.GL_TEXTURE_3D && view.target == GL11.GL_TEXTURE_2D && shareVolumeStores(st, prog, i)) {
+                // Keep the original 2D descriptor for imageSize. All stores use the shared volume.
+                writeHandles[i] = copy(view, CopyUse.SIZE_ONLY);
+            } else if (separate || (view.target != meta.glTarget() && meta.glTarget() == GL12.GL_TEXTURE_3D)) {
+                writeHandles[i] = copy(view, CopyUse.WRITE);
             } else {
                 writeHandles[i] = resources.getTextureHandle(view.texture);
                 writeMips[i] = view.mip;
@@ -166,9 +173,8 @@ final class ComputeImageBindings {
         final int[] formatByImage = st.computeAliasFormatByImage;
         Arrays.fill(imageBySampler, 0, samplerCount, -1);
         Arrays.fill(formatByImage, 0, writers.length, 0);
-        for (Alias alias : aliases) {
-            // The SPIR-V path also supports storage readers and nonzero relative mip levels.
-            if (alias.readBinding() >= samplerCount || alias.writeMip() != 0) return null;
+        for (Alias entry : aliases) {
+            if (!(entry instanceof ReadAlias alias) || alias.readBinding() >= samplerCount || alias.writeMip() != 0) return null;
             if (imageBySampler[alias.readBinding()] >= 0) continue;
             final int index = alias.writeBinding();
             imageBySampler[alias.readBinding()] = index;
@@ -196,8 +202,8 @@ final class ComputeImageBindings {
             if (writer == null || texture != writer.texture) continue;
             sampled[j] = true;
             if ((access.access(j) & ComputeImageAccess.WRITE) == 0) continue;
-            for (View other : writers) checkSampledOverlap(writer, other);
-            for (View other : readers) checkSampledOverlap(writer, other);
+            for (View other : writers) checkOverlap(writer, other);
+            for (View other : readers) checkOverlap(writer, other);
             final var meta = resources.getTextureMeta(texture);
             final var params = resources.getTexSamplerState(texture);
             final int base = params == null ? 0 : Math.clamp(params.baseLevel, 0, meta.levels() - 1);
@@ -212,7 +218,7 @@ final class ComputeImageBindings {
             if (writer.target != meta.glTarget())
                 throw new IllegalArgumentException("Live sampler and writable image have different dimensions on texture " + texture);
             if (!access.supportsLiveImageRead()) continue;
-            aliases.add(new Alias(binding, j, relativeMip));
+            aliases.add(new ReadAlias(binding, j, relativeMip));
         }
     }
 
@@ -222,9 +228,35 @@ final class ComputeImageBindings {
         return unit(prog.samplerTextureUnits, name, map.roStorageTextureGlSlots()[slot], ContextState.MAX_TEXTURE_UNITS);
     }
 
-    private static void checkSampledOverlap(View writer, View other) {
+    private boolean shareVolumeStores(ContextState st, ProgramObject prog, int slice) {
+        final View view = writers[slice];
+        int volume = -1;
+        for (int i = 0; i < writers.length; i++) {
+            final View other = writers[i];
+            if (other == null || other.texture != view.texture || other.mip != view.mip || other.target != GL12.GL_TEXTURE_3D) continue;
+            if (!canShareStores(st, prog, slice) || !canShareStores(st, prog, i)) checkOverlap(view, other);
+            if (volume < 0) volume = i;
+        }
+        if (volume < 0) return false;
+        for (View reader : readers) {
+            checkOverlap(view, reader);
+            checkOverlap(writers[volume], reader);
+        }
+        aliases.add(new SliceWrite(slice, volume, view.layer));
+        return true;
+    }
+
+    private boolean canShareStores(ContextState st, ProgramObject prog, int slot) {
+        final var map = prog.computeBindingMap;
+        final int unit = unit(prog.imageTextureUnits, map.rwStorageTextureNames(), map.rwStorageTextureGlSlots(), slot, ContextState.MAX_IMAGE_UNITS);
+        final int format = resources.getTextureMeta(writers[slot].texture).glFormat();
+        return prog.computeImageAccess.access(slot) == ComputeImageAccess.WRITE
+            && st.boundStorageTextureFormat[unit] == format && map.rwStorageTextureFormats()[slot] == format;
+    }
+
+    private static void checkOverlap(View writer, View other) {
         if (other == null || writer.texture != other.texture || writer.mip != other.mip || writer.target == other.target) return;
-        throw new IllegalArgumentException("Sampled texture " + writer.texture + " at mip " + writer.mip
+        throw new IllegalArgumentException("Texture " + writer.texture + " at mip " + writer.mip
             + " has overlapping whole-image and single-layer storage views; separate writable copies cannot preserve their updates");
     }
 
@@ -259,8 +291,8 @@ final class ComputeImageBindings {
         return new View(texture, level, layer, target);
     }
 
-    private long copy(View view, boolean write) {
-        for (var copy : copies) if (copy.view.equals(view) && copy.write == write) return copy.temporary;
+    private long copy(View view, CopyUse use) {
+        for (var copy : copies) if (copy.view.equals(view) && copy.use == use) return copy.temporary;
         final var meta = resources.getTextureMeta(view.texture);
         final int width = PixelOps.mipLevelSize(meta.width(), view.mip);
         final int height = TextureTransfers.mipHeight(meta, view.mip);
@@ -268,11 +300,15 @@ final class ComputeImageBindings {
         final int depth = view.target == GL12.GL_TEXTURE_3D ? TextureTransfers.mipDepth(meta, view.mip) : 1;
         if (view.target != GL12.GL_TEXTURE_3D && view.target != GL11.GL_TEXTURE_2D)
             throw new IllegalArgumentException("Unsupported storage view target 0x" + Integer.toHexString(view.target));
-        final int flags = write ? SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE : SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;
+        final int flags = switch (use) {
+            case READ -> SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;
+            case WRITE -> SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE;
+            case SIZE_ONLY -> SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+        };
         final long scratch = resources.createComputeImageView(view.target, meta.sdlFormat(), width, height, depth, flags);
-        final var copy = new Copy(view, resources.getTextureHandle(view.texture), scratch, width, height, depth, write, volume);
+        final var copy = new Copy(view, resources.getTextureHandle(view.texture), scratch, width, height, depth, use, volume);
         copies.add(copy);
-        transfer(copy, false);
+        if (use != CopyUse.SIZE_ONLY) transfer(copy, false);
         return scratch;
     }
 
@@ -296,7 +332,7 @@ final class ComputeImageBindings {
 
     void finish(boolean dispatched) {
         try {
-            if (dispatched) for (Copy copy : copies) if (copy.write) transfer(copy, true);
+            if (dispatched) for (Copy copy : copies) if (copy.use == CopyUse.WRITE) transfer(copy, true);
         } finally {
             for (Copy copy : copies) resources.releaseTextureDeferred(copy.temporary);
             copies.clear();

@@ -1,10 +1,12 @@
 package com.gtnewhorizons.angelica.sdlgpu;
 
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.backend.VertexWriteReplaySetup;
 import com.gtnewhorizons.angelica.sdlgpu.resource.TransferThread;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
@@ -236,6 +238,246 @@ class NativeTextureOrderingTest extends MipSamplingFixture {
     }
 
     @Test
+    void nonzeroClearReplacesQueuedWritesAtTheSelectedMip() {
+        int texture = texture(TARGET);
+        backend.texStorage2D(TARGET, 2, GL11.GL_RGBA8, 4, 2);
+        backend.texSubImage2D(TARGET, 0, 0, 0, 4, 2, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE,
+            pixels(RED, RED, RED, RED, RED, RED, RED, RED));
+        attachColor(texture, 1);
+        backend.clearColor(1, 0, 0, 1);
+        backend.clear(GL11.GL_COLOR_BUFFER_BIT);
+        backend.texSubImage2D(TARGET, 1, 0, 0, 2, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels(WHITE, RED));
+
+        ByteBuffer clear = pixels(0, 0x40302010, WHITE).position(4).limit(8);
+        GLSMTextures.glClearTexImage(texture, 1, GL12.GL_BGRA, GL11.GL_UNSIGNED_BYTE, clear);
+        backend.texSubImage2D(TARGET, 1, 1, 0, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels(WHITE));
+
+        assertPixels(texture, 1, 0x40102030, WHITE);
+        assertPixels(texture, 0, RED, RED, RED, RED, RED, RED, RED, RED);
+        assertEquals(4, clear.position());
+        assertEquals(8, clear.limit());
+    }
+
+    @Test
+    void packedVolumeUploadUsesThePboRangeAndUnpackByteOrder() {
+        int texture = texture(GL12.GL_TEXTURE_3D);
+        int buffer = backend.genBuffers();
+        try {
+            backend.bindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, buffer);
+            ByteBuffer data = BufferUtils.createByteBuffer(22).order(ByteOrder.BIG_ENDIAN);
+            data.putShort(12, (short) 0xf05a).putShort(20, (short) 0x01f3);
+            backend.bufferData(GL21.GL_PIXEL_UNPACK_BUFFER, data, GL15.GL_STREAM_DRAW);
+            backend.pixelStorei(GL12.GL_UNPACK_IMAGE_HEIGHT, 2);
+            backend.pixelStorei(GL12.GL_UNPACK_SKIP_IMAGES, 1);
+            backend.pixelStorei(GL11.GL_UNPACK_SWAP_BYTES, 1);
+            backend.texImage3D(GL12.GL_TEXTURE_3D, 0, GL11.GL_RGBA8, 1, 1, 2, 0, GL11.GL_RGBA, GL12.GL_UNSIGNED_SHORT_4_4_4_4, 4L);
+            assertThrows(IllegalArgumentException.class, () -> backend.texSubImage3D(GL12.GL_TEXTURE_3D, 0,
+                0, 0, 0, 1, 1, 2, GL11.GL_RGBA, GL12.GL_UNSIGNED_SHORT_4_4_4_4, 5L));
+            assertThrows(IllegalArgumentException.class, () -> backend.texSubImage3D(GL12.GL_TEXTURE_3D, 0,
+                0, 0, 0, 1, 1, 2, GL11.GL_RGBA, GL12.GL_UNSIGNED_SHORT_4_4_4_4, 0x1_0000_0004L));
+        } finally {
+            backend.pixelStorei(GL11.GL_UNPACK_SWAP_BYTES, 0);
+            backend.pixelStorei(GL12.GL_UNPACK_SKIP_IMAGES, 0);
+            backend.pixelStorei(GL12.GL_UNPACK_IMAGE_HEIGHT, 0);
+            backend.bindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, 0);
+            backend.deleteBuffers(buffer);
+        }
+        assertPixels(texture, 0, 0xaa5500ff, 0x33ff1100);
+    }
+
+    @Test
+    void clearingArrayFromZeroRgbPreservesTheImplicitAlphaInEveryLayer() {
+        int texture = texture(GL30.GL_TEXTURE_2D_ARRAY);
+        backend.texStorage3D(GL30.GL_TEXTURE_2D_ARRAY, 1, GL11.GL_RGBA8, 1, 1, 2);
+        ByteBuffer rgb = BufferUtils.createByteBuffer(3).put(new byte[3]).flip();
+        backend.clearTexImage(texture, 0, GL11.GL_RGB, GL11.GL_UNSIGNED_BYTE, rgb);
+        assertPixels(texture, 0, 0xff000000, 0xff000000);
+        backend.clearTexImage(texture, 0, GL11.GL_RGB, GL11.GL_UNSIGNED_BYTE);
+        assertPixels(texture, 0, 0, 0);
+
+        backend.clearTexImage(texture, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels(WHITE));
+        backend.clearTexSubImage(texture, 0, 0, 0, 1, 1, 1, 1, GL11.GL_ALPHA, GL11.GL_UNSIGNED_BYTE, null);
+        assertPixels(texture, 0, WHITE, 0);
+        backend.clearTexImage(texture, 0, GL11.GL_ALPHA, GL11.GL_UNSIGNED_BYTE);
+        assertPixels(texture, 0, 0, 0);
+    }
+
+    @Test
+    void invalidTextureClearsLatchTheFirstErrorAndPreservePixels() {
+        int texture = colorTexture(RED, WHITE);
+        GLSMTextures.glClearTexImage(texture, 0, GL11.GL_RGBA, GL12.GL_UNSIGNED_SHORT_5_6_5, pixels(0));
+        GLSMTextures.glClearTexImage(texture, 0, GL11.GL_NONE, GL11.GL_UNSIGNED_BYTE, null);
+        assertEquals(GL11.GL_INVALID_OPERATION, GLSMQueries.glGetError());
+        assertEquals(GL11.GL_NO_ERROR, GLSMQueries.glGetError());
+
+        GLSMTextures.glClearTexImage(texture, 0, GL11.GL_NONE, GL11.GL_UNSIGNED_BYTE, null);
+        assertEquals(GL11.GL_INVALID_ENUM, GLSMQueries.glGetError());
+        backend.clearTexSubImage(texture, 0, 0, 0, 0, 1, 1, 1, GL30.GL_RGBA_INTEGER, GL11.GL_UNSIGNED_BYTE, pixels(0));
+        assertEquals(GL11.GL_INVALID_OPERATION, GLSMQueries.glGetError());
+        assertEquals(GL11.GL_NO_ERROR, GLSMQueries.glGetError());
+        assertPixels(texture, 0, RED, WHITE);
+    }
+
+    @Test
+    void integerAlphaClearsAndUploadsLeaveRgbZero() {
+        int texture = texture(GL12.GL_TEXTURE_3D);
+        backend.texStorage3D(GL12.GL_TEXTURE_3D, 2, GL30.GL_RGBA8UI, 2, 2, 4);
+        ByteBuffer alpha = BufferUtils.createByteBuffer(1).put(0, (byte) 1);
+        backend.clearTexImage(texture, 1, GL30.GL_ALPHA_INTEGER, GL11.GL_UNSIGNED_BYTE, alpha);
+        alpha.put(0, (byte) 37);
+        backend.texSubImage3D(GL12.GL_TEXTURE_3D, 1, 0, 0, 1, 1, 1, 1, GL30.GL_ALPHA_INTEGER, GL11.GL_UNSIGNED_BYTE, alpha);
+
+        ByteBuffer result = BufferUtils.createByteBuffer(8);
+        backend.getTextureImage(texture, 1, GL30.GL_RGBA_INTEGER, GL11.GL_UNSIGNED_BYTE, result);
+        byte[] actual = new byte[8];
+        result.get(0, actual);
+        assertArrayEquals(new byte[]{0, 0, 0, 1, 0, 0, 0, 37}, actual);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true, 0", "false, 0", "true, 1", "false, 1"})
+    void volumeAndSliceStoresKeepBothPixels(boolean volumeFirst, int volumeLayer) {
+        int texture = texture(GL12.GL_TEXTURE_3D);
+        backend.texStorage3D(GL12.GL_TEXTURE_3D, 2, GL30.GL_RGBA8UI, 4, 2, 4);
+        int[] input = {0x10203040, 0x50607080, 0x11223344, 0x55667788};
+        int volumeUnit = volumeFirst ? 0 : 1;
+        int sliceUnit = 1 - volumeUnit;
+        String volume = "layout(binding=" + volumeUnit + ", rgba8ui) writeonly uniform uimage3D volumeDst;\n";
+        String slice = "layout(binding=" + sliceUnit + ", rgba8ui) writeonly uniform uimage2D sliceDst;\n";
+        String writeVolume = "imageStore(volumeDst, ivec3(0, 0, " + volumeLayer + "), uvec4(255, 0, 0, 255));\n";
+        String writeSlice = "imageStore(sliceDst, ivec2(1, 0), uvec4(255));\n";
+        int program = backend.createProgram();
+        attach(program, GL43.GL_COMPUTE_SHADER, "#version 430 core\nlayout(local_size_x=1) in;\n"
+            + (volumeFirst ? volume + slice : slice + volume) + "void main() {\n"
+            + (volumeFirst ? writeVolume + writeSlice : writeSlice + writeVolume) + "}");
+        use(program);
+        try {
+            for (int sliceLayer : new int[]{1, 0, 1}) {
+                backend.texSubImage3D(GL12.GL_TEXTURE_3D, 1, 0, 0, 0, 2, 1, 2, GL30.GL_RGBA_INTEGER, GL11.GL_UNSIGNED_BYTE, pixels(input));
+                for (int unit = 0; unit < 2; unit++) {
+                    backend.bindImageTexture(unit, texture, 1, unit == volumeUnit, unit == sliceUnit ? sliceLayer : 0,
+                        GL15.GL_WRITE_ONLY, GL30.GL_RGBA8UI);
+                }
+                backend.dispatchCompute(1, 1, 1);
+                backend.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_UPDATE_BARRIER_BIT);
+                int[] expected = input.clone();
+                expected[2 * volumeLayer] = RED;
+                expected[2 * sliceLayer + 1] = WHITE;
+                assertIntegerMip(texture, expected);
+            }
+        } finally {
+            for (int unit = 0; unit < 2; unit++) backend.bindImageTexture(unit, 0, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_RGBA8UI);
+        }
+    }
+
+    @Test
+    void sharedVolumeStoresPreserveSliceSizeAndMultipleWrites() {
+        int texture = texture(GL12.GL_TEXTURE_3D);
+        backend.texStorage3D(GL12.GL_TEXTURE_3D, 1, GL30.GL_R32F, 3, 1, 2);
+        backend.clearTexImage(texture, 0, GL11.GL_RED, GL11.GL_FLOAT);
+        int program = backend.createProgram();
+        attach(program, GL43.GL_COMPUTE_SHADER, """
+            #version 430 core
+            layout(local_size_x=1) in;
+            layout(binding=0, r32f) writeonly uniform image2D sliceDst;
+            layout(binding=1, r32f) writeonly uniform image3D volumeDst;
+            void main() {
+                imageStore(sliceDst, ivec2(0), vec4(0.25));
+                imageStore(volumeDst, ivec3(1, 0, 1), vec4(0.5));
+                imageStore(sliceDst, imageSize(sliceDst) - 1, vec4(0.75));
+            }
+            """);
+        use(program);
+        backend.bindImageTexture(0, texture, 0, false, 1, GL15.GL_WRITE_ONLY, GL30.GL_R32F);
+        backend.bindImageTexture(1, texture, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R32F);
+        try {
+            backend.dispatchCompute(1, 1, 1);
+            backend.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_UPDATE_BARRIER_BIT);
+        } finally {
+            for (int unit = 0; unit < 2; unit++) backend.bindImageTexture(unit, 0, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_R32F);
+        }
+        ByteBuffer result = BufferUtils.createByteBuffer(6 * Float.BYTES);
+        backend.getTextureImage(texture, 0, GL11.GL_RED, GL11.GL_FLOAT, result);
+        float[] actual = new float[6];
+        result.asFloatBuffer().get(actual);
+        assertArrayEquals(new float[]{0, 0, 0, 0.25f, 0.5f, 0.75f}, actual);
+    }
+
+    @Test
+    void overlappingReadWriteSliceRejectsDispatchBeforeEitherStore() {
+        int texture = texture(GL12.GL_TEXTURE_3D);
+        backend.texStorage3D(GL12.GL_TEXTURE_3D, 2, GL30.GL_RGBA8UI, 4, 2, 4);
+        int[] input = {0x10203040, 0x50607080, 0x11223344, 0x55667788};
+        backend.texSubImage3D(GL12.GL_TEXTURE_3D, 1, 0, 0, 0, 2, 1, 2, GL30.GL_RGBA_INTEGER, GL11.GL_UNSIGNED_BYTE, pixels(input));
+        int program = backend.createProgram();
+        attach(program, GL43.GL_COMPUTE_SHADER, """
+            #version 430 core
+            layout(local_size_x=1) in;
+            layout(binding=0, rgba8ui) writeonly uniform uimage3D volumeDst;
+            layout(binding=1, rgba8ui) uniform uimage2D sliceDst;
+            void main() {
+                imageStore(volumeDst, ivec3(0), uvec4(255, 0, 0, 255));
+                imageStore(sliceDst, ivec2(1, 0), imageLoad(sliceDst, ivec2(0)));
+            }
+            """);
+        use(program);
+        backend.bindImageTexture(0, texture, 1, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_RGBA8UI);
+        backend.bindImageTexture(1, texture, 1, false, 1, GL15.GL_READ_WRITE, GL30.GL_RGBA8UI);
+        try {
+            backend.dispatchCompute(1, 1, 1);
+            backend.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_UPDATE_BARRIER_BIT);
+            assertIntegerMip(texture, input);
+            backend.bindImageTexture(0, texture, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_RGBA8UI);
+            backend.dispatchCompute(1, 1, 1);
+            backend.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_UPDATE_BARRIER_BIT);
+            assertIntegerMip(texture, input[0], input[1], input[2], input[2]);
+        } finally {
+            for (int unit = 0; unit < 2; unit++) backend.bindImageTexture(unit, 0, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_RGBA8UI);
+        }
+    }
+
+    private void assertIntegerMip(int texture, int... expected) {
+        ByteBuffer result = BufferUtils.createByteBuffer(expected.length * Integer.BYTES);
+        backend.getTextureImage(texture, 1, GL30.GL_RGBA_INTEGER, GL11.GL_UNSIGNED_BYTE, result);
+        int[] actual = new int[expected.length];
+        result.asIntBuffer().get(actual);
+        assertArrayEquals(expected, actual);
+    }
+
+    @Test
+    void volumeImageWritesPreserveTheOtherSliceAndMip() {
+        int texture = texture(GL12.GL_TEXTURE_3D);
+        backend.texStorage3D(GL12.GL_TEXTURE_3D, 3, GL30.GL_RGBA8UI, 2, 2, 4);
+        backend.clearTexImage(texture, 2, GL30.GL_RGBA_INTEGER, GL11.GL_UNSIGNED_BYTE, pixels(WHITE));
+        backend.clearTexImage(texture, 1, GL30.GL_RGBA_INTEGER, GL11.GL_UNSIGNED_BYTE, pixels(RED));
+        int program = backend.createProgram();
+        attach(program, GL43.GL_COMPUTE_SHADER, """
+            #version 430 core
+            layout(local_size_x = 1) in;
+            layout(binding = 0, rgba8ui) writeonly uniform uimage3D dst;
+            void main() { imageStore(dst, ivec3(0, 0, 1), uvec4(0, 255, 0, 255)); }
+            """);
+        use(program);
+        backend.bindImageTexture(0, texture, 1, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_RGBA8UI);
+        try {
+            backend.dispatchCompute(1, 1, 1);
+            backend.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_UPDATE_BARRIER_BIT);
+        } finally {
+            backend.bindImageTexture(0, 0, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_RGBA8UI);
+        }
+
+        ByteBuffer result = BufferUtils.createByteBuffer(8);
+        backend.getTextureImage(texture, 1, GL30.GL_RGBA_INTEGER, GL11.GL_UNSIGNED_BYTE, result);
+        assertEquals(RED, result.getInt(0));
+        assertEquals(0xff00ff00, result.getInt(4));
+        backend.clearTexImage(texture, 1, GL30.GL_RGBA_INTEGER, GL11.GL_UNSIGNED_BYTE, null);
+        backend.getTextureImage(texture, 1, GL30.GL_RGBA_INTEGER, GL11.GL_UNSIGNED_BYTE, result);
+        assertEquals(0L, result.getLong(0));
+        backend.getTextureImage(texture, 2, GL30.GL_RGBA_INTEGER, GL11.GL_UNSIGNED_BYTE, result);
+        assertEquals(WHITE, result.getInt(0));
+    }
+
+    @Test
     void volumeBufferOffsetsHonorSliceSpacingAndCheckTheLastByte() {
         int id = texture(GL12.GL_TEXTURE_3D);
         int buffer = backend.genBuffers();
@@ -352,6 +594,16 @@ class NativeTextureOrderingTest extends MipSamplingFixture {
 
     @Test
     void fragmentImageLoadFollowsClearsAndRebinding() {
+        // Release a read-back volume so the first storage copies can reuse its allocation.
+        int volume = backend.genTextures();
+        try {
+            backend.bindTexture(GL12.GL_TEXTURE_3D, volume);
+            backend.texImage3D(GL12.GL_TEXTURE_3D, 0, GL11.GL_RGBA8, 1, 1, 2, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels(WHITE, RED));
+            assertPixels(volume, 0, WHITE, RED);
+        } finally {
+            backend.deleteTextures(volume);
+        }
+
         int output = colorTexture(0, 0);
         int first = colorTexture(WHITE, WHITE);
         int second = colorTexture(0, 0);
@@ -370,6 +622,10 @@ class NativeTextureOrderingTest extends MipSamplingFixture {
             assertSample(Stage.FRAGMENT, 1f, 0f, 0f, 1f);
             backend.bindImageTexture(0, second, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
             assertSample(Stage.FRAGMENT, 0f, 1f, 0f, 1f);
+            assertPixels(first, 0, RED, RED);
+            clearRed(second);
+            attachColor(output, 0);
+            assertSample(Stage.FRAGMENT, 1f, 0f, 0f, 1f);
         } finally {
             backend.bindImageTexture(0, 0, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
             backend.bindImageTexture(1, 0, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);

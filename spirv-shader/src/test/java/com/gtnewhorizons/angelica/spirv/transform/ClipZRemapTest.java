@@ -60,8 +60,23 @@ class ClipZRemapTest {
         """;
 
     static Stream<Arguments> stages() {
+        final String early = """
+            #version 460 core
+            layout(location = 0) in vec4 position;
+            void main();
+            void main() {
+                gl_Position = position;
+                if (position.x > 0.0) return;
+                gl_Position.x = 1.0;
+            }
+            """;
         return Stream.of(
             Arguments.of("vertex", ShaderType.VERTEX, VERTEX, Spv.SpvOpReturn, 1),
+            Arguments.of("early return", ShaderType.VERTEX, early.replace("void main();", ""), Spv.SpvOpReturn, 1),
+            Arguments.of("early return with prototype", ShaderType.VERTEX, early, Spv.SpvOpReturn, 1),
+            Arguments.of("return in helper", ShaderType.VERTEX,
+                VERTEX.replace("void main()", "vec3 twice(vec3 v) { return v * 2.0; }\nvoid main()")
+                    .replace("vec4(a_Position,", "vec4(twice(a_Position),"), Spv.SpvOpReturn, 1),
             Arguments.of("geometry", ShaderType.GEOMETRY, GEOMETRY, Spv.SpvOpEmitVertex, 2),
             Arguments.of("geometry stream", ShaderType.GEOMETRY, GEOMETRY_STREAM, Spv.SpvOpEmitStreamVertex, 1));
     }
@@ -90,10 +105,14 @@ class ClipZRemapTest {
         final Set<Integer> sums = new HashSet<>();
         final Set<Integer> remaps = new HashSet<>();
         boolean depthStored = false;
+        int entryPoint = 0;
+        int function = 0;
         int emits = 0;
         for (int i = SpirvWords.HEADER_WORDS; i < words.limit(); i = SpirvWords.next(words, i)) {
             final int opcode = SpirvWords.opcode(words, i);
-            if (opcode == emitOpcode) {
+            if (opcode == Spv.SpvOpEntryPoint) entryPoint = words.get(i + 2);
+            if (opcode == Spv.SpvOpFunction) function = words.get(i + 2);
+            if (opcode == emitOpcode && function == entryPoint) {
                 assertTrue(depthStored, "Each position must have remapped depth before emission");
                 depthStored = false;
                 emits++;

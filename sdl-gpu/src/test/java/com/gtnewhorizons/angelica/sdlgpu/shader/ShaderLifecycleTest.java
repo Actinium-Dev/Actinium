@@ -8,6 +8,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL32;
@@ -183,6 +184,76 @@ class ShaderLifecycleTest {
         } finally {
             ShaderDiskCache.resetForTesting();
         }
+    }
+
+    @Test
+    void onlyTheCompiledVersionsDetermineWhetherMissingInputsAreAllowed() {
+        final String low = VERTEX.replace("460", "330");
+        final String high = VERTEX.replace("460", "420");
+        final String source = """
+            // Ported from #version 460
+            #version 330 core
+            in vec4 missing;
+            uniform bool enabled;
+            out vec4 color;
+            void main() { color = enabled ? missing : vec4(1); }
+            """;
+        ShaderManager.prewarmSpirv(source, GL20.GL_FRAGMENT_SHADER);
+        final int program = shaders.createProgram();
+        final int vertex = compile(GL20.GL_VERTEX_SHADER, high);
+        final int fragment = compile(GL20.GL_FRAGMENT_SHADER, source);
+        shaders.attachShader(program, vertex);
+        shaders.attachShader(program, fragment);
+        shaders.shaderSource(vertex, low);
+        shaders.linkProgram(program);
+        assertFalse(shaders.isLinked(program));
+        assertEquals("fragment shader input 'missing' has no matching output in the previous stage", shaders.getProgramInfoLog(program));
+
+        shaders.compileShader(vertex);
+        shaders.shaderSource(fragment, source.replace("330", "420"));
+        link(program);
+        final var edited = shaders.getProgram(program);
+        assertTrue(edited.fragment.reflection.inputs().isEmpty());
+        assertEquals(Set.of("enabled"), edited.boolUniforms);
+        assertTrue(shaders.getUniformLocation(program, "enabled") >= 0);
+
+        final int second = shaders.createProgram();
+        final int producer = compile(GL20.GL_VERTEX_SHADER, """
+            #version 420 core
+            out vec4 missing;
+            void main() { gl_Position = vec4(1); missing = vec4(1); }
+            """);
+        shaders.attachShader(second, producer);
+        shaders.attachShader(second, fragment);
+        link(second);
+        assertEquals("missing", shaders.getProgram(second).fragment.reflection.inputs().get(0).name());
+        assertTrue(edited.fragment.reflection.inputs().isEmpty());
+
+        shaders.compileShader(fragment);
+        shaders.linkProgram(program);
+        assertFalse(shaders.isLinked(program));
+        assertEquals("fragment shader input 'missing' has no matching output in the previous stage", shaders.getProgramInfoLog(program));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "layout(location=0) out vec4 other; | layout(location=0) in vec4 lost; | lost | true",
+        "layout(location=1) out vec4 other; | layout(location=0) in vec4 lost; | lost | false",
+        "out vec4 other; | layout(location=0) in vec4 lost; | lost | false",
+        "layout(location=0) out Vs { vec4 a; } v; | layout(location=0) in Fs { vec4 a; } f; | f.a | true",
+        "layout(location=0) out Vs { vec4 a; } v; | layout(location=1) in Fs { vec4 a; } f; | f.a | false",
+        "out vec4 other; | in vec4 lost; | vec4(0) | true",
+        "out vec4 other; | in vec4 actinium_TexCoord1; | actinium_TexCoord1 | true",
+        "out vec4 other; | in vec4 actinium_FrontColor; in float actinium_FogFragCoord; | actinium_FrontColor + actinium_FogFragCoord | true"
+    })
+    void strictLinksRespectLocationsAndLegacyVaryings(String outputs, String inputs, String color, boolean valid) {
+        final int program = shaders.createProgram();
+        shaders.attachShader(program, compile(GL20.GL_VERTEX_SHADER,
+            "#version 440 core\n" + outputs + "\nvoid main() { gl_Position = vec4(0); }"));
+        shaders.attachShader(program, compile(GL20.GL_FRAGMENT_SHADER,
+            "#version 440 core\n" + inputs + "\nout vec4 color; void main() { color = " + color + "; }"));
+        shaders.linkProgram(program);
+        assertEquals(valid, shaders.isLinked(program), () -> shaders.getProgramInfoLog(program));
     }
 
     @Test

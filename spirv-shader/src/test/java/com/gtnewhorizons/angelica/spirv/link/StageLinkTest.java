@@ -270,6 +270,26 @@ class StageLinkTest {
     }
 
     @Test
+    void variablesSharingALocationKeepTheirOwnLocationCount() {
+        final ByteBuffer spirv = compileOrFail("""
+            #version 450 core
+            layout(location = 0) out vec2 wide[3];
+            layout(location = 0, component = 2) out vec2 narrow;
+            void main() {
+                wide[0] = wide[1] = wide[2] = narrow = vec2(1.0);
+                gl_Position = vec4(0.0);
+            }
+            """, Shaderc.shaderc_vertex_shader);
+        try {
+            final Map<String, Integer> counts = SpirvReflector.reflectStage(spirv, ShaderType.VERTEX, 0).outputs().stream()
+                .collect(Collectors.toMap(StageVariable::name, StageVariable::locationCount));
+            assertEquals(Map.of("wide", 3, "narrow", 1), counts);
+        } finally {
+            memFree(spirv);
+        }
+    }
+
+    @Test
     void locationCountsCoverArraysMatricesAndDoubles() {
         final ByteBuffer spirv = compileOrFail("""
             #version 460 core

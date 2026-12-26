@@ -24,6 +24,8 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 public final class GlslVulkanPreprocess {
+    private static final Set<String> BOOL_TYPES = Set.of("bool", "bvec2", "bvec3", "bvec4");
+
 
     private static final Logger LOGGER = LogManager.getLogger("GlslVulkanPreprocess");
     private static final Pattern MATRIX_TYPE = Pattern.compile("d?mat[2-4](x[2-4])?");
@@ -190,14 +192,13 @@ public final class GlslVulkanPreprocess {
                 }
             }
 
-            final boolean boolDecl = hasUniform && isBool(fst);
             // Name bindings and active array sizes are known at link time. Preserve the pack's explicit locations.
             final boolean explicitInputDecl = isVertex && hasIn && hasLocation;
             final List<GLSLParser.Typeless_declarationContext> declarators = ShaderIndex.declarators(list);
             for (GLSLParser.Typeless_declarationContext td : declarators) {
                 if (td.IDENTIFIER() == null) continue;
                 final String name = td.IDENTIFIER().getText();
-                if (boolDecl) bools.add(name);
+                if (hasUniform) addBools(name, fst.type_specifier(), index, bools);
                 if (explicitInputDecl && renameIdentifiers) explicitInputs.add(IDENTIFIER_RENAMES.getOrDefault(name, name));
                 if (!hasUniform || td.EQUAL() == null || td.initializer() == null) continue;
                 if (constants == null) {
@@ -414,7 +415,20 @@ public final class GlslVulkanPreprocess {
         edits.add(new Edit(bracket, bracket - 1, Integer.toString(length)));
     }
 
-    private static boolean isBool(GLSLParser.Fully_specified_typeContext fst) {
-        return fst.type_specifier() != null && fst.type_specifier().type_specifier_nonarray() != null && "bool".equals(fst.type_specifier().type_specifier_nonarray().getText());
+    private static void addBools(String name, @Nullable GLSLParser.Type_specifierContext type, ShaderIndex index, Set<String> bools) {
+        final GLSLParser.Type_specifier_nonarrayContext base = type == null ? null : type.type_specifier_nonarray();
+        if (base == null) return;
+        if (BOOL_TYPES.contains(base.getText())) {
+            bools.add(name);
+            return;
+        }
+        final GLSLParser.Struct_specifierContext struct = base.struct_specifier() != null ? base.struct_specifier() : index.structs().get(base.getText());
+        if (struct == null || struct.struct_declaration_list() == null) return;
+        for (GLSLParser.Struct_declarationContext member : struct.struct_declaration_list().struct_declaration()) {
+            if (member.struct_declarator_list() == null) continue;
+            for (GLSLParser.Struct_declaratorContext field : member.struct_declarator_list().struct_declarator()) {
+                if (field.IDENTIFIER() != null) addBools(name + "." + field.IDENTIFIER().getText(), member.type_specifier(), index, bools);
+            }
+        }
     }
 }

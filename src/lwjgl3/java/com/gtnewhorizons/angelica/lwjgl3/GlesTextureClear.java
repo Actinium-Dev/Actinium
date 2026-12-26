@@ -10,12 +10,13 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 /** Clears shader images on ES drivers without EXT_clear_texture. */
 final class GlesTextureClear {
     private GlesTextureClear() {}
 
-    static void clear(int texture, int level) {
+    static void clear(int texture, int level, int format, int pixelType, ByteBuffer data) {
         int target = GlesPixelTransfer.textureTarget(TextureInfoCache.INSTANCE.getInfo(texture).getTarget());
         int layers = layers(texture, target, level);
         int previous = GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING);
@@ -24,7 +25,8 @@ final class GlesTextureClear {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             ByteBuffer mask = stack.malloc(4);
             GL30C.glGetBooleani_v(GL11C.GL_COLOR_WRITEMASK, 0, mask);
-            long zero = MemoryUtil.memAddress(stack.calloc(4 * Integer.BYTES));
+            ByteBuffer value = stack.calloc(4 * Integer.BYTES);
+            long address = MemoryUtil.memAddress(value);
             int framebuffer = GL30C.glGenFramebuffers();
             try {
                 GL30C.glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, framebuffer);
@@ -35,10 +37,16 @@ final class GlesTextureClear {
                     attach(texture, target, level, layer);
                     int type = GL30C.glGetFramebufferAttachmentParameteri(GL30C.GL_DRAW_FRAMEBUFFER,
                         GL30C.GL_COLOR_ATTACHMENT0, GL30C.GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE);
+                    if (layer == 0 && data != null) {
+                        int external = type == GL11C.GL_UNSIGNED_INT || type == GL11C.GL_INT ? GL30C.GL_RGBA_INTEGER : GL11C.GL_RGBA;
+                        int externalType = external == GL30C.GL_RGBA_INTEGER ? type : GL11C.GL_FLOAT;
+                        GlesPixelFormats.convert(format, pixelType, data.duplicate().order(ByteOrder.nativeOrder()), data.position(), 0,
+                            external, externalType, value, 0, value.capacity(), 1, 1);
+                    }
                     switch (type) {
-                        case GL11C.GL_UNSIGNED_INT -> GL30C.nglClearBufferuiv(GL11C.GL_COLOR, 0, zero);
-                        case GL11C.GL_INT -> GL30C.nglClearBufferiv(GL11C.GL_COLOR, 0, zero);
-                        default -> GL30C.nglClearBufferfv(GL11C.GL_COLOR, 0, zero);
+                        case GL11C.GL_UNSIGNED_INT -> GL30C.nglClearBufferuiv(GL11C.GL_COLOR, 0, address);
+                        case GL11C.GL_INT -> GL30C.nglClearBufferiv(GL11C.GL_COLOR, 0, address);
+                        default -> GL30C.nglClearBufferfv(GL11C.GL_COLOR, 0, address);
                     }
                 }
             } finally {
