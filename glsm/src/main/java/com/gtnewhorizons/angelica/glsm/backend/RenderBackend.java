@@ -96,8 +96,41 @@ public abstract class RenderBackend {
     /** Returns whether draws must use indirect submission on this backend. */
     public boolean isIndirectRequired() { return false; }
 
-    /** Identifies the SDL-GPU implementation for backend-specific rendering paths. */
+    /** Identifies the SDL GPU provider for window ownership and hardware profiles. */
     public boolean isSDLGPU() { return false; }
+
+    /** Includes native OpenGL ES contexts provided by the GL backends. */
+    public boolean isOpenGL() { return true; }
+
+    /** The backend consumes SPIR-V stages directly, independently of GLES translation. */
+    public boolean requiresSpirvShaders() { return false; }
+
+    /** Aliases for one sampler must share a binding across program stages. */
+    public boolean requiresSamplerAliasDedup() { return false; }
+
+    /** Uninitialized shader locals need explicit zero initializers. */
+    public boolean requiresLocalZeroInit() { return false; }
+
+    /** The shader must neutralize disabled planes when native clip distances are always active. */
+    public boolean requiresClipDistanceMask() { return false; }
+
+    /** Graphics stages can write storage images without a compute replay. */
+    public boolean supportsGraphicsStageStorageWrites() { return true; }
+
+    /** Integer textures can be bound to signed and unsigned samplers. */
+    public boolean supportsIntegerTextureSampling() { return true; }
+
+    /** The backend accepts tessellation stages when the context advertises them. */
+    public boolean supportsTessellationShaders() { return true; }
+
+    /** Additional valueless defines visible to shader pack preprocessing. */
+    public List<String> shaderPackMacros() { return Collections.emptyList(); }
+
+    /** Bypass shader pack workarounds for Apple's legacy OpenGL driver. */
+    public boolean hidesMacOsFromShaderPacks() { return false; }
+
+    /** Updating a buffer used by earlier draws would interrupt the current render pass. */
+    public boolean prefersUnorderedBufferWrites() { return false; }
 
     /** Creates native instance storage; null selects uploads without persistent storage support. */
     public InstanceUploadBuffer createInstanceUploadBuffer(int capacity) {
@@ -1165,6 +1198,8 @@ public abstract class RenderBackend {
     public void waitSync(long sync, int flags, long timeout) { throw new UnsupportedOperationException("sync objects unsupported"); }
     public int getSynci(long sync, int pname, IntBuffer length) { throw new UnsupportedOperationException("sync objects unsupported"); }
 
+    /** Whether the query methods below can return real sample visibility results. */
+    public boolean supportsOcclusionQueries() { return false; }
     public void genQueries(IntBuffer ids) { throw new UnsupportedOperationException("occlusion queries unsupported"); }
     public int genQueries() { throw new UnsupportedOperationException("occlusion queries unsupported"); }
     public void deleteQueries(int id) { throw new UnsupportedOperationException("occlusion queries unsupported"); }

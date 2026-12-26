@@ -21,13 +21,14 @@ public enum RenderCondition {
 	RAIN_SNOW,
 	WORLD_BORDER,
 	SHADOW_ENTITIES,
+	SHADOW_LIGHTNING,
 	SHADOW_BLOCK,
 	SHADOW_TRANSLUCENT,
 	SHADOW;
 
 	public boolean isShadow() {
 		return switch (this) {
-			case SHADOW, SHADOW_ENTITIES, SHADOW_BLOCK, SHADOW_TRANSLUCENT -> true;
+			case SHADOW, SHADOW_ENTITIES, SHADOW_LIGHTNING, SHADOW_BLOCK, SHADOW_TRANSLUCENT -> true;
 			default -> false;
 		};
 	}

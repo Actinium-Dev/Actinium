@@ -2420,7 +2420,7 @@ public class GLStateManager {
                 final int id = in.ids[i];
                 final CowStateStack<?> cow = stackById[id];
                 final byte kind = kindById[id];
-                if (!CowDispatch.slotChanged(kind, cow, RETAINED_SLOT)) continue;
+                if (isIndexedBlendHeld(glCtx, cow) || !CowDispatch.slotChanged(kind, cow, RETAINED_SLOT)) continue;
                 cow.beforeModify();
                 final int bit = restoreBitById[id];
                 if (bit != 0) {
@@ -2432,6 +2432,9 @@ public class GLStateManager {
                     && textureState == glCtx.textures.getTextureUnitStates(textureState.getUnitIndex());
                 final boolean enabledBeforeRestore = trackTextureUnit && ((TextureUnitBooleanStateStack) cow).isEnabled();
                 CowDispatch.restoreSlot(kind, cow, RETAINED_SLOT);
+                if (cow == glCtx.blendMode && glCtx.bufferBlendEnables.hasOverrides()) {
+                    changed |= StateSet.R_BUFFER_BLEND_ENABLE;
+                }
                 if (trackTextureUnit && enabledBeforeRestore != ((TextureUnitBooleanStateStack) cow).isEnabled()) {
                     if (restoredTextureUnits == null) restoredTextureUnits = new IntArrayList();
                     restoredTextureUnits.add(((TextureUnitBooleanStateStack) cow).getUnitIndex());
@@ -2482,6 +2485,15 @@ public class GLStateManager {
         return dch != null && dch.isOverrideHeld();
     }
 
+    private static boolean isBlendOverridden() {
+        final DeferredBlendHandler handler = GLSMHooks.blendHandler;
+        return handler != null && handler.isOverrideHeld();
+    }
+
+    static boolean isIndexedBlendHeld(GLContextState glCtx, CowStateStack<?> stack) {
+        return (stack == glCtx.bufferBlendFuncs || stack == glCtx.bufferBlendEnables) && isBlendOverridden();
+    }
+
     private static void issueRestoredBackendState(GLContextState glCtx, int restore) {
         final int changed = glCtx.restoreChangedMask;
         if ((restore & StateSet.R_DEPTH) != 0 && (changed & StateSet.R_DEPTH) != 0) {
@@ -2491,19 +2503,24 @@ public class GLStateManager {
             }
             RENDER_BACKEND.clearDepth(glCtx.depthState.getClearValue());
         }
-        if ((restore & StateSet.R_BLEND) != 0) {
-            final BlendStateStack blend = glCtx.blendState;
-            if ((changed & StateSet.R_BLEND) != 0 || blend.isFuncUnknown()) {
-                final DeferredBlendHandler restoreBlendHandler = GLSMHooks.blendHandler;
-                if (restoreBlendHandler == null || !restoreBlendHandler.isOverrideHeld()) {
-                    issueBlendFunc(blend);
-                    blend.clearFuncUnknownState();
-                }
-                if ((changed & StateSet.R_BLEND) != 0) {
-                    RENDER_BACKEND.blendEquationSeparate(blend.getEquationRgb(), blend.getEquationAlpha());
-                    RENDER_BACKEND.blendColor(blend.getBlendColorR(), blend.getBlendColorG(), blend.getBlendColorB(), blend.getBlendColorA());
-                }
+        final BlendStateStack blend = glCtx.blendState;
+        final boolean restoreGlobalBlend = (restore & StateSet.R_BLEND) != 0;
+        final boolean globalBlendChanged = restoreGlobalBlend && (changed & StateSet.R_BLEND) != 0;
+        if (!isBlendOverridden()) {
+            if ((restore & changed & StateSet.R_BUFFER_BLEND_FUNC) != 0
+                || restoreGlobalBlend && (globalBlendChanged || blend.isFuncUnknown())) {
+                issueBlendFunc(blend);
+                GLSMBlend.replayBufferBlendFuncs(glCtx);
+                blend.clearFuncUnknownState();
             }
+            if ((restore & changed & StateSet.R_BUFFER_BLEND_ENABLE) != 0) {
+                glCtx.blendMode.applyToBackend();
+                GLSMEnable.replayBufferBlendEnables(glCtx);
+            }
+        }
+        if (globalBlendChanged) {
+            RENDER_BACKEND.blendEquationSeparate(blend.getEquationRgb(), blend.getEquationAlpha());
+            RENDER_BACKEND.blendColor(blend.getBlendColorR(), blend.getBlendColorG(), blend.getBlendColorB(), blend.getBlendColorA());
         }
         if ((restore & StateSet.R_COLOR_MASK) != 0 && (changed & StateSet.R_COLOR_MASK) != 0 && !isDepthColorOverridden()) {
             GLSMBlend.issueColorMask(glCtx.colorMask);
@@ -3857,8 +3874,7 @@ public class GLStateManager {
                 final int id = ids[i];
                 final CowStateStack<?> cow = glCtx.stackById[id];
                 final byte kind = glCtx.kindById[id];
-                if (set.contains(id)) {
-
+                if (set.contains(id) && !isIndexedBlendHeld(glCtx, cow)) {
                     final int bit = glCtx.restoreBitById[id];
                     if (bit != 0 && CowDispatch.topSlotChanged(kind, cow)) {
                         changed |= bit;
@@ -3874,6 +3890,9 @@ public class GLStateManager {
                             fogChanged |= CowDispatch.slotChanged(kind, cow, slot);
                         }
                         CowDispatch.restoreSlot(kind, cow, slot);
+                        if (cow == glCtx.blendMode && glCtx.bufferBlendEnables.hasOverrides()) {
+                            changed |= StateSet.R_BUFFER_BLEND_ENABLE;
+                        }
                     }
                     if (trackTextureUnit && enabledBeforeRestore != ((TextureUnitBooleanStateStack) cow).isEnabled()) {
                         if (restoredTextureUnits == null) restoredTextureUnits = new IntArrayList();

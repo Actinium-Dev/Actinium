@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.ffp.Uniforms;
 import com.gtnewhorizons.angelica.glsm.stacks.FogStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.LightStateStack;
@@ -60,7 +61,9 @@ public class CompatUniformManager {
 
     static final int LOC_CLIP_PLANE_MASK = LOC_MAT_BASE + MAT_FIELDS;
     static final int LOC_NORMAL_SCALE = LOC_CLIP_PLANE_MASK + 1;
-    static final int LOC_COUNT = LOC_NORMAL_SCALE + 1;
+    static final int LOC_CURRENT_TEX_COORD_2 = LOC_NORMAL_SCALE + 1;
+    static final int LOC_CURRENT_TEX_COORD_3 = LOC_CURRENT_TEX_COORD_2 + 1;
+    static final int LOC_COUNT = LOC_CURRENT_TEX_COORD_3 + 1;
 
     private static final String[] LIGHT_FIELD_NAMES = {
         "ambient", "diffuse", "specular", "position", "halfVector",
@@ -81,6 +84,8 @@ public class CompatUniformManager {
         UNIFORM_NAMES[LOC_PROJECTION_INVERSE] = "actinium_ProjectionMatrixInverse";
         UNIFORM_NAMES[LOC_NORMAL] = "actinium_NormalMatrix";
         UNIFORM_NAMES[LOC_NORMAL_SCALE] = "actinium_NormalScale";
+        UNIFORM_NAMES[LOC_CURRENT_TEX_COORD_2] = "actinium_CurrentTexCoord2";
+        UNIFORM_NAMES[LOC_CURRENT_TEX_COORD_3] = "actinium_CurrentTexCoord3";
         UNIFORM_NAMES[LOC_LIGHTMAP_TEXTURE_MATRIX] = "actinium_LightmapTextureMatrix";
         UNIFORM_NAMES[LOC_FOG_DENSITY] = "actinium_FogDensity";
         UNIFORM_NAMES[LOC_FOG_START] = "actinium_FogStart";
@@ -202,6 +207,15 @@ public class CompatUniformManager {
             if (clipPlaneChanged) {
                 uploadClipPlanes(locs);
                 state.markClipPlaneUploaded(cpGen);
+            }
+        }
+
+        if (hasUniformLocation(locs, LOC_CURRENT_TEX_COORD_2, 2)) {
+            final int texCoordGen = ShaderManager.getTexCoordGeneration();
+            if (state.needsTexCoordUpload(texCoordGen)) {
+                uploadCurrentTexCoord(locs[LOC_CURRENT_TEX_COORD_2], 2);
+                uploadCurrentTexCoord(locs[LOC_CURRENT_TEX_COORD_3], 3);
+                state.markTexCoordUploaded(texCoordGen);
             }
         }
     }
@@ -328,6 +342,12 @@ public class CompatUniformManager {
             RENDER_BACKEND.uniform1f(locs[LOC_ALPHA_TEST_REF], ref);
         }
 
+    }
+
+    private static void uploadCurrentTexCoord(int location, int unit) {
+        if (location == -1) return;
+        final var coord = ShaderManager.getCurrentTexCoord(unit);
+        RENDER_BACKEND.uniform4f(location, coord.x, coord.y, coord.z, coord.w);
     }
 
     private static void uploadCurrentColor(int[] locs) {

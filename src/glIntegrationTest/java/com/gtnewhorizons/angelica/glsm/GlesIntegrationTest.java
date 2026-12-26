@@ -48,6 +48,7 @@ import net.coderbot.iris.gl.texture.PixelType;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
+import net.coderbot.iris.pipeline.transform.SamplerToStorageImageRewriter;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
 import net.coderbot.iris.rendertarget.DepthTexture;
 import net.coderbot.iris.rendertarget.RenderTargets;
@@ -1246,6 +1247,47 @@ class GlesIntegrationTest {
             assertEquals(packed, result);
         } finally {
             GLSMTextures.glDeleteTextures(texture);
+        }
+    }
+
+    @Test
+    void integerSamplerFetchesTheUploadedTexelAfterGlesTranslation() {
+        var format = InternalTextureFormat.R32UI;
+        var image = new ImageInformation("idImage", "idSampler", TextureType.TEXTURE_2D, format.getPixelFormat(),
+            format, PixelType.UNSIGNED_INT, 2, 1, 1, true, false, 0, 0);
+        var previous = SamplerToStorageImageRewriter.activeCandidates();
+        SamplerToStorageImageRewriter.setActiveCandidates(SamplerToStorageImageRewriter.buildCandidates(List.of(image)));
+        try {
+            var stages = TransformPatcher.patchComposite(FULLSCREEN_VERTEX, null, """
+                #version 430 core
+                uniform usampler2D idSampler;
+                out vec4 color;
+                void main() {
+                    uint id = texelFetch(idSampler, ivec2(1, 0), 0).r;
+                    color = vec4(0.0, float(id == 17u), 0.0, 1.0);
+                }
+                """);
+            var program = ProgramBuilder.begin("integer_lookup", stages.get(PatchShaderType.VERTEX), null,
+                stages.get(PatchShaderType.FRAGMENT), IntSets.EMPTY_SET).build();
+            clearTarget();
+            int texture = GLSMTextures.glGenTextures();
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                GLSMTextures.glBindTexture(GL11C.GL_TEXTURE_2D, texture);
+                GLSMTextures.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_NEAREST);
+                GLSMTextures.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_NEAREST);
+                GLSMTextures.glTexImage2D(GL11C.GL_TEXTURE_2D, 0, GL30C.GL_R32UI, 2, 1, 0,
+                    GL30C.GL_RED_INTEGER, GL11C.GL_UNSIGNED_INT, stack.ints(3, 17));
+                program.use();
+                GLSMPrograms.glUniform1i(GLSMPrograms.glGetUniformLocation(program.getProgramId(), image.samplerName()), 0);
+                GLSMDraws.glDrawArrays(GL11C.GL_TRIANGLES, 0, 3);
+                assertEquals(0x00ff00ff, readPixel(0, 0));
+            } finally {
+                Program.unbind();
+                program.destroy();
+                GLSMTextures.glDeleteTextures(texture);
+            }
+        } finally {
+            SamplerToStorageImageRewriter.setActiveCandidates(previous);
         }
     }
 

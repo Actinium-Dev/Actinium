@@ -216,6 +216,8 @@ public final class ContextState {
     public synchronized void releaseUniformStaging(ShaderManager.ProgramObject prog) {
         final UniformStaging us = uniformStagingByProgram.remove(prog);
         if (us != null) us.free();
+        lastPushedCbVs = 0;
+        lastPushedCbFs = 0;
         if (stagingProg == prog) { stagingProg = null; currentUniformStaging = null; }
     }
 
@@ -404,7 +406,6 @@ public final class ContextState {
     public final LongArrayList samplerFlushColorHandles = new LongArrayList();
     public final IntArrayList samplerFlushColorGlIds = new IntArrayList();
     public final LongArrayList samplerFlushDepthHandles = new LongArrayList();
-    public final IntArrayList samplerFlushDepthGlIds = new IntArrayList();
 
     public boolean[] materializeFlushConsumed = new boolean[MAX_COLOR_ATTACHMENTS * 4];
     public final int[] materializeFlushBatchIdx = new int[MAX_COLOR_ATTACHMENTS];

@@ -61,24 +61,16 @@ public final class StorageTextureBinder {
         final boolean programChanged = st.boundProgram != lastProg;
         boolean anyChanged = programChanged;
 
-        final int[] movedSamplerUnits = SamplerLookup.movedSamplerUnits(prog, fragment);
         final boolean[] movedSamplers = fragment ? prog.fragmentImageIsMovedSampler : prog.vertexImageIsMovedSampler;
         for (int i = 0; i < count; i++) {
             final String name = imgNames.get(i);
             final boolean movedSampler = movedSamplers[i];
-            final int glUnit;
-            final int glTexId;
-            if (movedSampler) {
-                glUnit = movedSamplerUnits[i];
-                glTexId = st.boundTexture(glUnit);
-            } else {
-                glUnit = prog.imageTextureUnits.getInt(name);
-                glTexId = (glUnit >= 0 && glUnit < ContextState.MAX_IMAGE_UNITS) ? st.boundStorageTextureByUnit[glUnit] : 0;
-            }
+            final int glTexId = SamplerLookup.imageSlotTexture(st, prog, fragment, i);
             long texHandle = (glTexId != 0) ? resourceManager.getTextureHandle(glTexId) : 0;
             final boolean hasSource = texHandle != 0;
-            if (movedSampler && hasSource) texHandle = movedSamplerCopies.textureFor(texHandle, glTexId);
+            if (hasSource) texHandle = movedSamplerCopies.textureFor(texHandle, glTexId, movedSampler);
             if (texHandle == 0) {
+                final int glUnit = SamplerLookup.imageSlotUnit(prog, fragment, i);
                 final boolean unreadMovedSampler = movedSampler && glUnit < 0;
                 if (!unreadMovedSampler) {
                     LOG.warn("StorageTextureBinder: program {} {} stage image '{}' {} (glUnit={} glTexId={}); substituting fallback", st.boundProgram, fragment ? "fragment" : "vertex", name,

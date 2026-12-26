@@ -1,5 +1,6 @@
 package net.coderbot.iris.pipeline.transform;
 
+import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.coderbot.iris.pipeline.transform.parameter.CeleritasTerrainParameters;
@@ -56,6 +57,7 @@ class CeleritasTransformer {
         vertexReplacements.put("gl_MultiTexCoord1", "iris_LightTexCoord");
         vertexReplacements.put("gl_MultiTexCoord2", "iris_LightTexCoord");
         vertexReplacements.forEach(transformer::replaceExpression);
+        GlslTransformUtils.replaceUnusedMultiTexCoords(transformer, 4);
 
         if (transformer.hasVariable("chunkOffset")) {
             transformer.removeVariable("chunkOffset");

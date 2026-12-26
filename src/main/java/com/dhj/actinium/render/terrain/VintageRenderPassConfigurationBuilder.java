@@ -160,7 +160,7 @@ public class VintageRenderPassConfigurationBuilder {
     }
 
     public static boolean supportsTexelBlending() {
-        return !BackendManager.RENDER_BACKEND.isSDLGPU() && !ShaderLoader.useLegacyGlsl();
+        return RenderSystem.supportsIntegerTextureSampling() && !ShaderLoader.useLegacyGlsl();
     }
 
     private static TerrainSampling createTerrainSampling() {
@@ -194,7 +194,7 @@ public class VintageRenderPassConfigurationBuilder {
         }
 
         if (chunkRenderType == BlockRenderLayer.TRANSLUCENT
-                && !BackendManager.RENDER_BACKEND.isSDLGPU()
+                && RenderSystem.isOpenGL()
                 && ActiniumRuntime.options().performance.translucencyMode.composites()) {
             extraDefines.put("TRANSLUCENCY_SPLIT", "");
         }

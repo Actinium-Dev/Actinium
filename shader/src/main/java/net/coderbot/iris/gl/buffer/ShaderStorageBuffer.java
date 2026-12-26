@@ -19,11 +19,13 @@ public class ShaderStorageBuffer {
 	protected final int index;
 	protected final ShaderStorageInfo info;
 	protected int id;
+	private long size;
 
 	public ShaderStorageBuffer(int index, ShaderStorageInfo info) {
 		this.id = RenderSystem.createBuffers();
 		this.index = index;
 		this.info = info;
+		this.size = info.size();
 	}
 
 	public final int getIndex() {
@@ -31,7 +33,7 @@ public class ShaderStorageBuffer {
 	}
 
 	public final long getSize() {
-		return info.size();
+		return size;
 	}
 
 	protected void destroy() {
@@ -57,12 +59,13 @@ public class ShaderStorageBuffer {
 		GLDebug.nameObject(GL43.GL_BUFFER, id, "SSBO " + index);
 		RenderSystem.bufferStorage(GL43.GL_SHADER_STORAGE_BUFFER, size, 0);
 		RenderSystem.clearBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, GL30.GL_R8, 0, size, GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, new int[]{0});
+		this.size = size;
 		bind();
 	}
 
 	void allocateFromFile(long size, Path shaders) throws IOException {
 		final int target = GL43.GL_SHADER_STORAGE_BUFFER;
-		if (!RENDER_BACKEND.isSDLGPU()) {
+		if (RENDER_BACKEND.isOpenGL()) {
 			final int limit = RENDER_BACKEND.getInteger(GL43.GL_MAX_SHADER_STORAGE_BLOCK_SIZE);
 			if (size > limit) {
 				throw new IOException("Storage requires " + size + " bytes but the device supports " + limit + " bytes per block");
@@ -76,6 +79,7 @@ public class ShaderStorageBuffer {
 				throw new IOException("Unable to allocate " + size + " bytes of shader storage");
 			}
 			RENDER_BACKEND.initializeShaderStorage(size, initializer.length(), initializer.input());
+			this.size = size;
 			bind();
 		}
 	}

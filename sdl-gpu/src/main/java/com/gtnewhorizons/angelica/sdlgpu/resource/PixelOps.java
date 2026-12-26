@@ -147,6 +147,17 @@ public final class PixelOps {
         return Math.toIntExact(((unaligned + align - 1) / align) * align);
     }
 
+    /** Includes skipped images and rows, excluding padding beyond the final texel. */
+    public static int unpackedBytes(int width, int height, int depth, int format, int type, boolean volume, ContextState.PixelStoreState store) {
+        final int pixel = glPixelSize(format, type);
+        final int stride = alignedRowStride(store.unpackRowLength > 0 ? store.unpackRowLength : width, pixel, store.unpackAlignment);
+        final int imageHeight = volume && store.unpackImageHeight > 0 ? store.unpackImageHeight : height;
+        final long lastImage = (volume ? store.unpackSkipImages : 0) + (depth - 1L);
+        final long lastRow = store.unpackSkipRows + (height - 1L);
+        final long end = Math.addExact(lastRow * stride, (store.unpackSkipPixels + (long) width) * pixel);
+        return Math.toIntExact(Math.addExact(Math.multiplyExact(lastImage, (long) imageHeight * stride), end));
+    }
+
     public static int sdlFormatTexelBytes(int sdlFormat) {
         return switch (sdlFormat) {
             case SDL_GPU_TEXTUREFORMAT_R8_UNORM, SDL_GPU_TEXTUREFORMAT_R8_SNORM,

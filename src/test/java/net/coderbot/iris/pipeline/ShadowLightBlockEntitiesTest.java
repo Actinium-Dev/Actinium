@@ -7,6 +7,8 @@ import net.coderbot.iris.shaderpack.StringPair;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.include.IncludeGraph;
 import net.coderbot.iris.shaderpack.option.ShaderPackOptions;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.effect.EntityLightningBolt;
 import net.minecraft.entity.item.EntityItem;
 import net.minecraft.init.Blocks;
 import net.minecraft.init.Bootstrap;
@@ -22,6 +24,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -76,6 +79,28 @@ class ShadowLightBlockEntitiesTest {
         };
         assertEquals(expected, ShadowRenderer.rendersInEitherPass(item));
         assertEquals(expected, ShadowRenderer.rendersInEitherPass(tile));
+    }
+
+    @Test
+    void weatherShadowsIncludeOnlyInRangeLightningVisibleInEitherForgePass() {
+        EntityLightningBolt visible = new EntityLightningBolt(null, 1000, 64, 0, true) {
+            @Override
+            public boolean shouldRenderInPass(int pass) {
+                return pass == 1;
+            }
+        };
+        EntityLightningBolt hidden = new EntityLightningBolt(null, 1000, 64, 0, true) {
+            @Override
+            public boolean shouldRenderInPass(int pass) {
+                return false;
+            }
+        };
+        EntityLightningBolt distant = new EntityLightningBolt(null, 0, 64, 0, true);
+        EntityItem other = new EntityItem(null);
+        other.setPosition(1000, 64, 0);
+        List<Entity> casters = new ArrayList<>();
+        ShadowRenderer.collectLightning(List.of(other, hidden, visible, distant), casters, 1000, 64, 0);
+        assertEquals(List.of(visible), casters);
     }
 
     private ShaderProperties properties(String source) throws IOException {

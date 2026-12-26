@@ -2,7 +2,6 @@ package com.dhj.actinium.render.frame;
 
 import com.dhj.actinium.render.world.WorldRenderFrames;
 import com.dhj.actinium.runtime.ActiniumRuntime;
-import com.dhj.actinium.startup.SdlGpuBootstrap;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend.GateSample;
@@ -115,7 +114,7 @@ public final class FramePacer {
         final boolean supported = LWJGLServiceProvider.LWJGL.isOpenGLVersionSupported(3, 2);
         final int limit = supported ? ActiniumRuntime.options().advanced.cpuRenderAheadLimit : 0;
         final boolean shaderWorld = supported && limit == 0 && minecraft.world != null
-                && !SdlGpuBootstrap.isActive() && Iris.enabled && IrisApi.getInstance().isShaderPackInUse();
+                && RENDER_BACKEND.isOpenGL() && Iris.enabled && IrisApi.getInstance().isShaderPackInUse();
         queue.endFrame(WorldRenderFrames.renderAheadLimit(limit, shaderWorld), shaderWorld);
     }
 

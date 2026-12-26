@@ -521,6 +521,97 @@ class NativeBufferOrderTest {
         }
     }
 
+    private enum UnpackWrite { MAP, RANGE, DATA, SUB_DATA, SUB_DATA_AFTER_MAP, COPY }
+
+    @ParameterizedTest
+    @EnumSource(UnpackWrite.class)
+    void pixelUnpackUsesBufferOffsetsAndTheLatestWrite(UnpackWrite write) {
+        int unpack = GL21.GL_PIXEL_UNPACK_BUFFER;
+        int target = GL11.GL_TEXTURE_2D;
+        int image = backend.genTextures();
+        newBuffer(unpack);
+        try {
+            ByteBuffer pixels = colors(BLACK, BLACK, GREEN, BLACK, BLUE);
+            int size = pixels.remaining();
+            backend.bufferData(unpack, size, GL15.GL_STREAM_DRAW);
+            switch (write) {
+                case MAP, RANGE, SUB_DATA_AFTER_MAP -> {
+                    int offset = write == UnpackWrite.RANGE ? 8 : 0;
+                    ByteBuffer mapped = backend.mapBufferRange(unpack, offset, size - offset,
+                        GL30.GL_MAP_WRITE_BIT | GL30.GL_MAP_INVALIDATE_RANGE_BIT);
+                    assertNotNull(mapped);
+                    mapped.put(write == UnpackWrite.SUB_DATA_AFTER_MAP ? colors(BLACK, BLACK, BLACK, BLACK, BLUE) : pixels.position(offset));
+                    assertTrue(backend.unmapBuffer(unpack));
+                    if (write == UnpackWrite.SUB_DATA_AFTER_MAP) backend.bufferSubData(unpack, 8, colors(GREEN));
+                }
+                case DATA -> backend.bufferData(unpack, pixels, GL15.GL_STREAM_DRAW);
+                case SUB_DATA -> backend.bufferSubData(unpack, 8, pixels.position(8));
+                case COPY -> {
+                    backend.bufferData(unpack, colors(BLACK, BLACK, BLACK, BLACK, BLACK), GL15.GL_STREAM_DRAW);
+                    store(COPY, pixels);
+                    backend.copyBufferSubData(COPY, unpack, 0, 0, size);
+                }
+            }
+            backend.bindTexture(target, image);
+            backend.texImage2D(target, 0, GL11.GL_RGBA8, 2, 1, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, 8L);
+            backend.texSubImage2D(target, 0, 1, 0, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, 16L);
+            backend.bindBuffer(unpack, 0);
+            ByteBuffer result = BufferUtils.createByteBuffer(8);
+            backend.getTextureImage(image, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, result);
+            assertEquals(colors(GREEN, BLUE), result.clear());
+        } finally {
+            backend.bindBuffer(unpack, 0);
+            backend.deleteTextures(image);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void fragmentImageLoadsFollowRebindingAndPendingClears(boolean remapUniform) {
+        int program = backend.createProgram();
+        int first = backend.genTextures();
+        int second = backend.genTextures();
+        int source = backend.genFramebuffers();
+        try {
+            attach(program, GL20.GL_VERTEX_SHADER, VERTEX);
+            attach(program, GL20.GL_FRAGMENT_SHADER, """
+                #version 430 core
+                layout(rgba8, binding = 1) readonly uniform image2D src;
+                layout(location = 0) out vec4 pixel;
+                void main() { pixel = imageLoad(src, ivec2(0)); }
+                """);
+            link(program);
+            backend.disable(GL11.GL_SCISSOR_TEST);
+            backend.bindFramebuffer(GL30.GL_FRAMEBUFFER, source);
+            for (int image : new int[]{first, second}) {
+                backend.bindTexture(GL11.GL_TEXTURE_2D, image);
+                backend.texStorage2D(GL11.GL_TEXTURE_2D, 1, GL11.GL_RGBA8, 1, 1);
+                backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, image, 0);
+                backend.clearColor(0, image == first ? 1 : 0, image == second ? 1 : 0, 1);
+                backend.clear(GL11.GL_COLOR_BUFFER_BIT);
+            }
+            backend.bindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
+            backend.enable(GL11.GL_SCISSOR_TEST);
+            colorBuffer(BLACK, BLACK, BLACK);
+            backend.useProgram(program);
+            backend.bindImageTexture(1, first, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
+            backend.bindImageTexture(2, second, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
+            draw(0);
+            if (remapUniform) backend.uniform1i(backend.getUniformLocation(program, "src"), 2);
+            else backend.bindImageTexture(1, second, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
+            draw(WIDTH / 2);
+            assertHalves(GREEN, BLUE);
+        } finally {
+            backend.useProgram(0);
+            backend.bindImageTexture(1, 0, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
+            backend.bindImageTexture(2, 0, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
+            backend.deleteFramebuffers(source);
+            backend.deleteTextures(first);
+            backend.deleteTextures(second);
+            backend.deleteProgram(program);
+        }
+    }
+
     private enum Write { SUB_DATA, NAMED, MAP, UNPACK_MAP, CLEAR, COPY_BUFFER, UNIFORM_COPY }
 
     private void writeColor(Write write, int buffer, int rgba) {
