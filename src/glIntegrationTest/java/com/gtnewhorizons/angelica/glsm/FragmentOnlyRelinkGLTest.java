@@ -123,6 +123,68 @@ class FragmentOnlyRelinkGLTest extends GLStateManagerIntegrationFixture {
         assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
     }
 
+    @Test
+    void failedRelinkRetainsTheCurrentExecutableUntilUnbound() {
+        installDefaultGlsmConfig();
+        GLStateManager.bindDisplayContext(new Object(), context);
+        GLStateManager.markSplashComplete("FragmentOnlyRelinkGLTest");
+        ShaderManager.enable();
+        int program = GLSMPrograms.glCreateProgram();
+        int fragment = GLSMPrograms.glCreateShader(GL20.GL_FRAGMENT_SHADER);
+        int duplicate = GLSMPrograms.glCreateShader(GL20.GL_FRAGMENT_SHADER);
+        try {
+            GLSMPrograms.glUseProgram(0);
+            GLSMPrograms.glUseProgram(program);
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            assertEquals(GL11.GL_INVALID_OPERATION, GLSMQueries.glGetError());
+            assertTrue(ShaderManager.getInstance().isActive());
+            for (int shader : new int[]{fragment, duplicate}) {
+                GLSMPrograms.glShaderSource(shader, """
+                    #version 330 core
+                    out vec4 color;
+                    void main() { color = vec4(1.0); }
+                    """);
+                GLSMPrograms.glCompileShader(shader);
+                assertEquals(GL11.GL_TRUE, GLSMPrograms.glGetShaderi(shader, GL20.GL_COMPILE_STATUS));
+            }
+            GLSMPrograms.glAttachShader(program, fragment);
+            GLSMPrograms.glLinkProgram(program);
+            assertLinked(program);
+            GLSMPrograms.glUseProgram(program);
+            GLSMPrograms.glAttachShader(program, duplicate);
+            GLSMPrograms.glLinkProgram(program);
+            assertEquals(GL11.GL_FALSE, GLSMPrograms.glGetProgrami(program, GL20.GL_LINK_STATUS));
+            GLSMPrograms.glUseProgram(program);
+            boolean bypass = GLStateManager.BYPASS_CACHE;
+            try {
+                GLStateManager.BYPASS_CACHE = true;
+                GLSMPrograms.glUseProgram(program);
+            } finally {
+                GLStateManager.BYPASS_CACHE = bypass;
+            }
+            assertEquals(program, GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM));
+            assertEquals(program, GLSMQueries.glGetInteger(GL20.GL_CURRENT_PROGRAM));
+            GL11.glDrawArrays(GL11.GL_POINTS, 0, 1);
+            assertEquals(GL11.GL_NO_ERROR, GLSMQueries.glGetError());
+            GLSMPrograms.glUseProgram(0);
+            GLSMPrograms.glUseProgram(program);
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            assertEquals(GL11.GL_INVALID_OPERATION, GLSMQueries.glGetError());
+            assertEquals(0, GLSMQueries.glGetInteger(GL20.GL_CURRENT_PROGRAM));
+            GLSMPrograms.glDetachShader(program, duplicate);
+            GLSMPrograms.glLinkProgram(program);
+            assertLinked(program);
+            GLSMPrograms.glUseProgram(program);
+            assertEquals(program, GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM));
+        } finally {
+            GLSMPrograms.glUseProgram(0);
+            GLSMPrograms.glDeleteProgram(program);
+            GLSMPrograms.glDeleteShader(fragment);
+            GLSMPrograms.glDeleteShader(duplicate);
+            ShaderManager.disable();
+        }
+    }
+
     private static void assertLinked(int program) {
         assertEquals(GL11.GL_TRUE, GLSMPrograms.glGetProgrami(program, GL20.GL_LINK_STATUS),
             () -> GLSMPrograms.glGetProgramInfoLog(program));

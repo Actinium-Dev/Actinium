@@ -232,6 +232,14 @@ public final class PixelOps {
         };
     }
 
+    public static boolean isSdlFormatSignedNormalizedOrInteger(int sdlFormat) {
+        return switch (sdlFormat) {
+            case SDL_GPU_TEXTUREFORMAT_R8_SNORM, SDL_GPU_TEXTUREFORMAT_R8G8_SNORM, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_SNORM,
+                 SDL_GPU_TEXTUREFORMAT_R16_SNORM, SDL_GPU_TEXTUREFORMAT_R16G16_SNORM, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_SNORM -> true;
+            default -> isSdlFormatInteger(sdlFormat);
+        };
+    }
+
     public static ByteBuffer expandToRGBA(int format, ByteBuffer src, int width, int height) {
         if (src == null) return null;
         final int channels = format == GL11.GL_LUMINANCE_ALPHA ? 2 : 1;

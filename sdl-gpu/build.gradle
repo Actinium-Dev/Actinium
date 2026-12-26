@@ -33,6 +33,9 @@ dependencies {
 }
 
 tasks.named('processTestResources') {
+    from(rootProject.file('src/main/resources')) {
+        include 'assets/angelica/shaders/sdlgpu/clear_image3d.csh'
+    }
     from(rootProject.file('src/main/resources/assets/actinium/shaders')) {
         include 'cloud_faces.vert', 'cloud_faces.frag', 'blocks/block_layer_opaque.vsh', 'include/**/*.glsl'
         into 'assets/actinium/shaders'

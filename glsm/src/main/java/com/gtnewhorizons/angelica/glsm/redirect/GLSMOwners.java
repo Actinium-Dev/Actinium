@@ -9,6 +9,7 @@ final class GLSMOwners {
 
     static String owner(String name) {
         return switch (name) {
+            case "glProgramBinary" -> GLSM + "GLSMPrograms";
             case "glNamedFramebufferReadBuffer", "glNamedFramebufferDrawBuffer", "glNamedFramebufferDrawBuffers", "nglNamedFramebufferDrawBuffers",
                  "glFramebufferReadBufferEXT", "glFramebufferDrawBufferEXT", "glFramebufferDrawBuffersEXT", "nglFramebufferDrawBuffersEXT" -> GLSM + "GLSMFramebuffer";
             case "glBindVertexBuffers", "glVertexBindingDivisor" -> GLSM + "GLSMVertexInput";

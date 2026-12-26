@@ -2,6 +2,7 @@ package net.coderbot.iris.gl.program;
 
 import com.google.common.collect.ImmutableList;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -15,9 +16,12 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.system.MemoryStack;
 
 import java.nio.IntBuffer;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntSupplier;
 
 public class ProgramImages {
+	private static final Set<String> warnedImageFormats = ConcurrentHashMap.newKeySet();
 	private final ImmutableList<ImageBinding> imageBindings;
     private ObjectArrayList<GlUniform1iCall> initializer;
 
@@ -110,6 +114,9 @@ public class ProgramImages {
 				internalFormat = linkedImageFormats.getOrDefault(location, internalFormat);
 			}
 
+			if (!GLSMTextures.isImageFormat(internalFormat.getGlFormat()) && warnedImageFormats.add(name + ":" + internalFormat)) {
+				GLStateManager.LOGGER.warn("Cannot bind shader pack image {} with unsupported image format {}", name, internalFormat);
+			}
 			images.add(new ImageBinding(unit, internalFormat.getGlFormat(), textureID));
 			if (!gles) {
 				calls.add(new GlUniform1iCall(location, nextImageUnit++));

@@ -983,6 +983,12 @@ public abstract class RenderBackend {
     }
     public abstract void uniformBlockBinding(int program, int blockIndex, int binding);
     public abstract int getIndexedBufferBinding(int target, int index);
+
+    /** Includes storage slots reserved for internal draws and hidden from shader packs. */
+    public int getShaderStorageBindingLimit() {
+        return getInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS);
+    }
+
     public abstract void bufferData(int target, long size, int usage);
     public abstract void bufferData(int target, ByteBuffer data, int usage);
     public abstract void bufferData(int target, FloatBuffer data, int usage);
@@ -1047,7 +1053,11 @@ public abstract class RenderBackend {
 
     /** Reads the backend binding without substituting a potentially stale GLSM cache entry. */
     public int getBoundBuffer(int target) {
-        int query = switch (target) {
+        return getInteger(bufferBindingQuery(target));
+    }
+
+    protected static int bufferBindingQuery(int target) {
+        return switch (target) {
             case GL15.GL_ARRAY_BUFFER -> GL15.GL_ARRAY_BUFFER_BINDING;
             case GL15.GL_ELEMENT_ARRAY_BUFFER -> GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING;
             case GL21.GL_PIXEL_PACK_BUFFER -> GL21.GL_PIXEL_PACK_BUFFER_BINDING;
@@ -1062,7 +1072,6 @@ public abstract class RenderBackend {
             case GL46.GL_PARAMETER_BUFFER -> GL46.GL_PARAMETER_BUFFER_BINDING;
             default -> throw new IllegalArgumentException("Unknown buffer target: " + target);
         };
-        return getInteger(query);
     }
     public abstract boolean isBuffer(int buffer);
     public abstract boolean isTexture(int texture);

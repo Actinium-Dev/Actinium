@@ -393,14 +393,18 @@ public class GLContextState {
     /** Depth of draws the FFP layer issues on its own behalf; such draws skip the extended-attribute rebuild. */
     public int internalDrawDepth;    /** Depth of buffer work the FFP layer issues on its own behalf; such calls do not invalidate the rebuild cache. */
     public int internalGlDepth;
+    final GLSMBuffers.IndexedBindings uniformBuffers = new GLSMBuffers.IndexedBindings();
+    final GLSMBuffers.IndexedBindings storageBuffers = new GLSMBuffers.IndexedBindings();
+    final GLSMBuffers.IndexedBindings atomicCounterBuffers = new GLSMBuffers.IndexedBindings();
+    final GLSMBuffers.IndexedBindings feedbackBuffers = new GLSMBuffers.IndexedBindings();
     /** Buffer bound to each indexed uniform buffer slot by {@code glBindBufferBase} and {@code glBindBufferRange}. */
-    public final int[] uniformBufferBindings = new int[GLStateManager.INDEXED_BUFFER_SLOTS];
+    public final int[] uniformBufferBindings = uniformBuffers.names;
     /** Buffer bound to each indexed shader storage buffer slot, tracked the same way as the uniform slots. */
-    public final int[] storageBufferBindings = new int[GLStateManager.INDEXED_BUFFER_SLOTS];
+    public final int[] storageBufferBindings = storageBuffers.names;
     /** Byte offsets of indexed shader storage ranges; base bindings use zero. */
-    public final long[] storageBufferOffsets = new long[GLStateManager.INDEXED_BUFFER_SLOTS];
+    public final long[] storageBufferOffsets = storageBuffers.offsets;
     /** Range lengths, or zero when the indexed binding addresses the entire buffer. */
-    public final long[] storageBufferSizes = new long[GLStateManager.INDEXED_BUFFER_SLOTS];
+    public final long[] storageBufferSizes = storageBuffers.sizes;
     public PixelStoreState pixelUnpackState = PixelStoreState.DEFAULT;
     public PixelStoreState pixelPackState = PixelStoreState.DEFAULT;
     public int drawFramebuffer;

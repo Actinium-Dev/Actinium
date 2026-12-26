@@ -89,6 +89,7 @@ public class GLSMRedirector {
     private static final String ARB_SHADER_IMAGE_LOAD_STORE = "org/lwjgl/opengl/ARBShaderImageLoadStore";
     private static final String EXT_SHADER_IMAGE_LOAD_STORE = "org/lwjgl/opengl/EXTShaderImageLoadStore";
     private static final String ARB_SHADER_OBJECTS = "org/lwjgl/opengl/ARBShaderObjects";
+    private static final String ARB_GET_PROGRAM_BINARY = "org/lwjgl/opengl/ARBGetProgramBinary";
     private static final String ARB_INSTANCED_ARRAYS = "org/lwjgl/opengl/ARBInstancedArrays";
     private static final String ARB_DRAW_INSTANCED = "org/lwjgl/opengl/ARBDrawInstanced";
     private static final String EXT_DRAW_INSTANCED = "org/lwjgl/opengl/EXTDrawInstanced";
@@ -682,6 +683,8 @@ public class GLSMRedirector {
         GL_METHOD_REDIRECTS.putAll(gl33);
         GL_METHOD_REDIRECTS.putAll(gl40);
         GL_METHOD_REDIRECTS.putAll(gl41);
+        GL_METHOD_REDIRECTS.put("glProgramBinary", "glProgramBinary");
+        METHOD_REDIRECTS.put(ARB_GET_PROGRAM_BINARY, RedirectMap.newMap().add("glProgramBinary"));
         GL_METHOD_REDIRECTS.putAll(gl42);
         GL_METHOD_REDIRECTS.putAll(gl43);
         GL_METHOD_REDIRECTS.putAll(gl44);

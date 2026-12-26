@@ -10,8 +10,15 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.TextureOps;
 import com.gtnewhorizons.angelica.sdlgpu.shader.LogicOpFormats;
 import com.gtnewhorizons.angelica.sdlgpu.shader.LogicOpVariant;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class LogicOpEmulator {
+    private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
+    private static final AtomicBoolean LOGGED_UNSUPPORTED_FORMAT = new AtomicBoolean();
+
     private final FrameManager frameManager;
     private final ResourceManager resourceManager;
     private final ShaderManager shaderManager;
@@ -43,8 +50,15 @@ public final class LogicOpEmulator {
         boolean any = false;
         for (int loc = 0; loc < limit; loc++) {
             if (targetTexture(fbo, loc) == 0L) continue;
-            final int cls = LogicOpFormats.classOf(targetFormat(fbo, loc));
-            if (cls == 0) continue;
+            final int format = targetFormat(fbo, loc);
+            final int cls = LogicOpFormats.classOf(format);
+            if (cls == 0) {
+                if (!LOGGED_UNSUPPORTED_FORMAT.get() && PixelOps.isSdlFormatSignedNormalizedOrInteger(format)
+                    && LOGGED_UNSUPPORTED_FORMAT.compareAndSet(false, true)) {
+                    LOG.info("SDL GPU draws signed-normalized and integer color attachments without glLogicOp");
+                }
+                continue;
+            }
             key = LogicOpFormats.withClass(key, loc, cls);
             any = true;
         }

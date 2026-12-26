@@ -474,11 +474,19 @@ public final class GLSMRasterizer {
         }
         final boolean caching = isCachingEnabled();
         if (BYPASS_CACHE || !caching || ctx().lineState.getWidth() != width) {
+            if (width <= 0.0f) {
+                recordError(GL11.GL_INVALID_VALUE);
+                return;
+            }
             if (caching) {
                 mod(ctx().lineState).setWidth(width);
             }
             RENDER_BACKEND.lineWidth(Math.max(lineWidthMin, Math.min(lineWidthMax, width)));
         }
+    }
+
+    static boolean isFace(int face) {
+        return face == GL11.GL_FRONT || face == GL11.GL_BACK || face == GL11.GL_FRONT_AND_BACK;
     }
 
     public static void glCullFace(int mode) {
@@ -492,6 +500,10 @@ public final class GLSMRasterizer {
         }
         final boolean caching = isCachingEnabled();
         if (BYPASS_CACHE || !caching || ctx().polygonState.getCullFaceMode() != mode) {
+            if (!isFace(mode)) {
+                recordError(GL11.GL_INVALID_ENUM);
+                return;
+            }
             if (ctx().polygonState.getCullFaceMode() != mode) ctx().invalidateModelDrawInputs();
             if (caching) {
                 mod(ctx().polygonState).setCullFaceMode(mode);
@@ -511,6 +523,10 @@ public final class GLSMRasterizer {
         }
         final boolean caching = isCachingEnabled();
         if (BYPASS_CACHE || !caching || ctx().polygonState.getFrontFace() != mode) {
+            if (mode != GL11.GL_CW && mode != GL11.GL_CCW) {
+                recordError(GL11.GL_INVALID_ENUM);
+                return;
+            }
             if (ctx().polygonState.getFrontFace() != mode) ctx().invalidateModelDrawInputs();
             if (caching) {
                 mod(ctx().polygonState).setFrontFace(mode);
@@ -529,22 +545,20 @@ public final class GLSMRasterizer {
             }
         }
         final int shift = hintShift(target);
-        final boolean tracked = shift >= 0 && isHintMode(hint);
-        if (tracked) {
-            final IntegerStateStack hints = ctx().hintState;
-            final int code = hint == GL11.GL_FASTEST ? 1 : hint == GL11.GL_NICEST ? 2 : 0;
-            final int packed = hints.getValue() & ~(3 << shift) | code << shift;
-            if (packed != hints.getValue()) mod(hints).setValue(packed);
+        if (shift < 0 || !isHintMode(hint)) {
+            recordError(GL11.GL_INVALID_ENUM);
+            return;
         }
-        if (forwardHint(target, hint, RenderSystem.isCoreProfile())) {
+        final IntegerStateStack hints = ctx().hintState;
+        final int code = hint == GL11.GL_FASTEST ? 1 : hint == GL11.GL_NICEST ? 2 : 0;
+        final int packed = hints.getValue() & ~(3 << shift) | code << shift;
+        if (packed != hints.getValue()) mod(hints).setValue(packed);
+        if (forwardHint(target, RenderSystem.isCoreProfile())) {
             RENDER_BACKEND.hint(target, hint);
         }
     }
 
-    static boolean forwardHint(int target, int hint, boolean coreProfile) {
-        // Keep the existing compatibility and ES dispatch. On core only the removed hints are emulated.
-        // Invalid modes must still reach the driver, even when their target is emulated.
-        if (!isHintMode(hint)) return true;
+    static boolean forwardHint(int target, boolean coreProfile) {
         return coreProfile ? isDriverHint(target) : !isDriverHint(target);
     }
 
@@ -572,6 +586,10 @@ public final class GLSMRasterizer {
         }
         final boolean caching = isCachingEnabled();
         if (BYPASS_CACHE || !caching || ctx().pointState.getSize() != size) {
+            if (size <= 0.0f) {
+                recordError(GL11.GL_INVALID_VALUE);
+                return;
+            }
             if (caching) {
                 mod(ctx().pointState).setSize(size);
             }
@@ -588,7 +606,11 @@ public final class GLSMRasterizer {
                 return;
             }
         }
-        // Track front/back separately in cache (Mesa compat semantics), but always issue GL_FRONT_AND_BACK to the driver (core profile constraint).
+        if (!isFace(face) || (polygonMode != GL11.GL_POINT && polygonMode != GL11.GL_LINE && polygonMode != GL11.GL_FILL)) {
+            recordError(GL11.GL_INVALID_ENUM);
+            return;
+        }
+        // Core profiles require GL_FRONT_AND_BACK even when legacy callers set one face.
         final boolean caching = isCachingEnabled();
         final boolean needsUpdate;
         if (face == GL11.GL_FRONT) {
@@ -659,7 +681,10 @@ public final class GLSMRasterizer {
             if (mode == RecordMode.COMPILE) return;
         }
         final int index = plane - GL11.GL_CLIP_PLANE0;
-        if (index < 0 || index >= MAX_CLIP_PLANES) return;
+        if (index < 0 || index >= MAX_CLIP_PLANES) {
+            recordError(GL11.GL_INVALID_ENUM);
+            return;
+        }
         final int pos = equation.position();
         beforeUncapturedStateChange();
         ctx().clipPlaneState.beforeModify();

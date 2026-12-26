@@ -122,6 +122,10 @@ public class CompatUniformManager {
     private static final float LIGHTMAP_SCALE = 1.0f / 256.0f;
     private CompatUniformManager() {}
 
+    static boolean isUnlinked(int program) {
+        return programStates.isUnlinked(program);
+    }
+
     public static long beforeLinkProgram(int program) {
         return programStates.invalidate(program);
     }
@@ -463,7 +467,7 @@ public class CompatUniformManager {
     }
 
     public static void onDeleteProgram(int program) {
-        programStates.invalidate(program);
+        programStates.delete(program);
     }
 
     /** Upload scratch buffers local to one GL-owning thread. */

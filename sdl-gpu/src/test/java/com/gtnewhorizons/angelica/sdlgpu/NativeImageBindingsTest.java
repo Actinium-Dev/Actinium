@@ -1,6 +1,10 @@
 package com.gtnewhorizons.angelica.sdlgpu;
 
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.backend.VertexWriteReplaySetup;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -8,6 +12,7 @@ import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
@@ -95,6 +100,34 @@ class NativeImageBindingsTest extends MipSamplingFixture {
         backend.texImage3D(GL12.GL_TEXTURE_3D, 0, GL30.GL_R16UI, 2, 2, 2, 0, GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_SHORT, pixels.flip());
         sampledProgram(stage, "uniform usampler3D voxels;", "vec4(texelFetch(voxels, ivec3(1,0,1), 0))");
         assertSample(stage, 0x40C5, 0, 0, 1);
+    }
+
+    @Test
+    void clearUnsignedVolumeRestoresProgramAndImageBinding() {
+        final int previousImage = texture(TARGET);
+        backend.texStorage2D(TARGET, 1, GL30.GL_R32F, 2, 1);
+        final int volume = texture(GL12.GL_TEXTURE_3D);
+        final ByteBuffer pixels = BufferUtils.createByteBuffer(8 * Integer.BYTES);
+        for (int i = 0; i < 8; i++) pixels.putInt(i + 1);
+        backend.texImage3D(GL12.GL_TEXTURE_3D, 0, GL30.GL_R32UI, 2, 2, 2, 0,
+            GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_INT, pixels.flip());
+        final int program = sampledProgram(Stage.FRAGMENT, "", "vec4(1)");
+        GLSMPrograms.glUseProgram(program);
+        GLSMTextures.glBindImageTexture(0, previousImage, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
+        try {
+            backend.clearTexImage(volume, 0, GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_INT);
+            assertEquals(GL11.GL_NO_ERROR, GLSMQueries.glGetError());
+            assertEquals(program, backend.getInteger(GL20.GL_CURRENT_PROGRAM));
+            assertEquals(previousImage, backend.getIntegerIndexed(GL42.GL_IMAGE_BINDING_NAME, 0));
+            assertEquals(GL30.GL_R32F, backend.getIntegerIndexed(GL42.GL_IMAGE_BINDING_FORMAT, 0));
+            backend.getTextureImage(volume, 0, GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_INT, pixels.clear());
+            for (int offset = 0; offset < pixels.capacity(); offset += Integer.BYTES) {
+                assertEquals(0, pixels.getInt(offset), "texel at byte " + offset);
+            }
+        } finally {
+            GLSMTextures.glBindImageTexture(0, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R8);
+            GLSMPrograms.glUseProgram(0);
+        }
     }
 
     @ParameterizedTest

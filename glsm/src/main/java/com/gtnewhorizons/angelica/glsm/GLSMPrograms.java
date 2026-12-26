@@ -68,6 +68,11 @@ public final class GLSMPrograms {
         final boolean changed = program != prev || context.programRelinked;
         final boolean bind = BYPASS_CACHE || !caching || changed;
         if (program != 0 && bind) {
+            if (CompatUniformManager.isUnlinked(program)) {
+                // A failed relink leaves the installed executable usable until the next program switch.
+                if (program != prev) GLStateManager.recordError(GL11.GL_INVALID_OPERATION);
+                return;
+            }
             final int error = RENDER_BACKEND.programUseError(program);
             if (error != GL11.GL_NO_ERROR) {
                 GLStateManager.recordError(error);
@@ -235,6 +240,7 @@ public final class GLSMPrograms {
 
     public static int glCreateProgram() {
         final int program = RENDER_BACKEND.createProgram();
+        if (program != 0) CompatUniformManager.beforeLinkProgram(program);
         CaptureResources.created("program", program);
         programLifetimeGeneration++;
         return program;
@@ -678,12 +684,11 @@ public final class GLSMPrograms {
 
     public static void glProgramBinary(int program, int binaryFormat, ByteBuffer binary) {
         rejectExitCapture();
+        final long linkEpoch = CompatUniformManager.beforeLinkProgram(program);
         RENDER_BACKEND.programBinary(program, binaryFormat, binary);
         ProvokingVertexEmulation.onProgramLinked();
         CaptureResources.programLinked(program, "program_binary");
-        if (RENDER_BACKEND.getProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_TRUE) {
-            CompatUniformManager.onLinkProgram(program, CompatUniformManager.beforeLinkProgram(program));
-        }
+        CompatUniformManager.onLinkProgram(program, linkEpoch);
     }
 
     public static void glDispatchCompute(int x, int y, int z) { rejectExitCapture(); RENDER_BACKEND.dispatchCompute(x, y, z); }

@@ -543,6 +543,13 @@ class GLSMRedirectorTest {
             "com/gtnewhorizons/angelica/glsm/" + glsmClass);
     }
 
+    @ParameterizedTest
+    @CsvSource({"GL41", "GL41C", "ARBGetProgramBinary"})
+    void redirectsBinaryLoadsThroughProgramLinkTracking(String glClass) {
+        assertRedirectedToGlsm("org/lwjgl/opengl/" + glClass, "glProgramBinary", "(IILjava/nio/ByteBuffer;)V",
+            "glProgramBinary", "com/gtnewhorizons/angelica/glsm/GLSMPrograms");
+    }
+
     private static void assertRedirectedToGlsm(String owner, String name, String desc, String expectedName) {
         assertRedirectedToGlsm(owner, name, desc, expectedName, GLSM_GL_STATE_MANAGER);
     }

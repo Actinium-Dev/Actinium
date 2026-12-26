@@ -2,16 +2,20 @@ package com.gtnewhorizons.angelica.glsm;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
+import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -38,6 +42,97 @@ class GLSM_IndexedBufferQuery_GLTest extends GLStateManagerIntegrationFixture {
         GLStateManager.glBufferData(target, BUFFER_SIZE, GL15.GL_DYNAMIC_DRAW);
         GLStateManager.glBindBuffer(target, 0);
         return buffer;
+    }
+
+    private record IndexedTarget(int target, int binding, int start, int size, int limit, int alignment) {}
+
+    static Stream<IndexedTarget> indexedTargets() {
+        return Stream.of(
+            new IndexedTarget(GL31.GL_UNIFORM_BUFFER, GL31.GL_UNIFORM_BUFFER_BINDING, GL31.GL_UNIFORM_BUFFER_START,
+                GL31.GL_UNIFORM_BUFFER_SIZE, GL31.GL_MAX_UNIFORM_BUFFER_BINDINGS, GL31.GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT),
+            new IndexedTarget(GL43.GL_SHADER_STORAGE_BUFFER, GL43.GL_SHADER_STORAGE_BUFFER_BINDING, GL43.GL_SHADER_STORAGE_BUFFER_START,
+                GL43.GL_SHADER_STORAGE_BUFFER_SIZE, GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS, GL43.GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT),
+            new IndexedTarget(GL42.GL_ATOMIC_COUNTER_BUFFER, GL42.GL_ATOMIC_COUNTER_BUFFER_BINDING, GL42.GL_ATOMIC_COUNTER_BUFFER_START,
+                GL42.GL_ATOMIC_COUNTER_BUFFER_SIZE, GL42.GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS, 0),
+            new IndexedTarget(GL30.GL_TRANSFORM_FEEDBACK_BUFFER, GL30.GL_TRANSFORM_FEEDBACK_BUFFER_BINDING, GL30.GL_TRANSFORM_FEEDBACK_BUFFER_START,
+                GL30.GL_TRANSFORM_FEEDBACK_BUFFER_SIZE, GL30.GL_MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS, 0));
+    }
+
+    @ParameterizedTest
+    @MethodSource("indexedTargets")
+    void rangeQueriesPreserveBothBindingsOnErrorsAndClearOnDelete(IndexedTarget t) {
+        if (t.target == GL43.GL_SHADER_STORAGE_BUFFER) assumeTrue(GL.getCapabilities().OpenGL43);
+        if (t.target == GL42.GL_ATOMIC_COUNTER_BUFFER) assumeTrue(GL.getCapabilities().OpenGL42);
+        int limit = GL11.glGetInteger(t.limit);
+        int offset = t.alignment == 0 ? Integer.BYTES : GL11.glGetInteger(t.alignment);
+        int buffer = GLSMBuffers.glGenBuffers();
+        int other = makeBuffer(t.target);
+        boolean bypass = GLStateManager.BYPASS_CACHE;
+        try {
+            GLSMBuffers.glBindBuffer(t.target, buffer);
+            GLSMBuffers.glBufferData(t.target, offset + BUFFER_SIZE, GL15.GL_DYNAMIC_DRAW);
+            GLSMBuffers.glBindBufferRange(t.target, 0, buffer, offset, BUFFER_SIZE);
+            assertEquals(GL11.GL_NO_ERROR, GLSMQueries.glGetError());
+            assertEquals(buffer, GLSMQueries.glGetInteger(t.binding));
+            assertEquals(buffer, GL30.glGetIntegeri(t.binding, 0));
+            GLSMBuffers.glBindBuffer(t.target, other);
+            GLSMBuffers.glBindBufferBase(t.target, limit, buffer);
+            assertRejected();
+            GLSMBuffers.glBindBufferRange(t.target, 0, other, -offset, BUFFER_SIZE);
+            assertRejected();
+            GLSMBuffers.glBindBufferRange(t.target, 0, other, 0, 0);
+            assertRejected();
+            if (offset > 1) {
+                GLSMBuffers.glBindBufferRange(t.target, 0, other, 1, BUFFER_SIZE);
+                assertRejected();
+            }
+            if (t.target == GL30.GL_TRANSFORM_FEEDBACK_BUFFER) {
+                GLSMBuffers.glBindBufferRange(t.target, 0, other, 0, BUFFER_SIZE - 1);
+                assertRejected();
+            }
+            long[] output = {-1};
+            GLSMQueries.glGetInteger64i_v(t.start, -1, output);
+            assertRejected();
+            assertEquals(-1, output[0]);
+            assertEquals(other, GLSMQueries.glGetInteger(t.binding));
+            assertIndexedBinding(t.target, t.binding, 0, buffer);
+            assertEquals(offset, GLSMQueries.glGetIntegeri(t.start, 0));
+            assertEquals(BUFFER_SIZE, GLSMQueries.glGetInteger64i(t.size, 0));
+            GL30.glBindBufferBase(t.target, 0, other);
+            GLSMQueries.glGetInteger64i_v(t.start, 0, output);
+            assertEquals(offset, output[0]);
+            assertEquals(BUFFER_SIZE, GLSMQueries.glGetFloati(t.size, 0));
+            assertEquals(offset, GLSMQueries.glGetDoublei(t.start, 0));
+            assertEquals(buffer, GLSMQueries.glGetInteger64i(t.binding, 0));
+            GLStateManager.BYPASS_CACHE = true;
+            assertEquals(other, GLSMBuffers.getIndexedBufferBinding(t.target, 0));
+            GLStateManager.BYPASS_CACHE = false;
+            GLSMBuffers.glBindBufferRange(t.target, 0, 0, -1, -1);
+            assertEquals(0, GL30.glGetIntegeri(t.binding, 0));
+            assertEquals(0, GLSMQueries.glGetInteger64i(t.size, 0));
+            GLSMBuffers.glBindBufferRange(t.target, 0, buffer, offset, BUFFER_SIZE);
+        } finally {
+            GLStateManager.BYPASS_CACHE = bypass;
+            GLSMBuffers.glDeleteBuffers(buffer);
+            GLSMBuffers.glDeleteBuffers(other);
+        }
+        assertEquals(0, GLSMQueries.glGetInteger(t.binding));
+        assertEquals(0, GLSMQueries.glGetIntegeri(t.binding, 0));
+        assertEquals(0, GLSMQueries.glGetInteger64i(t.start, 0));
+        assertEquals(0, GLSMQueries.glGetInteger64i(t.size, 0));
+        assertEquals(GL11.GL_NO_ERROR, GLSMQueries.glGetError());
+    }
+
+    private static void assertRejected() {
+        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        assertEquals(GL11.GL_INVALID_VALUE, GLSMQueries.glGetError());
+    }
+
+    @Test
+    void arrayBufferHasNoIndexedBinding() {
+        GLSMBuffers.glBindBufferBase(GL15.GL_ARRAY_BUFFER, 0, 0);
+        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        assertEquals(GL11.GL_INVALID_ENUM, GLSMQueries.glGetError());
     }
 
     private static void assertIndexedBinding(int target, int pname, int index, int expected) {

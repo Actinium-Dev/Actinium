@@ -10,10 +10,13 @@ import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.nio.LongBuffer;
 import java.nio.ShortBuffer;
+import java.util.Arrays;
+import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
+import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GL44;
 
@@ -67,6 +70,11 @@ public final class GLSMBuffers {
     }
 
     static void bindBufferInternal(GLContextState glCtx, int target, int buffer) {
+        trackBufferBinding(glCtx, target, buffer);
+        RENDER_BACKEND.bindBuffer(target, buffer);
+    }
+
+    private static void trackBufferBinding(GLContextState glCtx, int target, int buffer) {
         if (target == GL15.GL_ARRAY_BUFFER) {
             glCtx.boundVBO = buffer;
         } else if (target == GL15.GL_ELEMENT_ARRAY_BUFFER) {
@@ -86,7 +94,6 @@ public final class GLSMBuffers {
         } else {
             glCtx.boundOtherBuffers.put(target, buffer);
         }
-        RENDER_BACKEND.bindBuffer(target, buffer);
     }
 
     public static int glGenBuffers() {
@@ -623,50 +630,128 @@ public final class GLSMBuffers {
             MemoryUtilities.memFree(copy);
         }
 
+    /** Each context has independent binding points and can migrate to a device with different limits. */
+    static final class IndexedBindings {
+        final int[] names = new int[GLStateManager.INDEXED_BUFFER_SLOTS];
+        final long[] offsets = new long[names.length];
+        final long[] sizes = new long[names.length];
+        private IndexedLimits limits;
+
+        void reset() {
+            limits = null;
+            Arrays.fill(names, 0);
+            Arrays.fill(offsets, 0);
+            Arrays.fill(sizes, 0);
+        }
+
+        void delete(int buffer) {
+            for (int i = 0; i < names.length; i++) {
+                if (names[i] == buffer) set(i, 0, 0, 0);
+            }
+        }
+
+        void set(int index, int buffer, long offset, long size) {
+            if (index >= names.length) return;
+            names[index] = buffer;
+            offsets[index] = offset;
+            sizes[index] = size;
+        }
+    }
+
+    private record IndexedLimits(int count, int offsetAlignment, int sizeAlignment) {}
+
+    private static IndexedLimits loadIndexedLimits(int target) {
+        return switch (target) {
+            case GL31.GL_UNIFORM_BUFFER -> new IndexedLimits(RENDER_BACKEND.getInteger(GL31.GL_MAX_UNIFORM_BUFFER_BINDINGS),
+                RENDER_BACKEND.getInteger(GL31.GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT), 1);
+            case GL43.GL_SHADER_STORAGE_BUFFER -> new IndexedLimits(RENDER_BACKEND.getShaderStorageBindingLimit(),
+                RENDER_BACKEND.getInteger(GL43.GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT), 1);
+            case GL42.GL_ATOMIC_COUNTER_BUFFER -> new IndexedLimits(RENDER_BACKEND.getInteger(GL42.GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS),
+                Integer.BYTES, 1);
+            case GL30.GL_TRANSFORM_FEEDBACK_BUFFER -> new IndexedLimits(RENDER_BACKEND.getInteger(GL30.GL_MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS),
+                Integer.BYTES, Integer.BYTES);
+            default -> throw new IllegalArgumentException("Unknown indexed buffer target: " + target);
+        };
+    }
+
+    private static IndexedBindings bindings(GLContextState context, int target) {
+        return switch (target) {
+            case GL31.GL_UNIFORM_BUFFER -> context.uniformBuffers;
+            case GL43.GL_SHADER_STORAGE_BUFFER -> context.storageBuffers;
+            case GL42.GL_ATOMIC_COUNTER_BUFFER -> context.atomicCounterBuffers;
+            case GL30.GL_TRANSFORM_FEEDBACK_BUFFER -> context.feedbackBuffers;
+            default -> null;
+        };
+    }
+
+    static IndexedBindings checkIndexedBinding(int target, int index) {
+        final IndexedBindings slots = bindings(ctx(), target);
+        if (slots == null) {
+            GLStateManager.recordError(GL11.GL_INVALID_ENUM);
+            return null;
+        }
+        if (slots.limits == null) slots.limits = loadIndexedLimits(target);
+        if (index < 0 || index >= slots.limits.count) {
+            GLStateManager.recordError(GL11.GL_INVALID_VALUE);
+            return null;
+        }
+        return slots;
+    }
+
     public static void glBindBufferBase(int target, int index, int buffer) {
         rejectExitCapture();
-        trackIndexedBufferBinding(ctx(), target, index, buffer, 0, 0);
+        final IndexedBindings slots = checkIndexedBinding(target, index);
+        if (slots == null) return;
+        trackBufferBinding(ctx(), target, buffer);
+        slots.set(index, buffer, 0, 0);
         RENDER_BACKEND.bindBufferBase(target, index, buffer);
         ProvokingVertexEmulation.onIndexedBind(target, buffer);
     }
 
     public static void glBindBufferRange(int target, int index, int buffer, long offset, long size) {
+        if (buffer == 0) {
+            glBindBufferBase(target, index, 0);
+            return;
+        }
         rejectExitCapture();
-        trackIndexedBufferBinding(ctx(), target, index, buffer, offset, size);
+        final IndexedBindings slots = checkIndexedBinding(target, index);
+        if (slots == null) return;
+        if (size <= 0 || offset < 0 || offset % slots.limits.offsetAlignment != 0 || size % slots.limits.sizeAlignment != 0) {
+            GLStateManager.recordError(GL11.GL_INVALID_VALUE);
+            return;
+        }
+        trackBufferBinding(ctx(), target, buffer);
+        slots.set(index, buffer, offset, size);
         RENDER_BACKEND.bindBufferRange(target, index, buffer, offset, size);
         ProvokingVertexEmulation.onIndexedBind(target, buffer);
     }
 
-    /**
-     * Returns the slot array that holds {@code index} for {@code target}, or {@code null} when the target is not an
-     * indexed buffer target or the index lies outside the tracked slots.
-     */
-    private static int[] indexedBufferBindings(GLContextState glCtx, int target, int index) {
-        if (index < 0 || index >= GLStateManager.INDEXED_BUFFER_SLOTS) return null;
-        if (target == GL31.GL_UNIFORM_BUFFER) return glCtx.uniformBufferBindings;
-        if (target == GL43.GL_SHADER_STORAGE_BUFFER) return glCtx.storageBufferBindings;
-        return null;
-    }
-
-    private static void trackIndexedBufferBinding(GLContextState glCtx, int target, int index, int buffer,
-                                                  long offset, long size) {
-        final int[] bindings = indexedBufferBindings(glCtx, target, index);
-        if (bindings != null) bindings[index] = buffer;
-        if (target == GL43.GL_SHADER_STORAGE_BUFFER) {
-            glCtx.boundStorageBuffer = buffer;
-            if (bindings != null) {
-                glCtx.storageBufferOffsets[index] = offset;
-                glCtx.storageBufferSizes[index] = size;
-            }
-        }
-    }
-
     public static int getIndexedBufferBinding(int target, int index) {
-        if (!shouldBypassCache()) {
-            final int[] bindings = indexedBufferBindings(ctx(), target, index);
-            if (bindings != null) return bindings[index];
-        }
+        final IndexedBindings slots = checkIndexedBinding(target, index);
+        if (slots == null) return 0;
+        if (!shouldBypassCache() && index < slots.names.length) return slots.names[index];
         return RENDER_BACKEND.getIndexedBufferBinding(target, index);
+    }
+
+    static int indexedBufferTarget(int pname) {
+        return switch (pname) {
+            case GL31.GL_UNIFORM_BUFFER_BINDING, GL31.GL_UNIFORM_BUFFER_START, GL31.GL_UNIFORM_BUFFER_SIZE -> GL31.GL_UNIFORM_BUFFER;
+            case GL43.GL_SHADER_STORAGE_BUFFER_BINDING, GL43.GL_SHADER_STORAGE_BUFFER_START, GL43.GL_SHADER_STORAGE_BUFFER_SIZE -> GL43.GL_SHADER_STORAGE_BUFFER;
+            case GL42.GL_ATOMIC_COUNTER_BUFFER_BINDING, GL42.GL_ATOMIC_COUNTER_BUFFER_START, GL42.GL_ATOMIC_COUNTER_BUFFER_SIZE -> GL42.GL_ATOMIC_COUNTER_BUFFER;
+            case GL30.GL_TRANSFORM_FEEDBACK_BUFFER_BINDING, GL30.GL_TRANSFORM_FEEDBACK_BUFFER_START, GL30.GL_TRANSFORM_FEEDBACK_BUFFER_SIZE -> GL30.GL_TRANSFORM_FEEDBACK_BUFFER;
+            default -> 0;
+        };
+    }
+
+    static long indexedBufferValue(int pname, int index) {
+        final IndexedBindings slots = bindings(ctx(), indexedBufferTarget(pname));
+        return switch (pname) {
+            case GL31.GL_UNIFORM_BUFFER_START, GL43.GL_SHADER_STORAGE_BUFFER_START,
+                 GL42.GL_ATOMIC_COUNTER_BUFFER_START, GL30.GL_TRANSFORM_FEEDBACK_BUFFER_START -> slots.offsets[index];
+            case GL31.GL_UNIFORM_BUFFER_SIZE, GL43.GL_SHADER_STORAGE_BUFFER_SIZE,
+                 GL42.GL_ATOMIC_COUNTER_BUFFER_SIZE, GL30.GL_TRANSFORM_FEEDBACK_BUFFER_SIZE -> slots.sizes[index];
+            default -> slots.names[index];
+        };
     }
 
     public static void glClearBufferData(int target, int internalformat, int format, int type, ByteBuffer data) {
