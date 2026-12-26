@@ -1046,14 +1046,22 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     @Override
     public void deleteShader(int shader) {
         GL20C.glDeleteShader(shader);
+        if (gles != null) gles.uniformDefaults.forgetIfDeleted(shader);
     }
 
     @Override
     public void shaderSource(int shader, CharSequence source) {
-        if (gles != null) {
-            int stage = GL20C.glGetShaderi(shader, GL20C.GL_SHADER_TYPE);
-            source = SpirvShaderTranslator.toGLES(source.toString(), stage, "shader_" + shader);
+        if (gles == null) {
+            uploadSource(shader, source);
+            return;
         }
+        final int stage = GL20C.glGetShaderi(shader, GL20C.GL_SHADER_TYPE);
+        final var translated = SpirvShaderTranslator.toGLES(source.toString(), stage, "shader_" + shader);
+        uploadSource(shader, translated.source());
+        gles.uniformDefaults.sourced(shader, translated.uniformDefaults());
+    }
+
+    private void uploadSource(int shader, CharSequence source) {
         if (!amdShaderSourceWorkaround) {
             GL20C.glShaderSource(shader, source);
             return;
@@ -1073,6 +1081,7 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     @Override
     public void compileShader(int shader) {
         GL20C.glCompileShader(shader);
+        if (gles != null) gles.uniformDefaults.compiled(shader);
     }
 
     @Override
@@ -1083,6 +1092,7 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     @Override
     public void deleteProgram(int program) {
         GL20C.glDeleteProgram(program);
+        if (gles != null) gles.uniformDefaults.programDeleted(program);
     }
 
     @Override
@@ -1093,16 +1103,19 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     @Override
     public void detachShader(int program, int shader) {
         GL20C.glDetachShader(program, shader);
+        if (gles != null) gles.uniformDefaults.forgetIfDeleted(shader);
     }
 
     @Override
     public void linkProgram(int program) {
-        GL20C.glLinkProgram(program);
+        if (gles != null) gles.uniformDefaults.link(program);
+        else GL20C.glLinkProgram(program);
     }
 
     @Override
     public void useProgram(int program) {
         GL20C.glUseProgram(program);
+        if (gles != null) gles.uniformDefaults.programBound();
     }
 
     @Override

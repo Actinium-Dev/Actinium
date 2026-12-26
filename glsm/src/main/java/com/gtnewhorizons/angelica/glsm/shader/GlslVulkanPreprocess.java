@@ -138,6 +138,15 @@ public final class GlslVulkanPreprocess {
     }
 
     public static Metadata collectEdits(ShaderIndex index, int glShaderType, String debugName, boolean separateReadOnlyImages, List<Edit> edits) {
+        return collectEdits(index, glShaderType, separateReadOnlyImages, edits, true);
+    }
+
+    static Map<String, int[]> collectOpenGlInitializers(ShaderIndex index, int glShaderType, List<Edit> edits) {
+        return collectEdits(index, glShaderType, false, edits, false).uniformDefaults();
+    }
+
+    private static Metadata collectEdits(ShaderIndex index, int glShaderType, boolean separateReadOnlyImages,
+                                         List<Edit> edits, boolean renameIdentifiers) {
         final boolean isVertex = glShaderType == GL20.GL_VERTEX_SHADER;
         final Set<String> bools = new ObjectOpenHashSet<>();
         Map<String, int[]> defaults = Map.of();
@@ -189,14 +198,15 @@ public final class GlslVulkanPreprocess {
                 if (td.IDENTIFIER() == null) continue;
                 final String name = td.IDENTIFIER().getText();
                 if (boolDecl) bools.add(name);
-                if (explicitInputDecl) explicitInputs.add(IDENTIFIER_RENAMES.getOrDefault(name, name));
+                if (explicitInputDecl && renameIdentifiers) explicitInputs.add(IDENTIFIER_RENAMES.getOrDefault(name, name));
                 if (!hasUniform || td.EQUAL() == null || td.initializer() == null) continue;
                 if (constants == null) {
                     constants = new ConstantValues(index);
                     defaults = new Object2ObjectOpenHashMap<>();
                 }
                 final ConstantValues.Value value = constants.initialValue(fst.type_specifier(), td);
-                defaults.put(IDENTIFIER_RENAMES.getOrDefault(name, name), value == null ? new int[0] : value.words());
+                final String key = renameIdentifiers ? IDENTIFIER_RENAMES.getOrDefault(name, name) : name;
+                defaults.put(key, value == null ? new int[0] : value.words());
                 if (value != null && value.type().length() > 0) {
                     final var array = td.array_specifier() != null ? td.array_specifier() : fst.type_specifier().array_specifier();
                     if (td.array_specifier() != null || declarators.size() == 1) {
@@ -232,9 +242,11 @@ public final class GlslVulkanPreprocess {
             addSamplerlessExtension(index, edits);
         }
 
-        for (var it = FastutilIterators.fastIterator(IDENTIFIER_RENAMES); it.hasNext(); ) {
-            final var rename = it.next();
-            rename(index, rename.getKey(), rename.getValue(), edits);
+        if (renameIdentifiers) {
+            for (var it = FastutilIterators.fastIterator(IDENTIFIER_RENAMES); it.hasNext(); ) {
+                final var rename = it.next();
+                rename(index, rename.getKey(), rename.getValue(), edits);
+            }
         }
 
         return new Metadata(bools, defaults, explicitInputs, needsSamplerless);
