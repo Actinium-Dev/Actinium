@@ -1,7 +1,7 @@
 package net.coderbot.iris.pipeline.transform;
 
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
-import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import com.gtnewhorizons.angelica.glsm.texture.StorageImageReads;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
@@ -31,9 +31,8 @@ public final class SamplerToStorageImageRewriter {
         return activeCandidates;
     }
 
-    /** SDL_GPU forbids sampler usage on integer formats */
     public static Set<Candidate> buildCandidates(Iterable<ImageInformation> infos) {
-        if (!BackendManager.RENDER_BACKEND.isSDLGPU()) return Set.of();
+        if (RenderSystem.supportsIntegerTextureSampling()) return Set.of();
         final ObjectOpenHashSet<Candidate> out = new ObjectOpenHashSet<>();
         for (ImageInformation info : infos) {
             if (info.samplerName() == null || info.samplerName().isEmpty()) continue;
@@ -73,7 +72,7 @@ public final class SamplerToStorageImageRewriter {
                     final String function = GlslAstHelpers.extractCallName(call);
                     if (function == null || !candidate.samplerName.equals(GlslAstHelpers.firstArgIdentifier(call))) continue;
                     if (!StorageImageReads.isLevelZeroRead(function, GlslAstHelpers.argsOf(call))) {
-                        throw new IllegalArgumentException("SDL_GPU integer image " + candidate.imageName
+                        throw new IllegalArgumentException("Integer storage image " + candidate.imageName
                             + " supports only texelFetch and textureSize at LOD 0, found " + call.getText());
                     }
                 }
@@ -117,7 +116,7 @@ public final class SamplerToStorageImageRewriter {
                 if (variable.IDENTIFIER() == null || !candidate.imageName.equals(variable.IDENTIFIER().getText())) continue;
                 if (variable.array_specifier() != null || !imageType.equals(type.type_specifier().getText())
                     || !ShaderIndex.hasStorageQualifier(type.type_qualifier(), "uniform")) {
-                    throw new IllegalArgumentException("SDL_GPU integer image " + candidate.imageName + " has an incompatible declaration");
+                    throw new IllegalArgumentException("Integer storage image " + candidate.imageName + " has an incompatible declaration");
                 }
                 final String qualifiers = RwImageStoreExtractor.readableQualifiers(type.type_qualifier(), candidate.layoutQualifier, written);
                 // Siblings can still be write-only even when this image becomes readable.

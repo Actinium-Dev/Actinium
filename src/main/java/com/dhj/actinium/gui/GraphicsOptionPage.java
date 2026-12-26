@@ -273,7 +273,7 @@ public final class GraphicsOptionPage {
     private static TextComponent activeBackend() {
         RenderBackend backend = BackendManager.RENDER_BACKEND;
         String name = backend.getName();
-        if (!backend.isSDLGPU() && backend.hasContext()) {
+        if (backend.isOpenGL() && backend.hasContext()) {
             String versionString = backend.getString(GL11.GL_VERSION);
             if (versionString != null && versionString.startsWith("OpenGL ES")) {
                 name += " / " + versionString;

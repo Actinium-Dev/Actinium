@@ -40,7 +40,7 @@ public final class GpuModelDrawState {
     }
 
     private static boolean supportsVertexStorage(int blocks, int bindings) {
-        if (RENDER_BACKEND.isSDLGPU()) return RENDER_BACKEND.supportsGpuCubeData();
+        if (!RENDER_BACKEND.isOpenGL()) return RENDER_BACKEND.supportsGpuCubeData();
         if (RenderSystem.getMaxGlslVersion() < 430) return false;
         final GLContextState context = GLStateManager.ctx();
         if (context.gpuModelVertexStorageBlocks < 0) {

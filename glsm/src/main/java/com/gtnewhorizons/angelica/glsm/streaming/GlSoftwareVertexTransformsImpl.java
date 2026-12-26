@@ -30,7 +30,7 @@ public final class GlSoftwareVertexTransformsImpl extends AbstractSoftwareVertex
 
     /** Checks the compute resources used by this implementation before allocating them. */
     public static boolean isSupported(RenderBackend backend) {
-        return !backend.isSDLGPU() && !RenderSystem.isGLES() && LWJGL.isOpenGLVersionSupported(4, 3)
+        return backend.isOpenGL() && !RenderSystem.isGLES() && LWJGL.isOpenGLVersionSupported(4, 3)
             && backend.getInteger(GL43.GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS) >= STORAGE_BINDINGS
             && backend.getInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS) >= STORAGE_BINDINGS
             && backend.getInteger(GL43.GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS) >= SoftwareVertexBatch.TILE_VERTICES

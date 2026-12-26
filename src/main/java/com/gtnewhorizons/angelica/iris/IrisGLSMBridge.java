@@ -7,6 +7,7 @@ import com.gtnewhorizons.angelica.glsm.hooks.DeferredAlphaHandler;
 import com.gtnewhorizons.angelica.glsm.hooks.DeferredBlendHandler;
 import com.gtnewhorizons.angelica.glsm.hooks.DeferredDepthColorHandler;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
+import com.gtnewhorizons.angelica.glsm.hooks.LineDrawHandler;
 import com.gtnewhorizons.angelica.glsm.hooks.VanillaBooleanLayer;
 import com.gtnewhorizons.angelica.glsm.hooks.VanillaStateLayer;
 import net.coderbot.iris.Iris;
@@ -133,6 +134,30 @@ public final class IrisGLSMBridge {
         GLSMHooks.shaderPackReloaded = ImmediateExtendedAttribs::onShaderPackChanged;
         GLSMHooks.PROGRAM_DELETE.addListener(event -> ImmediateExtendedAttribs.onProgramDeleted(event.program));
 
+        GLSMHooks.lineDrawHandler = new LineDrawHandler() {
+            private DeferredWorldRenderingPipeline boundPipeline;
+
+            @Override
+            public boolean bindLineProgram() {
+                if (boundPipeline != null || !Iris.enabled
+                    || !(Iris.getPipelineManager().getPipelineNullable() instanceof DeferredWorldRenderingPipeline pipeline)
+                    || !pipeline.bindLineProgram()) {
+                    return false;
+                }
+                boundPipeline = pipeline;
+                return true;
+            }
+
+            @Override
+            public void restoreProgram() {
+                final DeferredWorldRenderingPipeline pipeline = boundPipeline;
+                try {
+                    pipeline.restoreAfterLines();
+                } finally {
+                    boundPipeline = null;
+                }
+            }
+        };
         IrisDisplayListStateRecorder.install();
 
         final CapturedRenderingState capturedState = CapturedRenderingState.INSTANCE;

@@ -5,7 +5,9 @@ import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.BackendOptions;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackendCandidates;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import com.gtnewhorizons.angelica.sdlgpu.SDLGPUGate;
 import com.gtnewhorizons.angelica.sdlgpu.SDLGPURenderBackend;
 import com.gtnewhorizons.angelica.sdlgpu.SdlTestDevice;
@@ -161,7 +163,7 @@ class NativeCloudFacesTest {
             final ByteBuffer cold = draw(vertex, fragment, textured, prewarm, false);
             checkBounds(cold, label + "_cold");
             checkVertexCache(key, prewarm, positionChain);
-            ShaderManager.clearPrewarmCache();
+            GLSMHooks.postTransformProcessor.clearCache();
             final ByteBuffer warm = draw(vertex, fragment, textured, prewarm, false);
             checkBounds(warm, label + "_warm");
             assertEquals(-1, cold.mismatch(warm), "First differing RGBA byte after cache reload");
@@ -189,9 +191,9 @@ class NativeCloudFacesTest {
         return ShaderParser.parseShader(ShaderLoader.getShaderSource("actinium:" + file), ShaderLoader::getShaderSource, constants);
     }
 
-    private void attach(int program, int type, String source, boolean prewarm) {
-        if (prewarm) ShaderManager.prewarmSpirv(source, type);
-        final int shader = backend.createShader(type);
+    private void attach(int program, ShaderType type, String source, boolean prewarm) {
+        if (prewarm) GLSMHooks.postTransformProcessor.onTransformed(source, type);
+        final int shader = backend.createShader(type.id);
         try {
             backend.shaderSource(shader, source);
             backend.compileShader(shader);
@@ -207,8 +209,8 @@ class NativeCloudFacesTest {
         backend.onFrameBegin();
         final int program = backend.createProgram();
         try {
-            attach(program, GL20.GL_VERTEX_SHADER, vertex, prewarm);
-            attach(program, GL20.GL_FRAGMENT_SHADER, fragment, prewarm);
+            attach(program, ShaderType.VERTEX, vertex, prewarm);
+            attach(program, ShaderType.FRAGMENT, fragment, prewarm);
             backend.linkProgram(program);
             assertEquals(GL11.GL_TRUE, backend.getProgrami(program, GL20.GL_LINK_STATUS),
                 () -> backend.getProgramInfoLog(program, 4096));

@@ -1,6 +1,7 @@
 package dhj.embeddedt.embeddium.impl.gl.functions;
 
 import com.gtnewhorizons.angelica.glsm.GLSMQueries;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.mitchej123.lwjgl.GLExtension;
 import com.mitchej123.lwjgl.GL31;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlBuffer;
@@ -48,6 +49,7 @@ public enum TextureBufferFunctions {
     }
 
     public static TextureBufferFunctions pickBest(RenderDevice device) {
+        if (!RenderSystem.isOpenGL()) return NONE;
         if (!LWJGL.isOpenGLVersionSupported(3, 2)
                 && !LWJGL.isExtensionSupported(GLExtension.EXT_texture_buffer_object)) {
             return NONE;

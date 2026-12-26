@@ -11,7 +11,7 @@ import org.lwjgl.opengl.GL41;
 import java.util.Optional;
 
 public enum InternalTextureFormat {
-	RGBA(GL11.GL_RGBA, GlVersion.GL_11, PixelFormat.RGBA),
+	RGBA(GL11.GL_RGBA8, GlVersion.GL_11, PixelFormat.RGBA),
 	// 8-bit normalized
 	R8(GL30.GL_R8, GlVersion.GL_30, PixelFormat.RED),
 	RG8(GL30.GL_RG8, GlVersion.GL_30, PixelFormat.RG),

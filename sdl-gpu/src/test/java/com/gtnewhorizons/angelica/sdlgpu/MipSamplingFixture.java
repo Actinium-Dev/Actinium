@@ -178,12 +178,16 @@ abstract class MipSamplingFixture {
             }
         }
         backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, attachment, TARGET, 0, 0);
+        colorTarget();
+        backend.bindTexture(TARGET, id);
+        return id;
+    }
+
+    void colorTarget() {
         backend.drawBuffers(GL30.GL_COLOR_ATTACHMENT0);
         int target = texture(TARGET);
         backend.texStorage2D(TARGET, 1, GL30.GL_RGBA32F, 2, 1);
         backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, TARGET, target, 0);
-        backend.bindTexture(TARGET, id);
-        return id;
     }
 
     void assertMipRange(Stage stage, String samplerType, float base, float last, float physicalZero) {

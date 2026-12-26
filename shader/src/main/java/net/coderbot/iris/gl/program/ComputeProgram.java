@@ -60,7 +60,6 @@ public final class ComputeProgram extends GlResource {
 			if (this.absoluteWorkGroups != null) {
 				this.cachedWorkGroups = this.absoluteWorkGroups;
 			} else if (relativeWorkGroups != null) {
-				// Do not use actual localSize here, apparently that's not what we want.
 				this.cachedWorkGroups = new Vector3i((int) Math.ceil(Math.ceil((width * relativeWorkGroups.x)) / localSizeBuffer.get(0)), (int) Math.ceil(Math.ceil((height * relativeWorkGroups.y)) / localSizeBuffer.get(1)), 1);
 			} else {
 				this.cachedWorkGroups = new Vector3i((int) Math.ceil(width / localSizeBuffer.get(0)), (int) Math.ceil(height / localSizeBuffer.get(1)), 1);
@@ -79,9 +78,13 @@ public final class ComputeProgram extends GlResource {
     }
 
 	public void dispatch(float width, float height) {
-        WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
-        if (pipeline == null || !pipeline.allowConcurrentCompute()) {
-			RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+		WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
+		int barriers = indirectPointer != null ? GL42.GL_COMMAND_BARRIER_BIT : 0;
+		if (pipeline == null || !pipeline.allowConcurrentCompute()) {
+			barriers |= GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT;
+		}
+		if (barriers != 0) {
+			RenderSystem.memoryBarrier(barriers);
 		}
 
 		if (indirectPointer != null) {

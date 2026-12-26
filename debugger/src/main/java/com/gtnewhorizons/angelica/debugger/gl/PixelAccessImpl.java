@@ -46,7 +46,7 @@ public final class PixelAccessImpl implements PixelAccess {
         } finally { RENDER_BACKEND.activeTexture(active); }
         return List.copyOf(result);
     }
-    @Override public boolean isAvailable() { return RENDER_BACKEND.hasContextOnThread() && !RENDER_BACKEND.isSDLGPU(); }
+    @Override public boolean isAvailable() { return RENDER_BACKEND.hasContextOnThread() && RENDER_BACKEND.isOpenGL(); }
     @Override public int integer(int parameter) { return RENDER_BACKEND.getInteger(parameter); }
     @Override public void integers(int parameter, IntBuffer values) { RENDER_BACKEND.getInteger(parameter, values); }
     @Override public void bindFramebuffer(int target, int framebuffer) { RENDER_BACKEND.bindFramebuffer(target, framebuffer); }
