@@ -91,7 +91,7 @@ public class CompositeRenderer {
                              Object2ObjectMap<String, TextureAccess> customTextureIds, Int2BooleanMap explicitPreFlips,
 							 CustomUniforms customUniforms,
                              Int2ObjectMap<CompletableFuture<Map<PatchShaderType, String>>> precomputedTransformFutures) {
-		this(sources, computes, bufferFlipper, new ProgramBuildContext(renderTargets, noiseTexture, updateNotifier, centerDepthSampler, shadowTargetsSupplier, customTextureIds, customUniforms, null, null, null), explicitPreFlips, precomputedTransformFutures, "unknown", TextureStage.COMPOSITE_AND_FINAL);
+		this(sources, computes, bufferFlipper, new ProgramBuildContext(renderTargets, noiseTexture, updateNotifier, centerDepthSampler, shadowTargetsSupplier, customTextureIds, customUniforms, null, null, null, null), explicitPreFlips, precomputedTransformFutures, "unknown", TextureStage.COMPOSITE_AND_FINAL);
 	}
 
     public CompositeRenderer(ProgramSource[] sources, ComputeSource[][] computes, BufferFlipper bufferFlipper, ProgramBuildContext context, Int2BooleanMap explicitPreFlips, Int2ObjectMap<CompletableFuture<Map<PatchShaderType, String>>> precomputedTransformFutures, String stageName, TextureStage textureStage) {
@@ -127,7 +127,7 @@ public class CompositeRenderer {
 				if (computes[i] != null) {
 					final ComputeOnlyPass pass = new ComputeOnlyPass();
                     pass.sourceName = source == null ? stageName + ":" + i : source.getName();
-					pass.computes = createComputes(computes[i], flipped, flippedAtLeastOnceSnapshot, context.shadowTargetsSupplier());
+					pass.computes = createComputes(computes[i], flipped, flippedAtLeastOnceSnapshot, context);
 					passes.add(pass);
 				}
 				continue;
@@ -144,7 +144,7 @@ public class CompositeRenderer {
             if (pass.preRasterMode != null) {
                 pass.preRasterCompute = buildPreRasterCompute(source.getName(), preComputeSource, flipped, flippedAtLeastOnceSnapshot, context.shadowTargetsSupplier());
             }
-			pass.computes = createComputes(computes[i], flipped, flippedAtLeastOnceSnapshot, context.shadowTargetsSupplier());
+			pass.computes = createComputes(computes[i], flipped, flippedAtLeastOnceSnapshot, context);
 			pass.blendModeOverride = directives.getBlendModeOverride().orElse(null);
 			final int[] drawBuffers = directives.getDrawBuffers();
 			pass.bufferBlendOverrides = createBufferBlendOverrides(directives, drawBuffers);
@@ -492,7 +492,8 @@ public class CompositeRenderer {
 		return cp;
 	}
 
-    private ComputeProgram[] createComputes(ComputeSource[] compute, IntSet flipped, IntSet flippedAtLeastOnceSnapshot, Supplier<ShadowRenderTargets> shadowTargetsSupplier) {
+    private ComputeProgram[] createComputes(ComputeSource[] compute, IntSet flipped, IntSet flippedAtLeastOnceSnapshot, ProgramBuildContext context) {
+		var shadowTargetsSupplier = context.shadowTargetsSupplier();
 		ComputeProgram[] programs = new ComputeProgram[compute.length];
 		for (int i = 0; i < programs.length; i++) {
 			ComputeSource source = compute[i];
@@ -539,11 +540,9 @@ public class CompositeRenderer {
 				// TODO: Don't duplicate this with FinalPassRenderer
 				centerDepthSampler.setUsage(builder.addDynamicSampler(centerDepthSampler::getCenterDepthTexture, "iris_centerDepthSmooth"));
 
-				programs[i] = builder.buildCompute();
+				programs[i] = builder.buildCompute(source, context.ssboHolder());
 
                 customUniforms.mapholderToPass(builder, programs[i]);
-
-				programs[i].setWorkGroupInfo(source.getWorkGroupRelative(), source.getWorkGroups(), null);
 			}
 		}
 

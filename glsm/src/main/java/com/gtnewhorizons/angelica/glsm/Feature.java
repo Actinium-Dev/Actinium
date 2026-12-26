@@ -83,6 +83,8 @@ public class Feature {
             , GLStateManager.getAlphaState() // Alpha test function and reference value
             , GLStateManager.getBlendMode()  // GL_BLEND enable bit
             , GLStateManager.getBlendState() // Blending source/destination functions, equation, blend color
+            , GLStateManager.ctx().bufferBlendFuncs
+            , GLStateManager.ctx().bufferBlendEnables
             , GLStateManager.getColorLogicOpState() // GL_COLOR_LOGIC_OP enable bit
             , GLStateManager.getDitherState() // GL_DITHER enable bit
             , GLStateManager.getDrawBuffer() // GL_DRAW_BUFFER setting
@@ -116,6 +118,7 @@ public class Feature {
               GLStateManager.getAlphaTest() // GL_ALPHA_TEST flag
             , GLStateManager.getAutoNormalState() // GL_AUTO_NORMAL flag
             , GLStateManager.getBlendMode() // GL_BLEND flag
+            , GLStateManager.ctx().bufferBlendEnables
             , GLStateManager.getColorLogicOpState() // GL_COLOR_LOGIC_OP flag
             , GLStateManager.getColorSumState() // GL_COLOR_SUM flag
             , GLStateManager.getColorMaterial() // GL_COLOR_MATERIAL

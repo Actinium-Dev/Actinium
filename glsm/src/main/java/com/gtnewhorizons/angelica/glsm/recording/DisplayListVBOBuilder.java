@@ -9,6 +9,7 @@ import com.gtnewhorizon.gtnhlib.client.renderer.vertex.DefaultVertexFormat;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFlags;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.streaming.LineQuads;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -31,7 +32,8 @@ public final class DisplayListVBOBuilder {
     private int count;
 
     // The line width is only known at playback, so lines keep their own draw and also get quads to widen
-    private static void attachLineQuads(DisplayListVBO.SubVBO[] vbos, VertexFormat format, ByteBuffer vertices, IntArrayList lineDraws) {
+    private static void attachLineQuads(DisplayListVBO.SubVBO[] vbos, VertexFormat format, ByteBuffer vertices, IntArrayList lineDraws,
+                                        boolean fixedFunction, boolean shaderPack) {
         final VertexFormat quadFormat = LineQuads.quadFormat(format);
         final int quadSize = quadFormat.getVertexSize();
         int quadVertices = 0;
@@ -41,23 +43,35 @@ public final class DisplayListVBOBuilder {
             quadVertices += LineQuads.segmentCount(lineDrawArray[i + 3], lineDrawArray[i + 2]) * LineQuads.VERTICES_PER_SEGMENT;
         }
 
-        final ByteBuffer quads = memAlloc(quadVertices * quadSize);
+        final int directionOffset = fixedFunction ? quadVertices : 0;
+        final int totalVertices = directionOffset + (shaderPack ? quadVertices : 0);
+        final ByteBuffer quads = memAlloc(totalVertices * quadSize);
         final long src = memAddress0(vertices);
         final long dst = memAddress0(quads);
         final int stride = format.getVertexSize();
         final IVertexArrayObject quadVao = VAOManager.createStorageVAO(quadFormat, -1, 0);
-        int quadStart = 0;
-        for (int i = 0; i < lineDrawCount; i += 4) {
-            final int start = lineDrawArray[i + 1];
-            final int count = lineDrawArray[i + 2];
-            final int mode = lineDrawArray[i + 3];
-            final int corners = LineQuads.segmentCount(mode, count) * LineQuads.VERTICES_PER_SEGMENT;
-            LineQuads.expandWithOtherEnd(src + (long) start * stride, format, mode, count, dst + (long) quadStart * quadSize);
-            vbos[lineDrawArray[i]].setLineQuads(quadVao, quadStart, corners, quadFormat.getVertexFlags());
-            quadStart += corners;
+        try {
+            int quadStart = 0;
+            for (int i = 0; i < lineDrawCount; i += 4) {
+                final long start = src + (long) lineDrawArray[i + 1] * stride;
+                final int count = lineDrawArray[i + 2];
+                final int mode = lineDrawArray[i + 3];
+                final int corners = LineQuads.segmentCount(mode, count) * LineQuads.VERTICES_PER_SEGMENT;
+                if (fixedFunction) {
+                    LineQuads.expandWithOtherEnd(start, format, mode, count, dst + (long) quadStart * quadSize);
+                }
+                final int directionStart = shaderPack ? directionOffset + quadStart : -1;
+                if (shaderPack) {
+                    LineQuads.expandWithDirection(start, format, mode, count, dst + (long) directionStart * quadSize);
+                }
+                vbos[lineDrawArray[i]].setLineQuads(quadVao, fixedFunction ? quadStart : -1, corners,
+                    quadFormat.getVertexFlags(), directionStart);
+                quadStart += corners;
+            }
+            quadVao.getVBO().allocate(quads, totalVertices);
+        } finally {
+            memFree(quads);
         }
-        quadVao.getVBO().allocate(quads, quadVertices);
-        memFree(quads);
     }
 
     private static MergedBuffer mergeAndDelete(List<ByteBuffer> buffers) {
@@ -128,7 +142,9 @@ public final class DisplayListVBOBuilder {
             final IVertexArrayObject vao = VAOManager.createStorageVAO(format, -1, 0); // drawMode will be ignored
             final IVertexBuffer vbo = vao.getVBO();
             // drawIndex, start, vertexCount, drawMode for each line draw
-            final IntArrayList lineDraws = GLStateManager.wideLineEmulationEnabled ? new IntArrayList() : null;
+            final boolean fixedFunctionLines = GLStateManager.wideLineEmulationEnabled;
+            final boolean shaderPackLines = GLSMHooks.lineDrawHandler != null;
+            final IntArrayList lineDraws = fixedFunctionLines || shaderPackLines ? new IntArrayList() : null;
             final var formatData1Size = formatData.size();
             final Object[] formatData1Array = formatData.elements();
             for (int dataIndex = 0; dataIndex < formatData1Size; dataIndex++) {
@@ -176,7 +192,7 @@ public final class DisplayListVBOBuilder {
             MergedBuffer bigBuffer = mergeAndDelete(allBuffers);
             vbo.allocate(bigBuffer.buffer, start);
             if (lineDraws != null && !lineDraws.isEmpty()) {
-                attachLineQuads(vbos, format, bigBuffer.buffer, lineDraws);
+                attachLineQuads(vbos, format, bigBuffer.buffer, lineDraws, fixedFunctionLines, shaderPackLines);
             }
             nmemFree(bigBuffer.address);
 

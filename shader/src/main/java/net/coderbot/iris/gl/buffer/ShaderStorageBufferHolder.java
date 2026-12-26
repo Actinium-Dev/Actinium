@@ -92,11 +92,15 @@ public class ShaderStorageBufferHolder {
 	}
 
 	public int getBufferIndex(int index) {
+		return getBuffer(index).getId();
+	}
+
+	public ShaderStorageBuffer getBuffer(int index) {
 		if (index < 0 || index >= buffers.length || buffers[index] == null) {
 			throw new IllegalArgumentException("Missing SSBO binding for indirect dispatch: " + index);
 		}
 
-		return buffers[index].getId();
+		return buffers[index];
 	}
 
 	public void destroyBuffers() {

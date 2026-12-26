@@ -1,14 +1,21 @@
 package net.coderbot.iris.gl.buffer;
 
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import net.coderbot.iris.shaderpack.FilledIndirectPointer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL41;
+import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 
 import java.io.IOException;
@@ -18,6 +25,7 @@ import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class ShaderStorageBufferGLTest extends GLStateManagerIntegrationFixture {
@@ -37,6 +45,46 @@ class ShaderStorageBufferGLTest extends GLStateManagerIntegrationFixture {
             scaled.destroy();
             fixed.destroy();
         }
+    }
+
+    @Test
+    void dispatchUsesReallocatedStorageAndChecksTheNewExtent() {
+        assumeTrue(GL.getCapabilities().OpenGL44);
+        installDefaultGlsmConfig();
+        GLStateManager.bindDisplayContext(new Object(), context);
+        RenderSystem.initializeGlslCapabilityForTesting(430);
+        var storage = new ShaderStorageBuffer(1, new ShaderStorageInfo(Integer.BYTES, true, 1, 1));
+        int program = GL41.glCreateShaderProgramv(GL43.GL_COMPUTE_SHADER, """
+            #version 430
+            layout(local_size_x=1) in;
+            layout(std430, binding=1) buffer Command { uint result; uint args[]; };
+            void main() { result = uint(args.length()); }
+            """);
+        try {
+            assertEquals(GL11.GL_TRUE, GL20.glGetProgrami(program, GL20.GL_LINK_STATUS), GL20.glGetProgramInfoLog(program));
+            GLSMPrograms.glUseProgram(program);
+            storage.resizeIfRelative(4, 1);
+            var pointer = new FilledIndirectPointer(storage, Integer.BYTES);
+            for (int width : new int[] {8, 5}) {
+                storage.resizeIfRelative(width, 1);
+                RenderSystem.clearBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, GL30.GL_R32UI, pointer.offset(),
+                    3 * Integer.BYTES, GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_INT, new int[] {1});
+                RenderSystem.bindBuffer(GL43.GL_DISPATCH_INDIRECT_BUFFER, pointer.buffer());
+                RenderSystem.dispatchComputeIndirect(pointer.offset());
+                GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+                int[] result = new int[1];
+                GL15.glGetBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, 0, result);
+                assertEquals(width - 1, result[0]);
+            }
+            storage.resizeIfRelative(3, 1);
+            assertThrows(IllegalArgumentException.class, pointer::buffer);
+        } finally {
+            GLSMBuffers.glBindBuffer(GL43.GL_DISPATCH_INDIRECT_BUFFER, 0);
+            GLSMPrograms.glUseProgram(0);
+            GL20.glDeleteProgram(program);
+            storage.destroy();
+        }
+        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
     }
 
     @Test

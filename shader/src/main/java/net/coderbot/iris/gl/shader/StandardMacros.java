@@ -100,7 +100,7 @@ public class StandardMacros {
 		define(standardDefines, "MC_MIPMAP_LEVEL", Integer.toString(Minecraft.getMinecraft().gameSettings.mipmapLevels));
 		define(standardDefines, "MC_GL_VERSION", getGlVersion(GL11.GL_VERSION));
 		define(standardDefines, "MC_GLSL_VERSION", Integer.toString(RenderSystem.getMaxGlslVersion()));
-		define(standardDefines, getOsString());
+		addBackendDefines(standardDefines, LWJGLUtil.getPlatform());
 		define(standardDefines, getVendor());
 		define(standardDefines, getRenderer());
 
@@ -209,20 +209,25 @@ public class StandardMacros {
 		return RenderSystem.parseGlVersionString(GLSMQueries.glGetString(name));
 	}
 
-	/**
-	 * Returns the current OS String
-	 *
-	 * @return the string based on the current OS
-	 * @see <a href="https://github.com/sp614x/optifine/blob/9c6a5b5326558ccc57c6490b66b3be3b2dc8cbef/OptiFineDoc/doc/shaders.txt#L709-L714">Optifine Doc</a>
-	 */
-	public static String getOsString() {
-        return switch (LWJGLUtil.getPlatform()) {
-            case LWJGLUtil.PLATFORM_MACOSX -> "MC_OS_MAC";
+    static void addBackendDefines(List<StringPair> defines, int platform) {
+        define(defines, getOsString(platform));
+        for (String macro : RenderSystem.shaderPackMacros()) {
+            define(defines, macro);
+        }
+    }
+
+    public static String getOsString() {
+        return getOsString(LWJGLUtil.getPlatform());
+    }
+
+    private static String getOsString(int platform) {
+        return switch (platform) {
+            case LWJGLUtil.PLATFORM_MACOSX -> RenderSystem.hidesMacOsFromShaderPacks() ? "MC_OS_LINUX" : "MC_OS_MAC";
             case LWJGLUtil.PLATFORM_LINUX -> "MC_OS_LINUX";
             case LWJGLUtil.PLATFORM_WINDOWS -> "MC_OS_WINDOWS";
             default -> "MC_OS_UNKNOWN";
         };
-	}
+    }
 
 	/**
 	 * Returns a string indicating the graphics card being used

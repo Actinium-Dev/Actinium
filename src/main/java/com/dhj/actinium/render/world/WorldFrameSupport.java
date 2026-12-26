@@ -59,7 +59,7 @@ final class WorldFrameSupport implements WorldFrameDispatch.Environment {
 
     @Override
     public String unsupported(Set<RenderCapability> requirements) {
-        if (RENDER_BACKEND.isSDLGPU() || !RENDER_BACKEND.hasContextOnThread() || RenderSystem.isGLES()
+        if (!RENDER_BACKEND.isOpenGL() || !RENDER_BACKEND.hasContextOnThread() || RenderSystem.isGLES()
             || !LWJGL.isOpenGLVersionSupported(3, 0)) {
             return "World rendering extensions need a current desktop OpenGL 3.0 or newer context";
         }

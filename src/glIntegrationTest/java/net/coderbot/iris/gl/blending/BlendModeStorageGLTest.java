@@ -1,15 +1,21 @@
 package net.coderbot.iris.gl.blending;
 
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
+import com.gtnewhorizons.angelica.glsm.GLSMEnable;
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import com.gtnewhorizons.angelica.glsm.StateSet;
 import com.gtnewhorizons.angelica.glsm.hooks.DeferredBlendHandler;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
+import com.gtnewhorizons.angelica.glsm.stacks.RetainedState;
 import com.gtnewhorizons.angelica.glsm.states.BlendState;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL30;
@@ -31,6 +37,8 @@ class BlendModeStorageGLTest extends GLStateManagerIntegrationFixture {
     void installBlendBridge() {
         BlendModeStorage.restoreDefaultBlendStateAccessForTesting();
         GLSMBlend.enableBlend();
+        GLSMBlend.glBlendEquation(GL14.GL_FUNC_ADD);
+        GLSMBlend.glColorMask(true, true, true, true);
         GLSMBlend.tryBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
         previousHandler = GLSMHooks.blendHandler;
         GLSMHooks.blendHandler = new DeferredBlendHandler() {
@@ -126,6 +134,106 @@ class BlendModeStorageGLTest extends GLStateManagerIntegrationFixture {
             assertTrue(GL30.glIsEnabledi(GL11.GL_BLEND, buffer));
             assertBlend(buffer, GL11.GL_SRC_COLOR, GL11.GL_ONE, GL11.GL_SRC_COLOR, GL11.GL_ONE);
         }
+    }
+
+    @Test
+    void popEnableMaskKeepsPackOverrideUntilRelease() {
+        GLSMAttribStack.glPushAttrib(GL11.GL_ENABLE_BIT);
+        try {
+            BlendModeStorage.overrideBufferBlend(1, null);
+        } finally {
+            GLSMAttribStack.glPopAttrib();
+        }
+        BlendModeStorage.flushDeferredBlend();
+        assertTrue(GL30.glIsEnabledi(GL11.GL_BLEND, 0));
+        assertFalse(GL30.glIsEnabledi(GL11.GL_BLEND, 1));
+        BlendModeStorage.restoreBlend();
+        assertTrue(GL30.glIsEnabledi(GL11.GL_BLEND, 1));
+    }
+
+    @Test
+    void outerPopRestoresIndexedStateAfterInnerPopSkipsIt() {
+        GLSMBlend.glBlendFuncSeparatei(1, GL11.GL_DST_COLOR, GL11.GL_ZERO, GL11.GL_ZERO, GL11.GL_ONE);
+        GLSMEnable.glDisablei(GL11.GL_BLEND, 1);
+        final int outer = GLSMAttribStack.pushState(StateSet.BATCH);
+        try {
+            final int inner = GLSMAttribStack.pushState(StateSet.BATCH);
+            BlendModeStorage.overrideBufferBlend(1, new BlendState(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE));
+            GLSMAttribStack.popStateTo(inner);
+            assertTrue(GL30.glIsEnabledi(GL11.GL_BLEND, 1));
+            assertBlend(1, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE);
+            BlendModeStorage.restoreBlend();
+            assertBlend(1, GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
+        } finally {
+            BlendModeStorage.restoreBlend();
+            GLSMAttribStack.popStateTo(outer);
+        }
+        assertFalse(GL30.glIsEnabledi(GL11.GL_BLEND, 1));
+        assertBlend(1, GL11.GL_DST_COLOR, GL11.GL_ZERO, GL11.GL_ZERO, GL11.GL_ONE);
+    }
+
+    @Test
+    void retainedStateCapturedDuringPackOverrideDoesNotReapplyItAfterRelease() {
+        final RetainedState retained = new RetainedState();
+        final int depth = GLSMAttribStack.pushState(StateSet.BATCH);
+        try {
+            BlendModeStorage.overrideBufferBlend(1, new BlendState(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE));
+            BlendModeStorage.overrideBufferBlend(2, null);
+            GLSMAttribStack.retainModifiedState(depth, retained);
+        } finally {
+            GLSMAttribStack.popStateTo(depth);
+            BlendModeStorage.restoreBlend();
+        }
+
+        GLSMAttribStack.applyRetainedState(retained);
+
+        assertTrue(GL30.glIsEnabledi(GL11.GL_BLEND, 2));
+        assertBlend(1, GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
+    }
+
+    @Test
+    void retainedIndexedBlendSkipsPackStateAndReplaysAfterRelease() {
+        final RetainedState retained = new RetainedState();
+        final int depth = GLSMAttribStack.pushState(StateSet.BATCH);
+        try {
+            GLSMBlend.glBlendFuncSeparatei(0, GL11.GL_DST_COLOR, GL11.GL_ZERO, GL11.GL_ZERO, GL11.GL_ONE);
+            GLSMEnable.glDisablei(GL11.GL_BLEND, 0);
+            GLSMAttribStack.retainModifiedState(depth, retained);
+        } finally {
+            GLSMAttribStack.popStateTo(depth);
+        }
+        assertTrue(GL30.glIsEnabledi(GL11.GL_BLEND, 0));
+        assertBlend(0, GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
+
+        BlendModeStorage.overrideBufferBlend(0, new BlendState(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE));
+        GLSMAttribStack.applyRetainedState(retained);
+        assertTrue(GL30.glIsEnabledi(GL11.GL_BLEND, 0));
+        assertBlend(0, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE);
+
+        BlendModeStorage.restoreBlend();
+        GLSMAttribStack.applyRetainedState(retained);
+        assertFalse(GL30.glIsEnabledi(GL11.GL_BLEND, 0));
+        assertBlend(0, GL11.GL_DST_COLOR, GL11.GL_ZERO, GL11.GL_ZERO, GL11.GL_ONE);
+        assertEquals(GL11.GL_DST_COLOR, GLSMQueries.glGetIntegeri(GL14.GL_BLEND_SRC_RGB, 0));
+        assertFalse(GLSMQueries.glGetBooleani(GL11.GL_BLEND, 0));
+        assertTrue(GL30.glIsEnabledi(GL11.GL_BLEND, 1));
+    }
+
+    @Test
+    void popColorBufferMaskRestoresBlendEquationAndColorMaskWhilePackBlendIsHeld() {
+        GLSMAttribStack.glPushAttrib(GL11.GL_COLOR_BUFFER_BIT);
+        try {
+            BlendModeStorage.overrideBufferBlend(1, new BlendState(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE));
+            GLSMBlend.glBlendEquation(GL14.GL_MAX);
+            GLSMBlend.glColorMask(false, false, false, false);
+        } finally {
+            GLSMAttribStack.glPopAttrib();
+        }
+        assertEquals(GL14.GL_FUNC_ADD, GL11.glGetInteger(GL14.GL_BLEND_EQUATION));
+        final var mask = BufferUtils.createByteBuffer(4);
+        GL11.glGetBooleanv(GL11.GL_COLOR_WRITEMASK, mask);
+        for (int channel = 0; channel < 4; channel++) assertEquals(GL11.GL_TRUE, mask.get(channel));
+        assertBlend(1, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE);
     }
 
     private static void assertBlend(int buffer, int srcRgb, int dstRgb, int srcAlpha, int dstAlpha) {

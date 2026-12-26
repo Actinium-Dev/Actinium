@@ -1,8 +1,11 @@
 package net.coderbot.iris.pipeline.transform;
 
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import net.coderbot.iris.Iris;
 import net.coderbot.iris.gl.shader.ShaderCompileException;
 import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.helpers.Tri;
@@ -15,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -30,6 +34,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mockStatic;
 
 class TransformPatcherCacheTest {
     private static final String VERTEX = """
@@ -109,6 +115,33 @@ class TransformPatcherCacheTest {
             COMPUTE, new ComputeParameters(Patch.COMPUTE, TextureStage.SHADOWCOMP, null));
         assertNotSame(first, afterClear);
         assertEquals(first.get(PatchShaderType.COMPUTE), afterClear.get(PatchShaderType.COMPUTE));
+    }
+
+    @Test
+    void onlyNewSpirvStagesReachTheBackendProcessor() throws Exception {
+        var previous = GLSMHooks.postTransformProcessor;
+        var received = new EnumMap<ShaderType, String>(ShaderType.class);
+        try {
+            GLSMHooks.postTransformProcessor = (source, stage) -> assertNull(received.put(stage, source));
+            Iris.ShaderTransformExecutor.submitTracked(() -> {
+                try (var capabilities = mockStatic(RenderSystem.class, CALLS_REAL_METHODS)) {
+                    capabilities.when(RenderSystem::requiresSpirvShaders).thenReturn(false);
+                    TransformPatcher.patchComposite(VERTEX, null, FRAGMENT);
+                    TransformPatcher.patchCompute("setup", COMPUTE, TextureStage.SETUP, null);
+                    assertTrue(received.isEmpty());
+
+                    capabilities.when(RenderSystem::requiresSpirvShaders).thenReturn(true);
+                    var graphics = TransformPatcher.patchComposite(VERTEX, null, FRAGMENT);
+                    var compute = TransformPatcher.patchCompute("setup", COMPUTE, TextureStage.SETUP, null);
+                    assertSame(graphics, TransformPatcher.patchComposite(VERTEX, null, FRAGMENT));
+                    assertSame(compute, TransformPatcher.patchCompute("setup", COMPUTE, TextureStage.SETUP, null));
+                    assertEquals(Map.of(ShaderType.VERTEX, graphics.get(PatchShaderType.VERTEX),
+                        ShaderType.FRAGMENT, graphics.get(PatchShaderType.FRAGMENT), ShaderType.COMPUTE, compute), received);
+                }
+            }).get(30, TimeUnit.SECONDS);
+        } finally {
+            GLSMHooks.postTransformProcessor = previous;
+        }
     }
 
     @Test

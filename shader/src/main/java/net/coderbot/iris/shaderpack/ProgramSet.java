@@ -27,10 +27,12 @@ import java.util.function.Function;
 
 public class ProgramSet {
 	private final PackDirectives packDirectives;
+	private final ShaderProperties shaderProperties;
 
 	private final ProgramSource shadow;
 	private final ProgramSource shadowWater;
 	private final ProgramSource shadowEntities;
+	private final ProgramSource shadowLightning;
 	private final ProgramSource shadowBlock;
 	private final ComputeSource[] shadowCompute;
 
@@ -84,6 +86,7 @@ public class ProgramSet {
 	public ProgramSet(AbsolutePackPath directory, Function<AbsolutePackPath, String> sourceProvider,
 					  ShaderProperties shaderProperties, ShaderPack pack) {
 		this.packDirectives = new PackDirectives(PackRenderTargetDirectives.BASELINE_SUPPORTED_RENDER_TARGETS, shaderProperties);
+		this.shaderProperties = shaderProperties;
 		this.pack = pack;
 		Set<String> imageUniforms = new HashSet<>();
 		if (RenderSystem.isGLES()) {
@@ -110,6 +113,8 @@ public class ProgramSet {
 		this.shadowWater = readProgramSource(directory, sourceProvider, "shadow_water", this, shaderProperties,
 				BlendModeOverride.OFF);
 		this.shadowEntities = readProgramSource(directory, sourceProvider, "shadow_entities", this, shaderProperties,
+				BlendModeOverride.OFF);
+		this.shadowLightning = readProgramSource(directory, sourceProvider, "shadow_lightning", this, shaderProperties,
 				BlendModeOverride.OFF);
 		this.shadowBlock = readProgramSource(directory, sourceProvider, "shadow_block", this, shaderProperties,
 				BlendModeOverride.OFF);
@@ -297,6 +302,7 @@ public class ProgramSet {
 		programs.add(shadow);
 		programs.add(shadowWater);
 		programs.add(shadowEntities);
+		programs.add(shadowLightning);
 		programs.add(shadowBlock);
 		programs.addAll(Arrays.asList(shadowcomp));
 		programs.addAll(Arrays.asList(begin));
@@ -513,6 +519,7 @@ public class ProgramSet {
 			case Shadow -> getShadow();
 			case ShadowWater -> first(getShadowWater(), getShadow());
 			case ShadowEntities -> shadowEntities.requireValid();
+			case ShadowLightning -> shadowLightning.requireValid();
 			case ShadowBlock -> shadowBlock.requireValid();
 			case Basic -> getGbuffersBasic();
 			case Line -> gbuffersLine.requireValid();
@@ -641,6 +648,6 @@ public class ProgramSet {
 			return null;
 		}
 
-		return new ComputeSource(program, computeSource, programSet);
+		return new ComputeSource(program, computeSource, programSet, programSet.shaderProperties);
 	}
 }

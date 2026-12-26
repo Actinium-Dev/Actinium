@@ -89,9 +89,8 @@ public class IrisLodRenderProgram implements IDhApiShaderProgram {
         pipeline.addGbufferOrShadowSamplers(samplerBuilder, builder,
             isShadowPass ? pipeline::getFlippedBeforeShadow : () -> translucent ? pipeline.getFlippedAfterTranslucent() : pipeline.getFlippedAfterPrepare(),
             isShadowPass, false, true, false);
-        if (DhRenderer.HAS_RENDER_DEFINITIONS) {
-            samplerBuilder.addDynamicSampler(DhRenderer::blockAtlas, "dhBlockAtlas");
-        }
+        int whitePixel = pipeline.getWhitePixelTextureId();
+        samplerBuilder.addDynamicSampler(() -> DhRenderer.blockAtlas(whitePixel), "dhBlockAtlas");
         customUniforms.mapholderToPass(uniformBuilder, this);
         this.uniforms = uniformBuilder.buildUniforms();
         this.customUniforms = customUniforms;

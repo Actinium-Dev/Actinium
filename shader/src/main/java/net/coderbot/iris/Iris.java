@@ -2,9 +2,13 @@ package net.coderbot.iris;
 
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.Tags;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
+import com.gtnewhorizons.angelica.glsm.hooks.ShaderTransformPostProcessor;
+import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
 import com.gtnewhorizons.angelica.glsm.shader.ProgramBinaryCache;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
+import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
 import com.gtnewhorizons.angelica.glsm.threading.AngelicaWorkers;
 import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
 import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
@@ -189,13 +193,17 @@ public class Iris {
         private static final int THREAD_COUNT = Math.max(2, Math.min(12, Runtime.getRuntime().availableProcessors() / 2));
 
         private static final Object lock = new Object();
-        private static ExecutorService executor;
+        private static volatile ExecutorService executor;
         private static ScheduledExecutorService scheduler;
         private static volatile long lastActivityTime;
         private static final AtomicInteger inFlight = new AtomicInteger(0);
         private static boolean idleCheckScheduled;
 
         private ShaderTransformExecutor() {}
+
+        public static boolean isOnWorker() {
+            return Thread.currentThread() instanceof ForkJoinWorkerThread worker && worker.getPool() == executor;
+        }
 
         private static void noteActivity() {
             lastActivityTime = System.nanoTime();
@@ -336,8 +344,14 @@ public class Iris {
                     scheduler = null;
                     idleCheckScheduled = false;
 
-                    // Clear transformation caches - no longer needed after loading
                     TransformPatcher.clearCache();
+                    final boolean spirv = RenderSystem.requiresSpirvShaders();
+                    if (spirv || RenderSystem.isGLES()) {
+                        GlslVulkanPreprocess.clearCache();
+                        SpirvCompiler.clearCache();
+                    }
+                    final ShaderTransformPostProcessor processor = GLSMHooks.postTransformProcessor;
+                    if (spirv && processor != null) processor.clearCache();
                 } else {
                     final long remainingSeconds = Math.max(1, IDLE_TIMEOUT_SECONDS - idleSeconds + 1);
                     scheduleIdleCheck(remainingSeconds);

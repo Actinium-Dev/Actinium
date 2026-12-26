@@ -4,7 +4,6 @@ import com.google.common.base.Stopwatch;
 import com.gtnewhorizons.angelica.glsm.CompatShaderTransformer;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
-import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import dhj.embeddedt.embeddium.impl.gl.shader.ShaderConstants;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
@@ -256,7 +255,7 @@ public class ShaderTransformer {
                 StorageImageLayouts.addFormats(transformer, computeParameters.getColorImageFormats());
             }
         }
-        if (BackendManager.RENDER_BACKEND.isSDLGPU()) {
+        if (RenderSystem.requiresLocalZeroInit()) {
             LocalZeroInitTransformer.transformGrouped(computeTypes);
         }
 
@@ -366,14 +365,14 @@ public class ShaderTransformer {
         if (patchType == Patch.DH_TERRAIN) {
             DHTerrainTransformer.connectTextureInputs(types);
         }
-        if (BackendManager.RENDER_BACKEND.isSDLGPU()) {
+        if (RenderSystem.requiresSamplerAliasDedup()) {
             SamplerAliasDeduplicator.transformGrouped(types, parameters);
         }
         if (canEmitImageOps()) {
             SamplerToStorageImageRewriter.transformGrouped(types, parameters);
         }
         if (RenderSystem.isGLES()) StorageImageLayouts.prepareGlesImages(types.values(), glesImageFormats);
-        if (BackendManager.RENDER_BACKEND.isSDLGPU()) {
+        if (RenderSystem.requiresLocalZeroInit()) {
             LocalZeroInitTransformer.transformGrouped(types);
         }
         for (var entry : types.entrySet()) {
@@ -399,7 +398,7 @@ public class ShaderTransformer {
             result.put(shaderType, formattedShader);
         }
         parameters.type = null;
-        if (BackendManager.RENDER_BACKEND.isSDLGPU()) {
+        if (!RenderSystem.supportsGraphicsStageStorageWrites()) {
             extractRwImageStores(result, patchType, RwImageStoreExtractor::supportsAtomics);
         }
         watch.stop();
@@ -436,7 +435,7 @@ public class ShaderTransformer {
         final RwImageStoreExtractor.Result fshResult = (fsh != null) ? RwImageStoreExtractor.tryExtract(fsh, PatchShaderType.FRAGMENT, patchType.name()) : null;
 
         if (vshResult != null && fshResult != null) {
-            throw new RuntimeException("Program " + patchType.name() + " writes images from both VSH and FSH; only one stage may write per program under SDL_GPU");
+            throw new RuntimeException("Program " + patchType.name() + " writes images from both VSH and FSH. Compute replay supports one writing stage per program");
         }
         final RwImageStoreExtractor.Result extracted = vshResult != null ? vshResult : fshResult;
         if (extracted == null) return;

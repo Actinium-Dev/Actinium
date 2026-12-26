@@ -111,7 +111,11 @@ class GeometryRelinkSDLTest {
         int program = gpu.createProgram();
         int buffer = gpu.genBuffers();
         try {
-            int vs = attach(gpu, program, GL20.GL_VERTEX_SHADER, "#version 460 core\nvoid main(){gl_Position=vec4(0,0,0,1);}");
+            int vs = attach(gpu, program, GL20.GL_VERTEX_SHADER, """
+                #version 460 core
+                uniform int increment = 2;
+                void main(){gl_Position=vec4(increment,0,0,1);}
+                """);
             int gs = attach(gpu, program, GL32.GL_GEOMETRY_SHADER, GEOMETRY.formatted(1));
             attach(gpu, program, GL20.GL_FRAGMENT_SHADER, "#version 460 core\nout vec4 c;void main(){c=vec4(1);}");
             gpu.linkProgram(program);
@@ -119,7 +123,6 @@ class GeometryRelinkSDLTest {
             gpu.useProgram(program);
             int location = gpu.getUniformLocation(program, "increment");
             assertTrue(location >= 0);
-            gpu.uniform1i(location, 2);
             gpu.bindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, buffer);
             gpu.bufferData(GL43.GL_SHADER_STORAGE_BUFFER, BufferUtils.createByteBuffer(16), GL15.GL_DYNAMIC_DRAW);
             gpu.bindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, buffer);
