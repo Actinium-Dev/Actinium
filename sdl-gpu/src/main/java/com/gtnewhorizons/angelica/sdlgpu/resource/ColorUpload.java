@@ -27,6 +27,7 @@ final class ColorUpload {
     private ColorUpload() {}
 
     static boolean supports(int storage, int format, int type, ContextState.PixelStoreState store) {
+        if (storage == SDL_GPU_TEXTUREFORMAT_R16_UNORM || storage == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM) return true;
         if (PixelPack.isUnorm8x4(storage)) {
             // Keep the byte copy, swizzle and legacy expansion kernels for byte-aligned components.
             if (type == GL11.GL_UNSIGNED_BYTE) {
@@ -36,8 +37,7 @@ final class ColorUpload {
             return type != GL12.GL_UNSIGNED_INT_8_8_8_8_REV || NATIVE != ByteOrder.LITTLE_ENDIAN
                 || store != null && store.unpackSwapBytes;
         }
-        return storage == SDL_GPU_TEXTUREFORMAT_R16_UNORM || storage == SDL_GPU_TEXTUREFORMAT_R16G16_UNORM
-            || storage == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM || storage == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+        return storage == SDL_GPU_TEXTUREFORMAT_R16G16_UNORM || storage == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
             || storage == SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT || storage == SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
     }
 
@@ -80,17 +80,10 @@ final class ColorUpload {
             (height - 1L) * stride + (long) width * pixelBytes)) > source.limit())
             throw new IllegalArgumentException("Pixel unpack layout exceeds source buffer");
         final boolean swapped = store != null && store.unpackSwapBytes;
-        final boolean sameComponents = switch (storage) {
-            case SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT -> !opaque && format == GL11.GL_RGBA && type == GL30.GL_HALF_FLOAT;
-            case SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT -> format == GL11.GL_RGB && type == GL30.GL_UNSIGNED_INT_10F_11F_11F_REV;
-            case SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT -> !opaque && format == GL11.GL_RGBA && type == GL11.GL_FLOAT;
-            case SDL_GPU_TEXTUREFORMAT_R16_UNORM -> format == GL11.GL_RED && type == GL11.GL_UNSIGNED_SHORT;
-            case SDL_GPU_TEXTUREFORMAT_R16G16_UNORM -> format == GL30.GL_RG && type == GL11.GL_UNSIGNED_SHORT;
-            case SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM -> !opaque && format == GL11.GL_RGBA && type == GL11.GL_UNSIGNED_SHORT;
-            default -> false;
-        };
-        if (sameComponents && !swapped && base == source.position() && bytes == source.remaining()
-            && stride == width * pixelBytes && (depth == 1 || imageHeight == height)) return source;
+        final boolean copy = !opaque && !swapped && PixelPack.layoutMatches(storage, format, type);
+        final int rowBytes = width * pixelBytes;
+        if (copy && base == source.position() && bytes == source.remaining()
+            && stride == rowBytes && (depth == 1 || imageHeight == height)) return source;
         final ByteBuffer input = source.duplicate().order(swapped ? SWAPPED : NATIVE);
         final ByteBuffer output = workspace == null ? MemoryUtilities.memAlloc(bytes) : workspace.apply(bytes).buffer();
         output.position(0).limit(bytes);
