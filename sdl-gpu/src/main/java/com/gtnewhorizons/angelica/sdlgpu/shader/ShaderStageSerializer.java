@@ -4,12 +4,10 @@ import com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.GraphicsBindingMap;
 import com.gtnewhorizons.angelica.spirv.transform.ShaderTransform.Transformed;
 import com.gtnewhorizons.angelica.spirv.reflect.BlockReflection;
-import com.gtnewhorizons.angelica.spirv.reflect.FsInput;
 import com.gtnewhorizons.angelica.spirv.reflect.ResourceCounts;
 import com.gtnewhorizons.angelica.spirv.reflect.StageReflection;
+import com.gtnewhorizons.angelica.spirv.reflect.StageVariable;
 import com.gtnewhorizons.angelica.spirv.reflect.UboMember;
-import com.gtnewhorizons.angelica.spirv.reflect.VsInput;
-import com.gtnewhorizons.angelica.spirv.reflect.VsOutput;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -37,7 +35,7 @@ import static com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO.writeStr;
 
 final class ShaderStageSerializer {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
-    private static final int FORMAT_VERSION = 3;
+    private static final int FORMAT_VERSION = 4;
 
     record Stage(byte[] spirv, StageReflection reflection, GraphicsBindingMap bindingMap, Set<String> boolUniforms,
                  Map<String, int[]> uniformDefaults, String source) {}
@@ -125,24 +123,9 @@ final class ShaderStageSerializer {
         writeStrList(out, r.storageImageNames());
         out.writeInt(r.uboSize());
         writeList(out, r.uboMembers(), ShaderStageSerializer::writeMember);
-        writeList(out, r.vsInputs(), (o, v) -> {
-            writeStr(o, v.name());
-            o.writeInt(v.binaryOffset());
-            o.writeInt(v.originalLocation());
-            o.writeInt(v.vecSize());
-            o.writeInt(v.baseType());
-            o.writeInt(v.slots());
-            o.writeBoolean(v.explicit());
-        });
-        writeList(out, r.vsOutputs(), (o, v) -> {
-            writeStr(o, v.name());
-            o.writeInt(v.originalLocation());
-        });
-        writeList(out, r.fsInputs(), (o, v) -> {
-            writeStr(o, v.name());
-            o.writeInt(v.binaryOffset());
-            o.writeInt(v.originalLocation());
-        });
+        writeList(out, r.inputs(), ShaderStageSerializer::writeVariable);
+        writeList(out, r.outputs(), ShaderStageSerializer::writeVariable);
+        out.writeBoolean(r.hasFlatInputs());
         out.writeInt(r.maxOutputLocation());
         out.writeInt(r.numReadonlyStorageBuffers());
         out.writeInt(r.numReadwriteStorageBuffers());
@@ -165,9 +148,9 @@ final class ShaderStageSerializer {
         final List<String> storageImageNames = readStrList(in);
         final int uboSize = in.getInt();
         final List<UboMember> uboMembers = readList(in, ShaderStageSerializer::readMember);
-        final List<VsInput> vsInputs = readList(in, i -> new VsInput(readStr(i), i.getInt(), i.getInt(), i.getInt(), i.getInt(), i.getInt(), i.get() != 0));
-        final List<VsOutput> vsOutputs = readList(in, i -> new VsOutput(readStr(i), i.getInt()));
-        final List<FsInput> fsInputs = readList(in, i -> new FsInput(readStr(i), i.getInt(), i.getInt()));
+        final List<StageVariable> inputs = readList(in, ShaderStageSerializer::readVariable);
+        final List<StageVariable> outputs = readList(in, ShaderStageSerializer::readVariable);
+        final boolean hasFlatInputs = in.get() != 0;
         final int maxOutputLocation = in.getInt();
         final int roBuf = in.getInt();
         final int rwBuf = in.getInt();
@@ -178,8 +161,25 @@ final class ShaderStageSerializer {
         for (int b = 0; b < blockCount; b++) {
             blocks[b] = new BlockReflection(in.getInt(), in.getInt(), readList(in, ShaderStageSerializer::readMember), in.get() != 0);
         }
-        return new StageReflection(counts, samplerNames, unusedSamplerNames, extraNames, storageImageNames, uboSize, uboMembers, vsInputs, vsOutputs, fsInputs,
-            maxOutputLocation, roBuf, rwBuf, roTex, rwTex, blocks);
+        return new StageReflection(counts, samplerNames, unusedSamplerNames, extraNames, storageImageNames, uboSize, uboMembers, inputs, outputs,
+            maxOutputLocation, roBuf, rwBuf, roTex, rwTex, blocks, hasFlatInputs);
+    }
+
+    private static void writeVariable(DataOutputStream out, StageVariable v) throws IOException {
+        writeStr(out, v.name());
+        out.writeInt(v.location());
+        out.writeInt(v.locationCount());
+        out.writeInt(v.binaryOffset());
+        out.writeBoolean(v.patch());
+        out.writeInt(v.vecSize());
+        out.writeInt(v.baseType());
+        out.writeBoolean(v.explicit());
+        out.writeBoolean(v.active());
+    }
+
+    private static StageVariable readVariable(ByteBuffer in) {
+        return new StageVariable(readStr(in), in.getInt(), in.getInt(), in.getInt(), in.get() != 0,
+            in.getInt(), in.getInt(), in.get() != 0, in.get() != 0);
     }
 
     private static void writeMember(DataOutputStream out, UboMember m) throws IOException {

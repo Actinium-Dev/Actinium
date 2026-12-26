@@ -21,6 +21,7 @@ import com.gtnewhorizons.angelica.sdlgpu.SDLGPUGate;
 import com.gtnewhorizons.angelica.sdlgpu.compute.VertexWriteReplayer;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
+import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerLookup;
 import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileCache;
 import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileUtil;
 import com.gtnewhorizons.angelica.sdlgpu.shader.dxbc.DxbcCrossCompile;
@@ -33,6 +34,7 @@ import com.gtnewhorizons.angelica.spirv.link.BindingPolicy;
 import com.gtnewhorizons.angelica.spirv.link.LinkedProgram;
 import com.gtnewhorizons.angelica.spirv.link.ProgramLinker;
 import com.gtnewhorizons.angelica.spirv.link.ProgramLinker.UniformDeclarationConflict;
+import com.gtnewhorizons.angelica.spirv.link.StageProgram;
 import com.gtnewhorizons.angelica.spirv.link.UniformMemberInfo;
 import com.gtnewhorizons.angelica.spirv.link.UniformNames;
 import com.gtnewhorizons.angelica.spirv.patch.SpirvPatcher;
@@ -42,9 +44,8 @@ import com.gtnewhorizons.angelica.spirv.reflect.ResourceCounts;
 import com.gtnewhorizons.angelica.spirv.reflect.SpirvReflector;
 import com.gtnewhorizons.angelica.spirv.reflect.SpvImageFormatMap;
 import com.gtnewhorizons.angelica.spirv.reflect.StageReflection;
+import com.gtnewhorizons.angelica.spirv.reflect.StageVariable;
 import com.gtnewhorizons.angelica.spirv.reflect.UboMember;
-import com.gtnewhorizons.angelica.spirv.reflect.VsInput;
-import com.gtnewhorizons.angelica.spirv.reflect.VsOutput;
 import com.gtnewhorizons.angelica.spirv.transform.PrecisePositionChain;
 import com.gtnewhorizons.angelica.spirv.transform.ShaderTransform;
 import com.gtnewhorizons.angelica.spirv.transform.ShaderTransform.Transformed;
@@ -129,7 +130,6 @@ public final class ShaderManager {
     // Publish every table update through the volatile reference for lock-free draw lookups.
     private volatile ProgramObject[] programObjects = new ProgramObject[256];
     private final Set<ProgramObject> retiredExecutables = new HashSet<>();
-    private static final ShaderType[] SHADER_TYPES = ShaderType.values();
 
     private record VertexInputSetKey(int mask, int[] vecSize, int[] baseType) {
         @Override public boolean equals(Object o) {
@@ -156,11 +156,18 @@ public final class ShaderManager {
         synchronized (TRANSFORM_CACHE) { TRANSFORM_CACHE.clear(); }
     }
 
-    static ShaderDiskCache.Key stageKey(String source, int glShaderType, boolean positionChain) {
-        final String namespace = glShaderType == GL20.GL_FRAGMENT_SHADER ? "sdl-stage-v3" : "sdl-stage-v2";
-        final ShaderDiskCache.Key key = ShaderDiskCache.key(namespace).str(SpirvCompiler.toolchainId()).str(CrossCompileUtil.spvcId())
+    static ShaderDiskCache.Key stageKey(Transformed source, int glShaderType, boolean positionChain) {
+        return stageKey(source.source(), glShaderType, positionChain, source.explicitVsInputs());
+    }
+
+    static ShaderDiskCache.Key stageKey(String source, int glShaderType, boolean positionChain, Set<String> explicitInputs) {
+        final ShaderDiskCache.Key key = ShaderDiskCache.key("sdl-stage-v4").str(SpirvCompiler.toolchainId()).str(CrossCompileUtil.spvcId())
             .str(source).i(glShaderType);
-        return glShaderType == GL20.GL_VERTEX_SHADER ? key.b(positionChain) : key;
+        if (glShaderType == GL20.GL_VERTEX_SHADER) {
+            key.b(positionChain).i(explicitInputs.size());
+            explicitInputs.stream().sorted().forEach(key::str);
+        }
+        return key;
     }
 
     static ShaderDiskCache.Key prewarmKey(String source, int glShaderType, PerFrameUniformBlock perFrame,
@@ -229,7 +236,7 @@ public final class ShaderManager {
         public PrewarmCache.Stage<GraphicsBindingMap> load(ShaderDiskCache.Key key, int glShaderType) {
             final ShaderStageSerializer.Stage stage = loadStage(key);
             if (stage == null) return null;
-            if (ShaderTransform.isGraphics(glShaderType)) warnSeparateSamplerOnHit(stage.reflection(), glShaderType);
+            if (reflected(glShaderType)) warnSeparateSamplerOnHit(stage.reflection(), glShaderType);
             return new PrewarmCache.Stage<>(stage.spirv(), stage.reflection(), stage.bindingMap(), stage.boolUniforms(),
                 stage.uniformDefaults(), stage.source());
         }
@@ -246,7 +253,7 @@ public final class ShaderManager {
     }
 
     public synchronized int createShader(int type) {
-        final ShaderType stage = shaderTypeFor(type);
+        final ShaderType stage = ShaderTransform.shaderTypeFor(type);
         final int id = nextShaderOrProgramId++;
         shaderObjects.put(id, new ShaderObject(stage));
         return id;
@@ -265,7 +272,7 @@ public final class ShaderManager {
         final Transformed transformed;
         if (hit != null) {
             final Set<String> explicit = new ObjectOpenHashSet<>();
-            for (VsInput input : hit.reflection().vsInputs()) if (input.explicit()) explicit.add(input.name());
+            for (StageVariable input : hit.reflection().inputs()) if (input.explicit()) explicit.add(input.name());
             transformed = new Transformed(hit.source(), hit.boolUniforms(), hit.uniformDefaults(), explicit);
         } else {
             transformed = transformSource(key, shader);
@@ -337,7 +344,7 @@ public final class ShaderManager {
     }
 
     private static CompiledStage compileStage(Transformed source, int type, int shader, boolean positionChain) {
-        final ShaderDiskCache.Key diskKey = ShaderTransform.isGraphics(type) && ShaderDiskCache.isEnabled() ? stageKey(source.source(), type, positionChain) : null;
+        final ShaderDiskCache.Key diskKey = reflected(type) && ShaderDiskCache.isEnabled() ? stageKey(source, type, positionChain) : null;
         if (diskKey != null) {
             final ShaderStageSerializer.Stage stored = loadStage(diskKey);
             if (stored != null) {
@@ -366,10 +373,10 @@ public final class ShaderManager {
         final var result = PrecisePositionChain.apply(SpirvCompiler.compile(source.source(), ShaderTransform.shaderKindFor(type), label,
             TRANSFORM_OPTIONS.compileOptions(), spirvDiskCache), positionChain);
         final ByteBuffer spirv = result.spirv();
-        if (spirv == null || !ShaderTransform.isGraphics(type)) return new CompiledStage(result, GraphicsBindingMap.EMPTY, StageReflection.EMPTY);
+        if (spirv == null || !reflected(type)) return new CompiledStage(result, GraphicsBindingMap.EMPTY, StageReflection.EMPTY);
         try {
             final GraphicsBindingMap bindings = remapSpirvForSDLGPU(spirv, type);
-            final StageReflection reflection = reflectStage(spirv, type == GL20.GL_VERTEX_SHADER, source.explicitVsInputs());
+            final StageReflection reflection = SpirvReflector.reflectStage(spirv, ShaderTransform.shaderTypeFor(type), DEFAULT_UBO_BINDING, source.explicitVsInputs());
             return new CompiledStage(result, bindings, reflection);
         } catch (RuntimeException | Error failure) {
             memFree(spirv);
@@ -377,9 +384,8 @@ public final class ShaderManager {
         }
     }
 
-    private static ShaderType shaderTypeFor(int type) {
-        for (ShaderType stage : SHADER_TYPES) if (stage.id == type) return stage;
-        throw new IllegalArgumentException("Unknown GL shader type " + type);
+    private static boolean reflected(int type) {
+        return TRANSFORM_OPTIONS.reflectedStages().contains(ShaderTransform.shaderTypeFor(type));
     }
 
     public static Transformed applyPrewarmTransformsFull(String source, int glShaderType,
@@ -579,8 +585,9 @@ public final class ShaderManager {
             return;
         }
 
-        prog.computeSpirv = copyBuffer(cs.spirv);
+        prog.computeSpirv = prog.compute.spirv = copyBuffer(cs.spirv);
         prog.computeBindingMap = remapSpirvForComputeSDLGPU(prog.computeSpirv);
+        prog.computeSamplerTargets = SamplerLookup.samplerTargets(prog.computeSpirv);
         final ComputeBindingMap bindings = prog.computeBindingMap;
         prog.computeIntegerSamplers = IntegerSampledImages.bindings(prog.computeSpirv);
         prog.computeSignedIntegerSamplers = prog.computeIntegerSamplers == 0
@@ -594,7 +601,7 @@ public final class ShaderManager {
             return;
         }
 
-        final StageReflection refl = cs.reflection != StageReflection.EMPTY ? cs.reflection : reflectStage(prog.computeSpirv, false);
+        final StageReflection refl = SpirvReflector.reflectStage(prog.compute.spirv, ShaderType.COMPUTE, DEFAULT_UBO_BINDING);
         prog.computeResources = refl.counts();
 
         prog.samplerUnitsDirty = true;
@@ -672,6 +679,7 @@ public final class ShaderManager {
                 return;
             }
             v.computeIntegerSamplers = IntegerSampledImages.bindings(r.spirv());
+            v.computeSamplerTargets = SamplerLookup.samplerTargets(r.spirv());
             if (v.computeIntegerSamplers != 0) v.computeSignedIntegerSamplers = IntegerSampledImages.signedBindings(r.spirv());
             final long pipeline = createComputePipeline(r.spirv(), map);
             if (pipeline == 0) {
@@ -847,7 +855,7 @@ public final class ShaderManager {
         if (stage == null) return null;
 
         final StageReflection refl = stage.reflection();
-        if (!sameVaryingLayout(prog.vertexReflection.vsOutputs(), refl.vsOutputs())) {
+        if (!sameVaryingLayout(prog.vertexReflection.outputs(), refl.outputs())) {
             LOG.error("Vertex attribute conversion: program {} variant changed VS output locations; the fragment stage is patched against the base layout. Falling back to normalized coercion.", program);
             return null;
         }
@@ -959,7 +967,7 @@ public final class ShaderManager {
                 prev = loc;
                 dstLocation[i] = (byte) loc;
             }
-            SpirvPatcher.applyVaryingMatch(r.spirv(), prog.vertexReflection, refl);
+            SpirvPatcher.applyVaryingMatch(r.spirv(), ProgramLinker.lastPreRasterStage(prog).reflection, refl);
             final long shader = createSDLShader(r.spirv(), prog.advancedD3DTextures, SDL_GPU_SHADERSTAGE_FRAGMENT, counts.numSamplers(), counts.numUBOs(), counts.numStorageBuffers(), counts.numStorageTextures());
             if (shader == 0) throw new IllegalStateException("glLogicOp variant: program " + program + " shader creation failed: " + SDLError.SDL_GetError());
             final LogicOpVariant v = new LogicOpVariant();
@@ -988,13 +996,13 @@ public final class ShaderManager {
             () -> Map.of("program", program, "vertex", source));
     }
 
-    private static boolean sameVaryingLayout(List<VsOutput> base, List<VsOutput> variant) {
+    private static boolean sameVaryingLayout(List<StageVariable> base, List<StageVariable> variant) {
         if (base.size() != variant.size()) return false;
-        for (VsOutput b : base) {
+        for (StageVariable b : base) {
             boolean matched = false;
-            for (VsOutput v : variant) {
+            for (StageVariable v : variant) {
                 if (b.name().equals(v.name())) {
-                    if (b.originalLocation() != v.originalLocation()) return false;
+                    if (b.location() != v.location() || b.locationCount() != v.locationCount() || b.patch() != v.patch()) return false;
                     matched = true;
                     break;
                 }
@@ -1036,10 +1044,12 @@ public final class ShaderManager {
             for (long variant : prog.storageAliasPipelines.values()) SDL_ReleaseGPUComputePipeline(device.getDevice(), variant);
             prog.storageAliasPipelines = null;
         }
-        if (prog.vertexSpirv   != null) { memFree(prog.vertexSpirv);   prog.vertexSpirv   = null; }
-        if (prog.fragmentSpirv != null) { memFree(prog.fragmentSpirv); prog.fragmentSpirv = null; }
-        if (prog.geometrySpirv != null) { memFree(prog.geometrySpirv); prog.geometrySpirv = null; }
-        if (prog.computeSpirv  != null) { memFree(prog.computeSpirv);  prog.computeSpirv  = null; }
+        for (StageProgram stage : prog.stages) {
+            if (stage.spirv == null) continue;
+            memFree(stage.spirv);
+            stage.spirv = null;
+        }
+        prog.vertexSpirv = prog.fragmentSpirv = prog.computeSpirv = null;
         if (uniformReleaseListener != null) uniformReleaseListener.accept(prog);
     }
 
@@ -1061,9 +1071,9 @@ public final class ShaderManager {
     /** Updates the GL context binding. Each installed executable lives until its last context releases it. */
     public synchronized boolean changeCurrentProgram(ContextState state, int program) {
         ProgramObject next = getProgram(program);
-        if (program != 0 && (next == null || !next.linked)) {
-            if (state.programUseError == GL11.GL_NO_ERROR)
-                state.programUseError = next == null && !isShader(program) ? GL11.GL_INVALID_VALUE : GL11.GL_INVALID_OPERATION;
+        final int error = programUseError(program, next);
+        if (error != GL11.GL_NO_ERROR) {
+            state.recordError(error);
             return false;
         }
         ProgramObject previous = state.boundProgramObj;
@@ -1087,6 +1097,15 @@ public final class ShaderManager {
         state.boundProgram = program;
         state.boundProgramObj = next;
         return true;
+    }
+
+    public synchronized int programUseError(int program) {
+        return programUseError(program, getProgram(program));
+    }
+
+    private int programUseError(int program, ProgramObject object) {
+        if (program == 0 || (object != null && object.linked)) return GL11.GL_NO_ERROR;
+        return object == null && !isShader(program) ? GL11.GL_INVALID_VALUE : GL11.GL_INVALID_OPERATION;
     }
 
     public boolean isLinked(int program) {
@@ -1528,10 +1547,6 @@ public final class ShaderManager {
         return SpirvReflector.reflect(spirv, isVertex, DEFAULT_UBO_BINDING);
     }
 
-    private static StageReflection reflectStage(ByteBuffer spirv, boolean isVertex, Set<String> explicitInputs) {
-        return SpirvReflector.reflect(spirv, isVertex, DEFAULT_UBO_BINDING, explicitInputs);
-    }
-
     public synchronized void linkProgram(int program) {
         final ProgramObject owner = getProgram(program);
         if (owner == null) return;
@@ -1616,8 +1631,8 @@ public final class ShaderManager {
             return;
         }
         try {
-            ProgramLinker.applyUboMembers(prog, vs.reflection, true);
-            ProgramLinker.applyUboMembers(prog, fs.reflection, false);
+            ProgramLinker.applyUboMembers(prog, vs.reflection, ShaderType.VERTEX);
+            ProgramLinker.applyUboMembers(prog, fs.reflection, ShaderType.FRAGMENT);
             ProgramLinker.applyBlockMembers(prog, vs.reflection);
             ProgramLinker.applyBlockMembers(prog, fs.reflection);
         } catch (UniformDeclarationConflict conflict) {
@@ -1625,15 +1640,17 @@ public final class ShaderManager {
             return;
         }
 
-        prog.vertexSpirv = copyBuffer(vs.spirv);
-        prog.fragmentSpirv = copyBuffer(fs.spirv);
+        prog.vertexSpirv = prog.vertex.spirv = copyBuffer(vs.spirv);
+        prog.fragmentSpirv = prog.fragment.spirv = copyBuffer(fs.spirv);
+        prog.vertex.applyReflection(vs.reflection);
+        prog.fragment.applyReflection(fs.reflection);
         prog.vertexSource = vs.compiledSource.source();
         prog.fragmentSource = fs.compiledSource.source();
         prog.vertexReflection = vs.reflection;
         prog.maxFragOutputLocation = fs.reflection.maxOutputLocation();
         dumpLinkedSource(program, prog.vertexSource, prog.fragmentSource);
 
-        SpirvPatcher.applyVaryingMatch(prog.fragmentSpirv, vs.reflection, fs.reflection);
+        ProgramLinker.linkVaryings(prog);
         try {
             ProgramLinker.applyAttribLocationsAndInputMask(prog, vs.reflection);
         } catch (IllegalArgumentException conflict) {
@@ -1643,20 +1660,20 @@ public final class ShaderManager {
         }
         prog.vertexInputSetId = internVertexInputSet(prog.vertexInputMask, prog.vertexInputVecSize, prog.vertexInputBaseType);
 
-        prog.vertexResources = vs.reflection.counts();
-        prog.fragmentResources = fs.reflection.counts();
+        prog.vertexResources = prog.vertex.resources;
+        prog.fragmentResources = prog.fragment.resources;
         prog.vertexIntegerSamplers = IntegerSampledImages.bindings(prog.vertexSpirv);
         prog.fragmentIntegerSamplers = IntegerSampledImages.bindings(prog.fragmentSpirv);
         prog.vertexGraphicsBindingMap = vs.graphicsBindingMap;
         prog.fragmentGraphicsBindingMap = fs.graphicsBindingMap;
-        prog.vertexSamplerNames = vs.reflection.samplerNames();
-        prog.fragmentSamplerNames = fs.reflection.samplerNames();
+        prog.vertexSamplerNames = prog.vertex.samplerNames;
+        prog.fragmentSamplerNames = prog.fragment.samplerNames;
         prog.allSamplerNames.addAll(prog.vertexSamplerNames);
         prog.allSamplerNames.addAll(prog.fragmentSamplerNames);
         prog.allImageNames.clear();
         prog.hasReadMovedSamplers = false;
-        ProgramLinker.applyStageImages(prog, vs.reflection, true);
-        ProgramLinker.applyStageImages(prog, fs.reflection, false);
+        ProgramLinker.applyStageImages(prog, vs.reflection, ShaderType.VERTEX);
+        ProgramLinker.applyStageImages(prog, fs.reflection, ShaderType.FRAGMENT);
         prog.imageTextureUnits.clear();
         prog.boolUniforms.clear();
         prog.boolUniforms.addAll(vs.compiledSource.boolUniforms());
@@ -1697,10 +1714,12 @@ public final class ShaderManager {
 
     private void linkGeometryProgram(int program, ProgramObject prog, ShaderObject vs, ShaderObject gs, ShaderObject fs) {
         try {
-            prog.vertexSpirv = copyBuffer(vs.spirv);
+            prog.vertex.spirv = copyBuffer(vs.spirv);
             ProgramLinker.applyAttribLocationsAndInputMask(prog, vs.reflection);
-            memFree(prog.vertexSpirv);
-            prog.vertexSpirv = null;
+            memFree(prog.vertex.spirv);
+            prog.vertex.spirv = null;
+            prog.vertex.applyReflection(vs.reflection);
+            prog.geometryStage.applyReflection(SpirvReflector.reflectStage(gs.spirv, ShaderType.GEOMETRY, DEFAULT_UBO_BINDING));
             prog.vertexInputSetId = internVertexInputSet(prog.vertexInputMask, prog.vertexInputVecSize, prog.vertexInputBaseType);
             String vertexSource = vs.compiledOriginalSource;
             String geometrySource = gs.compiledOriginalSource;
@@ -1712,7 +1731,9 @@ public final class ShaderManager {
             prog.vertexSource = vertexSource;
             prog.vertexReflection = vs.reflection;
             prog.fragmentSource = fragmentSource;
-            prog.maxFragOutputLocation = getProgram(prog.geometry.rasterProgram()).maxFragOutputLocation;
+            final ProgramObject raster = getProgram(prog.geometry.rasterProgram());
+            prog.fragment.applyReflection(raster.fragment.reflection);
+            prog.maxFragOutputLocation = raster.maxFragOutputLocation;
             prog.boolUniforms.addAll(vs.compiledSource.boolUniforms());
             prog.boolUniforms.addAll(gs.compiledSource.boolUniforms());
             prog.boolUniforms.addAll(fs.compiledSource.boolUniforms());
@@ -1782,7 +1803,7 @@ public final class ShaderManager {
             int offset = owner.fragmentUboSize;
             var aggregate = new UniformMemberInfo(offset, info.size(), info.arrayStride(), false,
                 info.vectorSize(), info.columns(), info.baseType(), info.arrayLen());
-            owner.fragmentUboSize = Math.addExact(offset, (info.size() + 15) & ~15);
+            owner.fragmentUboSize = owner.fragment.uboSize = Math.addExact(offset, (info.size() + 15) & ~15);
             owner.locationToMemberInfo.put(location, aggregate);
             owner.fragmentMemberInfo.put(location, aggregate);
         }
@@ -1811,7 +1832,7 @@ public final class ShaderManager {
             final UniformMemberInfo vi = prog.vertexMemberInfo.get(location);
             if (vi != null) return vi;
         } else {
-            final UniformMemberInfo fi = prog.fragmentMemberInfo.get(location);
+            final UniformMemberInfo fi = prog.secondUniformStage().memberInfo.get(location);
             if (fi != null) return fi;
         }
         final UniformMemberInfo info = prog.locationToMemberInfo.get(location);
@@ -1834,6 +1855,7 @@ public final class ShaderManager {
         public long pipeline;
         public int computeIntegerSamplers;
         public int computeSignedIntegerSamplers;
+        public int[] computeSamplerTargets = ProgramObject.EMPTY_UNITS;
         public ComputeBindingMap bindingMap = ComputeBindingMap.EMPTY;
 
         ComputeAliasVariant(int[] imageBySampler, int samplers, int[] formatByImage, int images) {
@@ -1859,6 +1881,7 @@ public final class ShaderManager {
         private IntOpenHashSet computeAliasWarned;
         public final List<ComputeAliasVariant> computeAliasVariants = new ObjectArrayList<>(0);
         public ComputeBindingMap computeBindingMap = ComputeBindingMap.EMPTY;
+        public int[] computeSamplerTargets = EMPTY_UNITS;
         public ComputeImageAccess computeImageAccess;
         private Object2LongOpenHashMap<List<ComputeImageAccess.Alias>> computeAliasPipelines;
         private LinkedHashMap<StoragePipelineKey, Long> storageAliasPipelines;
@@ -1898,6 +1921,10 @@ public final class ShaderManager {
         public long lastComputeCb;
         public long lastComputeFrame;
         public long[] lastComputeUboHash;
+
+        public boolean hasFlatFragmentInputs() {
+            return geometry == null && fragment.reflection.hasFlatInputs();
+        }
 
         public ProgramObject() {
             super(ContextState.MAX_VERTEX_ATTRIBS);

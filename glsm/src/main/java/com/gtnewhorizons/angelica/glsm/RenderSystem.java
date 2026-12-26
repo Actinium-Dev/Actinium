@@ -1,5 +1,10 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import org.lwjgl.opengl.GL40;
+import org.lwjgl.opengl.GL31;
+import org.lwjgl.opengl.GL13;
+import com.gtnewhorizons.angelica.glsm.texture.TextureTargets;
+import com.gtnewhorizons.angelica.glsm.stacks.TextureBindingStack;
 import com.gtnewhorizons.angelica.glsm.debug.capture.TextureAllocations;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.hardware.HardwareDiscoveryBridge;
@@ -610,17 +615,68 @@ public class RenderSystem {
     }
 
     public static void bindTextureToUnit(int unit, int texture) {
-        DeferredTextureBinding.consume();
-        if (unit == 0) GLStateManager.recordExitTextureBind(GL11.GL_TEXTURE_2D, 0);
-        else if (GLSMTextures.getBoundTextureForServerState(unit) != texture) GLStateManager.beforeUncapturedStateChange();
-        dsaState.bindTextureToUnit(unit, texture);
+        bindTextureToUnit(GL11.GL_TEXTURE_2D, unit, texture);
     }
 
     public static void bindTextureToUnit(int target, int unit, int texture) {
         DeferredTextureBinding.consume();
+        final GLContextState glCtx = GLStateManager.ctx();
+        if (unit < 0 || unit >= GLStateManager.MAX_ACTIVE_TEXTURE_UNITS) {
+            GLStateManager.recordError(GL11.GL_INVALID_VALUE);
+            return;
+        }
+        final int slot = TextureTargets.index(target);
+        if (slot < 0) {
+            GLStateManager.recordError(GL11.GL_INVALID_ENUM);
+            return;
+        }
         if (unit == 0) GLStateManager.recordExitTextureBind(target, 0);
-        else if (GLSMTextures.getBoundTextureForServerState(unit) != texture) GLStateManager.beforeUncapturedStateChange();
-        dsaState.bindTextureToUnit(target, unit, texture);
+        final boolean caching = GLStateManager.isCachingEnabled();
+        final TextureBindingStack bindings = caching ? glCtx.textures.getTextureUnitBindings(unit) : null;
+        if (caching && !GLStateManager.BYPASS_CACHE && bindings.getBindingAt(slot) == texture
+            && !bindings.needsReplay(slot) && !GLSMTextureLifetime.isDeferredDelete(texture)
+            && !(target == GL11.GL_TEXTURE_2D && texture == 0 && GLSMTextures.needs2DBindingQuery(bindings))) return;
+        if (unit != 0) GLStateManager.beforeUncapturedStateChange();
+        if (texture > 0 && dsaState instanceof DSAARB && GLSMTextureLifetime.knownTargetOf(texture) == target
+            && !GLSMTextureLifetime.isDeferredDelete(texture)) {
+            glCtx.invalidateModelDrawInputs();
+            RENDER_BACKEND.bindTextureUnit(unit, texture);
+            if (caching) {
+                bindings.beforeModify();
+                bindings.setBinding(texture, target);
+                bindings.markApplied(slot);
+                if (unit > glCtx.maxBoundTextureUnit) glCtx.maxBoundTextureUnit = unit;
+            }
+            GLSMTextures.notifyTextureBindSync(target, unit, texture);
+        } else {
+            GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + unit);
+            GLSMTextures.glBindTexture(target, texture);
+        }
+    }
+
+    static boolean supportsNativeTextureUnitBinding() {
+        return dsaState instanceof DSAARB || !RENDER_BACKEND.isOpenGL();
+    }
+
+    static int textureBindingTargets() {
+        final var caps = GLStateManager.capabilities;
+        int targets = (1 << TextureTargets.TARGET_COUNT) - 1;
+        if (isGLES) {
+            targets &= ~(1 << TextureTargets.index(GL11.GL_TEXTURE_1D) | 1 << TextureTargets.index(GL30.GL_TEXTURE_1D_ARRAY)
+                | 1 << TextureTargets.index(GL31.GL_TEXTURE_RECTANGLE));
+            if (glesVersion < 320) targets &= ~(1 << TextureTargets.index(GL31.GL_TEXTURE_BUFFER)
+                | 1 << TextureTargets.index(GL32.GL_TEXTURE_2D_MULTISAMPLE_ARRAY) | 1 << TextureTargets.index(GL40.GL_TEXTURE_CUBE_MAP_ARRAY));
+            if (glesVersion < 310) targets &= ~(1 << TextureTargets.index(GL32.GL_TEXTURE_2D_MULTISAMPLE));
+        } else if (caps != null && RENDER_BACKEND.isOpenGL()) {
+            if (!caps.OpenGL30 && !caps.GL_EXT_texture_array) targets &= ~(1 << TextureTargets.index(GL30.GL_TEXTURE_1D_ARRAY)
+                | 1 << TextureTargets.index(GL30.GL_TEXTURE_2D_ARRAY));
+            if (!caps.OpenGL31 && !caps.GL_ARB_texture_buffer_object) targets &= ~(1 << TextureTargets.index(GL31.GL_TEXTURE_BUFFER));
+            if (!caps.OpenGL31 && !caps.GL_ARB_texture_rectangle) targets &= ~(1 << TextureTargets.index(GL31.GL_TEXTURE_RECTANGLE));
+            if (!caps.OpenGL32 && !caps.GL_ARB_texture_multisample) targets &= ~(1 << TextureTargets.index(GL32.GL_TEXTURE_2D_MULTISAMPLE)
+                | 1 << TextureTargets.index(GL32.GL_TEXTURE_2D_MULTISAMPLE_ARRAY));
+            if (!caps.OpenGL40 && !caps.GL_ARB_texture_cube_map_array) targets &= ~(1 << TextureTargets.index(GL40.GL_TEXTURE_CUBE_MAP_ARRAY));
+        }
+        return targets;
     }
 
     public static final FloatBuffer PROJECTION_MATRIX_BUFFER = BufferUtils.createFloatBuffer(16);
@@ -654,7 +710,9 @@ public class RenderSystem {
 
     public static int createTexture(int target) {
         GLStateManager.rejectExitCapture();
-        return dsaState.createTexture(target);
+        final int texture = dsaState.createTexture(target);
+        GLSMTextureLifetime.recordTarget(texture, target);
+        return texture;
     }
 
     public static boolean supportsCompute() {

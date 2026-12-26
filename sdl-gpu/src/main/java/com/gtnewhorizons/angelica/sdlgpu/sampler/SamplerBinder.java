@@ -11,6 +11,7 @@ import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.spirv.util.MemoryAccess;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.sdl.SDL_GPUSamplerCreateInfo;
 import org.lwjgl.sdl.SDL_GPUTextureSamplerBinding;
@@ -50,12 +51,26 @@ public final class SamplerBinder {
     public void prepareGraphics(ContextState st, FrameState frame) {
         final var program = st.boundProgramObj;
         if (program == null || !program.linked) return;
-        if (requiresSeparateSamplerLayout() && (frame.renderPass == 0 || st.lastAppliedRenderPassGen != frame.renderPassGeneration
-            || st.boundProgram != st.lastAppliedSamplerProgram || st.samplerBindGen != st.lastAppliedSamplerBindGen)) {
-            for (int unit : SamplerLookup.resolvedUnits(program, false)) promoteTexture(st, st.boundTexture(unit));
-            for (int unit : SamplerLookup.resolvedUnits(program, true)) promoteTexture(st, st.boundTexture(unit));
+        final boolean promote = requiresSeparateSamplerLayout() && (frame.renderPass == 0
+            || st.lastAppliedRenderPassGen != frame.renderPassGeneration || st.boundProgram != st.lastAppliedSamplerProgram
+            || st.samplerBindGen != st.lastAppliedSamplerBindGen);
+        if (promote || views != null) {
+            prepareStageTextures(st, program, false, promote);
+            prepareStageTextures(st, program, true, promote);
         }
-        if (views != null) views.prepareGraphics(st, program);
+    }
+
+    private void prepareStageTextures(ContextState st, ShaderManager.ProgramObject program, boolean fragment, boolean promote) {
+        final int[] units = SamplerLookup.resolvedUnits(program, fragment);
+        final int[] targets = SamplerLookup.resolvedTargets(st, program, fragment);
+        for (int slot = 0; slot < units.length && slot < targets.length; slot++) {
+            final int texture = st.boundTextureAt(units[slot], targets[slot]);
+            if (promote) promoteTexture(st, texture);
+            if (views != null) views.prepare(st, texture);
+        }
+        if (views != null && program.hasReadMovedSamplers) {
+            for (int unit : SamplerLookup.movedSamplerUnits(program, fragment)) views.prepare(st, st.boundTexture(unit, GL11.GL_TEXTURE_2D));
+        }
     }
 
     private void promoteTexture(ContextState st, int id) {
@@ -169,13 +184,14 @@ public final class SamplerBinder {
         final SDL_GPUTextureSamplerBinding.Buffer bindings = (fragment ? st.fragSamplerBindings : st.vertSamplerBindings).position(0).limit(raw);
         final long bindingsBase = bindings.address();
         final int[] samplerUnits = SamplerLookup.resolvedUnits(prog, fragment);
+        final int[] samplerTargets = SamplerLookup.resolvedTargets(st, prog, fragment);
         final int integerSamplers = fragment ? prog.fragmentIntegerSamplers : prog.vertexIntegerSamplers;
         if (integerSamplers != 0) {
             try (var stack = MemoryStack.stackPush()) {
                 var textures = stack.mallocPointer(Integer.bitCount(integerSamplers));
                 for (int bits = integerSamplers; bits != 0; bits &= bits - 1) {
                     int slot = Integer.numberOfTrailingZeros(bits);
-                    textures.put(integerTexture(st.boundTexture(samplerUnits[slot])));
+                    textures.put(integerTexture(st.boundTextureAt(samplerUnits[slot], samplerTargets[slot])));
                 }
                 textures.flip();
                 if (fragment) SDL_BindGPUFragmentStorageTextures(renderPass, prog.fragmentResources.numStorageTextures(), textures);
@@ -202,7 +218,7 @@ public final class SamplerBinder {
                 continue;
             }
             final int glUnit = samplerUnits[i];
-            final int glTexId = st.boundTexture(glUnit);
+            final int glTexId = st.boundTextureAt(glUnit, samplerTargets[i]);
             long texHandle = (integerSamplers & 1 << i) != 0 ? fallbackTexture : glTexId != 0 ? textureHandle(glTexId) : 0;
             if (texHandle == 0) {
                 texHandle = fallbackTexture;

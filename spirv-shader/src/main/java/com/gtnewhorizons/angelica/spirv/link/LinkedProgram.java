@@ -1,6 +1,8 @@
 package com.gtnewhorizons.angelica.spirv.link;
 
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
+import com.gtnewhorizons.angelica.spirv.reflect.StageReflection;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
@@ -21,9 +23,17 @@ import static com.gtnewhorizons.angelica.spirv.transform.PerFrameBlockInjector.B
 import static com.gtnewhorizons.angelica.spirv.transform.PerFrameBlockInjector.BLOCK_PER_PASS;
 
 public class LinkedProgram {
+    public final StageProgram vertex;
+    public final StageProgram tessControl;
+    public final StageProgram tessEval;
+    public final StageProgram geometryStage;
+    public final StageProgram fragment;
+    public final StageProgram compute;
+    public final StageProgram[] stages;
+    private StageProgram[] uniformStages = new StageProgram[0];
+
     public ByteBuffer computeSpirv;
     public ByteBuffer fragmentSpirv;
-    public ByteBuffer geometrySpirv;
     public ByteBuffer vertexSpirv;
     public List<String> fragmentSamplerNames = List.of();
     public List<String> vertexSamplerNames = List.of();
@@ -38,9 +48,9 @@ public class LinkedProgram {
     public String infoLog = "";
     public boolean linked;
     public final Int2ObjectOpenHashMap<String> locationToName = new Int2ObjectOpenHashMap<>();
-    public final Int2ObjectOpenHashMap<UniformMemberInfo> fragmentMemberInfo = new Int2ObjectOpenHashMap<>();
+    public final Int2ObjectOpenHashMap<UniformMemberInfo> fragmentMemberInfo;
     public final Int2ObjectOpenHashMap<UniformMemberInfo> locationToMemberInfo = new Int2ObjectOpenHashMap<>();
-    public final Int2ObjectOpenHashMap<UniformMemberInfo> vertexMemberInfo = new Int2ObjectOpenHashMap<>();
+    public final Int2ObjectOpenHashMap<UniformMemberInfo> vertexMemberInfo;
 
     @SuppressWarnings("unchecked")
     public final Int2ObjectOpenHashMap<UniformMemberInfo>[] blockMemberInfo = new Int2ObjectOpenHashMap[] { new Int2ObjectOpenHashMap<>(), new Int2ObjectOpenHashMap<>() };
@@ -58,11 +68,14 @@ public class LinkedProgram {
             final UniformMemberInfo info = blockInfoBySlot[b][slot];
             if (info != null) return info;
         }
-        final UniformMemberInfo vs = vsInfoBySlot[slot];
-        return vs != null ? vs : fsInfoBySlot[slot];
+        for (StageProgram stage : uniformStages) {
+            final UniformMemberInfo info = stage.infoBySlot[slot];
+            if (info != null) return info;
+        }
+        return null;
     }
 
-    private static final UniformMemberInfo[] EMPTY_INFO = new UniformMemberInfo[0];
+    static final UniformMemberInfo[] EMPTY_INFO = new UniformMemberInfo[0];
 
     public UniformMemberInfo[] vsInfoBySlot;
     public UniformMemberInfo[] fsInfoBySlot;
@@ -161,8 +174,12 @@ public class LinkedProgram {
         locationToName.clear();
         locationToMemberInfo.clear();
         arrayLenByLocation.clear();
-        vertexMemberInfo.clear();
-        fragmentMemberInfo.clear();
+        for (StageProgram stage : stages) {
+            stage.uboSize = 0;
+            stage.memberInfo.clear();
+            stage.infoBySlot = EMPTY_INFO;
+        }
+        uniformStages = new StageProgram[0];
         samplerTextureUnits.clear();
         for (int b = 0; b < BLOCK_COUNT; b++) {
             blockSize[b] = 0;
@@ -171,11 +188,13 @@ public class LinkedProgram {
         }
     }
 
+    public StageProgram secondUniformStage() {
+        return compute.reflection != StageReflection.EMPTY ? compute : fragment;
+    }
+
     public void buildUniformSlotArrays() {
         final int n = nextUniformLocation;
         uniformSlotCount = n;
-        vsInfoBySlot = new UniformMemberInfo[n];
-        fsInfoBySlot = new UniformMemberInfo[n];
         locationKind = new byte[n];
         locationName = new String[n];
         locationSamplerUnit = new int[n];
@@ -209,14 +228,21 @@ public class LinkedProgram {
                 fillSlots(blockInfoBySlot[b], e.getIntKey(), e.getValue());
             }
         }
-        for (var it = FastutilIterators.fastIterator(vertexMemberInfo); it.hasNext(); ) {
-            final var e = it.next();
-            fillSlots(vsInfoBySlot, e.getIntKey(), e.getValue());
+        final List<StageProgram> withUniforms = new ObjectArrayList<>(stages.length);
+        final StageProgram secondStorageStage = secondUniformStage();
+        for (StageProgram stage : stages) {
+            final boolean hasMembers = !stage.memberInfo.isEmpty();
+            stage.infoBySlot = hasMembers || stage == vertex || stage == secondStorageStage ? new UniformMemberInfo[n] : EMPTY_INFO;
+            if (!hasMembers) continue;
+            withUniforms.add(stage);
+            for (var it = FastutilIterators.fastIterator(stage.memberInfo); it.hasNext(); ) {
+                final var e = it.next();
+                fillSlots(stage.infoBySlot, e.getIntKey(), e.getValue());
+            }
         }
-        for (var it = FastutilIterators.fastIterator(fragmentMemberInfo); it.hasNext(); ) {
-            final var e = it.next();
-            fillSlots(fsInfoBySlot, e.getIntKey(), e.getValue());
-        }
+        uniformStages = withUniforms.toArray(StageProgram[]::new);
+        vsInfoBySlot = vertex.infoBySlot;
+        fsInfoBySlot = secondStorageStage.infoBySlot;
     }
 
     private void fillSlots(UniformMemberInfo[] bySlot, int base, UniformMemberInfo info) {
@@ -228,6 +254,17 @@ public class LinkedProgram {
     }
 
     public LinkedProgram(int maxVertexAttribs) {
+        final ShaderType[] types = ShaderType.values();
+        stages = new StageProgram[types.length];
+        for (ShaderType type : types) stages[type.ordinal()] = new StageProgram(type);
+        vertex = stages[ShaderType.VERTEX.ordinal()];
+        tessControl = stages[ShaderType.TESSELATION_CONTROL.ordinal()];
+        tessEval = stages[ShaderType.TESSELATION_EVAL.ordinal()];
+        geometryStage = stages[ShaderType.GEOMETRY.ordinal()];
+        fragment = stages[ShaderType.FRAGMENT.ordinal()];
+        compute = stages[ShaderType.COMPUTE.ordinal()];
+        vertexMemberInfo = vertex.memberInfo;
+        fragmentMemberInfo = fragment.memberInfo;
         vertexInputBaseType = new int[maxVertexAttribs];
         vertexInputVecSize = new int[maxVertexAttribs];
         vertexInputName = new String[maxVertexAttribs];

@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.sdlgpu.shader;
 
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import org.junit.jupiter.api.Tag;
+import com.gtnewhorizons.angelica.spirv.reflect.StageVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.opengl.GL20;
@@ -42,9 +43,10 @@ class FragmentVaryingLinkTest {
                 var vs = ShaderManager.reflectStage(linked.vertexSpirv, true);
                 var fs = ShaderManager.reflectStage(linked.fragmentSpirv, false);
                 var outputsByName = new HashMap<String, Integer>();
-                for (var value : vs.vsOutputs()) outputsByName.put(value.name(), value.originalLocation());
-                assertEquals(block ? 1 : allActive ? 3 : 2, fs.fsInputs().size());
-                for (var value : fs.fsInputs()) assertEquals(outputsByName.get(value.name()), value.originalLocation(), value.name());
+                for (var value : vs.outputs()) outputsByName.put(value.name(), value.location());
+                final var activeInputs = fs.inputs().stream().filter(StageVariable::active).toList();
+                assertEquals(block ? 1 : allActive ? 3 : 2, activeInputs.size());
+                for (var value : activeInputs) assertEquals(outputsByName.get(value.name()), value.location(), value.name());
                 var counts = fs.counts();
                 linked.sdlFragmentShader = shaders.createSDLShader(linked.fragmentSpirv, SDL_GPU_SHADERSTAGE_FRAGMENT,
                     counts.numSamplers(), counts.numUBOs(), counts.numStorageBuffers(), counts.numStorageTextures());

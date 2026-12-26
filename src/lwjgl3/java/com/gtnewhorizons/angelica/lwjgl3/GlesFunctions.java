@@ -16,6 +16,11 @@ final class GlesFunctions {
     final long isSampler = require("glIsSampler");
     final long vertexAttribDivisor = require("glVertexAttribDivisor");
     final long blendFuncSeparatei = require("glBlendFuncSeparatei");
+    final long blendEquationSeparatei = require("glBlendEquationSeparatei");
+    final long colorMaski = require("glColorMaski");
+    final long sampleMaski = require("glSampleMaski");
+    final long minSampleShading = require("glMinSampleShading");
+    final long patchParameteri = require("glPatchParameteri");
     final long texStorage2D = require("glTexStorage2D");
     final long texStorage3D = require("glTexStorage3D");
     final long clearTexImage = RenderSystem.hasExtension("GL_EXT_clear_texture") ? require("glClearTexImageEXT") : 0;
@@ -28,6 +33,7 @@ final class GlesFunctions {
     final long vertexAttribFormat = require("glVertexAttribFormat");
     final long vertexAttribIFormat = require("glVertexAttribIFormat");
     final long vertexAttribBinding = require("glVertexAttribBinding");
+    final long vertexBindingDivisor = require("glVertexBindingDivisor");
     final long drawArraysIndirect = require("glDrawArraysIndirect");
     final long drawElementsIndirect = require("glDrawElementsIndirect");
 

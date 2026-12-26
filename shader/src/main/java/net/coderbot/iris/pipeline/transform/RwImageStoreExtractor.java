@@ -1052,7 +1052,7 @@ public final class RwImageStoreExtractor {
         out.append("layout(std430, binding = ").append(VG_REPLAY_INDEX_BUFFER_BINDING).append(") readonly buffer _VgIndices { uint d[]; } _vg_indices;\n\n");
         final int slots = Math.max(1, inputs.size());
         out.append("uniform uvec4 _vg_attr[").append(slots).append("];\n");
-        out.append("uniform vec4 _vg_attrDefault[").append(slots).append("];\n");
+        out.append("uniform uvec4 _vg_attrDefault[").append(slots).append("];\n");
         out.append("uniform ivec4 _vg_draw;\n");
         out.append("uniform ivec3 _vg_index;\n");
         out.append("uniform uvec2 _vg_restart;\n");

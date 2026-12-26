@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.spirv.link;
 
+import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import com.gtnewhorizons.angelica.glsm.hooks.PerFrameUniformBlock;
 import com.gtnewhorizons.angelica.glsm.hooks.PerFrameUniformBlock.Member;
 import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
@@ -53,7 +54,7 @@ class PerFrameBlockLocationRoutingTest {
         try {
             final StageReflection refl = SpirvReflector.reflect(spirv, false, 0);
             final LinkedProgram prog = new LinkedProgram(16);
-            ProgramLinker.applyUboMembers(prog, refl, false);
+            ProgramLinker.applyUboMembers(prog, refl, ShaderType.FRAGMENT);
             ProgramLinker.applyBlockMembers(prog, refl);
             prog.buildUniformSlotArrays();
             return prog;

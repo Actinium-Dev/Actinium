@@ -101,7 +101,7 @@ public class TextureInfo {
     /** Invalidates a model's copied atlas material when its source texture changes. */
     void invalidateModelDrawInputs() {
         final var context = GLStateManager.ctx();
-        if (context.modelDrawInputsInvalidator != null && context.textures.getTextureUnitBindings(0).getBinding() == id) {
+        if (context.modelDrawInputsInvalidator != null && context.textures.getTextureUnitBindings(0).getBinding2D() == id) {
             context.invalidateModelDrawInputs();
         }
     }

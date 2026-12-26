@@ -325,7 +325,8 @@ class NativeGeometryDispatchTest {
             assertNotEquals(0, handle);
             FBOClearTracker.recordPendingColorClear(state, handle, unit, 0, 0, 1);
             owner.samplerTextureUnits.put("sourceCell", unit);
-            state.boundTextures[unit] = texture;
+            state.bindTexture(unit, GL11.GL_TEXTURE_2D, texture);
+            state.bindTexture(unit, GL30.GL_TEXTURE_2D_ARRAY, resources.genTexture());
             dispatcher.dispatch(state, owner.geometry, new Batch(new int[]{0}, new int[]{0}),
                 1, 0, 0, 0, slots -> fail("Discarded draw reached raster"));
         }

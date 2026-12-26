@@ -300,4 +300,27 @@ class StubRenderBackend extends RenderBackend {
     @Override public boolean isQuery(int query) { throw new UnsupportedOperationException(); }
     @Override public void namedBufferData(int buffer, long size, int usage) { throw new UnsupportedOperationException(); }
     @Override public void clearBufferData(int target, int internalformat, int format, int type, ByteBuffer data) { throw new UnsupportedOperationException(); }
+    @Override public void blendEquationSeparatei(int buf, int modeRGB, int modeAlpha) { throw new UnsupportedOperationException(); }
+    @Override public void colorMaski(int buf, boolean r, boolean g, boolean b, boolean a) { throw new UnsupportedOperationException(); }
+    @Override public void viewportIndexed(int index, float x, float y, float width, float height) { throw new UnsupportedOperationException(); }
+    @Override public void scissorIndexed(int index, int x, int y, int width, int height) { throw new UnsupportedOperationException(); }
+    @Override public void depthRangeIndexed(int index, double near, double far) { throw new UnsupportedOperationException(); }
+    @Override public void clipControl(int origin, int depth) { throw new UnsupportedOperationException(); }
+    @Override public void sampleMaski(int index, int mask) { throw new UnsupportedOperationException(); }
+    @Override public void minSampleShading(float value) { throw new UnsupportedOperationException(); }
+    @Override public void patchParameteri(int pname, int value) { throw new UnsupportedOperationException(); }
+    @Override public void patchParameterfv(int pname, FloatBuffer values) { throw new UnsupportedOperationException(); }
+    @Override public void clampColor(int target, int clamp) { throw new UnsupportedOperationException(); }
+    @Override public void drawElementsInstancedBaseVertexBaseInstance(int mode, int count, int type, long indices, int primcount, int basevertex, int baseinstance) { throw new UnsupportedOperationException(); }
+    @Override public void vertexAttribI4i(int index, int v0, int v1, int v2, int v3) { throw new UnsupportedOperationException(); }
+    @Override public void vertexAttribI4ui(int index, int v0, int v1, int v2, int v3) { throw new UnsupportedOperationException(); }
+    @Override public void getVertexAttribfv(int index, int pname, FloatBuffer params) { throw new UnsupportedOperationException(); }
+    @Override public void getVertexAttribdv(int index, int pname, DoubleBuffer params) { throw new UnsupportedOperationException(); }
+    @Override public void getVertexAttribIiv(int index, int pname, IntBuffer params) { throw new UnsupportedOperationException(); }
+    @Override public void getVertexAttribIuiv(int index, int pname, IntBuffer params) { throw new UnsupportedOperationException(); }
+    @Override public long getVertexAttribPointer(int index, int pname) { throw new UnsupportedOperationException(); }
+    @Override public void vertexBindingDivisor(int bindingindex, int divisor) { throw new UnsupportedOperationException(); }
+    @Override public long getInteger64(int pname) { throw new UnsupportedOperationException(); }
+    @Override public float getFloatIndexed(int pname, int index) { throw new UnsupportedOperationException(); }
+    @Override public double getDoubleIndexed(int pname, int index) { throw new UnsupportedOperationException(); }
 }

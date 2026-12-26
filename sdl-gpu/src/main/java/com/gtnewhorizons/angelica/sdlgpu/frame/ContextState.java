@@ -1,7 +1,9 @@
 package com.gtnewhorizons.angelica.sdlgpu.frame;
 
+import com.gtnewhorizons.angelica.glsm.texture.TextureTargets;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.GLContextState;
+import com.gtnewhorizons.angelica.glsm.threading.ThreadRegistry;
 import com.gtnewhorizons.angelica.glsm.texture.ProxyTexture;
 import com.gtnewhorizons.angelica.sdlgpu.SDLGPURenderBackend;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineCache;
@@ -39,9 +41,7 @@ import java.util.BitSet;
 /**
  * Per-thread (per-GL-context) client state for {@link SDLGPURenderBackend}.
  */
-public final class ContextState {
-
-    public final Thread owner = Thread.currentThread();
+public final class ContextState extends ThreadRegistry.Owned {
 
     /** Reuses CPU texture conversion memory after each upload copies it into transfer storage. */
     public final PixelUploadWorkspace pixelUploads = new PixelUploadWorkspace();
@@ -50,6 +50,7 @@ public final class ContextState {
     public static final int MAX_INDEXED_BUFFERS = 32;
     public static final int MAX_IMAGE_UNITS = 8;
     public static final int MAX_SAMPLERS = 16;
+    public static final int MAX_TEXTURE_UNITS = 32;
     public static final int MAX_STORAGE_BUFFERS_PER_STAGE = 8;
     public static final int MAX_VERTEX_ATTRIBS = 16;
     public static final int MAX_COLOR_ATTACHMENTS = 8;
@@ -106,7 +107,12 @@ public final class ContextState {
         public int slotCursor;
         public void invalidateInputHash() { Arrays.fill(slotInputSetId, 0); }
 
-        public VAOState() { for (int i = 0; i < MAX_VERTEX_ATTRIBS; i++) attribBinding[i] = i; }
+        public VAOState() {
+            Arrays.fill(attribSize, 4);
+            Arrays.fill(attribType, GL11.GL_FLOAT);
+            Arrays.fill(bindingStride, 4 * Float.BYTES);
+            for (int i = 0; i < MAX_VERTEX_ATTRIBS; i++) attribBinding[i] = i;
+        }
     }
 
     public float clearR, clearG, clearB, clearA;
@@ -118,7 +124,17 @@ public final class ContextState {
     public boolean rasterizerDiscard;
     public int activeTextureUnit;
     public int boundProgram;
-    public int programUseError;
+    private int glError;
+
+    public void recordError(int error) {
+        if (glError == GL11.GL_NO_ERROR) glError = error;
+    }
+
+    public int takeError() {
+        final int error = glError;
+        glError = GL11.GL_NO_ERROR;
+        return error;
+    }
     public int autoPushedProgram;
 
     public final PipelineCache pipeline = new PipelineCache();
@@ -329,12 +345,53 @@ public final class ContextState {
     public final int[] boundStorageTextureLayer = new int[MAX_IMAGE_UNITS];
     public final int[] boundStorageTextureAccess = new int[MAX_IMAGE_UNITS];
     public final int[] boundStorageTextureFormat = new int[MAX_IMAGE_UNITS];
-    public final int[] boundTextures = new int[32];
+    private final int[][] textureBindings = new int[TextureTargets.TARGET_COUNT][MAX_TEXTURE_UNITS];
 
-    public int boundTexture(int unit) {
-        return unit >= 0 && unit < boundTextures.length ? boundTextures[unit] : 0;
+    public int boundTexture(int unit, int target) {
+        return boundTextureAt(unit, TextureTargets.index(TextureTargets.bindingTarget(target)));
     }
-    public final int[] boundSamplerObjects = new int[32];
+
+    public int boundTextureAt(int unit, int slot) {
+        return slot >= 0 && unit >= 0 && unit < MAX_TEXTURE_UNITS ? textureBindings[slot][unit] : 0;
+    }
+
+    public void bindTexture(int unit, int target, int texture) {
+        bindTextureAt(unit, TextureTargets.index(target), texture);
+    }
+
+    public boolean bindTextureAt(int unit, int slot, int texture) {
+        if (slot < 0 || unit < 0 || unit >= MAX_TEXTURE_UNITS || textureBindings[slot][unit] == texture) return false;
+        textureBindings[slot][unit] = texture;
+        samplerBindGen++;
+        return true;
+    }
+
+    public void unbindTextureUnit(int unit) {
+        if (unit < 0 || unit >= MAX_TEXTURE_UNITS) return;
+        for (int[] bindings : textureBindings) {
+            if (bindings[unit] != 0) {
+                bindings[unit] = 0;
+                samplerBindGen++;
+            }
+        }
+    }
+
+    public void forgetTexture(int texture) {
+        if (texture == 0) return;
+        boolean changed = false;
+        for (int[] bindings : textureBindings) {
+            for (int unit = 0; unit < bindings.length; unit++) {
+                if (bindings[unit] != texture) continue;
+                bindings[unit] = 0;
+                changed = true;
+            }
+        }
+        if (changed) samplerBindGen++;
+    }
+    public final int[] boundSamplerObjects = new int[MAX_TEXTURE_UNITS];
+    public ShaderManager.ProgramObject samplerTargetProgram;
+    public int[] vertexSamplerTargets;
+    public int[] fragmentSamplerTargets;
 
     public boolean computeBatchRequested;
     public long computeBatchPass;
@@ -390,6 +447,7 @@ public final class ContextState {
     public int boundFboId;
     public int boundReadFboId;
     public int defaultFboId;
+    public int defaultReadBuffer = GL11.GL_BACK;
     public GLContextState mirroredContext;
 
     public final LongOpenHashSet pendingColorTextures = new LongOpenHashSet();
@@ -448,12 +506,71 @@ public final class ContextState {
     }
 
     public int attribDefaultsDirtyMask;
-    public final float[] attribDefaults = new float[MAX_VERTEX_ATTRIBS * 4];
+    public static final int ATTRIB_DEFAULT_COMPONENTS = 4;
+    public static final int ATTRIB_DEFAULT_WORDS = ATTRIB_DEFAULT_COMPONENTS * 2;
+    public static final int ATTRIB_DEFAULT_BYTES = ATTRIB_DEFAULT_WORDS * Integer.BYTES;
+    // Each slot stores the float representation followed by the integer representation.
+    public final int[] attribDefaults = initialAttribDefaults();
+    private final int[] attribDefaultTypes = new int[MAX_VERTEX_ATTRIBS];
     public int attribDefaultsRingBase;
     public int ringAdvancesThisFrame;
     public int ringChunkBaseOffset;
     public int ringChunkUsedBlocks;
     public ByteBuffer ringChunkStaging;
+
+    public static int[] initialAttribDefaults() {
+        final int[] defaults = new int[MAX_VERTEX_ATTRIBS * ATTRIB_DEFAULT_WORDS];
+        final int one = Float.floatToRawIntBits(1.0f);
+        for (int i = 0; i < MAX_VERTEX_ATTRIBS; i++) {
+            final int base = i * ATTRIB_DEFAULT_WORDS;
+            defaults[base + 3] = one;
+            defaults[base + ATTRIB_DEFAULT_COMPONENTS + 3] = 1;
+        }
+        // The fixed-function color input begins white before any color setter runs.
+        Arrays.fill(defaults, ATTRIB_DEFAULT_WORDS, ATTRIB_DEFAULT_WORDS + 3, one);
+        Arrays.fill(defaults, ATTRIB_DEFAULT_WORDS + ATTRIB_DEFAULT_COMPONENTS, ATTRIB_DEFAULT_WORDS + ATTRIB_DEFAULT_COMPONENTS + 3, 1);
+        return defaults;
+    }
+
+    public void setAttribDefault(int index, int type, int x, int y, int z, int w) {
+        final int base = index * ATTRIB_DEFAULT_WORDS;
+        final int src = type == GL11.GL_FLOAT ? base : base + ATTRIB_DEFAULT_COMPONENTS;
+        if (attribDefaultTypes[index] == type && attribDefaults[src] == x && attribDefaults[src + 1] == y
+            && attribDefaults[src + 2] == z && attribDefaults[src + 3] == w) return;
+        attribDefaultTypes[index] = type;
+        attribDefaults[src] = x;
+        attribDefaults[src + 1] = y;
+        attribDefaults[src + 2] = z;
+        attribDefaults[src + 3] = w;
+        for (int lane = 0; lane < ATTRIB_DEFAULT_COMPONENTS; lane++) {
+            final int value = attribDefaults[src + lane];
+            if (type == GL11.GL_FLOAT) {
+                attribDefaults[base + ATTRIB_DEFAULT_COMPONENTS + lane] = (int) (long) Float.intBitsToFloat(value);
+            } else {
+                final long number = type == GL11.GL_UNSIGNED_INT ? Integer.toUnsignedLong(value) : value;
+                attribDefaults[base + lane] = Float.floatToRawIntBits(number);
+            }
+        }
+        attribDefaultsDirtyMask |= 1 << index;
+    }
+
+    public double queryAttribDefault(int index, int lane) {
+        final int base = index * ATTRIB_DEFAULT_WORDS + lane;
+        return switch (attribDefaultTypes[index]) {
+            case GL11.GL_FLOAT -> Float.intBitsToFloat(attribDefaults[base]);
+            case GL11.GL_INT -> attribDefaults[base + ATTRIB_DEFAULT_COMPONENTS];
+            case GL11.GL_UNSIGNED_INT -> Integer.toUnsignedLong(attribDefaults[base + ATTRIB_DEFAULT_COMPONENTS]);
+            default -> lane == 3 ? 1 : 0;
+        };
+    }
+
+    public int queryIntegerAttribDefault(int index, int lane) {
+        final int type = attribDefaultTypes[index];
+        if (type == GL11.GL_INT || type == GL11.GL_UNSIGNED_INT) {
+            return attribDefaults[index * ATTRIB_DEFAULT_WORDS + ATTRIB_DEFAULT_COMPONENTS + lane];
+        }
+        return (int) queryAttribDefault(index, lane);
+    }
 
     public ContextState() {
         vboBindingsAddr = MemoryUtilities.nmemCalloc(MAX_VERTEX_ATTRIBS, SDL_GPUBufferBinding.SIZEOF);

@@ -34,9 +34,9 @@ final class InstancedConstantBuffers {
         this.resources = resources;
     }
 
-    long buffer(float x, float y, float z, float w, int instances, DrawDispatch.FanUploadSink upload) {
-        final long xy = Hashing.packHiLo(Float.floatToRawIntBits(x), Float.floatToRawIntBits(y));
-        final long zw = Hashing.packHiLo(Float.floatToRawIntBits(z), Float.floatToRawIntBits(w));
+    long buffer(int x, int y, int z, int w, int instances, DrawDispatch.FanUploadSink upload) {
+        final long xy = Hashing.packHiLo(x, y);
+        final long zw = Hashing.packHiLo(z, w);
         final long key = Hashing.fmix64(Hashing.fmix64(0L, xy), zw);
         Entry entry = byValue.get(key);
         if (entry != null && (entry.xy != xy || entry.zw != zw)) {
@@ -66,7 +66,7 @@ final class InstancedConstantBuffers {
         }
         staging.clear();
         for (int i = 0; i < capacity; i++) {
-            staging.putFloat(x).putFloat(y).putFloat(z).putFloat(w);
+            staging.putInt(x).putInt(y).putInt(z).putInt(w);
         }
         staging.flip();
         upload.enqueuePreCopied(staging, entry.buffer, 0);

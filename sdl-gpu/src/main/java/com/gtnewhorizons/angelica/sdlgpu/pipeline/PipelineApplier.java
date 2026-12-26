@@ -32,6 +32,7 @@ import com.gtnewhorizons.angelica.spirv.uniform.Std140Writer;
 import com.gtnewhorizons.angelica.spirv.util.MemoryAccess;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.lwjgl.opengl.GL11;
 import org.lwjgl.sdl.SDL_FColor;
 import org.lwjgl.sdl.SDL_GPUBufferBinding;
 import org.lwjgl.sdl.SDL_GPUColorTargetInfo;
@@ -117,8 +118,9 @@ public final class PipelineApplier {
         while (constants != 0) {
             final int i = Integer.numberOfTrailingZeros(constants);
             constants &= constants - 1;
-            final float[] d = st.attribDefaults;
-            final long buffer = instancedConstants.buffer(d[i * 4], d[i * 4 + 1], d[i * 4 + 2], d[i * 4 + 3], instances, deferredUploadSink);
+            final int base = attribDefaultOffset(st, i) / Integer.BYTES;
+            final int[] d = st.attribDefaults;
+            final long buffer = instancedConstants.buffer(d[base], d[base + 1], d[base + 2], d[base + 3], instances, deferredUploadSink);
             if (buffer == 0) continue;
             final long elemAddr = st.vboBindingsAddr + (long) i * bindingSize;
             MemoryAccess.putAddress(elemAddr + SDL_GPUBufferBinding.BUFFER, buffer);
@@ -126,6 +128,11 @@ public final class PipelineApplier {
             nSDL_BindGPUVertexBuffers(rp, i, elemAddr, 1);
         }
         st.lastAppliedVboBindGen = -1;
+    }
+
+    private static int attribDefaultOffset(ContextState st, int index) {
+        final int offset = index * ContextState.ATTRIB_DEFAULT_BYTES;
+        return st.pipeline.constantInputType(index) == GL11.GL_FLOAT ? offset : offset + ContextState.ATTRIB_DEFAULT_COMPONENTS * Integer.BYTES;
     }
 
     public void ensureDrawRenderPass(ContextState st) {
@@ -367,7 +374,7 @@ public final class PipelineApplier {
         return Hashing.fmix64(h, stencil);
     }
 
-    private static final int RING_BLOCK_BYTES = ContextState.MAX_VERTEX_ATTRIBS * 16;
+    private static final int RING_BLOCK_BYTES = ContextState.MAX_VERTEX_ATTRIBS * ContextState.ATTRIB_DEFAULT_BYTES;
     private static final int RING_CHUNK_BYTES = ResourceManager.ATTRIB_RING_CHUNK_BLOCKS * RING_BLOCK_BYTES;
 
     private void advanceAttribDefaultsRing(ContextState st) {
@@ -382,7 +389,7 @@ public final class PipelineApplier {
         }
         final int blockInChunk = st.ringChunkUsedBlocks * RING_BLOCK_BYTES;
         st.ringChunkStaging.position(blockInChunk);
-        st.ringChunkStaging.asFloatBuffer().put(st.attribDefaults, 0, ContextState.MAX_VERTEX_ATTRIBS * 4);
+        st.ringChunkStaging.asIntBuffer().put(st.attribDefaults);
         st.attribDefaultsRingBase = st.ringChunkBaseOffset + blockInChunk;
         st.ringChunkUsedBlocks++;
         if (st.ringChunkUsedBlocks == ResourceManager.ATTRIB_RING_CHUNK_BLOCKS) {
@@ -604,7 +611,7 @@ public final class PipelineApplier {
                 rem &= rem - 1;
                 final long elemAddr = st.vboBindingsAddr + (long) i * bindingSize;
                 MemoryAccess.putAddress(elemAddr + SDL_GPUBufferBinding.BUFFER, dummyVBO);
-                MemoryAccess.putInt(elemAddr + SDL_GPUBufferBinding.OFFSET, st.attribDefaultsRingBase + i * 16);
+                MemoryAccess.putInt(elemAddr + SDL_GPUBufferBinding.OFFSET, st.attribDefaultsRingBase + attribDefaultOffset(st, i));
             }
 
             int resolvedBufferCount = 0;
@@ -630,7 +637,7 @@ public final class PipelineApplier {
                     MemoryAccess.putInt(elemAddr + SDL_GPUBufferBinding.OFFSET, PipelineCache.vertexOffsetBase(vao.bindingOffset[b]));
                 } else {
                     MemoryAccess.putAddress(elemAddr + SDL_GPUBufferBinding.BUFFER, dummyVBO);
-                    MemoryAccess.putInt(elemAddr + SDL_GPUBufferBinding.OFFSET, i * 16);
+                    MemoryAccess.putInt(elemAddr + SDL_GPUBufferBinding.OFFSET, st.attribDefaultsRingBase + attribDefaultOffset(st, i));
                 }
             }
 

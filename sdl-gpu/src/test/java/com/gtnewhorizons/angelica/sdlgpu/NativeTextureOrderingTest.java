@@ -343,8 +343,10 @@ class NativeTextureOrderingTest extends MipSamplingFixture {
         int source = colorTexture(WHITE, WHITE);
         clearRed(source);
         attachColor(output, 0);
-        int program = sampledProgram(stage, "uniform sampler2D src;", "texelFetch(src, ivec2(0), 0)");
-        backend.uniform1i(backend.getUniformLocation(program, "src"), 0);
+        texture(GL30.GL_TEXTURE_2D_ARRAY);
+        backend.texImage3D(GL30.GL_TEXTURE_2D_ARRAY, 0, GL11.GL_RGBA8, 1, 1, 1, 0,
+            GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels(WHITE));
+        sampledProgram(stage, "uniform sampler2D src;", "texelFetch(src, ivec2(0), 0)");
         assertSample(stage, 1f, 0f, 0f, 1f);
     }
 
@@ -374,7 +376,7 @@ class NativeTextureOrderingTest extends MipSamplingFixture {
         }
     }
 
-    private int replayProgram(int image, int sampled, String samplerType) {
+    private int replayProgram(int image, int sampled, String samplerType, int unit) {
         int twin = backend.createProgram();
         attach(twin, GL43.GL_COMPUTE_SHADER, """
             #version 430 core
@@ -391,7 +393,7 @@ class NativeTextureOrderingTest extends MipSamplingFixture {
         use(twin);
         int graphics = sampledProgram(Stage.FRAGMENT, "", "vec4(1.0)");
         backend.setVertexWriteReplay(graphics, new VertexWriteReplaySetup(twin, new String[0], new int[0],
-            new IntSupplier[] {() -> image}, 1, new String[] {"src"}, new int[] {-1},
+            new IntSupplier[] {() -> image}, 1, new String[] {"src"}, new int[] {unit},
             new IntSupplier[] {() -> sampled}, new IntSupplier[1], 0, 0, 0));
         return graphics;
     }
@@ -404,7 +406,7 @@ class NativeTextureOrderingTest extends MipSamplingFixture {
             mapUnpackBuffer(buffer);
             int image = colorTexture(0, 0);
             int sampled = colorTexture(RED, RED);
-            int graphics = replayProgram(image, sampled, "sampler2D");
+            int graphics = replayProgram(image, sampled, "sampler2D", -1);
             try {
                 attachColor(output, 0);
                 backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
@@ -426,7 +428,7 @@ class NativeTextureOrderingTest extends MipSamplingFixture {
         int image = colorTexture(0, 0);
         int sampled = texture(TARGET);
         backend.texImage2D(TARGET, 0, GL30.GL_R32UI, 1, 1, 0, GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_INT, pixels(1));
-        int graphics = replayProgram(image, sampled, "usampler2D");
+        int graphics = replayProgram(image, sampled, "usampler2D", -1);
         try {
             attachColor(output, 0);
             backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
@@ -449,7 +451,7 @@ class NativeTextureOrderingTest extends MipSamplingFixture {
         int output = colorTexture(0, 0);
         int image = colorTexture(0, 0);
         int sampled = colorTexture(WHITE, WHITE);
-        int graphics = replayProgram(image, sampled, "sampler2D");
+        int graphics = replayProgram(image, sampled, "sampler2D", -1);
         try {
             if (clear == ReplayClear.BEFORE_DRAW || clear == ReplayClear.BEFORE_SAMPLE) clearRed(image);
             attachColor(clear == ReplayClear.SCISSORED ? image : output, 0);
@@ -477,6 +479,31 @@ class NativeTextureOrderingTest extends MipSamplingFixture {
             }
         } finally {
             backend.disable(GL11.GL_SCISSOR_TEST);
+            backend.setVertexWriteReplay(graphics, null);
+        }
+    }
+
+    @Test
+    void vertexReplayRestoresOnlyTheTextureTargetItSampled() {
+        int output = colorTexture(0, 0);
+        int image = colorTexture(0, 0);
+        int captured = colorTexture(RED, RED);
+        int current = colorTexture(WHITE, WHITE);
+        int array = texture(GL30.GL_TEXTURE_2D_ARRAY);
+        backend.texImage3D(GL30.GL_TEXTURE_2D_ARRAY, 0, GL11.GL_RGBA8, 1, 1, 1, 0,
+            GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels(WHITE));
+        int graphics = replayProgram(image, captured, "sampler2D", 0);
+        try {
+            attachColor(output, 0);
+            backend.bindTexture(TARGET, captured);
+            backend.bindTexture(GL30.GL_TEXTURE_2D_ARRAY, array);
+            backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+            backend.bindTexture(TARGET, current);
+            backend.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+            assertPixels(image, 0, RED, 0);
+            assertEquals(current, backend.getInteger(GL11.GL_TEXTURE_BINDING_2D));
+            assertEquals(array, backend.getInteger(GL30.GL_TEXTURE_BINDING_2D_ARRAY));
+        } finally {
             backend.setVertexWriteReplay(graphics, null);
         }
     }

@@ -19,6 +19,7 @@ import org.lwjgl.opengl.GL43;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -79,7 +80,7 @@ class StageDiskCacheTest {
 
     @Test
     void positionChainSeparatesCompiledStagesPrewarmAndVertexVariants() {
-        assertNotEquals(ShaderManager.stageKey(SOURCE, VERTEX, false).hex(), ShaderManager.stageKey(SOURCE, VERTEX, true).hex());
+        assertNotEquals(ShaderManager.stageKey(SOURCE, VERTEX, false, Set.of()).hex(), ShaderManager.stageKey(SOURCE, VERTEX, true, Set.of()).hex());
         assertNotEquals(ShaderManager.prewarmKey(SOURCE, VERTEX, FRAME, null, false).hex(),
             ShaderManager.prewarmKey(SOURCE, VERTEX, FRAME, null, true).hex());
         assertNotEquals(ShaderManager.variantKey(SOURCE, List.of(), false).hex(),
@@ -110,13 +111,13 @@ class StageDiskCacheTest {
         final var transformed = ShaderManager.applyPrewarmTransformsFull(SOURCE, VERTEX, null, null);
         final var transformKey = ShaderManager.transformDiskKey(SOURCE, VERTEX, null, null);
         final var prewarmKey = ShaderManager.prewarmKey(SOURCE, VERTEX, null, null, false);
-        final var stageKey = ShaderManager.stageKey(transformed.source(), VERTEX, false);
+        final var stageKey = ShaderManager.stageKey(transformed, VERTEX, false);
         if (prewarm) ShaderManager.prewarmSpirv(SOURCE, VERTEX);
         final var first = link(SOURCE, FRAGMENT);
         final var second = link(SOURCE, FRAGMENT);
         assertEquals(transformed.source(), first.vertexSource);
         assertSame(first.vertexSource, second.vertexSource);
-        assertTrue(first.vertexReflection.vsInputs().getFirst().explicit());
+        assertTrue(first.vertexReflection.inputs().getFirst().explicit());
         assertEquals("position", first.vertexInputName[3]);
         assertNotSame(first.vertexSpirv, second.vertexSpirv);
         assertEquals(-1, first.vertexSpirv.mismatch(second.vertexSpirv));
@@ -133,7 +134,7 @@ class StageDiskCacheTest {
         if (prewarm) ShaderManager.prewarmSpirv(SOURCE, VERTEX);
         final var warm = link(SOURCE, FRAGMENT);
         assertEquals(first.vertexSource, warm.vertexSource);
-        assertEquals(first.vertexReflection.vsInputs(), warm.vertexReflection.vsInputs());
+        assertEquals(first.vertexReflection.inputs(), warm.vertexReflection.inputs());
         assertEquals(-1, first.vertexSpirv.mismatch(warm.vertexSpirv));
     }
 
@@ -144,9 +145,9 @@ class StageDiskCacheTest {
         if (prewarm) ShaderManager.prewarmSpirv(replacement, VERTEX);
         final var other = link(replacement, FRAGMENT);
         final var sourceKey = prewarm ? ShaderManager.prewarmKey(replacement, VERTEX, null, null, false)
-            : ShaderManager.stageKey(other.vertexSource, VERTEX, false);
+            : ShaderManager.stageKey(ShaderManager.applyPrewarmTransformsFull(replacement, VERTEX, null, null), VERTEX, false);
         final var targetKey = prewarm ? ShaderManager.prewarmKey(SOURCE, VERTEX, null, null, false)
-            : ShaderManager.stageKey(ShaderManager.applyPrewarmTransformsFull(SOURCE, VERTEX, null, null).source(), VERTEX, false);
+            : ShaderManager.stageKey(ShaderManager.applyPrewarmTransformsFull(SOURCE, VERTEX, null, null), VERTEX, false);
         final byte[] entry = ShaderDiskCache.get(sourceKey);
         assertNotNull(entry);
         assertTrue(ShaderDiskCache.put(targetKey, entry));
@@ -165,7 +166,7 @@ class StageDiskCacheTest {
         assertTrue(ShaderDiskCache.put(key, ShaderStageSerializer.encodeTransform(alternate)));
         final var linked = link(SOURCE, FRAGMENT);
         assertEquals(alternate.source(), linked.vertexSource);
-        assertTrue(linked.vertexReflection.vsInputs().getFirst().explicit());
+        assertTrue(linked.vertexReflection.inputs().getFirst().explicit());
         assertEquals("alternate", linked.vertexInputName[3]);
     }
 
@@ -217,7 +218,7 @@ class StageDiskCacheTest {
         manager.attachShader(program, shader);
         manager.linkProgram(program);
         assertEquals("Vertex shader not compiled; Fragment shader missing", manager.getProgramInfoLog(program));
-        final String transformed = ShaderManager.applyPrewarmTransformsFull(broken, VERTEX, null, null).source();
+        final var transformed = ShaderManager.applyPrewarmTransformsFull(broken, VERTEX, null, null);
         assertNull(ShaderDiskCache.get(ShaderManager.prewarmKey(broken, VERTEX, null, null, false)));
         assertNull(ShaderDiskCache.get(ShaderManager.stageKey(transformed, VERTEX, false)));
     }
@@ -241,7 +242,7 @@ class StageDiskCacheTest {
         assertNotNull(prewarm);
         ShaderManager.clearPrewarmCache();
         compile(type, fragment);
-        final var stage = ShaderStageSerializer.decode(ShaderDiskCache.get(ShaderManager.stageKey(prewarm.source(), type, false)));
+        final var stage = ShaderStageSerializer.decode(ShaderDiskCache.get(ShaderManager.stageKey(prewarm.source(), type, false, Set.of())));
         assertNotNull(stage);
         assertArrayEquals(prewarm.spirv(), stage.spirv());
     }

@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader;
 
+import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO;
 import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
 import com.gtnewhorizons.angelica.spirv.link.ProgramLinker;
@@ -42,11 +43,11 @@ class ShaderStageSerializerTest {
             assertNotNull(stage);
             assertArrayEquals(ShaderCacheIO.toHeap(spirv), stage.spirv());
             assertArrayEquals(new int[]{15}, stage.bindingMap().roSsboGlSlots());
-            program.vertexSpirv = ShaderCacheIO.toNative(stage.spirv());
+            program.vertex.spirv = ShaderCacheIO.toNative(stage.spirv());
             program.attribLocationBindings.put("basis", 0);
             program.attribLocationBindings.put("position", 2);
             ProgramLinker.applyAttribLocationsAndInputMask(program, stage.reflection());
-            ProgramLinker.applyUboMembers(program, stage.reflection(), true);
+            ProgramLinker.applyUboMembers(program, stage.reflection(), ShaderType.VERTEX);
             ProgramLinker.applyBlockMembers(program, stage.reflection());
             program.buildUniformSlotArrays();
 
@@ -59,7 +60,7 @@ class ShaderStageSerializerTest {
             final int weights = program.nameToLocation.getInt("weights");
             assertEquals(16, program.vsInfoBySlot[weights + 1].offset());
         } finally {
-            if (program.vertexSpirv != null) memFree(program.vertexSpirv);
+            if (program.vertex.spirv != null) memFree(program.vertex.spirv);
             memFree(spirv);
         }
     }

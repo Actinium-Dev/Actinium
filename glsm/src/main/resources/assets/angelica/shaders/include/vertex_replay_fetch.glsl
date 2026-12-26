@@ -3,10 +3,12 @@
 #ifdef _VG_CHUNK_FETCH
 uvec4 _vg_descriptor(uint a) { return uvec4(_vg_layout[a]); }
 vec4 _vg_default(uint a) { return vec4(0.0, 0.0, 0.0, 1.0); }
+uvec4 _vg_default_integer(uint a) { return uvec4(0u, 0u, 0u, 1u); }
 uint _vg_word(uint slot, uint i) { return _vg_vbuf.data[i]; }
 #else
 uvec4 _vg_descriptor(uint a) { return _vg_attr[a]; }
-vec4 _vg_default(uint a) { return _vg_attrDefault[a]; }
+vec4 _vg_default(uint a) { return uintBitsToFloat(_vg_attrDefault[a]); }
+uvec4 _vg_default_integer(uint a) { return _vg_attrDefault[a]; }
 uint _vg_word(uint slot, uint i) {
     switch (slot) {
         case 0u: return _vg_vertices0.d[i];
@@ -100,13 +102,13 @@ vec4 _vg_float(uint a, uint vertex, uint instance) {
 }
 
 ivec4 _vg_int(uint a, uint vertex, uint instance) {
-    if (!_vg_enabled(a)) return ivec4(_vg_default(a));
+    if (!_vg_enabled(a)) return ivec4(_vg_default_integer(a));
     if ((_vg_descriptor(a).x & 0x1000u) == 0u) return ivec4(_vg_float(a, vertex, instance));
     return ivec4(_vg_raw(a, _vg_element(a, vertex, instance)));
 }
 
 uvec4 _vg_uint(uint a, uint vertex, uint instance) {
-    if (!_vg_enabled(a)) return uvec4(_vg_default(a));
+    if (!_vg_enabled(a)) return _vg_default_integer(a);
     if ((_vg_descriptor(a).x & 0x1000u) == 0u) return uvec4(_vg_float(a, vertex, instance));
     return _vg_raw(a, _vg_element(a, vertex, instance));
 }
