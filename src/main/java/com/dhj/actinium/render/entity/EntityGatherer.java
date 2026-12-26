@@ -16,7 +16,6 @@ public class EntityGatherer {
 
     private final List<Entity>[] entityLists;
     private final Consumer<Entity> addEntity;
-    private final Consumer<Chunk> collectChunk;
 
     @SuppressWarnings("unchecked")
     public EntityGatherer() {
@@ -32,7 +31,6 @@ public class EntityGatherer {
                 }
             }
         };
-        this.collectChunk = this::collectChunk;
     }
 
     private void collectChunk(Chunk chunk) {
@@ -54,7 +52,10 @@ public class EntityGatherer {
         // Iterate directly over chunk entity lists where possible - mods may create multipart entities that are not
         // added to the main loadedEntityList.
         if (world.getChunkProvider() instanceof AccessorChunkProviderClient provider) {
-            provider.celeritas$getLoadedChunks().values().forEach(collectChunk);
+            // Some fastutil versions traverse linked maps in hash order in values().forEach().
+            for (Chunk chunk : provider.celeritas$getLoadedChunks().values()) {
+                collectChunk(chunk);
+            }
         } else {
             // Best we can do is the loaded entity list - this will miss some multipart entities
             world.loadedEntityList.forEach(addEntity);
