@@ -183,6 +183,40 @@ class NativeColor16TextureTest {
     }
 
     @Test
+    void rgb16UploadPreservesPrecisionAndSuppliesOpaqueAlpha() {
+        int id = texture(GL11.GL_TEXTURE_2D);
+        ByteBuffer initial = BufferUtils.createByteBuffer(16);
+        for (int red : new int[]{30000, 30001}) {
+            initial.putShort((short) red).putShort((short) 1000).putShort((short) 50001).putShort((short) 0);
+        }
+        initial.flip();
+        backend.texImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGB16, 2, 1, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_SHORT, initial);
+
+        ByteBuffer sampled = sample(id, GL11.GL_TEXTURE_2D, "sampler2D", "texelFetch(inputTex, ivec2(gl_FragCoord.xy), 0)");
+        assertEquals(30000, Math.round(sampled.getFloat(0) * 65535));
+        assertEquals(30001, Math.round(sampled.getFloat(16) * 65535));
+        assertEquals(1000, Math.round(sampled.getFloat(4) * 65535));
+        assertEquals(50001, Math.round(sampled.getFloat(8) * 65535));
+        assertEquals(1f, sampled.getFloat(12));
+        assertEquals(1f, sampled.getFloat(28));
+    }
+
+    @Test
+    void r16UploadPreservesAdjacentNormalizedValues() {
+        int id = texture(GL11.GL_TEXTURE_2D);
+        ByteBuffer initial = BufferUtils.createByteBuffer(4);
+        initial.putShort((short) 30000).putShort((short) 30001).flip();
+        backend.texImage2D(GL11.GL_TEXTURE_2D, 0, GL30.GL_R16, 2, 1, 0, GL11.GL_RED, GL11.GL_UNSIGNED_SHORT, initial);
+
+        ByteBuffer sampled = sample(id, GL11.GL_TEXTURE_2D, "sampler2D", "texelFetch(inputTex, ivec2(gl_FragCoord.xy), 0)");
+        assertEquals(30000, Math.round(sampled.getFloat(0) * 65535));
+        assertEquals(30001, Math.round(sampled.getFloat(16) * 65535));
+        assertEquals(0f, sampled.getFloat(4));
+        assertEquals(0f, sampled.getFloat(8));
+        assertEquals(1f, sampled.getFloat(12));
+    }
+
+    @Test
     void rg16ImageWritesRetainTheAdjacentUnormValuesThroughSampling() {
         int id = texture(GL11.GL_TEXTURE_2D);
         ByteBuffer initial = BufferUtils.createByteBuffer(8);

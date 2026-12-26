@@ -668,6 +668,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
             IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, () -> flippedAfterPrepare, renderTargets, false, this);
             IrisSamplers.addLevelSamplers(customTextureSamplerInterceptor, this, whitePixel, new InputAvailability(true, true));
+            IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
             IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
 
             // Bind custom images as samplers (for texture() access to voxel_sampler, floodfill_sampler, etc.)
@@ -1879,10 +1880,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
         IrisSamplers.addLevelSamplers(customTextureSamplerInterceptor, this, whitePixel, availability);
 
-        if (!shadow) {
-            IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
-        }
-
+        IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
         IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
 
         IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
@@ -2052,9 +2050,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         }
 
         IrisSamplers.addLevelSamplers(customTextureSamplerInterceptor, this, whitePixel, new InputAvailability(hasTexture, hasLightmap));
-        if (!isShadowPass) {
-            IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
-        }
+        IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
         IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
         IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
         IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, customTextureManager.getIrisCustomTextures());
@@ -2651,6 +2647,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, flipped, renderTargets, false, this);
         IrisImages.addRenderTargetImages(builder, flipped, renderTargets);
         IrisSamplers.addLevelSamplers(customTextureSamplerInterceptor, this, whitePixel, new InputAvailability(true, true));
+        IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
         IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
         IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
         IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, customTextureManager.getIrisCustomTextures());
