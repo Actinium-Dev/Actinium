@@ -1,6 +1,9 @@
 package com.dhj.actinium.loading.fml.transformers;
 
+import com.google.common.collect.Maps;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import net.minecraft.entity.Entity;
+import net.minecraft.network.datasync.DataParameter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.objectweb.asm.ClassReader;
@@ -21,7 +24,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReadWriteLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -70,6 +76,38 @@ class EntityDataEntriesTransformerTest {
         final byte[] patched = writer.toByteArray();
         assertEquals(1, calls(patched, "<init>", patch));
         assertSame(patched, transformer.transform(patched));
+    }
+
+    @Test
+    void preservesAnIndexedLookupAndItsLockCleanupAcrossLoaderPasses() throws IOException {
+        final byte[] indexed = resource(IndexedLookup.class.getName());
+        assertSame(indexed, transformer.transform(indexed));
+        assertSame(indexed, transformer.transform(EntityDataEntriesTransformer.TARGET, null, indexed));
+    }
+
+    /** Mirrors a Core overwrite with both an indexed read and a boxed fallback inside the same lock. */
+    private static final class IndexedLookup {
+        private record DataEntry(Object value) {}
+        private final Map<Integer, DataEntry> entries = Maps.newHashMap();
+        private final ReadWriteLock lock = new ReentrantReadWriteLock();
+        private final DataEntry[] byId = new DataEntry[0];
+        private final Entity entity;
+
+        IndexedLookup(Entity entity) {
+            this.entity = entity;
+        }
+
+        DataEntry getEntry(DataParameter<?> key) {
+            lock.readLock().lock();
+            try {
+                int id = key.getId();
+                return id >= 0 && id < byId.length ? byId[id] : entries.get(id);
+            } catch (Throwable failure) {
+                throw new IllegalStateException("Metadata read failed for " + entity, failure);
+            } finally {
+                lock.readLock().unlock();
+            }
+        }
     }
 
     @Test

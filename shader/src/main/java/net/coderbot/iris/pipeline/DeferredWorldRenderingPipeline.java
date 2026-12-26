@@ -1474,6 +1474,14 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         return p != null ? p.getProgramId() : -1;
     }
 
+    /** A mod may redirect the draw target while retaining the current pass program. */
+    public boolean isActivePassFramebufferBound() {
+        final Pass pass = current;
+        if (pass == null) return false;
+        final GlFramebuffer target = isBeforeTranslucent ? pass.framebufferBeforeTranslucents : pass.framebufferAfterTranslucents;
+        return GLSMFramebuffer.getDrawFramebuffer() == target.getId();
+    }
+
     /**
      * Called when a mod overrides the GL program away from the active Iris pass
      */
@@ -2639,7 +2647,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, flipped, renderTargets, false, this);
         IrisImages.addRenderTargetImages(builder, flipped, renderTargets);
         IrisSamplers.addLevelSamplers(customTextureSamplerInterceptor, this, whitePixel, new InputAvailability(true, true));
-                IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
+        IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
         IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
         IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
         IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, customTextureManager.getIrisCustomTextures());

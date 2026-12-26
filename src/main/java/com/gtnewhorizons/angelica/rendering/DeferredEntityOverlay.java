@@ -46,7 +46,10 @@ public final class DeferredEntityOverlay {
 
     private static final int INITIAL_CAPACITY = 4;
 
-    private static final ObjectArrayList<LayerRule> LAYERS = new ObjectArrayList<>(2);
+    private static final LayerRule CREEPER_CHARGE = new LayerRule(LayerCreeperCharge.class,
+        entity -> entity instanceof EntityCreeper creeper && creeper.getPowered(), true);
+    private static final LayerRule WITHER_AURA = new LayerRule(LayerWitherAura.class,
+        entity -> entity instanceof EntityWither wither && wither.isArmored(), true);
     private static final ObjectArrayList<DeferredEntry> deferred = new ObjectArrayList<>(INITIAL_CAPACITY);
     private static final List<DeferredEntry> pool = new ObjectArrayList<>(INITIAL_CAPACITY);
 
@@ -55,29 +58,14 @@ public final class DeferredEntityOverlay {
     private static final Matrix4f RECORDED_MATRIX = new Matrix4f();
 
     private static boolean replaying;
-    private static ClassValue<LayerRule> layerRules = new LayerRules();
-    private static Class<?> lastLayerType;
-    private static LayerRule lastLayerRule;
-
-    static {
-        registerInactiveLayer(LayerCreeperCharge.class, entity -> entity instanceof EntityCreeper creeper && creeper.getPowered());
-        registerInactiveLayer(LayerWitherAura.class, entity -> entity instanceof EntityWither wither && wither.isArmored());
-    }
+    private static volatile LayerRules extensions;
 
     private DeferredEntityOverlay() {
     }
 
     /** Registers one deferred layer type. Subclasses of the registered type are deferred as well. */
-    public static void register(Class<? extends LayerRenderer<?>> layerType, LayerPredicate predicate) {
-        LAYERS.add(new LayerRule(layerType, predicate, false));
-        layerRules = new LayerRules();
-        lastLayerType = null;
-    }
-
-    private static void registerInactiveLayer(Class<? extends LayerRenderer<?>> layerType, LayerPredicate predicate) {
-        LAYERS.add(new LayerRule(layerType, predicate, true));
-        layerRules = new LayerRules();
-        lastLayerType = null;
+    public static synchronized void register(Class<? extends LayerRenderer<?>> layerType, LayerPredicate predicate) {
+        extensions = new LayerRules(extensions, new LayerRule(layerType, predicate, false));
     }
 
     /** Whether the given layer type is registered, so its layers may be deferred. */
@@ -327,19 +315,26 @@ public final class DeferredEntityOverlay {
     }
 
     private static LayerRule ruleFor(Class<?> layerType) {
-        if (lastLayerType == layerType) return lastLayerRule;
-        final LayerRule rule = layerRules.get(layerType);
-        lastLayerType = layerType;
-        lastLayerRule = rule;
-        return rule;
+        if (LayerCreeperCharge.class.isAssignableFrom(layerType)) return CREEPER_CHARGE;
+        if (LayerWitherAura.class.isAssignableFrom(layerType)) return WITHER_AURA;
+        final LayerRules custom = extensions;
+        return custom == null ? null : custom.get(layerType);
     }
 
+    /** Each registration publishes a fresh cache, including for misses inherited from an earlier rule set. */
     private static final class LayerRules extends ClassValue<LayerRule> {
+        private final LayerRule[] rules;
+
+        LayerRules(LayerRules previous, LayerRule added) {
+            final int size = previous == null ? 0 : previous.rules.length;
+            rules = new LayerRule[size + 1];
+            if (previous != null) System.arraycopy(previous.rules, 0, rules, 0, size);
+            rules[size] = added;
+        }
+
         @Override
         protected LayerRule computeValue(Class<?> type) {
-            final Object[] rules = LAYERS.elements();
-            for (int i = 0; i < LAYERS.size(); i++) {
-                final LayerRule rule = (LayerRule) rules[i];
+            for (LayerRule rule : rules) {
                 if (rule.layerType.isAssignableFrom(type)) return rule;
             }
             return null;

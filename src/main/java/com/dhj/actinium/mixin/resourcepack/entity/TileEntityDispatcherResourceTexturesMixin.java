@@ -25,7 +25,7 @@ public abstract class TileEntityDispatcherResourceTexturesMixin {
     private void actinium$blockEntityTextures(TileEntity tile, double x, double y, double z, float tick,
                                               int destroyStage, float alpha, Operation<Void> original) {
         try (var scope = ResourcePackEntities.enter(tile, destroyStage);
-             var models = new CemRenderContext(null, tick)) {
+             var models = CemRenderContext.enter(null, tick)) {
             original.call(tile, x, y, z, tick, destroyStage, alpha);
         }
     }

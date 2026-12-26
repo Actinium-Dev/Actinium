@@ -5,7 +5,6 @@ import com.gtnewhorizon.gtnhlib.client.renderer.vertex.DefaultVertexFormat;
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.api.tesr.TesrMeshSink;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
-import com.gtnewhorizons.angelica.glsm.GLSMEnable;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -87,7 +86,6 @@ public final class BeaconBeamMeshes {
         GLSMMatrices.glLoadIdentity();
         GLSMMatrices.glTranslatef(0.0F, (float) vOffset, 0.0F);
         GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
-        GLSMEnable.glDisable(GL11.GL_FOG);
         try {
             int yOffset = 0;
             for (int i = 0, n = segments.size(); i < n; i++) {
@@ -114,7 +112,6 @@ public final class BeaconBeamMeshes {
                 yOffset += height;
             }
         } finally {
-            GLSMEnable.glEnable(GL11.GL_FOG);
             GLSMMatrices.glMatrixMode(GL11.GL_TEXTURE);
             GLSMMatrices.glPopMatrix();
             GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
