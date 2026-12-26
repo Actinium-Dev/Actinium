@@ -20,8 +20,17 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class PropertiesPreprocessor {
+	private static final String FEATURE_DECLARATION_MARKER = "IRIS_LITERAL_FEATURE_DECLARATION_";
+	// A continued property can span physical lines, but CPP still needs to see directive lines.
+	private static final Pattern FEATURE_DECLARATION = Pattern.compile(
+		"(?m)^iris\\.features\\.(?:required|optional)(?=[ \\t:=]|$)"
+			+ "(?:[^\\\\\\n]++|\\\\(?:[^\\n]|\\n(?!#)|(?=\\n#)))*+");
+	private static final Pattern FEATURE_PLACEHOLDER = Pattern.compile(
+		"(?m)^\"" + FEATURE_DECLARATION_MARKER + "(\\d+)\"$");
 	// Derived from ShaderProcessor.glslPreprocessSource, which is derived from GlShader from Canvas, licenced under LGPL
 	public static String preprocessSource(String source, ShaderPackOptions shaderPackOptions, Iterable<StringPair> environmentDefines) {
 		return preprocessSource(source, shaderPackOptions, environmentDefines, RealtimeSettings.NONE);
@@ -51,7 +60,7 @@ public class PropertiesPreprocessor {
 		}
 		stringValues.forEach((name, value) -> macros.add(new StringPair(name, value)));
 
-		final ShaderDiskCache.Key cacheKey = PreprocessedSourceCache.key("properties-v2", source, macros);
+		final ShaderDiskCache.Key cacheKey = PreprocessedSourceCache.key("properties-v3", source, macros);
 		final String cached = PreprocessedSourceCache.get(cacheKey);
 		if (cached != null) {
 			return cached;
@@ -114,8 +123,17 @@ public class PropertiesPreprocessor {
 		PropertyCollectingListener listener = new PropertyCollectingListener();
 		preprocessor.setListener(listener);
 
-		// Voyager has whitespace after continuation markers. Preserve those markers for Properties.load.
-		source = cleanLines(source);
+		// Keep feature names literal even if a shader option has the same name, such as SSBO.
+		// Quoted placeholders still pass through the active #if branch in declaration order.
+		if (source.contains(FEATURE_DECLARATION_MARKER)) {
+			throw new IllegalArgumentException("Shader properties contain a reserved feature declaration marker");
+		}
+		final List<String> featureDeclarations = new ObjectArrayList<>();
+		source = FEATURE_DECLARATION.matcher(cleanLines(source)).replaceAll(match -> {
+			int index = featureDeclarations.size();
+			featureDeclarations.add(match.group());
+			return "\"" + FEATURE_DECLARATION_MARKER + index + "\"";
+		});
 		source = source.replace("\\", "IRIS_PASSTHROUGHBACKSLASH");
 
 		preprocessor.addInput(new StringLexerSource(source, true));
@@ -134,9 +152,10 @@ public class PropertiesPreprocessor {
 			Iris.logger.error("Properties pre-processing failed", e);
 		}
 
-		source = builder.toString();
-
-		return (listener.collectLines() + source).replace("IRIS_PASSTHROUGHBACKSLASH", "\\");
+		final String preprocessed = (listener.collectLines() + builder).replace("IRIS_PASSTHROUGHBACKSLASH", "\\");
+		if (featureDeclarations.isEmpty()) return preprocessed;
+		return FEATURE_PLACEHOLDER.matcher(preprocessed).replaceAll(match ->
+			Matcher.quoteReplacement(featureDeclarations.get(Integer.parseInt(match.group(1)))));
 	}
 
 	private static final String[] DIRECTIVE_PREFIXES = Arrays.stream(PreprocessorCommand.values())

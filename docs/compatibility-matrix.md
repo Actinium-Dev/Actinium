@@ -447,6 +447,14 @@ Windows 10、NVIDIA GeForce RTX 5070 Laptop GPU（驱动 610.74）。
 | Derivative Main                  | d24.4.14      | 部分    | 开启、景深（DoF）开关与重复 Apply、维度切换、重载；手持动态光照；普通草、单格花、双格高草与 Farmer's Future Delight 1.5.1 蓝色矢车菊摆动（2026-11-07 用户实机确认）。原版 ZIP 在 SDL GPU/Vulkan 下开启「初始化片元颜色输出」后天空绿线消失（2026-11-27 用户实机确认），见 [Derivative 兼容记录](compat/derivative.md) | 地形/实体/水/天空等完整场景清单与 Distant Horizons 组合未验证 | `fix/derivative-plant-materials`、`fix/sdl-fragment-output-init`（基于 `ce77eed97`） |
 | SEUS PTGI HRR                      | Test 2.1      | 无法启用 | -                                                              | 光影包不能成功开启 | `f261611`   |
 
+### Rethinking Voxels r0.1-beta9 的功能声明
+
+该包的 `shaders.properties` 要求 `CUSTOM_IMAGES`、`SSBO` 和 `COMPUTE_SHADERS`，GLSL 同时用 `SSBO` 作为包含保护宏。
+属性预处理曾把功能列表中的 `SSBO` 展开成 `1`。早期版本在遇到未知功能时重入重载，关闭仍在读取的 ZIP，随后读取 `block.properties` 时抛出 `ClosedFileSystemException`。
+
+修复后，`iris.features.required` 和 `iris.features.optional` 保留原始功能名，`#if` 分支与其他属性仍按原规则预处理。
+Windows、Java 25，基线 `30c06d0b`。原版 ZIP 的条目完整性和属性解析已通过校验，解析结果包含三项必需功能、六个自定义图像和一个 SSBO。回归测试覆盖同名宏、条件分支和重复声明。游戏内画面待复测。
+
 ### 光影包 SSBO 清零
 
 光影包首次分配 SSBO 或在窗口缩放后重建相对尺寸的 SSBO 时，
