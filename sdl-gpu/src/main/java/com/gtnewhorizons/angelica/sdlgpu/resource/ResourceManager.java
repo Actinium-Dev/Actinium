@@ -205,7 +205,7 @@ public final class ResourceManager {
     private final Int2ObjectOpenHashMap<TextureSamplerState> texSamplerStates = new Int2ObjectOpenHashMap<>();
     private final Int2ObjectOpenHashMap<TextureSamplerState> samplerObjectStates = new Int2ObjectOpenHashMap<>();
     private final Int2ObjectOpenHashMap<FboState> fboStates = new Int2ObjectOpenHashMap<>();
-    private final Int2ObjectOpenHashMap<ByteBuffer> pboStagingData = new Int2ObjectOpenHashMap<>();
+    private final Int2ObjectOpenHashMap<PboStaging> pboStagingData = new Int2ObjectOpenHashMap<>();
 
     private final SamplerCache samplerCache = new SamplerCache();
 
@@ -1008,7 +1008,7 @@ public final class ResourceManager {
     private volatile long lastTextureUploadSeq;
 
     public void deleteBuffer(int glId) {
-        final ByteBuffer droppedPboStaging;
+        final PboStaging droppedPboStaging;
         final ByteBuffer droppedPlainStaging;
         final PersistentMapping droppedPm;
         final boolean hadEboShadow;
@@ -1038,7 +1038,7 @@ public final class ResourceManager {
         }
         if (hadEboShadow) invalidateSplitCacheFor(glId);
         if (droppedPboStaging != null) {
-            memFree(droppedPboStaging);
+            memFree(droppedPboStaging.bytes());
         }
         if (droppedPlainStaging != null) {
             memFree(droppedPlainStaging);
@@ -1628,6 +1628,23 @@ public final class ResourceManager {
         arrayShadowWanted.remove(glId);
     }
 
+    public void stagePixelUnpackWrite(int glId, long offset, ByteBuffer data, PboStaging previous) {
+        final int length = data.remaining();
+        if (previous != null && previous.covers(offset, length)) {
+            ByteRegionCopy.copyByteRegion(data, data.position(), previous.bytes(), (int) (offset - previous.offset()), length);
+            putPboStaging(glId, previous.offset(), previous.bytes());
+            return;
+        }
+        ByteBuffer bytes = previous == null ? null : previous.bytes();
+        if (bytes == null || bytes.capacity() < length) {
+            memFree(bytes);
+            bytes = memAlloc(length);
+        }
+        bytes.clear().limit(length);
+        ByteRegionCopy.copyByteRegion(data, data.position(), bytes, 0, length);
+        putPboStaging(glId, offset, bytes);
+    }
+
     public EBOSplitScanner.EboSplit[] getOrScanSplits(int glId, int indexType, int sentinel) {
         if (!hasEboShadow(glId)) return null;
         final long version = getEboShadowVersion(glId);
@@ -1714,13 +1731,41 @@ public final class ResourceManager {
         } finally { rLock.unlock(); }
     }
 
-    public ByteBuffer putPboStaging(int bufferGlId, ByteBuffer buf) {
-        wLock.lock();
-        try { return pboStagingData.put(bufferGlId, buf); } finally { wLock.unlock(); }
+    /** A mapped range starts at its buffer offset. Only bytes below the limit belong to the current write. */
+    public record PboStaging(long offset, ByteBuffer bytes) {
+        boolean covers(long start, int length) {
+            return start >= offset && length >= 0 && start - offset <= bytes.limit() - length;
+        }
     }
-    public ByteBuffer getPboStaging(int bufferGlId) {
+
+    public boolean readPboStaging(int glId, long offset, ByteBuffer destination) {
         rLock.lock();
-        try { return pboStagingData.get(bufferGlId); } finally { rLock.unlock(); }
+        try {
+            final PboStaging staging = pboStagingData.get(glId);
+            final int length = destination.remaining();
+            if (staging == null || !staging.covers(offset, length)) return false;
+            destination.put(staging.bytes().slice((int) (offset - staging.offset()), length));
+            return true;
+        } finally { rLock.unlock(); }
+    }
+
+    public void putPboStaging(int glId, long offset, ByteBuffer bytes) {
+        wLock.lock();
+        try {
+            final PboStaging old = pboStagingData.put(glId, new PboStaging(offset, bytes));
+            if (old != null && old.bytes() != bytes) memFree(old.bytes());
+        } finally { wLock.unlock(); }
+    }
+
+    public PboStaging takePboStaging(int glId) {
+        if (fastRead() && !pboStagingData.containsKey(glId)) return null;
+        wLock.lock();
+        try { return pboStagingData.remove(glId); } finally { wLock.unlock(); }
+    }
+
+    public void dropPboStaging(int glId) {
+        final PboStaging staging = takePboStaging(glId);
+        if (staging != null) memFree(staging.bytes());
     }
 
     public static final int[] XFER_BUCKET_SIZES = { 4096, 16384, 65536, 262144, 1048576, 4194304 };
@@ -3094,7 +3139,7 @@ public final class ResourceManager {
         for (ByteBuffer bb : indirectShadows.values()) memFree(bb);
         indirectShadows.clear();
         arrayShadowWanted.clear();
-        for (ByteBuffer bb : pboStagingData.values()) memFree(bb);
+        for (PboStaging staging : pboStagingData.values()) memFree(staging.bytes());
         pboStagingData.clear();
         for (var iterator = FastutilIterators.fastIterator(persistentMappings); iterator.hasNext(); ) {
             var e = iterator.next();

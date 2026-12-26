@@ -6,9 +6,30 @@ import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL14;
+import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30;
 
 class NativeMipSamplingTest extends MipSamplingFixture {
+    @ParameterizedTest
+    @EnumSource(value = Stage.class, names = {"VERTEX", "FRAGMENT"})
+    void imageUnitsStartAtZeroUnlessAnExplicitBindingOverridesIt(Stage stage) {
+        int first = images(GL30.GL_R32F);
+        int second = texture(TARGET);
+        backend.texImage2D(TARGET, 0, GL30.GL_R32F, 1, 1, 0, GL11.GL_RED, GL11.GL_FLOAT,
+            BufferUtils.createByteBuffer(4).putFloat(.25f).flip());
+        sampledProgram(stage, "layout(r32f) readonly uniform image2D a; layout(r32f) readonly uniform image2D b; "
+            + "layout(binding=2, r32f) readonly uniform image2D c;",
+            "vec4(imageLoad(a, ivec2(0)).r, imageLoad(b, ivec2(0)).r, imageLoad(c, ivec2(0)).r, 1)");
+        try {
+            backend.bindImageTexture(0, first, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
+            backend.bindImageTexture(1, second, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
+            backend.bindImageTexture(2, second, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
+            assertSample(stage, .875f, .875f, .25f, 1);
+        } finally {
+            for (int unit = 0; unit <= 2; unit++) backend.bindImageTexture(unit, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
+        }
+    }
+
     @ParameterizedTest @EnumSource(Stage.class)
     void samplesColorRelativeToBaseAndClampsToMax(Stage stage) {
         images(GL30.GL_R32F);

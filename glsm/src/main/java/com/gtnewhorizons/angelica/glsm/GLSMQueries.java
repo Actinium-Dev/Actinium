@@ -89,7 +89,7 @@ public final class GLSMQueries {
         return switch (pname) {
             case GL11.GL_ALPHA_TEST -> ctx().alphaTest.isEnabled();
             case GL11.GL_AUTO_NORMAL -> ctx().autoNormalState.isEnabled();
-            case GL11.GL_BLEND -> ctx().blendMode.isEnabled();
+            case GL11.GL_BLEND -> GLSMEnable.isBufferBlendEnabled(ctx(), 0);
             case GL11.GL_COLOR_MATERIAL -> ctx().colorMaterial.isEnabled();
             case GL11.GL_COLOR_LOGIC_OP -> ctx().colorLogicOpState.isEnabled();
             case GL14.GL_COLOR_SUM -> ctx().colorSumState.isEnabled();
@@ -258,17 +258,17 @@ public final class GLSMQueries {
 
             case GL12.GL_LIGHT_MODEL_COLOR_CONTROL -> ctx().lightModel.colorControl;
 
-            case GL14.GL_BLEND_DST_ALPHA -> ctx().blendState.getDstAlpha();
-            case GL14.GL_BLEND_DST_RGB -> ctx().blendState.getDstRgb();
-            case GL14.GL_BLEND_SRC_ALPHA -> ctx().blendState.getSrcAlpha();
-            case GL14.GL_BLEND_SRC_RGB -> ctx().blendState.getSrcRgb();
+            case GL14.GL_BLEND_DST_ALPHA -> GLSMBlend.getBufferBlendFactor(ctx(), 0, pname);
+            case GL14.GL_BLEND_DST_RGB -> GLSMBlend.getBufferBlendFactor(ctx(), 0, pname);
+            case GL14.GL_BLEND_SRC_ALPHA -> GLSMBlend.getBufferBlendFactor(ctx(), 0, pname);
+            case GL14.GL_BLEND_SRC_RGB -> GLSMBlend.getBufferBlendFactor(ctx(), 0, pname);
             case GL14.GL_BLEND_EQUATION -> ctx().blendState.getEquationRgb();
             case GL20.GL_BLEND_EQUATION_ALPHA -> ctx().blendState.getEquationAlpha();
 
             // Legacy blend-factor aliases (GL_BLEND_SRC/GL_BLEND_DST) differ from the GL14 RGB
             // tokens and are rejected by the core-profile backend; map to the RGB factors.
-            case GL11.GL_BLEND_SRC -> ctx().blendState.getSrcRgb();
-            case GL11.GL_BLEND_DST -> ctx().blendState.getDstRgb();
+            case GL11.GL_BLEND_SRC -> GLSMBlend.getBufferBlendFactor(ctx(), 0, pname);
+            case GL11.GL_BLEND_DST -> GLSMBlend.getBufferBlendFactor(ctx(), 0, pname);
 
             case GL11.GL_LOGIC_OP_MODE -> ctx().logicOpMode.getValue();
             case GL11.GL_DRAW_BUFFER -> ctx().drawBuffer.getValue();

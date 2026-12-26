@@ -253,7 +253,7 @@ public final class ShaderManager {
     /** Applies coverage discard to an immediate depth echo. The native draw must preserve the bound program. */
     public void withDepthEchoCoverage(Runnable draw) {
         final Program program = currentProgram;
-        if (!active || program == null || !program.hasCoverMode() || RENDER_BACKEND.isSDLGPU()
+        if (!active || program == null || !program.hasCoverMode() || !RENDER_BACKEND.isOpenGL()
             || RENDER_BACKEND.getInteger(GL20.GL_CURRENT_PROGRAM) != program.getProgramId()) {
             draw.run();
             return;

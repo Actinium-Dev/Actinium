@@ -24,7 +24,7 @@ public final class BackendCaptureGraphicsImpl implements CaptureGraphics {
     @Override
     public boolean mark(String label) {
         RenderBackend backend = BackendManager.RENDER_BACKEND;
-        if (!backend.hasContextOnThread() || backend.isSDLGPU() || !backend.supportsDebugOutput()) return false;
+        if (!backend.hasContextOnThread() || !backend.isOpenGL() || !backend.supportsDebugOutput()) return false;
         backend.debugMessageInsert(GL43.GL_DEBUG_SOURCE_APPLICATION, GL43.GL_DEBUG_TYPE_MARKER, 0,
             GL43.GL_DEBUG_SEVERITY_NOTIFICATION, label);
         return true;
@@ -56,8 +56,8 @@ public final class BackendCaptureGraphicsImpl implements CaptureGraphics {
             "vertexArray", CaptureResources.reference("vertex_array", context.boundVAO),
             "arrayBuffer", CaptureResources.reference("buffer", context.boundVBO),
             "elementBuffer", CaptureResources.reference("buffer", context.vaos.boundEBO)));
-        result.put("driverQueries", !backend.isSDLGPU());
-        if (backend.isSDLGPU()) return result;
+        result.put("driverQueries", backend.isOpenGL());
+        if (!backend.isOpenGL()) return result;
         Map<String, Object> driver = driver(backend);
         result.put("driver", driver);
         List<Map<String, Object>> differences = new ArrayList<>();

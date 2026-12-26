@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.sampler;
 
+import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 
@@ -17,6 +18,20 @@ public final class SamplerLookup {
     public static int[] movedSamplerUnits(ShaderManager.ProgramObject prog, boolean fragment) {
         refresh(prog);
         return fragment ? prog.fragmentMovedSamplerUnits : prog.vertexMovedSamplerUnits;
+    }
+
+    static int imageSlotUnit(ShaderManager.ProgramObject prog, boolean fragment, int slot) {
+        if ((fragment ? prog.fragmentImageIsMovedSampler : prog.vertexImageIsMovedSampler)[slot]) {
+            return movedSamplerUnits(prog, fragment)[slot];
+        }
+        final String name = (fragment ? prog.fragmentImageNames : prog.vertexImageNames).get(slot);
+        return prog.imageTextureUnits.getOrDefault(name, 0);
+    }
+
+    public static int imageSlotTexture(ContextState st, ShaderManager.ProgramObject prog, boolean fragment, int slot) {
+        final int unit = imageSlotUnit(prog, fragment, slot);
+        if ((fragment ? prog.fragmentImageIsMovedSampler : prog.vertexImageIsMovedSampler)[slot]) return st.boundTexture(unit);
+        return unit >= 0 && unit < ContextState.MAX_IMAGE_UNITS ? st.boundStorageTextureByUnit[unit] : 0;
     }
 
     private static void refresh(ShaderManager.ProgramObject prog) {

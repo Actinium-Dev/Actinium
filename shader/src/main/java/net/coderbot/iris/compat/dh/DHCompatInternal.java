@@ -12,6 +12,8 @@ import net.coderbot.iris.gl.texture.DepthBufferFormat;
 import net.coderbot.iris.gl.texture.DepthCopyStrategy;
 import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
 import net.coderbot.iris.rendertarget.DepthTexture;
+import net.coderbot.iris.rendertarget.IRenderTargetExt;
+import net.coderbot.iris.rendertarget.WorldViewBridge;
 import net.coderbot.iris.shaderpack.CloudSetting;
 import net.coderbot.iris.shaderpack.ProgramSource;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
@@ -45,6 +47,9 @@ public class DHCompatInternal {
     private int depthWidth;
     private int depthHeight;
     private long depthGeneration;
+    private IRenderTargetExt depthTarget;
+    private int depthVersion;
+    private boolean opaqueDepthCopied;
 
     public DHCompatInternal(DeferredWorldRenderingPipeline pipeline, boolean dhShadowEnabled) {
         this.pipeline = pipeline;
@@ -149,6 +154,7 @@ public class DHCompatInternal {
         if (depthTex <= 0 || width <= 0 || height <= 0) {
             throw new IllegalStateException("DH reported an invalid depth texture or extent: " + depthTex + " at " + width + "x" + height);
         }
+        opaqueDepthCopied = false;
         boolean resized = depthWidth != width || depthHeight != height;
         if (resized) {
             DepthTexture replacement = new DepthTexture(width, height, DepthBufferFormat.DEPTH32F);
@@ -187,6 +193,8 @@ public class DHCompatInternal {
             GLSMAttribStack.glPopAttrib();
             dhTerrainFramebuffer.bind();
         }
+        depthTarget = (IRenderTargetExt) WorldViewBridge.framebuffer();
+        depthVersion = depthTarget.iris$getDepthBufferVersion();
     }
 
     public void clear() {
@@ -225,6 +233,8 @@ public class DHCompatInternal {
         dhWaterFramebuffer = null;
         dhShadowFramebuffer = null;
         storedDepthTex = -1;
+        depthTarget = null;
+        opaqueDepthCopied = false;
         depthWidth = depthHeight = 0;
 
         dhTerrainFramebufferWrapper = null;
@@ -264,8 +274,17 @@ public class DHCompatInternal {
         return storedDepthTex;
     }
 
+    IRenderTargetExt getDepthTarget() {
+        return depthGeneration == LodRendererEvents.textureGeneration() ? depthTarget : null;
+    }
+
+    int getCachedDepthBufferVersion() {
+        return depthVersion;
+    }
+
     void copyOpaqueDepth() {
         depthCopy.copy(depthSource, storedDepthTex, null, depthTexNoTranslucent.getTextureId(), depthWidth, depthHeight);
+        opaqueDepthCopied = true;
     }
 
     public GlFramebuffer getTranslucentFB() {
@@ -277,7 +296,7 @@ public class DHCompatInternal {
     }
 
     public int getDepthTexNoTranslucent() {
-        if (depthTexNoTranslucent == null) return 0;
+        if (!opaqueDepthCopied) return 0;
 
         return depthTexNoTranslucent.getTextureId();
     }

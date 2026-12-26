@@ -84,9 +84,10 @@ final class DhRenderer {
         return requested == enabled && (!HAS_RENDER_DEFINITIONS || Definition.active(pass) == enabled);
     }
 
-    static int blockAtlas() {
+    static int blockAtlas(int whitePixel) {
         // The proxy caches the ID before DH uploads tiles and potentially replaces the texture.
-        return GlBlockTextureAtlas.INSTANCE.getTextureId();
+        int atlas = HAS_RENDER_DEFINITIONS ? GlBlockTextureAtlas.INSTANCE.getTextureId() : 0;
+        return atlas > 0 ? atlas : whitePixel;
     }
 
     // Only load the native OpenGL definition on DH API 7.3+, after DH has bound its mod accessors.

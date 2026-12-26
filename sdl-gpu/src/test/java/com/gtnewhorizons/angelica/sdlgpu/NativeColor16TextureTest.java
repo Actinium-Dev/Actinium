@@ -39,6 +39,9 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_SAMPLER;
 
 @Tag("sdl-gpu-device")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -116,6 +119,17 @@ class NativeColor16TextureTest {
             backend.deleteTextures(texture);
         }
         assertNull(resources.getTextureMeta(texture));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {GL30.GL_R32I, GL30.GL_R32UI})
+    void integerSamplingPolicyMatchesAllocatedTextureUsage(int internalFormat) {
+        int id = texture(GL11.GL_TEXTURE_2D);
+        backend.textureStorage2D(id, 1, internalFormat, 2, 1);
+        int usage = backend.getResourceManager().getTextureMeta(id).usage();
+        assertEquals(RenderSystem.supportsIntegerTextureSampling(), (usage & SDL_GPU_TEXTUREUSAGE_SAMPLER) != 0);
+        int storageReads = SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;
+        assertEquals(storageReads, usage & storageReads);
     }
 
     private int texture(int target) {

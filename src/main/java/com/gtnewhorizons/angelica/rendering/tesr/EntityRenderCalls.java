@@ -2,6 +2,8 @@ package com.gtnewhorizons.angelica.rendering.tesr;
 
 import com.dhj.actinium.debug.MinecraftRenderCaptures;
 import com.dhj.actinium.render.world.DynamicMotion;
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
+import com.gtnewhorizons.angelica.glsm.StateSet;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import com.dhj.actinium.mixinterface.features.iris.LivingEntityLayerAccess;
 import com.dhj.actinium.mixinterface.features.iris.RenderManagerBoundsAccess;
@@ -12,7 +14,9 @@ import com.gtnewhorizons.angelica.rendering.DeferredEntityOverlay;
 import com.gtnewhorizons.angelica.rendering.items.DroppedItemInstancer;
 import net.coderbot.iris.apiimpl.IrisApiV0Impl;
 import net.coderbot.iris.debug.ShaderRegressionDebug;
+import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
 import net.coderbot.iris.layer.GbufferPrograms;
+import net.coderbot.iris.layer.PassOverride;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.coderbot.iris.uniforms.EntityIdHelper;
@@ -27,6 +31,8 @@ import net.minecraft.entity.item.EntityItem;
 
 /** Executes entity draw calls with primitive arguments and balanced shader and batch state. */
 public final class EntityRenderCalls {
+    private static final PassOverride LIGHTNING = PassOverride.of(SpecialCondition.LIGHTNING, null, WorldRenderingPhase.ENTITIES);
+
     private enum Draw {
         MODEL, EFFECTS, MULTIPASS, BOUNDS
     }
@@ -176,7 +182,20 @@ public final class EntityRenderCalls {
 
     static void drawRenderer(Render<?> renderer, Entity entity, double x, double y, double z,
                               float yaw, float partialTicks) {
-        if (renderer instanceof RenderEntityItem && entity instanceof EntityItem item) {
+        if (EntityIdHelper.isLightningBolt(entity) && IrisApiV0Impl.INSTANCE.isRenderingShadowPass()) {
+            // RenderLightningBolt changes lighting, texturing and additive blending even on the shadow pass.
+            final int depth = GLSMAttribStack.pushState(StateSet.BATCH);
+            try {
+                LIGHTNING.apply();
+                try {
+                    invokeRenderer(renderer, entity, x, y, z, yaw, partialTicks);
+                } finally {
+                    LIGHTNING.clear();
+                }
+            } finally {
+                GLSMAttribStack.popStateTo(depth);
+            }
+        } else if (renderer instanceof RenderEntityItem && entity instanceof EntityItem item) {
             ItemIdManager.setItemId(item.getItem());
             DroppedItemInstancer.enterScope(item);
             try {

@@ -27,7 +27,8 @@ public final class GLSMHooks {
     /** Optional host-owned observer for diagnostics at the native draw boundary. */
     public static DrawCallObserver drawCallObserver;
     public static ShaderWorkSubmitter shaderWorkSubmitter;
-    public static ShaderTransformPostProcessor postTransformProcessor;
+    /** Receives final shader pack sources for backend compilation on the transform workers. */
+    public static volatile ShaderTransformPostProcessor postTransformProcessor;
     /** Host program that widens lines for shader-pack draws, used instead of the FFP line-quad path. */
     public static LineDrawHandler lineDrawHandler;
     /** Host callback run after a shader pack reload, when caches derived from the previous pack's programs are stale. */

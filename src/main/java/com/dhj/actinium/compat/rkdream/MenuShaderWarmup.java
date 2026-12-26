@@ -1,7 +1,7 @@
 package com.dhj.actinium.compat.rkdream;
 
 import com.gtnewhorizons.angelica.glsm.CompatShaderTransformer;
-import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.threading.AngelicaWorkers;
 import net.minecraftforge.fml.common.Loader;
@@ -22,7 +22,7 @@ public final class MenuShaderWarmup {
     /** Called once from client initialization after the shader cache has selected its generation. */
     public static void start() {
         if (!Loader.isModLoaded("rkdream_core") || !ShaderManager.isEnabled()
-                || BackendManager.RENDER_BACKEND.isSDLGPU()) return;
+                || RenderSystem.requiresSpirvShaders()) return;
         try {
             AngelicaWorkers.run(() -> {
                 boolean vertex = prepare("vert", false);

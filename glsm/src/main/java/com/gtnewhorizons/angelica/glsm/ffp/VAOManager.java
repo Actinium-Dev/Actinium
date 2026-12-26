@@ -4,6 +4,7 @@ import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFlags;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement.Usage;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
@@ -901,8 +902,7 @@ public final class VAOManager {
             GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, clientArraysVBO);
 
             try {
-                // SDL GPU tracks writes per buffer, so reusing a drawn buffer interrupts the render pass.
-                if (requiredBytes > clientArraysVBOCapacity - clientArraysVBOWriteOffset || RENDER_BACKEND.isSDLGPU()) {
+                if (requiredBytes > clientArraysVBOCapacity - clientArraysVBOWriteOffset || RenderSystem.prefersUnorderedBufferWrites()) {
                     int capacity = Math.max(4096, clientArraysVBOCapacity);
                     while (capacity < requiredBytes) capacity = (int) Math.min(2L * capacity, Integer.MAX_VALUE);
                     RENDER_BACKEND.bufferData(GL15.GL_ARRAY_BUFFER, capacity, GL15.GL_STREAM_DRAW);

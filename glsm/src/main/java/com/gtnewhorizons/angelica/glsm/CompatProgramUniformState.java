@@ -17,12 +17,13 @@ final class CompatProgramUniformState extends GenerationTrackedState {
     private static final int COLOR = 4;
     private static final int LIGHTING = 5;
     private static final int CLIP_PLANE = 6;
+    private static final int TEX_COORD = 7;
 
     private final int[] locations;
     private volatile boolean valid = true;
 
     CompatProgramUniformState(int[] locations) {
-        super(7);
+        super(TEX_COORD + 1);
         this.locations = locations;
     }
 
@@ -99,5 +100,14 @@ final class CompatProgramUniformState extends GenerationTrackedState {
     void markClipPlaneUploaded(int generation) {
         if (!valid) return;
         markUploaded(CLIP_PLANE, generation);
+    }
+
+    boolean needsTexCoordUpload(int generation) {
+        return needsUpload(TEX_COORD, generation);
+    }
+
+    void markTexCoordUploaded(int generation) {
+        if (!valid) return;
+        markUploaded(TEX_COORD, generation);
     }
 }
