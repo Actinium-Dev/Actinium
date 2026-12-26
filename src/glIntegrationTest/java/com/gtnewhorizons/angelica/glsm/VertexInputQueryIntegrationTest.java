@@ -35,12 +35,11 @@ class VertexInputQueryIntegrationTest extends GLStateManagerIntegrationFixture {
         final int binding = 3;
         final int position = 1;
         final int material = 2;
-        final long offset = (1L << 54) + 3;
         try {
             GLSMVertexInput.glBindVertexArray(firstVao);
             GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, buffer);
             GLSMBuffers.glBufferData(GL15.GL_ARRAY_BUFFER, 128, GL15.GL_STATIC_DRAW);
-            GLSMVertexInput.glBindVertexBuffer(binding, buffer, offset, 32);
+            GLSMVertexInput.glBindVertexBuffer(binding, buffer, 16, 32);
             GLSMVertexInput.glVertexAttribFormat(position, 3, GL11.GL_FLOAT, false, 4);
             GLSMVertexInput.glVertexAttribIFormat(material, 1, GL11.GL_UNSIGNED_INT, 20);
             GLSMVertexInput.glVertexAttribBinding(position, binding);
@@ -48,6 +47,10 @@ class VertexInputQueryIntegrationTest extends GLStateManagerIntegrationFixture {
             GLSMVertexInput.glVertexBindingDivisor(binding, 2);
 
             assertEquals(GL32.glGetInteger64i(GL43.GL_VERTEX_BINDING_OFFSET, binding), GLSMQueries.glGetInteger64i(GL43.GL_VERTEX_BINDING_OFFSET, binding));
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            // Some drivers truncate offsets beyond the buffer. Check the full cached value independently.
+            final long offset = (1L << 54) + 3;
+            GLSMVertexInput.glBindVertexBuffer(binding, buffer, offset, 32);
             final LongBuffer values = BufferUtils.createLongBuffer(2);
             values.position(1);
             GLSMQueries.glGetInteger64i_v(GL43.GL_VERTEX_BINDING_OFFSET, binding, values);
