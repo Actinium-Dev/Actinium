@@ -16,11 +16,9 @@ public final class StorageBufferBinder {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
 
     private final ResourceManager resourceManager;
-    private final ShaderManager shaderManager;
 
-    public StorageBufferBinder(ResourceManager resourceManager, ShaderManager shaderManager) {
+    public StorageBufferBinder(ResourceManager resourceManager) {
         this.resourceManager = resourceManager;
-        this.shaderManager = shaderManager;
     }
 
     public void bindStorageBuffers(long renderPass, ContextState st, long bindCb) {
@@ -30,7 +28,7 @@ public final class StorageBufferBinder {
             && bindCb == st.lastAppliedStorageBufCb) {
             return;
         }
-        final ShaderManager.ProgramObject prog = shaderManager.getProgram(st.boundProgram);
+        final ShaderManager.ProgramObject prog = st.boundProgramObj;
         if (prog == null || !prog.linked) {
             bindFallbackForStage(renderPass, st, true);
             bindFallbackForStage(renderPass, st, false);

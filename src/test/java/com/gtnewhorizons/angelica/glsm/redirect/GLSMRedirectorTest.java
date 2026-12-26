@@ -1,6 +1,8 @@
 package com.gtnewhorizons.angelica.glsm.redirect;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.MethodVisitor;
@@ -12,7 +14,6 @@ import org.objectweb.asm.tree.MethodNode;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 
 /**
  * Verifies that the GLSM redirector rewrites vanilla
@@ -465,6 +466,25 @@ class GLSMRedirectorTest {
         };
         for (String[] c : cases) {
             assertRedirectedToGlsm(c[0], c[1], c[2], c[3]);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "GL11, glTexImage1D, IIIIIII",
+        "GL11, glTexImage2D, IIIIIIII",
+        "GL12, glTexImage3D, IIIIIIIII",
+        "GL11, glTexSubImage1D, IIIIII",
+        "GL11, glTexSubImage2D, IIIIIIII",
+        "GL12, glTexSubImage3D, IIIIIIIIII"
+    })
+    void redirectsTextureUploadsWithoutChangingPixelArguments(String glClass, String method, String parameters) {
+        String owner = "org/lwjgl/opengl/" + glClass;
+        for (String pixels : new String[]{"Ljava/nio/ByteBuffer;", "Ljava/nio/ShortBuffer;", "Ljava/nio/IntBuffer;",
+                "Ljava/nio/FloatBuffer;", "Ljava/nio/DoubleBuffer;", "J"}) {
+            String descriptor = "(" + parameters + pixels + ")V";
+            assertRedirectedToGlsm(owner, method, descriptor, method);
+            assertRedirectedToGlsm(owner + "C", method, descriptor, method);
         }
     }
 

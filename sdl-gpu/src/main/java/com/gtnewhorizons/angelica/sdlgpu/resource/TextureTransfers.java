@@ -40,15 +40,20 @@ public final class TextureTransfers {
         final ResourceManager.TextureMeta meta = resources.getTextureMeta(texture);
         final long handle = resources.getTextureHandle(texture);
         if (meta == null || handle == 0L) throw new IllegalStateException("Texture " + texture + " has no storage");
+        final int sliceBytes = CompressedTextureFormats.isCompressedSdl(meta.sdlFormat())
+            ? CompressedTextureFormats.byteSize(meta.glFormat(), width, height, 1)
+            : Math.multiplyExact(Math.multiplyExact(width, height), PixelOps.sdlFormatTexelBytes(meta.sdlFormat()));
+        final int size = Math.multiplyExact(sliceBytes, depth);
+        if (bytes.remaining() < size) throw new IllegalArgumentException("Texture upload needs " + size + " source bytes");
         final long copyPass = frames.ensureCopyPass();
         if (copyPass == 0L) throw new IllegalStateException("Texture upload requires an active frame");
         resources.flushBatchedUploads(copyPass);
-        final long transfer = createTransfer(device, bytes.remaining(), SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD);
+        final long transfer = createTransfer(device, size, SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD);
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            final ByteBuffer mapped = SDL_MapGPUTransferBuffer(device.getDevice(), transfer, false, bytes.remaining());
+            final ByteBuffer mapped = SDL_MapGPUTransferBuffer(device.getDevice(), transfer, false, size);
             if (mapped == null) throw failure("map texture upload buffer");
             try {
-                MemoryUtilities.memCopy(bytes, mapped);
+                ByteRegionCopy.copyByteRegion(bytes, bytes.position(), mapped, 0, size);
             } finally {
                 SDL_UnmapGPUTransferBuffer(device.getDevice(), transfer);
             }
@@ -56,7 +61,6 @@ public final class TextureTransfers {
             final SDL_GPUTextureRegion destination = SDL_GPUTextureRegion.calloc(stack).texture(handle).mip_level(level)
                 .x(x).y(y).w(width).h(height);
             if (layered(meta.glTarget())) {
-                final int sliceBytes = bytes.remaining() / depth;
                 for (int layer = 0; layer < depth; layer++) {
                     source.offset(layer * sliceBytes);
                     destination.layer(z + layer).z(0).d(1);

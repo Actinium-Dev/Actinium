@@ -36,7 +36,7 @@ public final class PipelineStore {
     /** Supplies shader variants for vertex formats that require integer-to-float conversion. */
     public interface VertexVariantResolver {
         /** Returns a cached or newly compiled variant matching the supplied attribute layout. */
-        ShaderManager.VertexVariant resolve(int program, long key, List<UscaledRetype.Attrib> attribs);
+        ShaderManager.VertexVariant resolve(int program, ShaderManager.ProgramObject executable, long key, List<UscaledRetype.Attrib> attribs);
     }
 
     private volatile VertexVariantResolver vertexVariantResolver;

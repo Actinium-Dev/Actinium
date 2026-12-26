@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.sdlgpu.sampler;
 
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
+import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager.FrameState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FormatMap;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.TextureSamplerState;
@@ -21,6 +22,7 @@ import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUVertexSamplers;
 import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUVertexStorageTextures;
 import static org.lwjgl.sdl.SDLGPU.SDL_CreateGPUSampler;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COMPAREOP_INVALID;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_SAMPLER;
 
 public final class SamplerBinder {
 
@@ -28,13 +30,11 @@ public final class SamplerBinder {
 
     private final Device device;
     private final ResourceManager resourceManager;
-    private final ShaderManager shaderManager;
     private final SamplerCache.Factory samplerFactory = this::createSamplerForKey;
 
-    public SamplerBinder(Device device, ResourceManager resourceManager, ShaderManager shaderManager) {
+    public SamplerBinder(Device device, ResourceManager resourceManager) {
         this.device = device;
         this.resourceManager = resourceManager;
-        this.shaderManager = shaderManager;
     }
 
     private SampledTextureViews views;
@@ -43,11 +43,32 @@ public final class SamplerBinder {
         this.views = views;
     }
 
-    public void prepareGraphics(ContextState st) {
-        if (views != null) views.prepareGraphics(st, st.boundProgramObj);
+    public boolean requiresSeparateSamplerLayout() {
+        return device.isVulkan();
+    }
+
+    public void prepareGraphics(ContextState st, FrameState frame) {
+        final var program = st.boundProgramObj;
+        if (program == null || !program.linked) return;
+        if (requiresSeparateSamplerLayout() && (frame.renderPass == 0 || st.lastAppliedRenderPassGen != frame.renderPassGeneration
+            || st.boundProgram != st.lastAppliedSamplerProgram || st.samplerBindGen != st.lastAppliedSamplerBindGen)) {
+            for (int unit : SamplerLookup.resolvedUnits(program, false)) promoteTexture(st, st.boundTexture(unit));
+            for (int unit : SamplerLookup.resolvedUnits(program, true)) promoteTexture(st, st.boundTexture(unit));
+        }
+        if (views != null) views.prepareGraphics(st, program);
+    }
+
+    private void promoteTexture(ContextState st, int id) {
+        if (id == 0 || !requiresSeparateSamplerLayout()) return;
+        final var meta = resourceManager.getTextureMeta(id);
+        // Integer samplers use SDL storage slots after IntegerSampledImages.split.
+        if (meta == null || (meta.usage() & SDL_GPU_TEXTUREUSAGE_SAMPLER) != 0 || ResourceManager.isIntegerFormat(meta.sdlFormat())) return;
+        final long before = resourceManager.getTextureHandle(id);
+        if (resourceManager.ensureTextureUsage(id, SDL_GPU_TEXTUREUSAGE_SAMPLER) != before) st.samplerBindGen++;
     }
 
     public void prepareTexture(ContextState st, int id) {
+        promoteTexture(st, id);
         if (views != null) views.prepare(st, id);
     }
 
@@ -120,7 +141,7 @@ public final class SamplerBinder {
         final long fallbackTexture = resourceManager.getOrCreateFallbackTexture();
         if (fallbackTexture == 0) return;
 
-        final ShaderManager.ProgramObject prog = shaderManager.getProgram(st.boundProgram);
+        final ShaderManager.ProgramObject prog = st.boundProgramObj;
         if (prog == null || !prog.linked) {
             bindFallbackForStage(renderPass, st, fallbackTexture, true);
             bindFallbackForStage(renderPass, st, fallbackTexture, false);

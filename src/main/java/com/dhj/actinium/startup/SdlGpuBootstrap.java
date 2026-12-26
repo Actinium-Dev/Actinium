@@ -1,15 +1,18 @@
 package com.dhj.actinium.startup;
 
 import com.dhj.actinium.runtime.ActiniumRuntime;
-import com.gtnewhorizons.angelica.glsm.backend.BackendOptions;
-import com.gtnewhorizons.angelica.glsm.backend.BackendStartGuard;
 import com.gtnewhorizons.angelica.config.SystemProperties;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.backend.BackendOptions;
+import com.gtnewhorizons.angelica.glsm.backend.BackendStartGuard;
+import com.gtnewhorizons.angelica.glsm.backend.MacVulkanDriver;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.loading.DependencyVerifier;
 import com.gtnewhorizons.angelica.glsm.loading.DependencyVerifier.Check;
 import com.gtnewhorizons.angelica.sdlgpu.SDLGPUGate;
 import com.gtnewhorizons.angelica.sdlgpu.SDLGPUDisplayBridge;
+import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
+import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions.MacVulkanDriverChoice;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.LWJGLException;
@@ -18,7 +21,6 @@ import org.lwjgl.opengl.Drawable;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.PixelFormat;
 import org.lwjgl.opengl.SharedDrawable;
-import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
 
 import java.io.File;
 import java.io.IOException;
@@ -59,9 +61,10 @@ public final class SdlGpuBootstrap {
         initialized = true;
         var options = ActiniumRuntime.options();
         var advanced = options.advanced;
+        String guardDriver = BackendOptions.sdlGpuDriver(advanced.renderBackendDriver);
+        if (MacVulkanDriver.MACOS) guardDriver += "/" + advanced.macVulkanDriver.name();
         boolean guardTripped = BackendStartGuard.begin(new File("config/actinium"), advanced.renderBackendSdlGpu,
-            SystemProperties.SDL_GPU_OVERRIDE != null, SDLGPUGate.REQUIREMENTS_REVISION,
-            BackendOptions.sdlGpuDriver(advanced.renderBackendDriver));
+            SystemProperties.SDL_GPU_OVERRIDE != null, SDLGPUGate.REQUIREMENTS_REVISION, guardDriver);
         if (guardTripped) {
             advanced.renderBackendSdlGpu = false;
             try {
@@ -70,8 +73,8 @@ public final class SdlGpuBootstrap {
                 LOGGER.error("Could not save the OpenGL backend selection after repeated SDL startup failures", failure);
             }
         }
-        BackendOptions.latch(advanced.renderBackendSdlGpu, advanced.renderBackendDriver, advanced.glVersion,
-            advanced.sdlGpuPrecisePosition);
+        BackendOptions.latch(advanced.renderBackendSdlGpu, advanced.renderBackendDriver, advanced.macVulkanDriver.driver(),
+            advanced.glVersion, advanced.sdlGpuPrecisePosition);
         GLSMConfig.sdlGpuDebug = options.debug.enableLwjglDebug();
         GLSMConfig.sdlGpuFramesInFlight = advanced.sdlGpuFramesInFlight;
         GLSMConfig.sdlGpuPresenterThread = advanced.sdlGpuPresenterThread;
@@ -121,11 +124,11 @@ public final class SdlGpuBootstrap {
         GLStateManager.glClear(GL11.GL_COLOR_BUFFER_BIT);
     }
 
-    record StartupSettings(boolean sdlGpu, String driver, int glVersion, int framesInFlight, boolean presenterThread,
-                           boolean initializeFragmentOutputs, boolean precisePosition) {
+    record StartupSettings(boolean sdlGpu, String driver, MacVulkanDriverChoice macVulkanDriver, int glVersion,
+                           int framesInFlight, boolean presenterThread, boolean initializeFragmentOutputs, boolean precisePosition) {
         static StartupSettings capture(SodiumGameOptions.AdvancedSettings options) {
-            return new StartupSettings(options.renderBackendSdlGpu, options.renderBackendDriver, options.glVersion,
-                options.sdlGpuFramesInFlight, options.sdlGpuPresenterThread, options.sdlGpuInitializeFragmentOutputs,
+            return new StartupSettings(options.renderBackendSdlGpu, options.renderBackendDriver, options.macVulkanDriver,
+                options.glVersion, options.sdlGpuFramesInFlight, options.sdlGpuPresenterThread, options.sdlGpuInitializeFragmentOutputs,
                 options.sdlGpuPrecisePosition);
         }
 

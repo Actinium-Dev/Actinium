@@ -197,6 +197,11 @@ public final class ContextState {
 
     public UniformStaging uniformStaging(ShaderManager.ProgramObject prog) {
         if (prog == stagingProg) return currentUniformStaging;
+        return loadUniformStaging(prog);
+    }
+
+    // Program release can remove another executable from this map on a shared context's thread.
+    private synchronized UniformStaging loadUniformStaging(ShaderManager.ProgramObject prog) {
         UniformStaging us = uniformStagingByProgram.get(prog);
         if (us == null) {
             us = new UniformStaging();
@@ -208,12 +213,21 @@ public final class ContextState {
         return us;
     }
 
-    public void releaseUniformStaging(ShaderManager.ProgramObject prog) {
+    public synchronized void releaseUniformStaging(ShaderManager.ProgramObject prog) {
         final UniformStaging us = uniformStagingByProgram.remove(prog);
         if (us != null) us.free();
         lastPushedCbVs = 0;
         lastPushedCbFs = 0;
         if (stagingProg == prog) { stagingProg = null; currentUniformStaging = null; }
+    }
+
+    /** A context can retire while its programs are still in use on other threads. */
+    public synchronized void releaseAllUniformStaging() {
+        for (UniformStaging staging : uniformStagingByProgram.values()) staging.free();
+        uniformStagingByProgram.clear();
+        stagingProg = null;
+        currentUniformStaging = null;
+        for (UniformBlockState block : uniformBlocks) block.free();
     }
 
     public static final class UniformBlockState {
@@ -324,12 +338,14 @@ public final class ContextState {
 
     public boolean computeBatchRequested;
     public long computeBatchPass;
-    public int computeBatchProgram;
+    public ShaderManager.ProgramObject computeBatchProgram;
     public int computeBatchRwBufCount = -1;
     public int computeBatchRwTexCount = -1;
     public final long[] computeBatchRwBufs = new long[MAX_INDEXED_BUFFERS];
     public final long[] computeBatchRwTexs = new long[MAX_IMAGE_UNITS];
     public final int[] computeBatchRwTexLevels = new int[MAX_IMAGE_UNITS];
+    public final int[] computeAliasImageBySampler = new int[MAX_SAMPLERS];
+    public final int[] computeAliasFormatByImage = new int[MAX_IMAGE_UNITS];
 
     public final MappedRange mappingScratch = new MappedRange();
 
@@ -459,6 +475,17 @@ public final class ContextState {
         lastBoundEboHandle = 0;
         lastBoundEboIndexSize = -1;
         lastBoundEboOffset = 0;
+        invalidateProgramBindings();
+        pipeline.markInputDirty();
+        pipeline.markOutputDirty();
+        pipeline.markShaderDirty();
+        currentVao.invalidateInputHash();
+        needsSeed = true;
+    }
+
+    /** A new executable can reuse a GL name while changing every reflected resource slot. */
+    public void invalidateProgramBindings() {
+        lastPreparedMovedSamplerProgram = null;
         lastAppliedSamplerBindGen = -1;
         lastAppliedSamplerProgram = 0;
         lastAppliedSamplerCb = 0;
@@ -487,10 +514,5 @@ public final class ContextState {
         lastPushedProgramFs = -1;
         lastPushedUboGenVs = -1;
         lastPushedUboGenFs = -1;
-        pipeline.markInputDirty();
-        pipeline.markOutputDirty();
-        pipeline.markShaderDirty();
-        currentVao.invalidateInputHash();
-        needsSeed = true;
     }
 }

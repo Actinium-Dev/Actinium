@@ -65,13 +65,13 @@ public final class GeometryProgram implements AutoCloseable {
         computeProgram = shaders.createProgram();
         rasterProgram = shaders.createProgram();
         try {
-            attach(vertexComputeProgram, GL43.GL_COMPUTE_SHADER, computeVertex, "vertex compute");
-            link(vertexComputeProgram, "vertex compute");
-            attach(computeProgram, GL43.GL_COMPUTE_SHADER, plan.computeSource(), "geometry compute");
-            link(computeProgram, "geometry compute");
-            attach(rasterProgram, GL20.GL_VERTEX_SHADER, rasterVertex, "raster vertex");
-            attach(rasterProgram, GL20.GL_FRAGMENT_SHADER, rasterFragment, "raster fragment");
-            link(rasterProgram, "raster");
+            int vertex = attach(vertexComputeProgram, GL43.GL_COMPUTE_SHADER, computeVertex, "vertex compute");
+            link(vertexComputeProgram, "vertex compute", vertex);
+            int geometry = attach(computeProgram, GL43.GL_COMPUTE_SHADER, plan.computeSource(), "geometry compute");
+            link(computeProgram, "geometry compute", geometry);
+            int vertexShader = attach(rasterProgram, GL20.GL_VERTEX_SHADER, rasterVertex, "raster vertex");
+            int fragmentShader = attach(rasterProgram, GL20.GL_FRAGMENT_SHADER, rasterFragment, "raster fragment");
+            link(rasterProgram, "raster", vertexShader, fragmentShader);
             ProgramObject raster = shaders.getProgram(rasterProgram);
             var vs = raster.vertexResources;
             var fs = raster.fragmentResources;
@@ -106,21 +106,23 @@ public final class GeometryProgram implements AutoCloseable {
         return GlslVulkanPreprocess.applyEdits(index.source(), edits);
     }
 
-    private void attach(int program, int type, String source, String stage) {
+    private int attach(int program, int type, String source, String stage) {
         int shader = shaders.createShader(type);
         try {
             shaders.shaderSource(shader, source);
             shaders.compileShader(shader);
             if (!shaders.isCompiled(shader)) throw new IllegalArgumentException(stage + " shader: " + shaders.getShaderInfoLog(shader));
             shaders.attachShader(program, shader);
+            return shader;
         } finally {
             shaders.deleteShader(shader);
         }
     }
 
-    private void link(int program, String stage) {
+    private void link(int program, String stage, int... attached) {
         shaders.linkProgram(program);
         if (!shaders.isLinked(program)) throw new IllegalArgumentException(stage + " program: " + shaders.getProgramInfoLog(program));
+        for (int shader : attached) shaders.detachShader(program, shader);
     }
 
     public GeometryShaderCompiler.Plan plan() { return plan; }

@@ -459,6 +459,143 @@ class GlesIntegrationTest {
     }
 
     @Test
+    void uniformDefaultsSurviveLinkAndRestoreOnRelink() {
+        int bound = linkedProgram("#version 330 core\nout vec4 color; void main() { color = vec4(1.0); }");
+        int program = 0;
+        try {
+            GLSMPrograms.glUseProgram(bound);
+            program = linkedProgram("""
+                #version 330 core
+                uniform float scale = 0.5;
+                uniform vec4 tint = vec4(0.1, 0.2, 0.3, 0.4);
+                uniform int count = -3;
+                uniform float try = 0.625;
+                uniform uint mask = 7u;
+                uniform bool lit = true;
+                uniform bvec2 sides = bvec2(false, true);
+                uniform mat2x3 basis = mat2x3(1.0, 2.0, 3.0, 4.0, 5.0, 6.0);
+                uniform float weights[] = float[3](0.25, 0.5, 0.75);
+                out vec4 color;
+                void main() {
+                    color = tint * scale + vec4(basis * vec2(weights[0], weights[1]), weights[2]);
+                    color.xy += vec2(float(count), float(mask)) * try;
+                    if ((lit && sides.y) || sides.x) color.a = 1.0;
+                }
+                """);
+            assertEquals(bound, GL11C.glGetInteger(GL20C.GL_CURRENT_PROGRAM));
+            assertEquals(bound, GLSMPrograms.getActiveProgram());
+            assertEquals(0.5f, GL20C.glGetUniformf(program, location(program, "scale")));
+            float[] tint = new float[4];
+            GL20C.glGetUniformfv(program, location(program, "tint"), tint);
+            assertArrayEquals(new float[] {0.1f, 0.2f, 0.3f, 0.4f}, tint);
+            assertEquals(-3, GL20C.glGetUniformi(program, location(program, "count")));
+            assertEquals(0.625f, GL20C.glGetUniformf(program, location(program, "try")));
+            assertEquals(7, GL20C.glGetUniformi(program, location(program, "mask")));
+            assertEquals(1, GL20C.glGetUniformi(program, location(program, "lit")));
+            int[] sides = new int[2];
+            GL20C.glGetUniformiv(program, location(program, "sides"), sides);
+            assertArrayEquals(new int[] {0, 1}, sides);
+            float[] basis = new float[6];
+            GL20C.glGetUniformfv(program, location(program, "basis"), basis);
+            assertArrayEquals(new float[] {1, 2, 3, 4, 5, 6}, basis);
+            assertEquals(0.25f, GL20C.glGetUniformf(program, location(program, "weights[0]")));
+            assertEquals(0.5f, GL20C.glGetUniformf(program, location(program, "weights[1]")));
+            assertEquals(0.75f, GL20C.glGetUniformf(program, location(program, "weights[2]")));
+
+            GLSMPrograms.glUseProgram(program);
+            GLSMPrograms.glUniform1f(location(program, "scale"), 2.0f);
+            GLSMPrograms.glUseProgram(bound);
+            GLSMPrograms.glUseProgram(program);
+            assertEquals(2.0f, GL20C.glGetUniformf(program, location(program, "scale")));
+            GLSMPrograms.glLinkProgram(program);
+            assertLinked(program);
+            assertEquals(0.5f, GL20C.glGetUniformf(program, location(program, "scale")));
+            assertEquals(program, GL11C.glGetInteger(GL20C.GL_CURRENT_PROGRAM));
+        } finally {
+            GLSMPrograms.glUseProgram(0);
+            GLSMPrograms.glDeleteProgram(program);
+            GLSMPrograms.glDeleteProgram(bound);
+        }
+    }
+
+    @Test
+    void conflictingInitializersFailLinkUntilRecompiled() {
+        int program = LWJGL.glCreateProgram();
+        int vertex = LWJGL.glCreateShader(GL20C.GL_VERTEX_SHADER);
+        int fragment = LWJGL.glCreateShader(GL20C.GL_FRAGMENT_SHADER);
+        try {
+            compile(vertex, "#version 330 core\nuniform float scale = 1.0; void main() { gl_Position = vec4(scale); }");
+            compile(fragment, "#version 330 core\nuniform float scale = 2.0; out vec4 color; void main() { color = vec4(scale); }");
+            LWJGL.glAttachShader(program, vertex);
+            LWJGL.glAttachShader(program, fragment);
+            LWJGL.glDeleteShader(vertex);
+            LWJGL.glLinkProgram(program);
+            assertEquals(GL11C.GL_FALSE, GL20C.glGetProgrami(program, GL20C.GL_LINK_STATUS));
+            assertEquals(2, GL20C.glGetProgrami(program, GL20C.GL_ATTACHED_SHADERS));
+            compile(fragment, "#version 330 core\nuniform float scale = 1.0; out vec4 color; void main() { color = vec4(scale); }");
+            LWJGL.glLinkProgram(program);
+            assertLinked(program);
+            assertEquals(1.0f, GL20C.glGetUniformf(program, location(program, "scale")));
+            GLSMPrograms.glDetachShader(program, vertex);
+            assertFalse(GLSMPrograms.glIsShader(vertex));
+            compile(fragment, "#version 320 es\nprecision highp float; uniform float scale; out vec4 color; void main() { color = vec4(scale); }");
+            int replacement = LWJGL.glCreateShader(GL20C.GL_VERTEX_SHADER);
+            try {
+                compile(replacement, FULLSCREEN_VERTEX);
+                LWJGL.glAttachShader(program, replacement);
+                LWJGL.glLinkProgram(program);
+                assertLinked(program);
+                assertEquals(0.0f, GL20C.glGetUniformf(program, location(program, "scale")));
+            } finally {
+                LWJGL.glDeleteShader(replacement);
+            }
+        } finally {
+            LWJGL.glDeleteProgram(program);
+            LWJGL.glDeleteShader(fragment);
+            if (GLSMPrograms.glIsShader(vertex)) LWJGL.glDeleteShader(vertex);
+        }
+    }
+
+    private static int linkedProgram(String fragmentSource) {
+        int program = GLSMPrograms.glCreateProgram();
+        int vertex = GLSMPrograms.glCreateShader(GL20C.GL_VERTEX_SHADER);
+        int fragment = GLSMPrograms.glCreateShader(GL20C.GL_FRAGMENT_SHADER);
+        try {
+            compile(vertex, FULLSCREEN_VERTEX);
+            compile(fragment, fragmentSource);
+            GLSMPrograms.glAttachShader(program, vertex);
+            GLSMPrograms.glAttachShader(program, fragment);
+            GLSMPrograms.glLinkProgram(program);
+            assertLinked(program);
+            return program;
+        } catch (RuntimeException | Error failure) {
+            GLSMPrograms.glDeleteProgram(program);
+            throw failure;
+        } finally {
+            GLSMPrograms.glDeleteShader(vertex);
+            GLSMPrograms.glDeleteShader(fragment);
+        }
+    }
+
+    private static void compile(int shader, String source) {
+        LWJGL.glShaderSourceSafe(shader, source);
+        LWJGL.glCompileShader(shader);
+        assertEquals(GL11C.GL_TRUE, GLSMPrograms.glGetShaderi(shader, GL20C.GL_COMPILE_STATUS),
+            () -> GLSMPrograms.glGetShaderInfoLog(shader));
+    }
+
+    private static void assertLinked(int program) {
+        assertEquals(GL11C.GL_TRUE, GLSMPrograms.glGetProgrami(program, GL20C.GL_LINK_STATUS),
+            () -> GLSMPrograms.glGetProgramInfoLog(program));
+    }
+
+    private static int location(int program, String name) {
+        int location = GLSMPrograms.glGetUniformLocation(program, name);
+        assertNotEquals(-1, location, name);
+        return location;
+    }
+
+    @Test
     void fragmentOnlyProgramReceivesVertexColorAndTexCoords() {
         clearTarget();
         int fragment = GLSMPrograms.glCreateShader(GL20C.GL_FRAGMENT_SHADER);
@@ -1151,6 +1288,50 @@ class GlesIntegrationTest {
             GLSMBlend.glColorMask(true, true, true, true);
             GLSMTextures.glBindTexture(GL12C.GL_TEXTURE_3D, 0);
             image.delete();
+        }
+    }
+
+    @Test
+    void unpackOffsetsSurviveOneRowAndLayeredBgraConversion() {
+        int row = GLStateManager.glGenTextures();
+        int volume = GLStateManager.glGenTextures();
+        int pbo = GLSMBuffers.glGenBuffers();
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            var source = stack.ints(0x88123def, 0x43ffa25e, 0xff783915, 0x55aaccee, 0x7f087542);
+            GLSMBuffers.glBindBuffer(GL21C.GL_PIXEL_UNPACK_BUFFER, pbo);
+            GLSMBuffers.glBufferData(GL21C.GL_PIXEL_UNPACK_BUFFER, source, GL15C.GL_STREAM_DRAW);
+            int format = GL12C.GL_BGRA;
+            int type = GL12C.GL_UNSIGNED_INT_8_8_8_8_REV;
+            var result = stack.mallocInt(2);
+            GLStateManager.glBindTexture(GL11C.GL_TEXTURE_1D, row);
+            GLStateManager.glTexImage1D(GL11C.GL_TEXTURE_1D, 0, GL11C.GL_RGBA8, 2, 0, format, type, 0L);
+            GLStateManager.glTexSubImage1D(GL11C.GL_TEXTURE_1D, 0, 1, 1, format, type, 4L * Integer.BYTES);
+            GLStateManager.glGetTexImage(GL11C.GL_TEXTURE_1D, 0, format, type, result);
+            assertEquals(stack.ints(source.get(0), source.get(4)), result);
+
+            GLStateManager.glBindTexture(GL12C.GL_TEXTURE_3D, volume);
+            GLSMTextures.glPixelStorei(GL12C.GL_UNPACK_SKIP_IMAGES, 1);
+            GLSMTextures.glPixelStorei(GL12C.GL_UNPACK_IMAGE_HEIGHT, 2);
+            GLStateManager.glTexImage3D(GL12C.GL_TEXTURE_3D, 0, GL11C.GL_RGBA8, 1, 1, 2, 0, format, type, 0L);
+            GLStateManager.glGetTexImage(GL12C.GL_TEXTURE_3D, 0, format, type, result);
+            assertEquals(stack.ints(source.get(2), source.get(4)), result);
+            GLStateManager.glTexSubImage3D(GL12C.GL_TEXTURE_3D, 0, 0, 0, 1, 1, 1, 1, format, type, (long) Integer.BYTES);
+            assertThrows(IllegalArgumentException.class, () -> GLStateManager.glTexSubImage3D(GL12C.GL_TEXTURE_3D,
+                0, 0, 0, 0, 1, 1, 1, format, type, 3L * Integer.BYTES));
+            GLStateManager.glGetTexImage(GL12C.GL_TEXTURE_3D, 0, format, type, result);
+            assertEquals(stack.ints(source.get(2), source.get(3)), result);
+            assertEquals(pbo, GL11C.glGetInteger(GL21C.GL_PIXEL_UNPACK_BUFFER_BINDING));
+            assertEquals(1, GL11C.glGetInteger(GL12C.GL_UNPACK_SKIP_IMAGES));
+            assertEquals(2, GL11C.glGetInteger(GL12C.GL_UNPACK_IMAGE_HEIGHT));
+        } finally {
+            GLSMTextures.glPixelStorei(GL12C.GL_UNPACK_SKIP_IMAGES, 0);
+            GLSMTextures.glPixelStorei(GL12C.GL_UNPACK_IMAGE_HEIGHT, 0);
+            GLSMBuffers.glBindBuffer(GL21C.GL_PIXEL_UNPACK_BUFFER, 0);
+            GLSMBuffers.glDeleteBuffers(pbo);
+            GLStateManager.glBindTexture(GL12C.GL_TEXTURE_3D, 0);
+            GLStateManager.glBindTexture(GL11C.GL_TEXTURE_1D, 0);
+            GLStateManager.glDeleteTextures(volume);
+            GLStateManager.glDeleteTextures(row);
         }
     }
 

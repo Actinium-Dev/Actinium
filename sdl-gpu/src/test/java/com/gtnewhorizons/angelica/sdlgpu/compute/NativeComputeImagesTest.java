@@ -15,6 +15,7 @@ import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerBinder;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SampledTextureViews;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -52,8 +53,8 @@ class NativeComputeImagesTest {
         resources = new ResourceManager(device, frames);
         frames.setResourceManager(resources);
         shaders = new ShaderManager(device);
-        var samplers = new SamplerBinder(device, resources, shaders);
-        sampledViews = new SampledTextureViews(resources, frames, new FBOClearTracker(frames, resources, shaders), null);
+        var samplers = new SamplerBinder(device, resources);
+        sampledViews = new SampledTextureViews(resources, frames, new FBOClearTracker(frames, resources), null);
         samplers.setSampledViews(sampledViews);
         fullscreen = new FullscreenPass(shaders, device);
         pipelines = new PipelineStore(device);
@@ -75,7 +76,7 @@ class NativeComputeImagesTest {
         int program = shaders.createProgram();
         shaders.attachShader(program, shader);
         shaders.linkProgram(program);
-        state.boundProgram = program;
+        if (shaders.isLinked(program)) shaders.changeCurrentProgram(state, program);
         return shaders.getProgram(program);
     }
 
@@ -585,6 +586,80 @@ class NativeComputeImagesTest {
     }
 
     @Test
+    void pingPongReadsBothWritableImagesThroughTheSameHelper() {
+        Assumptions.assumeTrue(device.isVulkan());
+        var p = program("""
+            uniform sampler2D samplerA;
+            uniform sampler2D samplerB;
+            layout(binding=2) writeonly uniform image2D imageA;
+            layout(binding=3) writeonly uniform image2D imageB;
+            vec4 fetch(sampler2D s, ivec2 p) { return texelFetch(s, p, 0); }
+            void main() {
+                ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+                if (any(greaterThanEqual(p, textureSize(samplerA, 0)))) return;
+                if (p.x == 0) {
+                    imageStore(imageB, p, fetch(samplerA, p));
+                    imageStore(imageA, p, vec4(10) - texelFetch(samplerA, p, 0));
+                } else {
+                    imageStore(imageA, p, fetch(samplerB, p));
+                    imageStore(imageB, p, vec4(10) - texelFetch(samplerB, p, 0));
+                }
+            }
+            """);
+        assertTrue(p.linked, p.infoLog);
+        texture(11, 1f);
+        texture(12, 4f);
+        p.samplerTextureUnits.put("samplerA", 4);
+        p.samplerTextureUnits.put("samplerB", 5);
+        state.boundTextures[4] = 11;
+        state.boundTextures[5] = 12;
+        bind(2, 11, 0);
+        bind(3, 12, 0);
+        compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
+        expect(11, 0, 9f, 6f);
+        expect(12, 0, 1f, 4f);
+        compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
+        expect(11, 0, 1f, 4f);
+        expect(12, 0, 9f, 6f);
+    }
+
+    @Test
+    void helperReadsFollowBothImageRebindingAndTheSelectedUniform() {
+        Assumptions.assumeTrue(device.isVulkan());
+        var p = program("""
+            uniform sampler2D history;
+            uniform sampler2D extra;
+            layout(binding=2, r32f) coherent uniform image2D dst;
+            vec4 fetch(sampler2D s, ivec2 p) { return texelFetch(s, p, 0); }
+            void main() {
+                ivec2 xy = ivec2(gl_GlobalInvocationID.xy);
+                if (xy.x >= textureSize(history, 0).x) return;
+                imageStore(dst, xy, vec4(11));
+                memoryBarrierImage();
+                imageStore(dst, xy, fetch(history, xy) + fetch(extra, xy));
+            }
+            """);
+        assertTrue(p.linked, p.infoLog);
+        texture(11, 1f);
+        texture(12, 5f);
+        texture(13, 20f);
+        p.samplerTextureUnits.put("history", 4);
+        p.samplerTextureUnits.put("extra", 5);
+        state.boundTextures[4] = 11;
+        state.boundTextures[5] = 12;
+        bind(2, 11, 0);
+        compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
+        expect(11, 0, 16f, 18f);
+        bind(2, 13, 0);
+        compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
+        expect(13, 0, 21f, 25f);
+        bind(3, 12, 0);
+        p.imageTextureUnits.put("dst", 3);
+        compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
+        expect(12, 0, 27f, 29f);
+    }
+
+    @Test
     void arrayLayerViewsReadAndWriteOnlyTheirBoundLayer() {
         var p = program("""
             layout(r32f, binding=1) readonly uniform image2D src;
@@ -663,7 +738,7 @@ class NativeComputeImagesTest {
                 else bytes.putInt((int) expected[iteration]).putInt((int) expected[iteration]);
                 TextureTransfers.upload(device, frames, resources, input, 0, 0, 0, 0, 2, 1, 1, bytes.flip());
             }
-            state.boundProgram = program;
+            shaders.changeCurrentProgram(state, program);
             state.boundTextures[0] = input;
             compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
             expect(84, 0, expected[iteration], expected[iteration]);

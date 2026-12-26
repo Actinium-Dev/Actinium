@@ -26,6 +26,8 @@ class ShaderSettingsCommandTest {
         assertEquals(List.of("shaders"), complete("sha"));
         assertEquals(List.of("set", "screenshots"), complete("shaders", "s"));
         assertEquals(List.of("off"), complete("shaders", "screenshots", "of"));
+        assertEquals(List.of("watch"), complete("shaders", "uniform", "wa"));
+        assertEquals(List.of("off"), complete("shaders", "uniform", "watch", "of"));
         assertTrue(complete("shaders", "reload", "").isEmpty());
         assertTrue(complete("other", "s").isEmpty());
     }
@@ -42,6 +44,9 @@ class ShaderSettingsCommandTest {
 
     @Test
     void checksSyntaxBeforeAccessingThePack() {
+        assertThrows(WrongUsageException.class, () -> execute("shaders", "error", "extra"));
+        assertThrows(WrongUsageException.class, () -> execute("shaders", "uniform"));
+        assertThrows(WrongUsageException.class, () -> execute("shaders", "uniform", "watch"));
         assertThrows(WrongUsageException.class, () -> execute("shaders", "debug", "yes"));
         assertThrows(WrongUsageException.class, () -> execute("shaders", "set", "QUALITY"));
         assertThrows(WrongUsageException.class, () -> execute("shaders", "reset", "QUALITY", "extra"));

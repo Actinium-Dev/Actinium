@@ -44,14 +44,14 @@ class GeometryProgramStorageBindingsTest {
             var shaders = new ShaderManager(device);
             try {
                 int id = shaders.createProgram();
-                attach(shaders, id, GL20.GL_VERTEX_SHADER, vertex, prewarm);
-                attach(shaders, id, GL20.GL_FRAGMENT_SHADER, """
+                int vs = attach(shaders, id, GL20.GL_VERTEX_SHADER, vertex, prewarm);
+                int fs = attach(shaders, id, GL20.GL_FRAGMENT_SHADER, """
                     #version 460 core
                     layout(location=0) out vec4 color;
                     void main() { color = vec4(1); }
                     """, prewarm);
-                var program = shaders.getProgram(id);
                 shaders.linkProgram(id);
+                var program = shaders.getProgram(id);
                 assertTrue(program.linked, program.infoLog);
                 assertEquals(1, program.vertexReflection.numReadonlyStorageBuffers());
                 assertEquals(2, program.vertexReflection.numReadwriteStorageBuffers());
@@ -64,9 +64,28 @@ class GeometryProgramStorageBindingsTest {
                     layout(points, max_vertices=1) out;
                     void main() { gl_Position = gl_in[0].gl_Position; EmitVertex(); }
                     """, prewarm);
+                replaceSource(shaders, vs, "#version 460 core\nvoid main(){ gl_Position=vec4(1); }", prewarm);
+                replaceSource(shaders, gs, """
+                    #version 460 core
+                    layout(triangles) in;
+                    layout(points, max_vertices=1) out;
+                    void main() { gl_Position = gl_in[0].gl_Position; EmitVertex(); }
+                    """, prewarm);
+                replaceSource(shaders, fs, """
+                    #version 460 core
+                    uniform vec4 replacement;
+                    layout(location=0) out vec4 color;
+                    void main() { color = replacement; }
+                    """, prewarm);
                 shaders.linkProgram(id);
+                program = shaders.getProgram(id);
                 assertTrue(program.linked, program.infoLog);
                 var geometry = program.geometry;
+                assertEquals(GeometryShaderCompiler.Topology.POINTS, geometry.plan().inputTopology());
+                assertEquals(-1, shaders.getUniformLocation(id, "replacement"));
+                assertEquals(0, shaders.getAttachedShaderCount(geometry.vertexComputeProgram()));
+                assertEquals(0, shaders.getAttachedShaderCount(geometry.computeProgram()));
+                assertEquals(0, shaders.getAttachedShaderCount(geometry.rasterProgram()));
                 var bindings = geometry.vertexBindings();
                 var internalSlots = new IntOpenHashSet(new int[]{bindings.metadataBinding(), bindings.vertexBinding(), bindings.outputBinding()});
                 assertTrue(userSlots.stream().mapToInt(Integer::intValue).noneMatch(internalSlots::contains));
@@ -79,6 +98,7 @@ class GeometryProgramStorageBindingsTest {
                 shaders.detachShader(id, gs);
                 assertFalse(shaders.isShader(gs));
                 shaders.linkProgram(id);
+                program = shaders.getProgram(id);
                 assertTrue(program.linked, program.infoLog);
                 assertNull(program.geometry);
                 assertNull(shaders.getProgram(geometry.vertexComputeProgram()));
@@ -86,6 +106,7 @@ class GeometryProgramStorageBindingsTest {
                 assertNull(shaders.getProgram(geometry.rasterProgram()));
             } finally {
                 shaders.shutdown();
+                ShaderManager.clearPrewarmCache();
             }
         } finally {
             device.destroyDevice();
@@ -93,10 +114,14 @@ class GeometryProgramStorageBindingsTest {
         }
     }
 
-    private static int attach(ShaderManager shaders, int program, int type, String source, boolean prewarm) {
-        if (prewarm) ShaderManager.prewarmSpirv(source, type);
-        int shader = shaders.createShader(type);
+    private static void replaceSource(ShaderManager shaders, int shader, String source, boolean prewarm) {
+        if (prewarm) ShaderManager.prewarmSpirv(source, shaders.getShaderType(shader));
         shaders.shaderSource(shader, source);
+    }
+
+    private static int attach(ShaderManager shaders, int program, int type, String source, boolean prewarm) {
+        int shader = shaders.createShader(type);
+        replaceSource(shaders, shader, source, prewarm);
         shaders.compileShader(shader);
         assertTrue(shaders.isCompiled(shader), () -> shaders.getShaderInfoLog(shader));
         shaders.attachShader(program, shader);
