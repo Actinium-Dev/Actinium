@@ -3,7 +3,7 @@ package com.gtnewhorizons.angelica.sdlgpu.device;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.config.SystemProperties;
 import com.gtnewhorizons.angelica.glsm.backend.BackendOptions;
-import com.gtnewhorizons.angelica.glsm.backend.MoltenVK;
+import com.gtnewhorizons.angelica.glsm.backend.MacVulkanDriver;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
@@ -53,6 +53,7 @@ import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXBC_BOOLE
 import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXIL_BOOLEAN;
 import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN;
 import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN;
+import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER;
 import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_DEVICE_DRIVER_INFO_STRING;
 import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING;
 import static org.lwjgl.sdl.SDLGPU.SDL_PROP_GPU_DEVICE_NAME_STRING;
@@ -149,6 +150,22 @@ public final class Device {
         return candidates.toArray(new String[0]);
     }
 
+    record Attempt(boolean vulkanFeatures, boolean clipDistance) {
+        String description() {
+            String features = vulkanFeatures
+                ? "vertexPipelineStoresAndAtomics, fragmentStoresAndAtomics, shaderStorageImageWriteWithoutFormat"
+                : "no opt-in features";
+            return features + (clipDistance ? " + shaderClipDistance" : " without shaderClipDistance");
+        }
+    }
+
+    static List<Attempt> attempts(String driver, boolean requestClipDistance) {
+        if (!isVulkan(driver)) return List.of(new Attempt(false, requestClipDistance));
+        if (!requestClipDistance) return List.of(new Attempt(true, false), new Attempt(false, false));
+        // Prefer storage writes over native clipping, which GLSM can emulate.
+        return List.of(new Attempt(true, true), new Attempt(true, false), new Attempt(false, true), new Attempt(false, false));
+    }
+
     static boolean isVulkan(String driverName) {
         return "vulkan".equalsIgnoreCase(driverName);
     }
@@ -221,47 +238,65 @@ public final class Device {
         fencePollEnabled = FenceWait.pollEnabled(driverName, ver);
         final boolean expectInverted = isMetal(driverName) && ver == SDLVersion.SDL_VERSIONNUM(3, 4, 14);
         fenceQueryInverted = FenceProbe.queryInverted(this, expectInverted);
-        LOG.info("SDL {}.{}.{} driver={} fenceQueryInverted={} fencePoll={} presentFenceWorkaround={}", SDLVersion.SDL_VERSIONNUM_MAJOR(ver), SDLVersion.SDL_VERSIONNUM_MINOR(ver), SDLVersion.SDL_VERSIONNUM_MICRO(ver), driverName, fenceQueryInverted, fencePollEnabled, presentFenceWorkaround);
+        LOG.info("SDL {}.{}.{} driver={} fenceQueryInverted={} fencePoll={} presentFenceWorkaround={} mipBlitChain={}",
+            SDLVersion.SDL_VERSIONNUM_MAJOR(ver), SDLVersion.SDL_VERSIONNUM_MINOR(ver), SDLVersion.SDL_VERSIONNUM_MICRO(ver),
+            driverName, fenceQueryInverted, fencePollEnabled, presentFenceWorkaround, mipBlitChain());
         if (fenceQueryInverted != expectInverted) {
             LOG.warn("Fence query probe disagrees with the SDL version table: inverted={}, expected {}", fenceQueryInverted, expectInverted);
         }
     }
 
-    private static void useMoltenVk() {
-        final String path = MoltenVK.locate();
-        if (path == null || MoltenVK.source() == MoltenVK.Source.ENV) return;
-        if (SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, path)) {
-            LOG.info("MoltenVK: {}", path);
-        } else {
-            LOG.warn("Could not point SDL at MoltenVK {}: {}", path, SDLError.SDL_GetError());
+    private static void useMacVulkanDriver() {
+        final MacVulkanDriver.Located vk = MacVulkanDriver.locate();
+        if (vk.source() == MacVulkanDriver.Source.NONE) return;
+        if (vk.source() == MacVulkanDriver.Source.ENV) {
+            LOG.info("Vulkan library from {}: {}", MacVulkanDriver.ENV_VULKAN_LIBRARY, vk.library());
+            return;
         }
+        if (vk.icd() != null && canSetIcd(System.getenv("VK_DRIVER_FILES"), System.getenv("VK_ICD_FILENAMES"))) {
+            if (SDLStdinc.SDL_setenv_unsafe("VK_DRIVER_FILES", vk.icd(), 1) != 0) {
+                LOG.warn("Could not set VK_DRIVER_FILES to {}: {}", vk.icd(), SDLError.SDL_GetError());
+            }
+        }
+        if (SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, vk.library())) {
+            LOG.info("Vulkan driver: {} ({}): {}", vk.driver(), vk.source(), vk.library());
+        } else {
+            LOG.warn("Could not point SDL at {} {}: {}", vk.driver(), vk.library(), SDLError.SDL_GetError());
+        }
+    }
+
+    static boolean canSetIcd(String driverFiles, String icdFilenames) {
+        return (driverFiles == null || driverFiles.isEmpty()) && (icdFilenames == null || icdFilenames.isEmpty());
     }
 
     private long createGPUDevice(boolean gpuDebug, String[] candidates, boolean requestClipDistance) {
         final boolean macos = Platform.get() == Platform.MACOSX;
         for (final String driver : candidates) {
             final boolean macVulkan = macos && isVulkan(driver);
-            if (macVulkan) useMoltenVk();
-            long dev = createWithProperties(gpuDebug, driver, requestClipDistance);
-            boolean clip = requestClipDistance;
-            if (dev == 0 && clip && isVulkan(driver)) {
-                LOG.info("SDL GPU Vulkan device creation failed with shaderClipDistance ({}). Retrying without shaderClipDistance.", SDLError.SDL_GetError());
-                dev = createWithProperties(gpuDebug, driver, false);
-                clip = false;
-            }
-            if (dev != 0) {
-                clipDistance = clip;
-                return dev;
+            if (macVulkan) useMacVulkanDriver();
+            final List<Attempt> attempts = attempts(driver, requestClipDistance);
+            for (int i = 0; i < attempts.size(); i++) {
+                final Attempt attempt = attempts.get(i);
+                final long dev = createWithProperties(gpuDebug, driver, attempt);
+                if (dev != 0) {
+                    clipDistance = attempt.clipDistance();
+                    return dev;
+                }
+                if (i + 1 < attempts.size()) {
+                    LOG.info("SDL GPU Vulkan device creation failed with {} ({}). Retrying with {}.",
+                        attempt.description(), SDLError.SDL_GetError(), attempts.get(i + 1).description());
+                }
             }
             LOG.warn("Failed to create a '{}' SDL GPU device: {}", driver, SDLError.SDL_GetError());
-            if (macVulkan && MoltenVK.locate() == null) {
-                LOG.warn("Vulkan on macOS needs MoltenVK. Add {} to the mods folder or install MoltenVK.", MoltenVK.JAR_NAME);
+            if (macVulkan && MacVulkanDriver.locate().source() == MacVulkanDriver.Source.NONE) {
+                LOG.warn("Vulkan on macOS needs KosmicKrisp (macOS 26+, Apple Silicon) or MoltenVK. Add {} or {} to the mods folder, or install the Vulkan SDK.",
+                    MacVulkanDriver.Driver.KOSMICKRISP.jarName, MacVulkanDriver.Driver.MOLTENVK.jarName);
             }
         }
         return 0;
     }
 
-    private static long createWithProperties(boolean gpuDebug, String driver, boolean clipDistance) {
+    private static long createWithProperties(boolean gpuDebug, String driver, Attempt attempt) {
         final int props = SDLProperties.SDL_CreateProperties();
         try {
             SDLProperties.SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, (REQUESTED_SHADER_FORMATS & SDL_GPU_SHADERFORMAT_SPIRV) != 0);
@@ -270,8 +305,13 @@ public final class Device {
             SDLProperties.SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN, (REQUESTED_SHADER_FORMATS & SDL_GPU_SHADERFORMAT_MSL) != 0);
             SDLProperties.SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, gpuDebug);
             SDLProperties.SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, driver);
-            SDLProperties.SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN, clipDistance);
-            return SDL_CreateGPUDeviceWithProperties(props);
+            SDLProperties.SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN, attempt.clipDistance());
+            if (!attempt.vulkanFeatures()) return SDL_CreateGPUDeviceWithProperties(props);
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                final long options = VulkanFeatureRequest.create(stack).address();
+                if (!SDLProperties.SDL_SetPointerProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, options)) return 0;
+                return SDL_CreateGPUDeviceWithProperties(props);
+            }
         } finally {
             SDLProperties.SDL_DestroyProperties(props);
         }
@@ -480,6 +520,11 @@ public final class Device {
 
     public boolean isVulkan() {
         return isVulkan(driverName);
+    }
+
+    /** SDL Vulkan can blit zero-sized mip levels and leaves 3D depth unchanged. */
+    public boolean mipBlitChain() {
+        return isVulkan();
     }
 
     public boolean isFencePollEnabled() {

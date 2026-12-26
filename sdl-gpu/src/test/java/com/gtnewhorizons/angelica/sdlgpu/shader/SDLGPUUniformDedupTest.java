@@ -254,7 +254,7 @@ class SDLGPUUniformDedupTest {
 
             ShaderManager.prewarmSpirv(second, GL20.GL_VERTEX_SHADER);
             final var cached = ShaderStageSerializer.decode(ShaderDiskCache.get(
-                ShaderManager.prewarmKey(second, GL20.GL_VERTEX_SHADER, null, null)));
+                ShaderManager.prewarmKey(second, GL20.GL_VERTEX_SHADER, null, null, false)));
             assertNotNull(cached);
             assertArrayEquals(new int[]{Float.floatToRawIntBits(3f)}, cached.uniformDefaults().get("gain"));
             ShaderManager.clearPrewarmCache();

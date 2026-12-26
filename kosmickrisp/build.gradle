@@ -1,0 +1,61 @@
+import java.security.MessageDigest
+
+repositories {
+    maven {
+        url = 'https://nexus.gtnewhorizons.com/repository/releases/'
+        content { includeModule 'com.gtnewhorizons.angelica', 'angelica-kosmickrisp' }
+    }
+    maven { url = 'https://maven.minecraftforge.net/' }
+    mavenCentral()
+}
+
+configurations {
+    kosmicKrispNatives {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
+}
+
+dependencies {
+    compileOnly('net.minecraftforge:forge:1.12.2-14.23.5.2864:universal') {
+        transitive = false
+    }
+    kosmicKrispNatives 'com.gtnewhorizons.angelica:angelica-kosmickrisp:1.4.363.1@jar'
+}
+
+tasks.named('compileJava', JavaCompile) {
+    options.release.set(8)
+}
+
+def nativeBundle = configurations.kosmicKrispNatives
+def nativeDir = 'macos/arm64/kosmickrisp'
+def filesToBundle = [
+    'LICENSE-KosmicKrisp', 'LICENSE-Vulkan-Loader',
+    nativeDir + '/libvulkan.1.dylib', nativeDir + '/libvulkan_kosmickrisp.dylib', nativeDir + '/libkosmickrisp_icd.json'
+]
+
+tasks.register('distJar', Jar) {
+    archiveBaseName = 'actinium-kosmickrisp'
+    archiveVersion = rootProject.version
+    destinationDirectory = rootProject.layout.buildDirectory.dir('libs')
+    from(sourceSets.main.output)
+    // The upstream Forge entry point targets Minecraft 1.7.10.
+    from({ zipTree(nativeBundle.singleFile) }) {
+        include filesToBundle
+        includeEmptyDirs = false
+    }
+    manifest {
+        attributes 'FMLCorePlugin': 'com.gtnewhorizons.angelica.kosmickrisp.loading.KosmicKrispCorePlugin'
+    }
+    doFirst {
+        def digest = MessageDigest.getInstance('SHA-256').digest(nativeBundle.singleFile.bytes)
+        if (digest.encodeHex().toString() != '5e77ed5a3ad56babe819cc6cc8efc7278b45c51c7781559860af0ae6dae23e26') {
+            throw new GradleException('KosmicKrisp bundle differs from the pinned 1.4.363.1 release')
+        }
+    }
+}
+
+tasks.named('assemble') {
+    dependsOn 'distJar'
+}

@@ -37,6 +37,7 @@ import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
 import org.lwjgl.sdl.SDLError;
 import org.lwjgl.sdl.SDLProperties;
+import org.lwjgl.sdl.SDL_GPUBlitInfo;
 import org.lwjgl.sdl.SDL_GPUBufferCreateInfo;
 import org.lwjgl.sdl.SDL_GPUBufferRegion;
 import org.lwjgl.sdl.SDL_GPUSamplerCreateInfo;
@@ -64,6 +65,7 @@ import java.util.function.Supplier;
 
 import static org.lwjgl.sdl.SDLGPU.SDL_AcquireGPUCommandBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_BeginGPUCopyPass;
+import static org.lwjgl.sdl.SDLGPU.SDL_BlitGPUTexture;
 import static org.lwjgl.sdl.SDLGPU.SDL_CopyGPUTextureToTexture;
 import static org.lwjgl.sdl.SDLGPU.SDL_CreateGPUBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_CreateGPUSampler;
@@ -818,7 +820,8 @@ public final class ResourceManager {
     public boolean generateColorMips(long texture, TextureMeta meta, int base, int last) {
         final int usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
         if (base == 0 && last == meta.levels - 1 && (meta.usage & usage) == usage) {
-            SDL_GenerateMipmapsForGPUTexture(frameManager.getCommandBuffer(), texture);
+            generateColorMipChain(texture, meta.glTarget, meta.width, TextureTransfers.mipHeight(meta, 0),
+                TextureTransfers.mipDepth(meta, 0), meta.levels);
             return true;
         }
         final int type = mapTextureType(meta.glTarget);
@@ -836,7 +839,7 @@ public final class ResourceManager {
             copyMipRange(frameManager.ensureCopyPass(), texture, base, scratch, 0, meta.glTarget,
                 width, array1D ? layers : height, layers, 1);
             frameManager.endCopyPassIfActive();
-            SDL_GenerateMipmapsForGPUTexture(frameManager.getCommandBuffer(), scratch);
+            generateColorMipChain(scratch, meta.glTarget, width, height, layers, levels);
             copyMipRange(frameManager.ensureCopyPass(), scratch, 1, texture, base + 1, meta.glTarget,
                 Math.max(1, width / 2), array1D ? layers : Math.max(1, height / 2),
                 meta.glTarget == GL12.GL_TEXTURE_3D ? Math.max(1, layers / 2) : layers, levels - 1);
@@ -845,6 +848,32 @@ public final class ResourceManager {
             releaseTextureHandle(scratch);
         }
         return true;
+    }
+
+    private void generateColorMipChain(long texture, int target, int width, int height, int depth, int levels) {
+        final boolean volume = target == GL12.GL_TEXTURE_3D;
+        final long cb = frameManager.getCommandBuffer();
+        if (!device.mipBlitChain() || !volume && width == height) {
+            SDL_GenerateMipmapsForGPUTexture(cb, texture);
+            return;
+        }
+        // SDL Vulkan can truncate rectangular chains and use the wrong depth for volume mips.
+        try (var stack = stackPush()) {
+            final var blit = SDL_GPUBlitInfo.calloc(stack).filter(SDL_GPU_FILTER_LINEAR);
+            final var src = blit.source().texture(texture);
+            final var dst = blit.destination().texture(texture);
+            for (int level = 1; level < levels; level++) {
+                src.mip_level(level - 1).w(PixelOps.mipLevelSize(width, level - 1)).h(PixelOps.mipLevelSize(height, level - 1));
+                dst.mip_level(level).w(PixelOps.mipLevelSize(width, level)).h(PixelOps.mipLevelSize(height, level));
+                final int slices = volume ? PixelOps.mipLevelSize(depth, level) : depth;
+                for (int slice = 0; slice < slices; slice++) {
+                    src.layer_or_depth_plane(volume ? 2 * slice : slice);
+                    dst.layer_or_depth_plane(slice);
+                    frameManager.noteBlit();
+                    SDL_BlitGPUTexture(cb, blit);
+                }
+            }
+        }
     }
 
     /** SDL's D3D12 texture copy addresses plane zero of packed depth/stencil resources. */
