@@ -6,6 +6,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.annotations.SerializedName;
+import com.gtnewhorizons.angelica.glsm.backend.MacVulkanDriver;
 import com.gtnewhorizons.angelica.glsm.streaming.StreamingUploader;
 import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
 import dhj.embeddedt.embeddium.api.options.structure.OptionStorage;
@@ -106,6 +107,10 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         if (config.advanced.multiDrawMode == null) {
             config.advanced.multiDrawMode = MultiDrawMode.AUTO;
         }
+        if (config.advanced.macVulkanDriver == null) {
+            LOGGER.warn("Invalid advanced.mac_vulkan_driver value, using AUTO");
+            config.advanced.macVulkanDriver = MacVulkanDriverChoice.AUTO;
+        }
         if (config.quality.mipmapGeneration == null) {
             LOGGER.warn("Invalid quality.mipmap_generation value, using CELERITAS");
             config.quality.mipmapGeneration = MipmapGeneration.CELERITAS;
@@ -187,6 +192,8 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public boolean renderBackendSdlGpu = false;
         /** Preferred SDL GPU driver; an empty value selects the platform default. */
         public String renderBackendDriver = "";
+        /** Selects the Vulkan implementation independently of SDL's graphics API. */
+        public MacVulkanDriverChoice macVulkanDriver = MacVulkanDriverChoice.AUTO;
         /** OpenGL core profile ceiling as major * 10 + minor. Zero probes from the platform maximum. */
         public int glVersion = 0;
         /** Limits queued GPU frames and their associated resource lifetime. */
@@ -561,6 +568,36 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
 
         public String id() {
             return id;
+        }
+
+        @Override
+        public TextComponent getLocalizedName() {
+            return TextComponent.translatable(translationKey);
+        }
+    }
+
+    public enum MacVulkanDriverChoice implements TextProvider {
+        AUTO(null, "options.actinium.sdl_driver.auto"),
+        KOSMICKRISP(MacVulkanDriver.Driver.KOSMICKRISP, "options.actinium.graphics.macvulkan.choice.kosmickrisp"),
+        MOLTENVK(MacVulkanDriver.Driver.MOLTENVK, "options.actinium.graphics.macvulkan.choice.moltenvk");
+
+        private final MacVulkanDriver.Driver driver;
+        private final String translationKey;
+
+        MacVulkanDriverChoice(MacVulkanDriver.Driver driver, String translationKey) {
+            this.driver = driver;
+            this.translationKey = translationKey;
+        }
+
+        public MacVulkanDriver.Driver driver() {
+            return driver;
+        }
+
+        public static MacVulkanDriverChoice of(MacVulkanDriver.Driver driver) {
+            for (MacVulkanDriverChoice choice : values()) {
+                if (choice.driver == driver) return choice;
+            }
+            throw new IllegalArgumentException("Unknown macOS Vulkan driver: " + driver);
         }
 
         @Override

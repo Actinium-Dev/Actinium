@@ -17,6 +17,7 @@ import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
+import net.coderbot.iris.gl.shader.ShaderCompileException;
 import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.pipeline.AdaptiveShadowBoundsStats;
@@ -26,6 +27,7 @@ import net.coderbot.iris.pipeline.transform.parameter.Parameters;
 import org.antlr.v4.runtime.CommonToken;
 import org.antlr.v4.runtime.tree.ParseTree;
 import org.antlr.v4.runtime.tree.TerminalNodeImpl;
+import org.jetbrains.annotations.Nullable;
 import org.taumc.glsl.ShaderParser;
 import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLLexer;
@@ -158,7 +160,7 @@ public class ShaderTransformer {
         return required;
     }
 
-    static <P extends Parameters> Map<PatchShaderType, String> transform(String vertex, String geometry, String tessControl,
+    static <P extends Parameters> Map<PatchShaderType, String> transform(@Nullable String name, String vertex, String geometry, String tessControl,
                                                                          String tessEval, String fragment, P parameters,
                                                                          Map<String, InternalTextureFormat> glesImageFormats) {
         if (vertex == null && geometry == null && tessControl == null && tessEval == null && fragment == null) {
@@ -173,6 +175,10 @@ public class ShaderTransformer {
         inputs.put(PatchShaderType.FRAGMENT, fragment);
         try {
             return transformInternal(inputs, parameters.patch, parameters, glesImageFormats);
+        } catch (RuntimeException error) {
+            if (name == null) throw error;
+            String file = parameters.type == null ? name : parameters.type.fileName(name);
+            throw ShaderCompileException.wrap(file, error);
         } finally {
             parameters.type = null;
         }
@@ -353,6 +359,8 @@ public class ShaderTransformer {
             types.put(type, patchType == Patch.DH_TERRAIN ? new Transformer(parsedShader.full()) : transformer);
             prepatched.put(type, profileString + (extensions.isEmpty() ? "" : "\n" + extensions));
         }
+        // Cross-stage failures belong to the program as a whole.
+        parameters.type = null;
         CompatibilityTransformer.transformGrouped(types, parameters);
         if (patchType == Patch.DH_TERRAIN) {
             DHTerrainTransformer.connectTextureInputs(types);
@@ -369,6 +377,7 @@ public class ShaderTransformer {
         }
         for (var entry : types.entrySet()) {
             final PatchShaderType shaderType = entry.getKey();
+            parameters.type = shaderType.glShaderType;
             final Transformer transformer = entry.getValue();
             String header = prepatched.get(shaderType);
 
@@ -388,6 +397,7 @@ public class ShaderTransformer {
 
             result.put(shaderType, formattedShader);
         }
+        parameters.type = null;
         if (!RenderSystem.supportsGraphicsStageStorageWrites()) {
             extractRwImageStores(result, patchType, RwImageStoreExtractor::supportsAtomics);
         }

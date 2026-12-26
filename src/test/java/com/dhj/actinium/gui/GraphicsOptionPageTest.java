@@ -1,15 +1,46 @@
 package com.dhj.actinium.gui;
 
+import dhj.embeddedt.embeddium.api.options.control.CyclingControl;
+import dhj.embeddedt.embeddium.api.options.structure.OptionFlag;
+import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
+import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions.MacVulkanDriverChoice;
 import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions.SdlGpuDriver;
 import net.minecraft.util.Util;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GraphicsOptionPageTest {
+    @Test
+    void unsupportedMacShowsAutoWithoutOverwritingTheSavedDriver() {
+        SodiumGameOptions options = new SodiumGameOptions();
+        options.advanced.macVulkanDriver = MacVulkanDriverChoice.KOSMICKRISP;
+        var option = GraphicsOptionPage.macVulkanChoice(options, null, false, false);
+        assertEquals(MacVulkanDriverChoice.AUTO, option.getValue());
+        var control = (CyclingControl<MacVulkanDriverChoice>) option.getControl();
+        assertEquals(List.of(MacVulkanDriverChoice.AUTO, MacVulkanDriverChoice.MOLTENVK), List.of(control.getAllowedValues()));
+        option.applyChanges();
+        assertEquals(MacVulkanDriverChoice.KOSMICKRISP, options.advanced.macVulkanDriver);
+    }
+
+    @Test
+    void macVulkanChoiceCommitsOnlyOnApplyAndRespectsStartupOverrides() {
+        SodiumGameOptions options = new SodiumGameOptions();
+        var option = GraphicsOptionPage.macVulkanChoice(options, null, false, true);
+        assertTrue(option.isAvailable());
+        assertTrue(option.getFlags().contains(OptionFlag.REQUIRES_GAME_RESTART));
+        option.setValue(MacVulkanDriverChoice.KOSMICKRISP);
+        assertEquals(MacVulkanDriverChoice.AUTO, options.advanced.macVulkanDriver);
+        option.applyChanges();
+        assertEquals(MacVulkanDriverChoice.KOSMICKRISP, options.advanced.macVulkanDriver);
+        assertFalse(GraphicsOptionPage.macVulkanChoice(options, null, true, true).isAvailable());
+        assertFalse(GraphicsOptionPage.macVulkanChoice(options, "missing SDL", false, true).isAvailable());
+    }
+
     @Test
     void driverChoicesIncludeCommonDriversAndPermitNativeDriversOnlyOnTheirPlatforms() {
         List<SdlGpuDriver> windows = List.of(GraphicsOptionPage.allowedDrivers(Util.EnumOS.WINDOWS));

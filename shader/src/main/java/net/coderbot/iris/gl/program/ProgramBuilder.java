@@ -13,6 +13,7 @@ import net.coderbot.iris.gl.sampler.GlSampler;
 import net.coderbot.iris.gl.sampler.SamplerHolder;
 import net.coderbot.iris.gl.shader.GlShader;
 import net.coderbot.iris.gl.shader.ProgramCreator;
+import net.coderbot.iris.gl.shader.ShaderCompileException;
 import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.gl.state.ValueUpdateNotifier;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
@@ -21,6 +22,8 @@ import net.coderbot.iris.shaderpack.ComputeSource;
 import net.coderbot.iris.shaderpack.FilledIndirectPointer;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.function.BiConsumer;
+import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 
 public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHolder, ImageHolder, AutoCloseable {
@@ -75,15 +78,24 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 			}
 		}
 
+        int program = compileGraphics(name, cacheKey, vertexSource, geometrySource, tessControlSource, tessEvalSource,
+            fragmentSource, GLSMPrograms::glShaderSource, ProgramCreator::bindDefaultAttributes);
+        return initialize(name, program, reservedTextureUnits, sources);
+    }
+
+    /** Terrain and DH use their own vertex layouts and own the linked program. */
+    public static int compileGraphics(String name, @Nullable ProgramBinaryCache.Key cacheKey, String vertexSource,
+                                      @Nullable String geometrySource, @Nullable String tessControlSource,
+                                      @Nullable String tessEvalSource, String fragmentSource,
+                                      BiConsumer<Integer, String> uploadSource, IntConsumer bindAttributes) {
         var shaders = new ObjectArrayList<GlShader>(5);
         try {
-            shaders.add(buildShader(ShaderType.VERTEX, name + ".vsh", vertexSource));
-            if (geometrySource != null) shaders.add(buildShader(ShaderType.GEOMETRY, name + ".gsh", geometrySource));
-            if (tessControlSource != null) shaders.add(buildShader(ShaderType.TESSELATION_CONTROL, name + ".tcs", tessControlSource));
-            if (tessEvalSource != null) shaders.add(buildShader(ShaderType.TESSELATION_EVAL, name + ".tes", tessEvalSource));
-            shaders.add(buildShader(ShaderType.FRAGMENT, name + ".fsh", fragmentSource));
-            int program = ProgramCreator.create(name, cacheKey, shaders.toArray(new GlShader[0]));
-            return initialize(name, program, reservedTextureUnits, sources);
+            shaders.add(buildShader(ShaderType.VERTEX, name, vertexSource, uploadSource));
+            if (geometrySource != null) shaders.add(buildShader(ShaderType.GEOMETRY, name, geometrySource, uploadSource));
+            if (tessControlSource != null) shaders.add(buildShader(ShaderType.TESSELATION_CONTROL, name, tessControlSource, uploadSource));
+            if (tessEvalSource != null) shaders.add(buildShader(ShaderType.TESSELATION_EVAL, name, tessEvalSource, uploadSource));
+            shaders.add(buildShader(ShaderType.FRAGMENT, name, fragmentSource, uploadSource));
+            return ProgramCreator.createWithBindings(name, cacheKey, bindAttributes, shaders.toArray(new GlShader[0]));
         } finally {
             for (GlShader shader : shaders) shader.destroy();
         }
@@ -91,7 +103,7 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 
     public static ProgramBuilder beginCompute(String name, @Nullable String source, IntSet reservedTextureUnits) {
 		if (!RenderSystem.supportsCompute()) {
-            throw new IllegalStateException("Compute shaders are unavailable for " + name);
+            throw new ShaderCompileException(ShaderType.COMPUTE.fileName(name), "Compute shaders are unavailable for " + name);
 		}
 
 		final RetainedPrograms.Sources sources = new RetainedPrograms.Sources(null, null, null, null, null, source);
@@ -114,7 +126,7 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 			}
 		}
 
-		GlShader compute = buildShader(ShaderType.COMPUTE, name + ".csh", source);
+		GlShader compute = new GlShader(ShaderType.COMPUTE, ShaderType.COMPUTE.fileName(name), source);
         try {
             int program = ProgramCreator.create(name, cacheKey, compute);
             return initialize(name, program, reservedTextureUnits, sources);
@@ -201,13 +213,9 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
         }
     }
 
-	private static GlShader buildShader(ShaderType shaderType, String name, @Nullable String source) {
-		try {
-			return new GlShader(shaderType, name, source);
-		} catch (RuntimeException e) {
-			throw new RuntimeException("Failed to compile " + shaderType + " shader for program " + name, e);
-		}
-	}
+    private static GlShader buildShader(ShaderType type, String program, String source, BiConsumer<Integer, String> uploadSource) {
+        return new GlShader(type, type.fileName(program), source, uploadSource);
+    }
 
 	@Override
 	public void addExternalSampler(int textureUnit, String... names) {

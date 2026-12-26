@@ -2193,6 +2193,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         } finally {
             st.pixelUploads.release(prepped, pixels);
         }
+        textureOps.trackMipUploadForTexture(glId, level, meta.levels());
     }
 
     @Override
@@ -6119,10 +6120,10 @@ public class SDLGPURenderBackend extends RenderBackend {
         final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(texture);
         if (meta == null || level >= meta.levels()) return;
         final int mipW = PixelOps.mipLevelSize(meta.width(), level);
-        final int mipH = PixelOps.mipLevelSize(meta.height(), level);
+        final int mipH = TextureTransfers.mipHeight(meta, level);
         final int mipD = TextureTransfers.mipDepth(meta, level);
-        if (meta.glFormat() == GL30.GL_RGB16F || meta.glFormat() == GL30.GL_RG16) {
-            clearTexSubImage(texture, level, 0, 0, 0, mipW, TextureTransfers.mipHeight(meta, level), mipD, format, type, null);
+        if (TextureTransfers.layered(meta.glTarget()) || meta.glFormat() == GL30.GL_RGB16F || meta.glFormat() == GL30.GL_RG16) {
+            clearTexSubImage(texture, level, 0, 0, 0, mipW, mipH, mipD, format, type, null);
             return;
         }
         final int bpp = PixelOps.sdlFormatTexelBytes(meta.sdlFormat());
@@ -6191,6 +6192,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void copyImageSubData(int srcName, int srcTarget, int srcLevel, int srcX, int srcY, int srcZ,
                                  int dstName, int dstTarget, int dstLevel, int dstX, int dstY, int dstZ,
                                  int srcWidth, int srcHeight, int srcDepth) {
+        if (srcWidth == 0 || srcHeight == 0 || srcDepth == 0) return;
         final long srcTex = resourceManager.getTextureHandle(srcName);
         final long dstTex = resourceManager.getTextureHandle(dstName);
         if (srcTex == 0 || dstTex == 0) return;
@@ -6200,12 +6202,20 @@ public class SDLGPURenderBackend extends RenderBackend {
         final long cp = frameManager.ensureCopyPass();
         if (cp == 0) return;
         resourceManager.flushBatchedUploads(cp);
+        final boolean srcVolume = srcTarget == GL12.GL_TEXTURE_3D;
+        final boolean dstVolume = dstTarget == GL12.GL_TEXTURE_3D;
         try (var stack = MemoryStack.stackPush()) {
-            final var src = SDL_GPUTextureLocation.calloc(stack)
-                                                  .texture(srcTex).mip_level(srcLevel).x(srcX).y(srcY).z(srcZ);
-            final var dst = SDL_GPUTextureLocation.calloc(stack)
-                                                  .texture(dstTex).mip_level(dstLevel).x(dstX).y(dstY).z(dstZ);
-            SDL_CopyGPUTextureToTexture(cp, src, dst, srcWidth, srcHeight, Math.max(1, srcDepth), false);
+            final var src = SDL_GPUTextureLocation.calloc(stack).texture(srcTex).mip_level(srcLevel).x(srcX).y(srcY);
+            final var dst = SDL_GPUTextureLocation.calloc(stack).texture(dstTex).mip_level(dstLevel).x(dstX).y(dstY);
+            if (srcVolume && dstVolume) {
+                SDL_CopyGPUTextureToTexture(cp, src.z(srcZ), dst.z(dstZ), srcWidth, srcHeight, srcDepth, false);
+            } else {
+                for (int i = 0; i < srcDepth; i++) {
+                    if (srcVolume) src.z(srcZ + i); else src.layer(srcZ + i);
+                    if (dstVolume) dst.z(dstZ + i); else dst.layer(dstZ + i);
+                    SDL_CopyGPUTextureToTexture(cp, src, dst, srcWidth, srcHeight, 1, false);
+                }
+            }
             resourceManager.markTextureUsed(srcTex);
             resourceManager.markTextureWritten(dstTex);
         }

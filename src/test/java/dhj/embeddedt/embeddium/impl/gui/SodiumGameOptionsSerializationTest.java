@@ -4,6 +4,8 @@ import com.electronwill.nightconfig.core.UnmodifiableCommentedConfig;
 import com.electronwill.nightconfig.toml.TomlParser;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.gtnewhorizons.angelica.glsm.backend.MacVulkanDriver;
+import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions.MacVulkanDriverChoice;
 import dhj.embeddedt.embeddium.impl.render.chunk.MultiDrawMode;
 import dhj.embeddedt.embeddium.impl.texture.TexelSampling;
 import org.junit.jupiter.api.AfterEach;
@@ -344,6 +346,7 @@ class SodiumGameOptionsSerializationTest {
 
         SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
         assertEquals(0, options.advanced.glVersion, "legacy options should keep probing OpenGL automatically");
+        assertEquals(MacVulkanDriverChoice.AUTO, options.advanced.macVulkanDriver);
         options.advanced.glVersion = 45;
         options.save();
 
@@ -351,6 +354,35 @@ class SodiumGameOptionsSerializationTest {
         assertEquals(options.advanced.glVersion, reloaded.advanced.glVersion);
         assertTrue(reloaded.advanced.renderBackendSdlGpu);
         assertEquals("vulkan", reloaded.advanced.renderBackendDriver);
+    }
+
+    @Test
+    void macVulkanSelectionSurvivesTomlReloadIndependentlyOfSdlDriver() throws IOException {
+        selectConfig("actinium-options.toml");
+        Files.writeString(testConfigPath, """
+                [advanced]
+                render_backend_driver = "vulkan"
+                mac_vulkan_driver = "KOSMICKRISP"
+                """);
+        SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
+        assertEquals(MacVulkanDriver.Driver.KOSMICKRISP, options.advanced.macVulkanDriver.driver());
+        options.advanced.macVulkanDriver = MacVulkanDriverChoice.MOLTENVK;
+        options.save();
+
+        SodiumGameOptions restored = SodiumGameOptions.load(testConfigName);
+        assertEquals(MacVulkanDriver.Driver.MOLTENVK, restored.advanced.macVulkanDriver.driver());
+        assertEquals("vulkan", restored.advanced.renderBackendDriver);
+    }
+
+    @Test
+    void unknownMacVulkanChoiceUsesAutomaticSelectionAndPreservesOtherSettings() throws IOException {
+        Files.writeString(testConfigPath, """
+                {"advanced":{"mac_vulkan_driver":"UNKNOWN","render_backend_driver":"metal"}}
+                """);
+        SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
+        assertEquals(MacVulkanDriverChoice.AUTO, options.advanced.macVulkanDriver);
+        assertNull(options.advanced.macVulkanDriver.driver());
+        assertEquals("metal", options.advanced.renderBackendDriver);
     }
 
     @Test

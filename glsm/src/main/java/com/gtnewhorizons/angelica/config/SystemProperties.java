@@ -47,8 +47,8 @@ public final class SystemProperties {
     /** LWJGL's native binding debug setting, also used when creating a GPU device. */
     public static final boolean LWJGL_DEBUG = Boolean.getBoolean("org.lwjgl.util.Debug");
 
-    /** Directory used to extract bundled MoltenVK libraries on macOS. */
-    public static final String MOLTENVK_DIR = "actinium/natives/moltenvk";
+    /** The Vulkan loader, ICD manifest and driver must share a directory on macOS. */
+    public static final String MAC_VULKAN_DIR = System.getProperty("angelica.macvulkan.dir", "actinium/natives/macvulkan");
 
     /** Enables shader representations for an active manual resource capture. */
     public static boolean dumpShaders() { return RenderCaptures.accepts(CaptureEvidence.RESOURCES); }

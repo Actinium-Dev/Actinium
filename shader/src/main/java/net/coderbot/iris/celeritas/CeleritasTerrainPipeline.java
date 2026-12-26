@@ -8,7 +8,6 @@ import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.Getter;
 import lombok.experimental.Accessors;
-import net.coderbot.iris.Iris;
 import net.coderbot.iris.celeritas.vertices.TerrainVertexFormatRequirements;
 import net.coderbot.iris.gl.blending.AlphaTest;
 import net.coderbot.iris.gl.blending.AlphaTestFunction;
@@ -19,6 +18,8 @@ import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.program.ProgramImages;
 import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.program.ProgramUniforms;
+import net.coderbot.iris.gl.shader.ShaderCompileException;
+import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.gl.state.FogMode;
 import net.coderbot.iris.pipeline.PatchedShaderPrinter;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
@@ -63,6 +64,7 @@ public class CeleritasTerrainPipeline {
     @Accessors(fluent = true)
     public static final class PassInfo {
         private final IrisTerrainPass pass;
+        private final String sourceName;
         private final EnumMap<PatchShaderType, Optional<String>> sources = new EnumMap<>(PatchShaderType.class);
         private GlFramebuffer framebuffer;
         private AlphaTestOverride alphaTestOverride;
@@ -70,8 +72,9 @@ public class CeleritasTerrainPipeline {
         private List<BufferBlendOverride> bufferBlendOverrides;
         private float alphaReference;
 
-        private PassInfo(IrisTerrainPass pass) {
+        private PassInfo(IrisTerrainPass pass, String sourceName) {
             this.pass = pass;
+            this.sourceName = sourceName;
             for (PatchShaderType type : PatchShaderType.VALUES) {
                 sources.put(type, Optional.empty());
             }
@@ -79,6 +82,14 @@ public class CeleritasTerrainPipeline {
 
         private void setSource(PatchShaderType type, @Nullable String source) {
             sources.put(type, Optional.ofNullable(source));
+        }
+
+        private String fragmentForPass(@Nullable String fragment) {
+            try {
+                return SolidPassAlphaDiscardTransformer.forPass(pass, fragment);
+            } catch (RuntimeException e) {
+                throw ShaderCompileException.wrap(ShaderType.FRAGMENT.fileName(sourceName), e);
+            }
         }
     }
 
@@ -120,10 +131,11 @@ public class CeleritasTerrainPipeline {
         gbufferProgramSource.put(IrisTerrainPass.SHADOW_TRANSLUCENT, shadowTranslucentSource.isPresent() ? shadowTranslucentSource : shadowSource);
 
         for (IrisTerrainPass pass : IrisTerrainPass.VALUES) {
-            PassInfo passInfo = new PassInfo(pass);
+            Optional<ProgramSource> source = gbufferProgramSource.get(pass);
+            PassInfo passInfo = new PassInfo(pass, source.map(ProgramSource::getName).orElse(pass.getName()));
             passInfoMap.put(pass, passInfo);
 
-            final Optional<ProgramDirectives> directives = gbufferProgramSource.get(pass).map(ProgramSource::getDirectives);
+            final Optional<ProgramDirectives> directives = source.map(ProgramSource::getDirectives);
             passInfo.bufferBlendOverrides = Collections.emptyList();
 
             if (pass.isShadow()) {
@@ -194,7 +206,7 @@ public class CeleritasTerrainPipeline {
             final String fragmentSource = result.get(PatchShaderType.FRAGMENT);
             transformedVertexSources.add(vertexSource == null ? "" : vertexSource);
             for (PassInfo target : targets) {
-                final String targetFragment = SolidPassAlphaDiscardTransformer.forPass(target.pass(), fragmentSource);
+                final String targetFragment = target.fragmentForPass(fragmentSource);
                 target.setSource(PatchShaderType.VERTEX, vertexSource);
                 target.setSource(PatchShaderType.GEOMETRY, geometrySource);
                 target.setSource(PatchShaderType.FRAGMENT, targetFragment);
@@ -206,9 +218,8 @@ public class CeleritasTerrainPipeline {
             }
             PatchedShaderPrinter.debugPatchedShaders(sourceName + "_celeritas",
                 vertexSource, geometrySource, fragmentSource);
-        } catch (Exception e) {
-            Iris.logger.error("Failed to transform shader for Celeritas: {}", sourceName, e);
-            throw new RuntimeException("Shader transformation failed for " + sourceName, e);
+        } catch (RuntimeException e) {
+            throw ShaderCompileException.wrap(sourceName, e);
         }
     }
 
