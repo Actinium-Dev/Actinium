@@ -66,7 +66,11 @@ public final class FastLitItemRenderer {
                 final boolean raw = color == -1 && (geometry != null ? geometry.rawUntinted() : rawQuads(quads, color));
                 if (!vertexAlphaScaled && raw) appendRaw(buffer, quads, geometry);
                 else renderItem.renderQuads(buffer, quads, color, stack);
-                tessellator.draw();
+                if (geometry == null && !vertexAlphaScaled && color == -1) {
+                    DroppedItemInstancer.drawLitItem(tessellator, stack, model);
+                } else {
+                    tessellator.draw();
+                }
             }
             return true;
         } finally {

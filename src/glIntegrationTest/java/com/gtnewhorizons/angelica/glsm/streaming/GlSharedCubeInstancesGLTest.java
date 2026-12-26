@@ -34,6 +34,8 @@ import java.nio.ByteBuffer;
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 import static net.coderbot.iris.gl.uniform.UniformUpdateFrequency.ONCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -86,8 +88,9 @@ class GlSharedCubeInstancesGLTest extends GLStateManagerIntegrationFixture {
         builder.uniform4f(ONCE, "iris_ColorModulator", () -> new Vector4f(1));
         builder.uniform1i("actinium_CubePartBase", GpuModelDrawState::partBase, GpuModelDrawState::setPartBaseListener);
         final Program program = builder.build();
-        final GpuCubeInstances instances = new GlSharedCubeInstancesImpl(RENDER_BACKEND);
-        final int partCount = persistent ? 60000 : 64;
+        final int partCount = 64;
+        final int alignedBatch = (partCount + 1) * GpuCubeLayout.PART_STRIDE;
+        final GpuCubeInstances instances = new GlSharedCubeInstancesImpl(RENDER_BACKEND, 3 * alignedBatch);
         final ByteBuffer part = BufferUtils.createByteBuffer(partCount * GpuCubeLayout.PART_STRIDE);
         final ByteBuffer reference = BufferUtils.createByteBuffer(GpuCubeLayout.REFERENCE_STRIDE);
         final ByteBuffer pixel = BufferUtils.createByteBuffer(4);
@@ -108,6 +111,8 @@ class GlSharedCubeInstancesGLTest extends GLStateManagerIntegrationFixture {
                 0x00F000F0, -1, 0x80000000, InstancedAttribs.packEntityInfo(51, 102, 153), 1);
             final long beforeFences = GlStreamingRing.totalFencesIssued();
             final long first = instances.prepare(part, partCount, reference, 1);
+            final int firstEpoch = instances.epoch();
+            final int firstBuffer = instances.bufferId();
             GpuCubeLayout.writePart(MemoryUtilities.memAddress(part), new Matrix4f().translate(-0.5F, -0.5F, 0),
                 0x00F000F0, -1, 0x40000000, InstancedAttribs.packEntityInfo(153, 51, 102), 1);
             final long second = instances.prepare(part, partCount, reference, 1);
@@ -125,7 +130,26 @@ class GlSharedCubeInstancesGLTest extends GLStateManagerIntegrationFixture {
             draw(instances, first, pixel);
             assertPixel(pixel, 51, 102, 153, 128);
             instances.finishDraws();
-            if (persistent) assertTrue(GlStreamingRing.totalFencesIssued() > beforeFences);
+            final long third = instances.prepare(part, partCount, reference, 1);
+            assertTrue(instances.canReplay(first, firstEpoch, firstBuffer));
+            draw(instances, third, pixel);
+            assertPixel(pixel, 153, 51, 102, 64);
+            draw(instances, first, pixel);
+            assertPixel(pixel, 51, 102, 153, 128);
+            instances.finishDraws();
+            assertEquals(beforeFences, GlStreamingRing.totalFencesIssued());
+
+            final long fourth = instances.prepare(part, partCount, reference, 1);
+            if (persistent) {
+                assertFalse(instances.canReplay(first, firstEpoch, firstBuffer));
+                assertEquals(beforeFences + 1, GlStreamingRing.totalFencesIssued());
+            }
+            draw(instances, fourth, pixel);
+            assertPixel(pixel, 153, 51, 102, 64);
+            instances.finishDraws();
+            instances.endFrame();
+            assertFalse(instances.canReplay(first, firstEpoch, firstBuffer));
+            assertEquals(beforeFences + (persistent ? 2 : 0), GlStreamingRing.totalFencesIssued());
             assertEquals(37, GpuModelDrawState.partBase());
             assertEquals(externalStorage, RENDER_BACKEND.getIntegerIndexed(GL43.GL_SHADER_STORAGE_BUFFER_BINDING, 6));
             assertEquals(alignment, RENDER_BACKEND.getInteger64Indexed(GL43.GL_SHADER_STORAGE_BUFFER_START, 6));
@@ -142,6 +166,49 @@ class GlSharedCubeInstancesGLTest extends GLStateManagerIntegrationFixture {
             GLSMBuffers.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 6, 0);
             GLSMBuffers.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 7, 0);
             GLSMBuffers.glDeleteBuffers(externalStorage);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void largeReservationsWrapOnlyAfterConsumptionAndInvalidateEarlierInputs(boolean deferred) {
+        assumeTrue(GL.getCapabilities().OpenGL44 || GL.getCapabilities().GL_ARB_buffer_storage);
+        RenderSystem.setBufferStorageSupportForTesting(true);
+        final int part = GpuCubeLayout.PART_STRIDE;
+        final int reference = GpuCubeLayout.REFERENCE_STRIDE;
+        final GlCubeInputBuffer input = new GlCubeInputBuffer(RENDER_BACKEND, 5 * part, part, reference, deferred);
+        final long beforeFences = GlStreamingRing.totalFencesIssued();
+        try {
+            input.prepare(part, reference, (parts, refs) -> MemoryUtilities.memPutInt(parts, 17));
+            final int original = input.bufferId();
+            final int epoch = input.epoch();
+            if (deferred) {
+                input.prepare(4 * part, reference, (parts, refs) -> MemoryUtilities.memPutInt(parts, 23));
+                assertNotEquals(original, input.bufferId());
+                assertEquals(epoch, input.epoch());
+                assertEquals(4 * part + reference, input.copiedBytes());
+            }
+            assertEquals(beforeFences, GlStreamingRing.totalFencesIssued());
+            GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, original);
+            final ByteBuffer result = BufferUtils.createByteBuffer(Integer.BYTES);
+            GLSMBuffers.glGetBufferSubData(GL15.GL_ARRAY_BUFFER, 0, result);
+            assertEquals(17, result.getInt(0));
+            input.finishDraws();
+            input.prepare(4 * part, reference, (parts, refs) -> MemoryUtilities.memPutInt(parts, 31));
+            assertEquals(original, input.bufferId());
+            assertNotEquals(epoch, input.epoch());
+            assertEquals(0, input.partOffset());
+            assertEquals(beforeFences + 1, GlStreamingRing.totalFencesIssued());
+            GLSMBuffers.glGetBufferSubData(GL15.GL_ARRAY_BUFFER, 0, result);
+            assertEquals(31, result.getInt(0));
+            input.finishDraws();
+            input.endFrame();
+            input.endFrame();
+            assertEquals(beforeFences + 2, GlStreamingRing.totalFencesIssued());
+        } finally {
+            GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+            GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+            input.destroy();
         }
     }
 

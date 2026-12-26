@@ -2,160 +2,104 @@ package com.dhj.actinium.mixin.mod.lumenized;
 
 import codechicken.lib.render.shader.ShaderObject;
 import codechicken.lib.render.shader.ShaderProgram;
-import com.dhj.actinium.compat.lumenized.BloomSubmissionState;
+import com.dhj.actinium.compat.lumenized.BloomAlpha;
+import com.dhj.actinium.compat.lumenized.BloomStateGuard;
+import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
 import gregtech.client.shader.Shaders;
-import gregtech.client.shader.postprocessing.BloomEffect;
 import gregtech.client.utils.BloomEffectUtil;
 import gregtech.client.utils.EffectRenderContext;
 import gregtech.client.utils.IBloomEffect;
-import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.shader.Framebuffer;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Pseudo;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
-import java.util.List;
 import java.util.function.Consumer;
 
-/**
- * Skips the per-ticket fullscreen work of the shared Lumenized/GTCEu bloom implementation
- * when every ticket in a group is inactive.
- *
- * <p>GregTech CEu 2.8 splits the pass into the renderBloomBlockLayer wrapper and
- * renderBloomInternal; Lumenized keeps everything inline. Pass redirects target both with
- * require=0 (a miss only forfeits the skip, never the rendered output); the draw redirect
- * keeps require=1 because a mismatch there must fail loudly rather than skip real bloom
- * (an applied tracker without an applied marker would read every group as empty).
- */
-@Pseudo
+/** Both implementations keep the two ticket draws and configuration updates in their original order. */
 @Mixin(value = BloomEffectUtil.class, remap = false)
 public abstract class MixinBloomEmptyGroupPostProcess {
-    @Redirect(
-        method = {
-            "renderBloomBlockLayer(Lnet/minecraft/client/renderer/RenderGlobal;"
-                + "Lnet/minecraft/util/BlockRenderLayer;DILnet/minecraft/entity/Entity;)I",
-            "renderBloomInternal(Lnet/minecraft/client/renderer/RenderGlobal;"
-                + "Lnet/minecraft/util/BlockRenderLayer;DILnet/minecraft/entity/Entity;)I"
-        },
-        at = @At(value = "INVOKE", target = "Lgregtech/client/utils/BloomEffectUtil;draw(Lnet/minecraft/client/renderer/BufferBuilder;Lgregtech/client/utils/EffectRenderContext;Ljava/util/List;)V", remap = false),
-        remap = false,
-        require = 0
-    )
-    private static void actinium$trackTicketGroup(
-        final BufferBuilder buffer, final EffectRenderContext context, final List<?> tickets
-    ) {
-        BloomSubmissionState.beginGroup();
-        try {
-            BloomEffectUtilInvoker.actinium$invokeDraw(buffer, context, tickets);
-        } finally {
-            BloomSubmissionState.endGroup();
-        }
+    @Unique
+    private static final String ACTINIUM_FULL_IMAGE = "Lgregtech/client/shader/Shaders;renderFullImageInFBO("
+        + "Lnet/minecraft/client/shader/Framebuffer;Lcodechicken/lib/render/shader/ShaderObject;"
+        + "Ljava/util/function/Consumer;)Lnet/minecraft/client/shader/Framebuffer;";
+
+    @Redirect(method = "draw",
+        at = @At(value = "INVOKE", target = "Lgregtech/client/utils/IBloomEffect;shouldRenderBloomEffect(Lgregtech/client/utils/EffectRenderContext;)Z"),
+        remap = false, require = 1, allow = 1)
+    private static boolean actinium$selectEffect(IBloomEffect effect, EffectRenderContext context) {
+        return BloomStateGuard.current().acceptTicket(effect.shouldRenderBloomEffect(context));
     }
 
-    @Redirect(
-        method = "draw(Lnet/minecraft/client/renderer/BufferBuilder;Lgregtech/client/utils/EffectRenderContext;Ljava/util/List;)V",
-        at = @At(value = "INVOKE", target = "Lgregtech/client/utils/IBloomEffect;renderBloomEffect(Lnet/minecraft/client/renderer/BufferBuilder;Lgregtech/client/utils/EffectRenderContext;)V", remap = false),
-        remap = false,
-        require = 1
-    )
-    private static void actinium$markRenderableTicket(
-        final IBloomEffect effect,
-        final BufferBuilder buffer,
-        final EffectRenderContext context
-    ) {
-        BloomSubmissionState.markRenderable();
-        effect.renderBloomEffect(buffer, context);
+    @WrapWithCondition(method = {"renderBloomBlockLayer", "renderBloomInternal"},
+        at = @At(value = "INVOKE", target = "Lgregtech/client/shader/postprocessing/BloomEffect;renderLOG(Lnet/minecraft/client/shader/Framebuffer;Lnet/minecraft/client/shader/Framebuffer;)V"),
+        remap = false, require = 2, allow = 2)
+    private static boolean actinium$filterLOG(Framebuffer source, Framebuffer destination) {
+        return BloomStateGuard.current().runFilter(Shaders.BLUR != null && Shaders.BLOOM_COMBINE != null);
     }
 
-    @Redirect(
-        method = {
-            "renderBloomBlockLayer(Lnet/minecraft/client/renderer/RenderGlobal;"
-                + "Lnet/minecraft/util/BlockRenderLayer;DILnet/minecraft/entity/Entity;)I",
-            "renderBloomInternal(Lnet/minecraft/client/renderer/RenderGlobal;"
-                + "Lnet/minecraft/util/BlockRenderLayer;DILnet/minecraft/entity/Entity;)I"
-        },
-        at = @At(value = "INVOKE", target = "Lgregtech/client/shader/postprocessing/BloomEffect;renderLOG(Lnet/minecraft/client/shader/Framebuffer;Lnet/minecraft/client/shader/Framebuffer;)V", ordinal = 1, remap = false),
-        remap = false,
-        require = 0
-    )
-    private static void actinium$skipEmptyLogGroup(final Framebuffer source, final Framebuffer destination) {
-        if (BloomSubmissionState.lastGroupHasContent()) {
-            BloomEffect.renderLOG(source, destination);
-        }
+    @WrapWithCondition(method = {"renderBloomBlockLayer", "renderBloomInternal"},
+        at = @At(value = "INVOKE", target = "Lgregtech/client/shader/postprocessing/BloomEffect;renderUnity(Lnet/minecraft/client/shader/Framebuffer;Lnet/minecraft/client/shader/Framebuffer;)V"),
+        remap = false, require = 2, allow = 2)
+    private static boolean actinium$filterUnity(Framebuffer source, Framebuffer destination) {
+        return BloomStateGuard.current().runFilter(Shaders.DOWN_SAMPLING != null
+            && Shaders.UP_SAMPLING != null && Shaders.BLOOM_COMBINE != null);
     }
 
-    @Redirect(
-        method = {
-            "renderBloomBlockLayer(Lnet/minecraft/client/renderer/RenderGlobal;"
-                + "Lnet/minecraft/util/BlockRenderLayer;DILnet/minecraft/entity/Entity;)I",
-            "renderBloomInternal(Lnet/minecraft/client/renderer/RenderGlobal;"
-                + "Lnet/minecraft/util/BlockRenderLayer;DILnet/minecraft/entity/Entity;)I"
-        },
-        at = @At(value = "INVOKE", target = "Lgregtech/client/shader/postprocessing/BloomEffect;renderUnity(Lnet/minecraft/client/shader/Framebuffer;Lnet/minecraft/client/shader/Framebuffer;)V", ordinal = 1, remap = false),
-        remap = false,
-        require = 0
-    )
-    private static void actinium$skipEmptyUnityGroup(final Framebuffer source, final Framebuffer destination) {
-        if (BloomSubmissionState.lastGroupHasContent()) {
-            BloomEffect.renderUnity(source, destination);
-        }
+    @WrapWithCondition(method = {"renderBloomBlockLayer", "renderBloomInternal"},
+        at = @At(value = "INVOKE", target = "Lgregtech/client/shader/postprocessing/BloomEffect;renderUnreal(Lnet/minecraft/client/shader/Framebuffer;Lnet/minecraft/client/shader/Framebuffer;)V"),
+        remap = false, require = 2, allow = 2)
+    private static boolean actinium$filterUnreal(Framebuffer source, Framebuffer destination) {
+        return BloomStateGuard.current().runFilter(false);
     }
 
-    @Redirect(
-        method = {
-            "renderBloomBlockLayer(Lnet/minecraft/client/renderer/RenderGlobal;"
-                + "Lnet/minecraft/util/BlockRenderLayer;DILnet/minecraft/entity/Entity;)I",
-            "renderBloomInternal(Lnet/minecraft/client/renderer/RenderGlobal;"
-                + "Lnet/minecraft/util/BlockRenderLayer;DILnet/minecraft/entity/Entity;)I"
-        },
-        at = @At(value = "INVOKE", target = "Lgregtech/client/shader/postprocessing/BloomEffect;renderUnreal(Lnet/minecraft/client/shader/Framebuffer;Lnet/minecraft/client/shader/Framebuffer;)V", ordinal = 1, remap = false),
-        remap = false,
-        require = 0
-    )
-    private static void actinium$skipEmptyUnrealGroup(final Framebuffer source, final Framebuffer destination) {
-        if (BloomSubmissionState.lastGroupHasContent()) {
-            BloomEffect.renderUnreal(source, destination);
-        }
+    @Redirect(method = {"renderBloomBlockLayer", "renderBloomInternal"},
+        at = @At(value = "INVOKE", target = ACTINIUM_FULL_IMAGE, ordinal = 0),
+        remap = false, require = 1, allow = 1)
+    private static Framebuffer actinium$compositeTerrain(Framebuffer target, ShaderObject shader,
+            Consumer<ShaderProgram.UniformCache> setup) {
+        var pass = BloomStateGuard.current();
+        var result = pass.skipTerrainCopy(target,
+            shader != null && shader == Shaders.IMAGE_F && Shaders.IMAGE_V != null && Shaders.allowedShader()) ? target
+            : Shaders.renderFullImageInFBO(target, shader, setup);
+        pass.watchTranslucentLayer();
+        return result;
     }
 
-    @Redirect(
-        method = {
-            "renderBloomBlockLayer(Lnet/minecraft/client/renderer/RenderGlobal;"
-                + "Lnet/minecraft/util/BlockRenderLayer;DILnet/minecraft/entity/Entity;)I",
-            "renderBloomInternal(Lnet/minecraft/client/renderer/RenderGlobal;"
-                + "Lnet/minecraft/util/BlockRenderLayer;DILnet/minecraft/entity/Entity;)I"
-        },
-        at = @At(value = "INVOKE", target = "Lgregtech/client/shader/Shaders;renderFullImageInFBO(Lnet/minecraft/client/shader/Framebuffer;Lcodechicken/lib/render/shader/ShaderObject;Ljava/util/function/Consumer;)Lnet/minecraft/client/shader/Framebuffer;", ordinal = 3, remap = false),
-        remap = false,
-        require = 0
-    )
-    private static Framebuffer actinium$skipEmptyGroupInputComposite(
-        final Framebuffer source, final ShaderObject shader,
-        final Consumer<ShaderProgram.UniformCache> callback
-    ) {
-        return BloomSubmissionState.lastGroupHasContent()
-            ? Shaders.renderFullImageInFBO(source, shader, callback)
-            : source;
+    @Redirect(method = {"renderBloomBlockLayer", "renderBloomInternal"},
+        at = @At(value = "INVOKE", target = ACTINIUM_FULL_IMAGE, ordinal = 1),
+        remap = false, require = 1, allow = 1)
+    private static Framebuffer actinium$maskTerrain(Framebuffer target, ShaderObject shader,
+            Consumer<ShaderProgram.UniformCache> setup) {
+        return BloomStateGuard.current().skipInput(target) ? target
+            : Shaders.renderFullImageInFBO(target, shader, setup);
     }
 
-    @Redirect(
-        method = {
-            "renderBloomBlockLayer(Lnet/minecraft/client/renderer/RenderGlobal;"
-                + "Lnet/minecraft/util/BlockRenderLayer;DILnet/minecraft/entity/Entity;)I",
-            "renderBloomInternal(Lnet/minecraft/client/renderer/RenderGlobal;"
-                + "Lnet/minecraft/util/BlockRenderLayer;DILnet/minecraft/entity/Entity;)I"
-        },
-        at = @At(value = "INVOKE", target = "Lgregtech/client/shader/Shaders;renderFullImageInFBO(Lnet/minecraft/client/shader/Framebuffer;Lcodechicken/lib/render/shader/ShaderObject;Ljava/util/function/Consumer;)Lnet/minecraft/client/shader/Framebuffer;", ordinal = 4, remap = false),
-        remap = false,
-        require = 0
-    )
-    private static Framebuffer actinium$skipEmptyGroupComposite(
-        final Framebuffer source, final ShaderObject shader,
-        final Consumer<ShaderProgram.UniformCache> callback
-    ) {
-        return BloomSubmissionState.lastGroupHasContent()
-            ? Shaders.renderFullImageInFBO(source, shader, callback)
-            : source;
+    @Redirect(method = {"renderBloomBlockLayer", "renderBloomInternal"},
+        at = @At(value = "INVOKE", target = ACTINIUM_FULL_IMAGE, ordinal = 2),
+        remap = false, require = 1, allow = 1)
+    private static Framebuffer actinium$writeTerrain(Framebuffer target, ShaderObject shader,
+            Consumer<ShaderProgram.UniformCache> setup) {
+        return BloomStateGuard.current().skipOutput() ? BloomAlpha.write(target)
+            : Shaders.renderFullImageInFBO(target, shader, setup);
+    }
+
+    @Redirect(method = {"renderBloomBlockLayer", "renderBloomInternal"},
+        at = @At(value = "INVOKE", target = ACTINIUM_FULL_IMAGE, ordinal = 3),
+        remap = false, require = 1, allow = 1)
+    private static Framebuffer actinium$maskTickets(Framebuffer target, ShaderObject shader,
+            Consumer<ShaderProgram.UniformCache> setup) {
+        return BloomStateGuard.current().skipInput(target) ? target
+            : Shaders.renderFullImageInFBO(target, shader, setup);
+    }
+
+    @Redirect(method = {"renderBloomBlockLayer", "renderBloomInternal"},
+        at = @At(value = "INVOKE", target = ACTINIUM_FULL_IMAGE, ordinal = 4),
+        remap = false, require = 1, allow = 1)
+    private static Framebuffer actinium$writeTickets(Framebuffer target, ShaderObject shader,
+            Consumer<ShaderProgram.UniformCache> setup) {
+        return BloomStateGuard.current().skipOutput() ? target
+            : Shaders.renderFullImageInFBO(target, shader, setup);
     }
 }

@@ -1,5 +1,6 @@
 package com.dhj.actinium.render.entity;
 
+import net.minecraft.util.text.TextFormatting;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -20,6 +21,15 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EntityNamesTest {
+    @Test
+    void rotationNamesPreserveFormattingSemanticsAndUnformattedIdentity() {
+        for (String name : new String[] {null, "", "Dinnerbone", "Grumm", "北极熊", "\u00a7dGrumm",
+            "Di\u00a7Knn\u00a7rerbone", "Gr\u00a7xumm", "\u00a7\u00a7cGrumm", "末尾\u00a7"}) {
+            assertEquals(TextFormatting.getTextWithoutFormattingCodes(name), EntityNames.rotationName(name));
+            if (name != null && name.indexOf('\u00a7') < 0) assertSame(name, EntityNames.rotationName(name));
+        }
+    }
+
     @Test
     void reusesEquivalentNamesAndKeepsDistinctRegistrationNamesSeparate() {
         final String first = EntityNames.translationKey("actinium:reused");

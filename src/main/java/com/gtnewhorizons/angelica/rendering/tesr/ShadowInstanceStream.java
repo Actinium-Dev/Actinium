@@ -143,22 +143,18 @@ final class ShadowInstanceStream implements ProjectedShadowWriter {
     int draw(EntityShadowInstancesRenderer renderer, TesrInstancingPipeline pipeline) {
         renderer.beginSegment();
         final int count = runStarts.size();
-        try {
-            for (int i = 0; i < count; i++) {
-                final int first = runStarts.getInt(i);
-                final int end = i + 1 < count ? runStarts.getInt(i + 1) : size;
-                if (runProjection.getBoolean(i)) {
-                    if (!renderer.projectedReady()) {
-                        renderer.uploadProjected(receiverData, receiverCount, entityData, entityCount);
-                    }
-                    renderer.drawProjected(runOffsets.getInt(i), end - first, matrices.get(i), pipeline);
-                } else {
-                    if (!renderer.quadsReady()) renderer.upload(data, quadCount);
-                    renderer.draw(runOffsets.getInt(i), end - first, matrices.get(i), pipeline);
+        for (int i = 0; i < count; i++) {
+            final int first = runStarts.getInt(i);
+            final int end = i + 1 < count ? runStarts.getInt(i + 1) : size;
+            if (runProjection.getBoolean(i)) {
+                if (!renderer.projectedReady()) {
+                    renderer.uploadProjected(receiverData, receiverCount, entityData, entityCount);
                 }
+                renderer.drawProjected(runOffsets.getInt(i), end - first, matrices.get(i), pipeline);
+            } else {
+                if (!renderer.quadsReady()) renderer.upload(data, quadCount);
+                renderer.draw(runOffsets.getInt(i), end - first, matrices.get(i), pipeline);
             }
-        } finally {
-            if (receiverCount > 0) renderer.endProjectedSegment();
         }
         return count;
     }

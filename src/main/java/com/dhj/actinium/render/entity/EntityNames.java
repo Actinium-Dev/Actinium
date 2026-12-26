@@ -2,6 +2,7 @@ package com.dhj.actinium.render.entity;
 
 import com.dhj.actinium.mixinterface.vintage.core.EntityNameTranslationAccess;
 import net.minecraft.entity.Entity;
+import net.minecraft.util.text.TextFormatting;
 import net.minecraftforge.fml.common.registry.EntityEntry;
 import net.minecraftforge.fml.common.registry.EntityRegistry;
 
@@ -16,6 +17,12 @@ public final class EntityNames {
     private static volatile long translationGeneration;
 
     private EntityNames() {}
+
+    /** The vanilla rotation check only needs the formatter for names containing a section sign. */
+    @Nullable
+    public static String rotationName(@Nullable String name) {
+        return name == null || name.indexOf('\u00a7') < 0 ? name : TextFormatting.getTextWithoutFormattingCodes(name);
+    }
 
     /** Resolves custom names immediately and reuses the current registered type's translation. */
     public static String getName(Entity entity) {
