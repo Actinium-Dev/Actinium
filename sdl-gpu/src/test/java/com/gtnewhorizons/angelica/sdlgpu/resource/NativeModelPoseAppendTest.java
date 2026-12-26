@@ -11,6 +11,7 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerBinder;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
+import com.gtnewhorizons.angelica.spirv.link.UniformMemberInfo;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -349,7 +350,7 @@ class NativeModelPoseAppendTest {
         @Override public void useProgram(int program) { shaders.changeCurrentProgram(state, program); }
         @Override public void uniform1ui(int location, int value) {
             final ShaderManager.ProgramObject program = shaders.getProgram(state.boundProgram);
-            final ShaderManager.UniformMemberInfo member = ShaderManager.getMemberInfo(program, location, false);
+            final UniformMemberInfo member = ShaderManager.getMemberInfo(program, location, false);
             assertNotNull(member);
             state.uniformStaging(program).fsUniformBuf.putInt(member.offset(), value);
         }

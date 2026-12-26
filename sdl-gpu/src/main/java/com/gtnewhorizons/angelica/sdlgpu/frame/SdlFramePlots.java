@@ -6,7 +6,7 @@ import com.gtnewhorizons.angelica.sdlgpu.SDLGPURenderBackend;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager.FrameState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
-import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
+import com.gtnewhorizons.angelica.spirv.transform.PerFrameBlockInjector;
 
 final class SdlFramePlots {
 
@@ -102,14 +102,14 @@ final class SdlFramePlots {
         RenderProfiling.set(PLOT_EXT_UBO_PUSHES, f, f.externalUboPushesThisFrame);
         RenderProfiling.set(PLOT_EXT_UBO_PUSH_SKIPS, f, f.externalUboPushSkipsThisFrame);
         RenderProfiling.set(PLOT_PERSISTENT_DRAINS, f, f.persistentDrainsThisFrame);
-        RenderProfiling.set(PLOT_PER_FRAME_BLOCK_FLUSHES, f, f.uniformBlockFlushesThisFrame[ShaderManager.BLOCK_PER_FRAME]);
+        RenderProfiling.set(PLOT_PER_FRAME_BLOCK_FLUSHES, f, f.uniformBlockFlushesThisFrame[PerFrameBlockInjector.BLOCK_PER_FRAME]);
         RenderProfiling.set(PLOT_PER_FRAME_BLOCK_PASS_BREAKS, f, f.perFrameBlockPassBreaksThisFrame);
         RenderProfiling.set(PLOT_BATCH_BREAK_PIPELINE, f, f.batchBreakPipelineThisFrame);
         RenderProfiling.set(PLOT_BATCH_BREAK_SAMPLER, f, f.batchBreakSamplerThisFrame);
         RenderProfiling.set(PLOT_STATE_APPLIES, f, f.stateAppliesThisFrame);
-        RenderProfiling.set(PLOT_PER_FRAME_BLOCK_BYTES, f, f.uniformBlockBytesThisFrame[ShaderManager.BLOCK_PER_FRAME]);
-        RenderProfiling.set(PLOT_PER_PASS_BLOCK_FLUSHES, f, f.uniformBlockFlushesThisFrame[ShaderManager.BLOCK_PER_PASS]);
-        RenderProfiling.set(PLOT_PER_PASS_BLOCK_BYTES, f, f.uniformBlockBytesThisFrame[ShaderManager.BLOCK_PER_PASS]);
+        RenderProfiling.set(PLOT_PER_FRAME_BLOCK_BYTES, f, f.uniformBlockBytesThisFrame[PerFrameBlockInjector.BLOCK_PER_FRAME]);
+        RenderProfiling.set(PLOT_PER_PASS_BLOCK_FLUSHES, f, f.uniformBlockFlushesThisFrame[PerFrameBlockInjector.BLOCK_PER_PASS]);
+        RenderProfiling.set(PLOT_PER_PASS_BLOCK_BYTES, f, f.uniformBlockBytesThisFrame[PerFrameBlockInjector.BLOCK_PER_PASS]);
         RenderProfiling.set(PLOT_ACQUIRE_WAIT_US, f, f.acquireWaitNanosThisFrame / 1000);
         RenderProfiling.set(PLOT_GPU_WAIT_US, f, f.gpuWaitNanosThisFrame / 1000);
         final long nowNanos = System.nanoTime();

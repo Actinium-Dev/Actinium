@@ -6,8 +6,9 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.TextureTransfers;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
-import com.gtnewhorizons.angelica.sdlgpu.shader.Std140Writer;
-import com.gtnewhorizons.angelica.sdlgpu.shader.UscaledRetype;
+import com.gtnewhorizons.angelica.spirv.link.UniformMemberInfo;
+import com.gtnewhorizons.angelica.spirv.transform.UscaledRetype;
+import com.gtnewhorizons.angelica.spirv.uniform.Std140Writer;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -179,7 +180,7 @@ class NativeShadowInstancingTest {
             assertNotEquals(0L, result.vertex, SDLError::SDL_GetError);
             assertNotEquals(0L, result.fragment, SDLError::SDL_GetError);
             result.uniforms = MemoryUtilities.memCalloc(linked.vertexUboSize);
-            final ShaderManager.UniformMemberInfo matrix = ShaderManager.getMemberInfo(linked,
+            final UniformMemberInfo matrix = ShaderManager.getMemberInfo(linked,
                 shaders.getUniformLocation(id, "u_MVPMatrix"), true);
             assertNotNull(matrix, "the generated vertex program must use its model-view-projection matrix");
             Std140Writer.write(result.uniforms.asFloatBuffer(), matrix, MVP.get(new float[16]), 1);

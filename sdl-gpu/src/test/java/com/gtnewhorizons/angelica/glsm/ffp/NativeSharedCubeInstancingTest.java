@@ -8,7 +8,8 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.TextureTransfers;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
-import com.gtnewhorizons.angelica.sdlgpu.shader.Std140Writer;
+import com.gtnewhorizons.angelica.spirv.link.UniformMemberInfo;
+import com.gtnewhorizons.angelica.spirv.uniform.Std140Writer;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -175,7 +176,7 @@ class NativeSharedCubeInstancingTest {
             assertNotEquals(0L, vs, SDLError::SDL_GetError);
             assertNotEquals(0L, fs, SDLError::SDL_GetError);
             final ByteBuffer uniforms = MemoryUtilities.memCalloc(linked.vertexUboSize);
-            final ShaderManager.UniformMemberInfo projection = ShaderManager.getMemberInfo(linked,
+            final UniformMemberInfo projection = ShaderManager.getMemberInfo(linked,
                 shaders.getUniformLocation(id, "u_ProjectionMatrix"), true);
             assertNotNull(projection);
             Std140Writer.write(uniforms.asFloatBuffer(), projection, new Matrix4f().get(new float[16]), 1);

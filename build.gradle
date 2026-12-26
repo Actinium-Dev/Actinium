@@ -134,6 +134,7 @@ def embeddedLibraryProjects = [
     project(':lwjgl2-backend'),
     project(':celeritas-common'),
     project(':shader'),
+    project(':spirv-shader'),
     project(':sdl-gpu')
 ]
 
@@ -174,7 +175,7 @@ subprojects {
     }
 
     dependencies {
-        compileOnly rootProject.ext.sharedMinecraftCompileClasspath(project.name == 'sdl-gpu' ? ['lwjglx-'] : [])
+        compileOnly rootProject.ext.sharedMinecraftCompileClasspath(project.name in ['spirv-shader', 'sdl-gpu'] ? ['lwjglx-'] : [])
         annotationProcessor rootProject.files(rootProject.provider {
             rootProject.configurations.annotationProcessor.files.findAll { it.isFile() }
         })
@@ -980,6 +981,7 @@ def verifyDistributedJar = tasks.register('verifyDistributedJar') {
             'com/gtnewhorizons/angelica/glsm/GLStateManager.class',
             'com/gtnewhorizons/angelica/glsm/backend/Lwjgl2GLRenderBackend.class',
             'com/mitchej123/lwjgl/lwjgl2/LWJGL2Service.class',
+            'com/gtnewhorizons/angelica/spirv/link/ProgramLinker.class',
             'com/gtnewhorizons/angelica/sdlgpu/SDLGPURenderBackend.class',
             'net/coderbot/iris/Iris.class',
             // Early shader dependencies must be available from the production jar body before
@@ -1225,6 +1227,7 @@ def verifyModuleBoundaries = tasks.register('verifyModuleBoundaries') {
             glsm: project(':glsm').sourceSets.main.output.classesDirs,
             lwjgl2: project(':lwjgl2-backend').sourceSets.main.output.classesDirs,
             celeritas: project(':celeritas-common').sourceSets.main.output.classesDirs,
+            spirv: project(':spirv-shader').sourceSets.main.output.classesDirs,
             sdlgpu: project(':sdl-gpu').sourceSets.main.output.classesDirs
         ]
         def owners = [:]

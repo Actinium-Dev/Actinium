@@ -1,0 +1,115 @@
+package com.gtnewhorizons.angelica.spirv.transform;
+
+import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
+import com.gtnewhorizons.angelica.glsm.hooks.PerFrameUniformBlock;
+import com.gtnewhorizons.angelica.glsm.hooks.PerFrameUniformBlock.Member;
+import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
+import com.gtnewhorizons.angelica.glsm.shader.UniformType;
+import com.gtnewhorizons.angelica.spirv.reflect.SpirvReflector;
+import com.gtnewhorizons.angelica.spirv.reflect.StageReflection;
+import com.gtnewhorizons.angelica.spirv.reflect.VsInput;
+import com.gtnewhorizons.angelica.spirv.transform.ShaderTransform.Transformed;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL40;
+import org.lwjgl.opengl.GL43;
+
+import java.nio.ByteBuffer;
+import java.util.List;
+import java.util.Set;
+
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
+import static com.gtnewhorizons.angelica.spirv.util.SpirvTestShaders.compileOrFail;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ShaderTransformTest {
+    private static final String HEADER = "#version 460 core\n";
+
+    @Test
+    void treeHandoffPreservesVertexMetadataAndBothUniformBlocks() {
+        final String body = """
+            layout(location = 5) in vec3 position;
+            in vec3 offset;
+            uniform bool enabled;
+            uniform float frameTime;
+            uniform mat4 projection;
+            void main() {
+                gl_Position = projection * vec4(position + (enabled ? offset * frameTime : vec3(0)), 1.0);
+            }
+            """;
+        final var frame = new PerFrameUniformBlock(List.of(new Member("frameTime", UniformType.FLOAT)));
+        final var pass = new PerFrameUniformBlock(List.of(new Member("projection", UniformType.MAT4)));
+        final TransformOptions options = new TransformOptions(true, true, true, 1, 1, true, SpirvCompiler.Options.vulkanForced460Core());
+        final StageReflection stage = assertEquivalent(options, body, GL20.GL_VERTEX_SHADER, frame, pass);
+        assertEquals(List.of("position"), stage.vsInputs().stream().filter(VsInput::explicit).map(VsInput::name).toList());
+        final var frameBlock = stage.blocks()[PerFrameBlockInjector.BLOCK_PER_FRAME];
+        final var passBlock = stage.blocks()[PerFrameBlockInjector.BLOCK_PER_PASS];
+        assertTrue(frameBlock.readOnly());
+        assertTrue(passBlock.readOnly());
+        assertEquals("frameTime", frameBlock.members().get(0).name());
+        assertEquals("projection", passBlock.members().get(0).name());
+    }
+
+    @Test
+    void tessellationStagesCompileWithTheirOwnShaderKind() {
+        final String control = HEADER + """
+            layout(vertices = 3) out;
+            void main() { gl_out[gl_InvocationID].gl_Position = gl_in[gl_InvocationID].gl_Position; }
+            """;
+        final String evaluation = HEADER + """
+            layout(triangles) in;
+            void main() { gl_Position = gl_in[0].gl_Position; }
+            """;
+        memFree(compileOrFail(control, ShaderTransform.shaderKindFor(GL40.GL_TESS_CONTROL_SHADER)));
+        memFree(compileOrFail(evaluation, ShaderTransform.shaderKindFor(GL40.GL_TESS_EVALUATION_SHADER)));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1, 1, false", "1, 2, true", "2, 2, false"})
+    void computeReservesReadOnlySlotsForIntegerSamplers(int samplerSlots, int textureSlots, boolean moveFloatSampler) {
+        final String body = """
+            layout(local_size_x = 1) in;
+            layout(rgba32f, binding = 0) uniform writeonly image2D outputImage;
+            uniform sampler2D dataTexture;
+            uniform isampler2D flags;
+            uniform sampler2D unused;
+            void main() {
+                vec4 value = texelFetch(dataTexture, ivec2(0), 0) + vec4(texelFetch(flags, ivec2(0), 0));
+                imageStore(outputImage, ivec2(0), value);
+            }
+            """;
+        final TransformOptions options = new TransformOptions(true, true, true, samplerSlots, textureSlots, true,
+            SpirvCompiler.Options.vulkanForced460Core());
+        final StageReflection stage = assertEquivalent(options, body, GL43.GL_COMPUTE_SHADER, null, null);
+        assertEquals(moveFloatSampler ? Set.of("flags") : Set.of("flags", "dataTexture"), Set.copyOf(stage.samplerNames()));
+        final List<String> moved = stage.storageImageNames().stream().filter(SamplerOverflow::isMoved)
+            .map(SamplerOverflow::originalName).toList();
+        assertEquals(moveFloatSampler ? List.of("dataTexture") : List.of(), moved);
+    }
+
+    private static StageReflection assertEquivalent(TransformOptions options, String body, int type,
+                                                    PerFrameUniformBlock frame, PerFrameUniformBlock pass) {
+        final String source = HEADER + body;
+        final Transformed full = ShaderTransform.applyPrewarmTransformsFull(options, source, type, frame, pass);
+        final Transformed handoff = ShaderTransform.applyPrewarmTransformsFull(options, source,
+            GlslTransformUtils.parseFullQuiet(body), HEADER.length(), type, frame, pass);
+        assertEquals(full.boolUniforms(), handoff.boolUniforms());
+        assertEquals(full.explicitVsInputs(), handoff.explicitVsInputs());
+        final int kind = ShaderTransform.shaderKindFor(type);
+        final ByteBuffer expected = compileOrFail(full.source(), kind, options.compileOptions());
+        try {
+            final ByteBuffer actual = compileOrFail(handoff.source(), kind, options.compileOptions());
+            try {
+                assertEquals(expected, actual);
+                return SpirvReflector.reflect(actual, type == GL20.GL_VERTEX_SHADER, 0, handoff.explicitVsInputs());
+            } finally {
+                memFree(actual);
+            }
+        } finally {
+            memFree(expected);
+        }
+    }
+}

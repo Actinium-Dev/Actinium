@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.sdlgpu.shader;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.Hashing;
+import com.gtnewhorizons.angelica.spirv.uniform.Std140Writer;
 
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;

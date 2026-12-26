@@ -1,15 +1,15 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader;
 
 import com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO;
-import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.BlockReflection;
-import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.FsInput;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.GraphicsBindingMap;
-import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.PrewarmTransformResult;
-import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.ResourceCounts;
-import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.StageReflection;
-import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.UboMember;
-import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.VsInput;
-import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.VsOutput;
+import com.gtnewhorizons.angelica.spirv.transform.ShaderTransform.Transformed;
+import com.gtnewhorizons.angelica.spirv.reflect.BlockReflection;
+import com.gtnewhorizons.angelica.spirv.reflect.FsInput;
+import com.gtnewhorizons.angelica.spirv.reflect.ResourceCounts;
+import com.gtnewhorizons.angelica.spirv.reflect.StageReflection;
+import com.gtnewhorizons.angelica.spirv.reflect.UboMember;
+import com.gtnewhorizons.angelica.spirv.reflect.VsInput;
+import com.gtnewhorizons.angelica.spirv.reflect.VsOutput;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -87,7 +87,7 @@ final class ShaderStageSerializer {
         }
     }
 
-    static byte[] encodeTransform(PrewarmTransformResult transform) {
+    static byte[] encodeTransform(Transformed transform) {
         final ByteArrayOutputStream bytes = new ByteArrayOutputStream(transform.source().length() + 256);
         try (DataOutputStream out = new DataOutputStream(bytes)) {
             out.writeInt(FORMAT_VERSION);
@@ -101,13 +101,13 @@ final class ShaderStageSerializer {
         return bytes.toByteArray();
     }
 
-    static PrewarmTransformResult decodeTransform(byte[] data) {
+    static Transformed decodeTransform(byte[] data) {
         try {
             final ByteBuffer in = ByteBuffer.wrap(data);
             if (in.getInt() != FORMAT_VERSION) return null;
             final String source = readStr(in);
             final Set<String> bools = readStrSet(in);
-            return new PrewarmTransformResult(source, bools, readIntsByName(in), readStrSet(in));
+            return new Transformed(source, bools, readIntsByName(in), readStrSet(in));
         } catch (RuntimeException e) {
             LOG.warn("Invalid cached SDL GPU shader transformation; transforming the source again", e);
             return null;

@@ -15,6 +15,7 @@ Minecraft 1.12.2 / Cleanroom Loader。目标是在旧版客户端引入现代化
 - `celeritas-common/`：区块构建、上传、裁剪与绘制引擎（几乎不依赖 Minecraft 类）。
 - `glsm/`：OpenGL 状态跟踪、重定向、固定管线模拟与调试设施。
 - `GTNHLib/`：渲染原语库（tessellator / VBO / VAO / 后处理 / 顶点格式）。
+- `spirv-shader/`：GLSL 变换、SPIR-V 编译与反射、程序链接和预热缓存。
 - `sdl-gpu/`：SDL GPU device、资源、管线、材质与交换链后端。
 - `lwjgl2-backend/`：原版 Forge LWJGL 2 启动路径的渲染后端。
 - `debugger/`：DEBUG 产物专属的诊断实现，依赖 glsm 公共接口；根项目 `src/debug/` 负责页面、配置与 Minecraft 装配。普通入口位于 `src/normal/`。
@@ -49,8 +50,8 @@ Minecraft 1.12.2 / Cleanroom Loader。目标是在旧版客户端引入现代化
 
 ```
 GTNHLib ← glsm ← celeritas-common ← shader ← 根项目 src/main（compileOnly）
-                 ↑
-      lwjgl2-backend / sdl-gpu
+          ├─── lwjgl2-backend
+          └─── spirv-shader ← sdl-gpu
 
 moltenvk（独立分发，不参与主 jar 合并）
 ```
@@ -60,7 +61,7 @@ moltenvk（独立分发，不参与主 jar 合并）
   两个 source set 直接并入 main（LWJGL 服务抽象层，Angelica 遗留）。
 - `celeritas-common`：`api project(':glsm')`，无 resources。
 - `shader`：`api project(':glsm') + project(':GTNHLib') + project(':celeritas-common')`，无 resources。
-- `lwjgl2-backend`、`sdl-gpu`：渲染后端，依赖 `glsm`。
+- `lwjgl2-backend` 和 `spirv-shader` 依赖 `glsm`。`sdl-gpu` 通过 `api project(':spirv-shader')` 使用共享编译器和 GLSM。
 - CPU 计时经 `RenderProfiling` 进入 debugger 的 `JgdtRenderProfilerImpl`，由 JGDT 分发
   区间、标记、帧和数值指标。每线程仅保存关联帧号、任务编号与 scope 所需的嵌套状态，
   关闭开关后仍结束已有区间。业务计数器累计快照供各消费者独立计算增量。
@@ -142,7 +143,7 @@ debugger 附属包验证扩展发现，并检查 addon 不包含主模组类。
 
 `remapDebugJar` 为诊断源码生成映射输出，`remapJar` 按诊断编译输出移除专属类、资源和 refmap 条目，再放入普通入口。正式分发产物为普通主 Jar 与 `actinium-debugger-<version>.jar`；完整合并的 DEBUG Jar 仅输出到构建中间目录，供变体验证使用。`verifyDebugVariants` 检查专属内容与 refmap，并在 Java 21、25 子进程验证入口能力和默认关闭状态。详见 `docs/jgdt-debugger-refactor-plan.md`。
 
-- 根项目通过 `mergeEmbeddedLibraryClasses` 把六个内嵌子项目输出 Sync 合并进原始 JAR（`DuplicatesStrategy.FAIL`）。`jar` 写入 `build/intermediates/unmapped`，`remapJar` 生成 `-thin.jar`，`shadowRemapJar` 写入 `build/intermediates/shadow-remapped`；`downgradeJar` 将 Java 8 基础产物写入 `build/intermediates/java8`。`distributionJar` 合并版本化计算实现，独占 `build/libs/Actinium-<version>.jar` 的最终分发路径。
+- 根项目通过 `mergeEmbeddedLibraryClasses` 将内嵌子项目的输出合并进原始 JAR（`DuplicatesStrategy.FAIL`）。`jar` 写入 `build/intermediates/unmapped`，`remapJar` 生成 `-thin.jar`，`shadowRemapJar` 写入 `build/intermediates/shadow-remapped`；`downgradeJar` 将 Java 8 基础产物写入 `build/intermediates/java8`。`distributionJar` 合并版本化计算实现，独占 `build/libs/Actinium-<version>.jar` 的最终分发路径。
 - 必须在配置阶段填写 manifest 的版本、coremod、AT 与内含依赖属性，禁止放入 `jar.doFirst`；否则 `jar` 跳过执行、仅重新打包 Shadow 产物时会丢失 coremod 声明。
 - `apiElements`、`runtimeElements` 与 Maven publication 的主归档统一引用 `distributionJar` 的输出及任务依赖。已禁用的 `shadowJar` 不提供发布变体；sources 和 javadocs 按原开关保留。
 - GLSM 的 `vector25` source set 使用 Java 25 编译，经单独 Shadow relocation 后放入 `META-INF/versions/25`，避开 Java 8 降级。基础与版本化 `NumericKernels` 使用相同公开签名；Java 25/26 已解析 `jdk.incubator.vector` 模块时选择向量实现，普通启动使用标量实现。模块参数由用户提供。
@@ -167,7 +168,7 @@ CPU 测试使用 Gradle 用户目录下的 `actinium-test-runs/<checkout SHA-256
 
 ## SDL-GPU 后端
 
-`sdl-gpu` 子项目依赖 GLSM，通过根项目合并进分发 jar。上游来源为 Angelica `8e099e95`，包含 GPU device、命令缓冲、纹理与缓冲资源、GLSL 交叉编译、管线与交换链呈现。开发环境使用 Outlands `feat/non-gl-render-backend-lifecycle` 的窗口事件接口（本地依赖 `2026.11.11-2`），LWJGL Java 绑定与 native 包统一为 `3.4.3`。
+根项目将 `spirv-shader` 和 `sdl-gpu` 合并进分发 jar。Iris 通过 GLSM 注册的处理器预热光影程序。`spirv-shader` 负责变换、编译和链接，`sdl-gpu` 负责设备、命令缓冲、纹理与缓冲资源、管线与交换链呈现。开发环境使用 Outlands `feat/non-gl-render-backend-lifecycle` 的窗口事件接口（本地依赖 `2026.11.11-2`），LWJGL Java 绑定与 native 包统一为 `3.4.3`。
 
 后端候选由启动代码检查宿主和依赖后注册到 `RenderBackendCandidates`。SDL provider 不写入分发服务清单，旧 Cleanroom 保留原 OpenGL 服务。SDL 类型只从宿主检查通过的分支加载。视频设置的「图形」页将后端选择、驱动、并行帧数、呈现线程和 OpenGL 版本保存到 `advanced`。启动代码在窗口创建前读取这些设置，修改后须重启。`advanced.gl_version` 控制 OpenGL 核心上下文的探测上限，`0` 从平台上限开始自动探测。
 

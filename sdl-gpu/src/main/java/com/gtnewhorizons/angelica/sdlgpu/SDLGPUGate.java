@@ -6,12 +6,13 @@ import com.gtnewhorizons.angelica.glsm.backend.BackendOptions;
 import com.gtnewhorizons.angelica.glsm.backend.BackendStartGuard;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackendCandidates;
 import com.gtnewhorizons.angelica.glsm.backend.WindowBackends;
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
+import com.gtnewhorizons.angelica.glsm.hooks.ShaderTransformPostProcessor;
 import com.gtnewhorizons.angelica.glsm.loading.DependencyVerifier;
 import com.gtnewhorizons.angelica.glsm.loading.DependencyVerifier.Check;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.device.SDLDrawable;
-import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import net.minecraftforge.client.render.RenderBackend;
 import net.minecraftforge.client.render.RenderBackendSelection;
 import net.minecraftforge.client.render.RenderBackends;
@@ -22,7 +23,6 @@ import org.lwjgl.Sys;
 import org.lwjgl.opengl.Display;
 import org.lwjgl.opengl.DisplayEvents;
 import org.lwjgl.sdl.SDLLog;
-import org.taumc.glsl.grammar.GLSLParser;
 
 import java.util.List;
 
@@ -91,8 +91,12 @@ public final class SDLGPUGate {
             return;
         }
         // Compat formatting and qualifier rewrites invalidate the original token offsets.
-        CompatShaderTransformer.setPostTransformListener((source, tree, headerLength, fragment) ->
-            prewarmSpirv(source, fragment ? ShaderType.FRAGMENT.id : ShaderType.VERTEX.id));
+        CompatShaderTransformer.setPostTransformListener((source, tree, headerLength, fragment) -> {
+            final ShaderTransformPostProcessor processor = GLSMHooks.postTransformProcessor;
+            if (processor != null && isActive()) {
+                processor.onTransformed(source, fragment ? ShaderType.FRAGMENT : ShaderType.VERTEX);
+            }
+        });
         RenderBackend backend = new OutlandsBackend();
         RenderBackends.register(backend);
         RenderBackendSelection.register(new RenderBackendSelection.Candidate(backend, () -> Boolean.TRUE.equals(deviceReady), 100));
@@ -164,18 +168,6 @@ public final class SDLGPUGate {
 
     public static void ensureDrawableInstalled() {
         if (isActive()) SDLGPUDisplayBridge.ensureDrawableInstalled();
-    }
-
-    public static void prewarmSpirv(String source, int type) {
-        if (isActive()) ShaderManager.prewarmSpirv(source, type);
-    }
-
-    public static void prewarmSpirv(String source, GLSLParser.Translation_unitContext tree, int headerLength, int type) {
-        if (isActive()) ShaderManager.prewarmSpirv(source, tree, headerLength, type);
-    }
-
-    public static void clearShaderPrewarmCache() {
-        if (isActive()) ShaderManager.clearPrewarmCache();
     }
 
     private static final class OutlandsBackend implements RenderBackend {

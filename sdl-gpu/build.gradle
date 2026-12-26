@@ -12,7 +12,7 @@ tasks.named('processResources') {
 }
 
 dependencies {
-    api project(':glsm')
+    api project(':spirv-shader')
     compileOnly project(':celeritas-common')
     compileOnly "org.lwjgl:lwjgl-sdl:${rootProject.ext.lwjglVersion}"
     compileOnly "org.lwjgl:lwjgl-shaderc:${rootProject.ext.lwjglVersion}"
