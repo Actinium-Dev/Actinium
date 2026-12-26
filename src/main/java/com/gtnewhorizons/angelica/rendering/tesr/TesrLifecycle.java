@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.dhj.actinium.compat.thaumicaugmentation.ThaumicShaderTiles;
 import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.rendering.RenderFailures;
@@ -13,6 +14,7 @@ public final class TesrLifecycle {
     public static void abortFrame(Throwable failure) {
         BatchStateGuard.suspend();
         try {
+            ThaumicShaderTiles.discardPending();
             PendingTesrDraws.discardPass();
             ImmediateDrawOrder.endPass();
             TranslucentPeel.endPass();
@@ -35,6 +37,7 @@ public final class TesrLifecycle {
     }
 
     public static void reset() {
+        ThaumicShaderTiles.discardPending();
         ImmediateDrawOrder.endPass();
         ShadowFastTesr.clear();
         ShadowTesrDraws.clear();

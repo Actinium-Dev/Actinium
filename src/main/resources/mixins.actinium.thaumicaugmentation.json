@@ -1,0 +1,16 @@
+{
+  "package": "com.dhj.actinium.mixin.mod.thaumicaugmentation",
+  "required": true,
+  "refmap": "mixins.actinium-refmap.json",
+  "target": "@env(DEFAULT)",
+  "minVersion": "0.8.5",
+  "compatibilityLevel": "JAVA_8",
+  "mixins": [],
+  "server": [],
+  "client": [
+    "MixinRenderEventHandler"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
