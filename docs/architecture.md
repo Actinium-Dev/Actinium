@@ -550,7 +550,8 @@ HUD 在 `RenderTickEvent.END` 绘制，此时 StellarCore/Gnetum 的 HUD 缓存�
 ### 其它
 
 - **`api/render/terrain/`**：`BlockQuadTransformer`（区块 quad 上传前变换钩子，供 addon 做
-  CTM/emissive 类处理）与 `BlockQuadTransformerHolder`（注册与分发）。
+  CTM/emissive 类处理）、`BlockQuadTransformerHolder`（注册与分发）和 `TerrainRenderApi`。
+  `TerrainRenderApi` 在创建渲染器时选用 `TerrainPipeline`，调用时机与线程限制见[区块渲染扩展](terrain-render-api.md)。
 - **`celeritas/`**：`Shaders` —— 注册/清除 Embeddium 的 `ShaderProvider` 挂载点。
 - **`command/`**：`TogglePassCommand` —— dev 环境调试命令，切换渲染 pass。
 - **`debug/`**：`MinecraftRenderCaptures`（游戏对象身份）、`ActiniumStartupDebugConfig`、
@@ -686,6 +687,11 @@ bounded ByteBuffer 视图由 drawRaw 统一创建。此改动已通过自动化�
 
 ### 地形顶点读取
 
+注册了 `TerrainPipeline` 的渲染器按区段实例、槽位与提交序号核对上传。`TerrainUploadBatch`
+先传输并检查整组新范围，随后替换几何、索引和区段元数据。旧范围和放弃安装的范围等待 GPU fence。
+主视图与副视图共享常驻几何，副视图可在计算剔除和绘制期间临时选用独立索引。
+计算剔除和普通绘制都使用同一视图的派生列表，`TerrainBatch` 提供实际提交的成员和命令区间。
+
 地形 pass 记录顶点布局和读取方式。四边形布局把公用数据写入图元头，其余值写入四个顶点记录。绘制命令继续使用顶点编号；顶点着色器用 `gl_VertexID` 定位图元头和对应顶点。区域绘制结束后恢复原有 SSBO 或 buffer texture 绑定。
 
 Iris 先分析主视图和阴影程序实际使用的属性，再按共享布局生成顶点读取代码。采样器只在使用 buffer texture 读取顶点的程序中预留对应单元。程序二进制缓存使用实际编译的源码，以区分顶点布局和读取方式。
@@ -732,6 +738,7 @@ OpenGL 优先使用 SSBO 读取顶点，其次使用 buffer texture。两种方�
 也可能对应负段反序追加的数组。部分区块包解码后，负段记录的是数组槽位对应的高度，索引换算还需核对数组长度和段基址。
 当数组容纳不了整列时，判空和快照通过 `Chunk` 的世界坐标接口读取方块和光照。空段仍保留邻段传入的光照。
 `WorldClient.tick` 结束时按已加载列核对 `ChunkTracker`，覆盖自定义区块提供器跳过原版加载回调的情况。
+世界独占登记 `TerrainColumns.Source` 后，由该数据源核对列及邻接输入，`ChunkTracker` 按代次顺序向各渲染器分发事件。
 
 地形和阴影搜索使用各自的 viewport。`RenderListManager.prepareSearchWindow` 在提交搜索前让窗口覆盖两者的起点。
 相机在建造范围外时，Y 起点取最近的有效区块段。`SectionLattice` 在单轴坐标和总槽位允许时覆盖整个世界高度，
@@ -755,6 +762,8 @@ OpenGL 优先使用 SSBO 读取顶点，其次使用 buffer texture。两种方�
 `render/terrain/deferred/` 实现延迟方块路径：默认所有方块保持构建线程路径，只有
 `performance.deferred_block_ids` 列出的 `namespace:block` 交给主线程捕获。判据由
 `BlockRenderSafetyRegistry.canRenderOffThread(Block)` 提供，列表为空时不预扫、不取池。
+接入区块渲染扩展时，`TerrainWork.deferBlocks` 可以追加需要主线程捕获的位置。建网和延迟编码分别交付执行器结果，
+共用一次请求的快照身份与终态通知。阻塞提交等待相应的主线程捕获与编码完成。
 
 线程阶段固定为三步：
 

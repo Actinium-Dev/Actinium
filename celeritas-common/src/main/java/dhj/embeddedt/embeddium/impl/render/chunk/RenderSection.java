@@ -10,6 +10,7 @@ import dhj.embeddedt.embeddium.impl.util.task.CancellationToken;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.RenderVisualsService;
 import dhj.embeddedt.embeddium.impl.render.chunk.sorting.PartitionTree;
 import dhj.embeddedt.embeddium.impl.render.chunk.sorting.SortState;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectArrayMap;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -31,6 +32,46 @@ public class RenderSection extends AbstractSection {
     private final long captureId = DebugCapabilities.isAvailable() ? NEXT_CAPTURE_ID.incrementAndGet() : 0;
     private final Integer captureDimension;
     private final RenderRegion region;
+    private @Nullable TerrainSection terrain;
+
+    /** Only subscribed renderers allocate lifecycle state for the section. */
+    void attachTerrain(TerrainSection terrain) {
+        this.terrain = terrain;
+    }
+
+    @Nullable TerrainSection terrain() {
+        return this.terrain;
+    }
+
+    /** Check the full slot identity on the render thread before reading an allocation. */
+    public boolean ownsTerrainSlot() {
+        return terrain != null && !terrain.retired && TerrainSection.owns(this);
+    }
+
+    /** The client's attachment follows the section instance through asynchronous work. */
+    public @Nullable Object terrainData() {
+        return this.terrain == null ? null : this.terrain.data;
+    }
+
+    /** Attach renderer-local client data to an already registered section. */
+    public void setTerrainData(@Nullable Object data) {
+        Objects.requireNonNull(this.terrain, "Section has no terrain pipeline").data = data;
+    }
+
+    /** A search records this value alongside the section so it cannot draw a later replacement. */
+    public long terrainGeometryId() {
+        return this.terrain == null ? 0 : this.terrain.geometryId;
+    }
+
+    /** True when the client must signal a missing input before this section can be built. */
+    public boolean terrainWaiting() {
+        return this.terrain != null && this.terrain.waiting;
+    }
+
+    /** Keep suspended and temporarily deferred requests out of the visibility search's bounded candidate set. */
+    public boolean terrainSuspended() {
+        return this.terrain != null && (this.terrain.waiting || this.terrain.deferred);
+    }
 
     // We must use EVERYTHING here for the default visibility encoding, so that ContextBundle.empty() would correspond
     // to the data generated for an empty section.
@@ -159,10 +200,15 @@ public class RenderSection extends AbstractSection {
     }
 
     public boolean setInfo(@Nullable BuiltRenderSectionData info) {
+        return setInfo(info, true);
+    }
+
+    /** A transactional upload starts the initial fade only after its whole group commits. */
+    boolean setInfo(@Nullable BuiltRenderSectionData info, boolean recordLoadTime) {
         boolean changed = !Objects.equals(info, this.contextData);
         if (changed) {
             var region = this.getRegion();
-            if (this.contextData == null) {
+            if (recordLoadTime && this.contextData == null) {
                 region.updateSectionLoadTime(this);
             }
             region.onSectionDataChanged();
@@ -236,7 +282,9 @@ public class RenderSection extends AbstractSection {
     }
 
     public void setTranslucencySortStates(@NotNull Map<TerrainRenderPass, SortState.Resortable> sortStates, int highestSortingIndex) {
-        this.translucencySortStates = Map.copyOf(sortStates);
+        // Different passes can have equal render state but distinct index buffers.
+        this.translucencySortStates = this.terrain == null || sortStates.isEmpty()
+            ? Map.copyOf(sortStates) : Collections.unmodifiableMap(new Reference2ObjectArrayMap<>(sortStates));
         this.highestSortingIndex = highestSortingIndex;
         if (sortStates.isEmpty()) {
             this.sortMode = SortMode.NONE;

@@ -2,12 +2,15 @@ package dhj.embeddedt.embeddium.impl.render.chunk.compile.executor;
 
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainPipeline;
+import dhj.embeddedt.embeddium.impl.render.chunk.TerrainCleanup;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkSortOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.GlobalChunkBuildContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderTask;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.jetbrains.annotations.Nullable;
@@ -289,7 +292,6 @@ public class ChunkBuilder {
             throw new IllegalStateException("Worker threads are not running");
         }
 
-        // Delete any queued tasks and resources attached to them
         var jobs = this.queue.shutdown();
 
         final var jobCount = jobs.size();
@@ -299,19 +301,19 @@ public class ChunkBuilder {
             job.setCancelled();
         }
 
-        // A cancelled job still owns the state its task acquired on the render thread before it was
-        // queued, and its consumer has to see the cancelled result. Run them through the same path a
-        // main-thread tick uses, while the local context this builder still owns is alive.
-        for (int i = 0; i < jobCount; i++) {
-            ChunkJob job = (ChunkJob) jobArray[i];
-            this.executeJobWithLocalContext(job);
+        // Even a cancelled job owns its unstarted snapshot and a collector completion.
+        try (var cleanup = this.queue.getTerrainPipeline() == null ? null : new TerrainCleanup()) {
+            for (int i = 0; i < jobCount; i++) {
+                ChunkJob job = (ChunkJob) jobArray[i];
+                if (cleanup == null) this.executeJobWithLocalContext(job);
+                else cleanup.run(() -> this.executeJobWithLocalContext(job));
+            }
+            this.shutdownThreads(cleanup);
+            RenderProfiling.removeGaugeOwner(this);
         }
-
-        this.shutdownThreads();
-        RenderProfiling.removeGaugeOwner(this);
     }
 
-    private void shutdownThreads() {
+    private void shutdownThreads(@Nullable TerrainCleanup cleanup) {
         LOGGER.info("Stopping worker threads");
 
         // Wait for every remaining thread to terminate, then free the off-heap buffers the
@@ -321,13 +323,15 @@ public class ChunkBuilder {
         for (int i = 0; i < threadCount; i++) {
             WorkerThread thread = (WorkerThread) threadArray[i];
             this.managedBlocker.managedBlock(() -> !thread.isAlive());
-            thread.embeddium$getGlobalContext().destroy();
+            var context = thread.embeddium$getGlobalContext();
+            if (cleanup == null) context.destroy();
+            else cleanup.run(context::destroy);
         }
 
         this.threads.clear();
 
-        // The main-thread context runs builds when no worker threads exist (and while stealing tasks).
-        this.localContext.destroy();
+        if (cleanup == null) this.localContext.destroy();
+        else cleanup.run(this.localContext::destroy);
     }
 
     public <TASK extends ChunkBuilderTask<OUTPUT>, OUTPUT> ChunkJobTyped<TASK, OUTPUT> scheduleTask(TASK task, boolean important, long priority,
@@ -341,9 +345,22 @@ public class ChunkBuilder {
 
         var job = new ChunkJobTyped<>(task, consumer);
 
-        this.queue.add(job, important ? ChunkJobQueue.IMPORTANT_PRIORITY : priority);
+        try {
+            this.queue.add(job, important ? ChunkJobQueue.IMPORTANT_PRIORITY : priority);
+        } catch (RuntimeException | Error failure) {
+            try {
+                job.rejected();
+            } catch (RuntimeException | Error cleanup) {
+                failure.addSuppressed(cleanup);
+            }
+            throw failure;
+        }
 
         return job;
+    }
+
+    public void setTerrainPipeline(TerrainPipeline pipeline) {
+        this.queue.setTerrainPipeline(pipeline);
     }
 
     /**
@@ -379,6 +396,31 @@ public class ChunkBuilder {
         }
 
         executeJobWithLocalContext(job);
+    }
+
+    boolean stealSubmittedTasks(ObjectArrayList<ChunkJob> submitted) {
+        TerrainPipeline pipeline = this.queue.getTerrainPipeline();
+        if (pipeline == null) return false;
+        if (!this.queue.isRunning() || this.queue.isEmpty()) return true;
+
+        var order = ChunkJobQueue.getOrder(pipeline, true);
+        if (order == null) return false;
+        var submittedPositions = new Reference2IntOpenHashMap<ChunkJob>(submitted.size());
+        submittedPositions.defaultReturnValue(-1);
+        for (int i = 0; i < submitted.size(); i++) {
+            var job = submitted.get(i);
+            if (!job.isStarted()) submittedPositions.put(job, i);
+        }
+
+        ChunkJob job;
+        while (!submittedPositions.isEmpty() && (job = this.queue.claimSubmittedJob(pipeline, order, submittedPositions)) != null) {
+            submittedPositions.removeInt(job);
+            this.executeJobWithLocalContext(job);
+            if (submittedPositions.isEmpty() || this.queue.isEmpty()) break;
+            order = ChunkJobQueue.getOrder(pipeline, true);
+            if (order == null) return false;
+        }
+        return true;
     }
 
     private void executeJobWithLocalContext(ChunkJob job) {

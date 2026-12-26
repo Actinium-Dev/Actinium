@@ -46,6 +46,26 @@ public class GenericSectionSpriteTicker<T> implements SectionTicker {
         return "A: " + this.sprites.size();
     }
 
+    /** Filtered lists and sprite replay share the render thread, so the set can be reused between views. */
+    @Override
+    @SuppressWarnings("unchecked")
+    public void onTerrainListUpdated(List<ChunkRenderList> renderLists) {
+        var visible = this.sprites;
+        visible.clear();
+        for (int i = 0; i < renderLists.size(); i++) {
+            var list = renderLists.get(i);
+            for (int j = 0; j < list.getSectionsWithSpritesCount(); j++) {
+                var section = list.terrainSpriteSection(j);
+                if (section == null || !(section.getBuiltContext() instanceof MinecraftBuiltRenderSectionData<?, ?> data)) continue;
+                if (data.animatedSprites instanceof List<?> sprites) {
+                    for (int k = 0; k < sprites.size(); k++) visible.add((T) sprites.get(k));
+                } else {
+                    for (var sprite : data.animatedSprites) visible.add((T) sprite);
+                }
+            }
+        }
+    }
+
     @Override
     public void onRenderListUpdated(List<ChunkRenderList> renderLists) {
         var spriteSet = new ReferenceOpenHashSet<T>(this.sprites.size());

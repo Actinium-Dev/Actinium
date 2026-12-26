@@ -53,7 +53,8 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
 
     private static final int NEIGHBOR_BLOCK_RADIUS = 2;
 
-    private static final int NEIGHBOR_CHUNK_RADIUS = MathHelper.roundUp(NEIGHBOR_BLOCK_RADIUS, 16) >> 4;
+    /** The snapshot cache and the slice must address the same neighborhood. */
+    public static final int NEIGHBOR_CHUNK_RADIUS = MathHelper.roundUp(NEIGHBOR_BLOCK_RADIUS, 16) >> 4;
 
     private static final int SECTION_LENGTH = 1 + (NEIGHBOR_CHUNK_RADIUS * 2);
 
@@ -118,30 +119,23 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
             return null;
         }
 
-        final int minChunkX = origin.x() - NEIGHBOR_CHUNK_RADIUS;
-        final int minChunkY = origin.y() - NEIGHBOR_CHUNK_RADIUS;
-        final int minChunkZ = origin.z() - NEIGHBOR_CHUNK_RADIUS;
-
-        final int maxChunkX = origin.x() + NEIGHBOR_CHUNK_RADIUS;
-        final int maxChunkY = origin.y() + NEIGHBOR_CHUNK_RADIUS;
-        final int maxChunkZ = origin.z() + NEIGHBOR_CHUNK_RADIUS;
-
         ClonedChunkSection[] sections = new ClonedChunkSection[SECTION_TABLE_ARRAY_SIZE];
 
         var terrain = TerrainPackRules.snapshot();
         var columns = terrain != null && terrain.usesLinkedColumns()
                 ? LinkedRandomColumns.capture(world, origin, height.minY()) : null;
 
-        for (int chunkX = minChunkX; chunkX <= maxChunkX; chunkX++) {
-            for (int chunkZ = minChunkZ; chunkZ <= maxChunkZ; chunkZ++) {
-                for (int chunkY = minChunkY; chunkY <= maxChunkY; chunkY++) {
-                    sections[getLocalSectionIndex(chunkX - minChunkX, chunkY - minChunkY, chunkZ - minChunkZ)] =
-                            sectionCache.acquire(chunkX, chunkY, chunkZ);
-                }
+        try {
+            sectionCache.acquireSlice(origin, sections);
+            return new ChunkRenderContext(sectionCache, origin, sections, DynamicLights.snapshot(world), columns);
+        } catch (RuntimeException | Error failure) {
+            try {
+                sectionCache.release(sections);
+            } catch (RuntimeException | Error cleanup) {
+                if (failure != cleanup) failure.addSuppressed(cleanup);
             }
+            throw failure;
         }
-
-        return new ChunkRenderContext(sectionCache, origin, sections, DynamicLights.snapshot(world), columns);
     }
 
     @Override
@@ -205,10 +199,10 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
         // The cache reference moves with the entries: from here on this slice releases them.
         System.arraycopy(context.getSections(), 0, this.sections, 0, SECTION_TABLE_ARRAY_SIZE);
         this.sectionCache = context.getSectionCache();
+        context.transferOwnership();
         this.height = this.sectionCache.worldHeight();
         this.dynamicLights = context.dynamicLights();
         this.linkedColumns = context.linkedColumns();
-        context.transferOwnership();
 
         this.volumeBox.minX = origin.minX() - NEIGHBOR_BLOCK_RADIUS;
         this.volumeBox.minY = Math.max(this.height.minY(), origin.minY() - NEIGHBOR_BLOCK_RADIUS);

@@ -1,23 +1,27 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.lists;
 
-import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderFrames;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
-import lombok.Getter;
-import lombok.Setter;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainOrder;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainPipeline;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainScope;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainView;
+import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.AsyncOcclusionMode;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.SectionLattice;
-import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
 import dhj.embeddedt.embeddium.impl.render.chunk.sorting.SortState;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import lombok.Getter;
+import lombok.Setter;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3fc;
 import org.joml.Vector3ic;
 
-import java.util.*;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -28,12 +32,24 @@ import java.util.function.Supplier;
  */
 public class RenderListManager {
     private static final ProfilePoint OCCLUSION_SEARCH = new ProfilePoint("chunk.occlusionSearch");
-    @Getter
-    @NotNull
+    private static final TerrainScope NO_TERRAIN_SCOPE = () -> {};
+
     private SortedRenderLists renderLists;
     @Getter
     @NotNull
     private ChunkRebuildLists rebuildLists;
+    /** Changes whenever the current queues are replaced, including entry to and exit from a nested view. */
+    @Getter
+    private long rebuildGeneration;
+
+    private @Nullable TerrainPipeline terrainPipeline;
+    private @Nullable TerrainView terrainView;
+    private @Nullable SortedRenderLists terrainLists;
+    private @Nullable SortedRenderLists tickedTerrainLists;
+    private @Nullable RenderListPool.Slot publishedSlot;
+    private @Nullable RenderListPool.Slot pendingSlot;
+    private long terrainListsEpoch;
+    private long terrainInvalidation;
 
     private final SectionGraph graph;
     private final SectionLattice lattice;
@@ -104,6 +120,110 @@ public class RenderListManager {
         this.sectionTicker = sectionTicker;
         this.renderLists = SortedRenderLists.empty();
         this.rebuildLists = ChunkRebuildLists.empty();
+    }
+
+    /** Installs the renderer's optional terrain policy on the render thread. */
+    public void setTerrainPipeline(@Nullable TerrainPipeline pipeline) {
+        if (this.terrainPipeline == pipeline) {
+            return;
+        }
+        this.finishPreviousGraphUpdate();
+        this.terrainPipeline = pipeline;
+        this.terrainView = null;
+        this.terrainLists = null;
+        this.tickedTerrainLists = null;
+        this.debugStatistics = null;
+        this.needsUpdate = true;
+    }
+
+    /** Selects the camera identity used by the next list read. */
+    public void setTerrainView(@Nullable TerrainView view) {
+        if (this.terrainView != view) {
+            this.terrainView = view;
+            this.terrainLists = null;
+            this.debugStatistics = null;
+        }
+    }
+
+    /** Replacing only indices invalidates prepared commands without changing the search's section identities. */
+    public void invalidateTerrainLists(boolean geometryChanged) {
+        if (this.terrainPipeline != null) {
+            this.terrainInvalidation++;
+            this.terrainLists = null;
+            this.debugStatistics = null;
+            this.needsUpdate |= geometryChanged;
+        }
+    }
+
+    /** Returns the native list or the current view's shared derived list. */
+    public SortedRenderLists getRenderLists() {
+        var pipeline = this.terrainPipeline;
+        var view = this.terrainView;
+        if (pipeline == null || view == null) {
+            return this.renderLists;
+        }
+        long epoch = pipeline.viewEpoch();
+        if (this.terrainLists == null || this.terrainListsEpoch != epoch) {
+            this.terrainLists = this.renderLists.deriveTerrain(this, view, pipeline, epoch);
+            this.terrainListsEpoch = epoch;
+            this.debugStatistics = null;
+        }
+        return this.terrainLists;
+    }
+
+    boolean isCurrentTerrainLists(SortedRenderLists lists, long epoch) {
+        var pipeline = this.terrainPipeline;
+        return this.terrainLists == lists && pipeline != null && pipeline.viewEpoch() == epoch;
+    }
+
+    /** Saves the enclosing search publication across nested viewport setup. */
+    public TerrainScope saveTerrainView() {
+        if (this.terrainPipeline == null) {
+            return NO_TERRAIN_SCOPE;
+        }
+        this.finishPreviousGraphUpdate();
+        var retained = this.lattice.retainVisibility(this.visibilitySnapshot, this.shadow);
+        var saved = new ViewState(this.terrainView, this.renderLists, this.terrainLists, this.terrainListsEpoch,
+                this.rebuildLists, this.visibilitySnapshot, this.lastUpdatedFrame, this.submittedTerrainFrustumBypass,
+                this.publishedTerrainFrustumBypass, this.needsUpdate, this.terrainInvalidation, this.publishedSlot);
+        this.publishedSlot = null;
+        this.rebuildLists = ChunkRebuildLists.empty();
+        this.rebuildGeneration++;
+        this.needsUpdate = true;
+        return () -> {
+            try (retained) {
+                this.restoreTerrainView(saved);
+            }
+        };
+    }
+
+    private void restoreTerrainView(ViewState saved) {
+        try {
+            this.finishPreviousGraphUpdate();
+        } finally {
+            this.renderListPool.releaseCapturedSearch(this.publishedSlot);
+            this.publishedSlot = saved.slot();
+            this.terrainView = saved.view();
+            this.renderLists = saved.renderLists();
+            boolean invalidated = this.terrainInvalidation != saved.invalidation();
+            this.terrainLists = invalidated ? null : saved.terrainLists();
+            this.terrainListsEpoch = saved.epoch();
+            this.rebuildLists = saved.rebuildLists();
+            this.rebuildGeneration++;
+            this.visibilitySnapshot = saved.visibility();
+            this.lastUpdatedFrame = saved.frame();
+            this.submittedTerrainFrustumBypass = saved.submittedFrustumBypass();
+            this.publishedTerrainFrustumBypass = saved.publishedFrustumBypass();
+            this.needsUpdate = saved.needsUpdate() || invalidated;
+            this.debugStatistics = null;
+        }
+    }
+
+    private record ViewState(@Nullable TerrainView view, SortedRenderLists renderLists,
+                             @Nullable SortedRenderLists terrainLists, long epoch, ChunkRebuildLists rebuildLists,
+                             SectionLattice.VisibilitySnapshot visibility, int frame, boolean submittedFrustumBypass,
+                             boolean publishedFrustumBypass, boolean needsUpdate, long invalidation,
+                             @Nullable RenderListPool.Slot slot) {
     }
 
     /** Checks the frustum mode of the latest terrain search, including one still in flight. */
@@ -178,8 +298,12 @@ public class RenderListManager {
             throw new IllegalStateException("Occlusion work in progress while trying to submit next task");
         }
 
-        var visitor = new VisibleChunkCollector(this.lattice, this.renderListPool.beginSearch(regionIdsLength),
-                frame, targetQueueSize, viewport.getBlockCoord());
+        var pipeline = this.terrainPipeline;
+        boolean captureTerrain = pipeline != null;
+        var order = captureTerrain ? pipeline.order(TerrainOrder.Stage.VISIBLE, false) : null;
+        var slot = captureTerrain ? this.renderListPool.beginCapturedSearch(regionIdsLength)
+                : this.renderListPool.beginSearch(regionIdsLength);
+        var visitor = new VisibleChunkCollector(this.lattice, slot, targetQueueSize, viewport.getBlockCoord(), captureTerrain, order);
 
         final long submittedFrame = RenderFrames.current();
         final boolean timed = RenderProfiling.isEnabled();
@@ -194,12 +318,9 @@ public class RenderListManager {
                 RenderProfiling.endCpu(token);
             }
 
-            // Sort the rebuild lists here rather than on the render thread when the result is joined
             visitor.finishRebuildLists();
 
-            // WARNING: when async, this runs on the search thread.
-            // SectionTicker.onRenderListUpdated() must be safe to call off the render thread.
-            if (this.sectionTicker != null) {
+            if (!captureTerrain && this.sectionTicker != null) {
                 this.sectionTicker.onRenderListUpdated(visitor.getSortedRenderLists());
             }
 
@@ -209,6 +330,7 @@ public class RenderListManager {
         this.pendingLastUpdatedFrame = frame;
         this.submittedTerrainFrustumBypass = viewport.bypassesTerrainFrustumCulling();
         this.currentOcclusionFuture = this.graph.submit(occlusionTask, this.async);
+        if (captureTerrain) this.pendingSlot = slot;
 
         if (!this.async) {
             this.finishPreviousGraphUpdate();
@@ -219,23 +341,26 @@ public class RenderListManager {
 
     public void finishPreviousGraphUpdate() {
         if (currentOcclusionFuture != null) {
-            VisibleChunkCollector visitor = currentOcclusionFuture.join();
-
-            this.renderLists = visitor.createRenderLists();
-            this.rebuildLists = visitor.getRebuildLists();
-
-            // Publish the finished search's snapshot before advancing lastUpdatedFrame, so any concurrent
-            // reader that observes the new frame also observes the snapshot produced for it.
-            this.visibilitySnapshot = this.pendingVisibilitySnapshot;
-            this.pendingVisibilitySnapshot = null;
-
-            this.currentOcclusionFuture = null;
-            this.publishedTerrainFrustumBypass = this.submittedTerrainFrustumBypass;
-            this.lastUpdatedFrame = this.pendingLastUpdatedFrame;
-
-            this.debugStatistics = null;
-
-            this.graph.onSearchJoined();
+            try {
+                VisibleChunkCollector visitor = currentOcclusionFuture.join();
+                this.renderLists = visitor.createRenderLists();
+                if (this.pendingSlot != null) {
+                    this.renderListPool.releaseCapturedSearch(this.publishedSlot);
+                    this.publishedSlot = this.pendingSlot;
+                }
+                this.rebuildLists = visitor.getRebuildLists();
+                this.rebuildGeneration++;
+                this.terrainLists = null;
+                this.visibilitySnapshot = this.pendingVisibilitySnapshot;
+                this.publishedTerrainFrustumBypass = this.submittedTerrainFrustumBypass;
+                this.lastUpdatedFrame = this.pendingLastUpdatedFrame;
+                this.debugStatistics = null;
+            } finally {
+                this.pendingSlot = null;
+                this.pendingVisibilitySnapshot = null;
+                this.currentOcclusionFuture = null;
+                this.graph.onSearchJoined();
+            }
         }
 
         // Run tasks deferred while searches were in flight. The join() above establishes happens-before,
@@ -246,10 +371,17 @@ public class RenderListManager {
 
     public void destroy() {
         if (currentOcclusionFuture != null) {
-            currentOcclusionFuture.join();
-            currentOcclusionFuture = null;
-            this.graph.onSearchJoined();
+            try {
+                currentOcclusionFuture.join();
+            } finally {
+                this.currentOcclusionFuture = null;
+                this.pendingVisibilitySnapshot = null;
+                this.graph.onSearchJoined();
+            }
         }
+        this.terrainView = null;
+        this.terrainLists = null;
+        this.tickedTerrainLists = null;
     }
 
     public boolean isSectionVisible(int x, int y, int z) {
@@ -258,12 +390,20 @@ public class RenderListManager {
 
     public void tickVisibleRenders() {
         if (this.sectionTicker != null) {
+            if (this.terrainPipeline != null) {
+                var lists = this.getRenderLists();
+                if (lists != this.tickedTerrainLists) {
+                    this.sectionTicker.onTerrainListUpdated(lists.lists());
+                    this.tickedTerrainLists = lists;
+                }
+            }
             this.sectionTicker.tickVisibleRenders();
         }
     }
 
 
     public RenderListDebugStatistics getDebugStatistics() {
+        if (this.terrainLists != null && !this.terrainLists.terrainCurrent()) this.debugStatistics = null;
         if (this.debugStatistics == null) {
             this.debugStatistics = computeDebugStatistics();
         }
@@ -289,6 +429,7 @@ public class RenderListManager {
     private RenderListDebugStatistics computeDebugStatistics() {
         Object2IntOpenHashMap<TerrainRenderPass> renderPassCounts = new Object2IntOpenHashMap<>();
 
+        var renderLists = this.getRenderLists();
         var iterator = renderLists.iterator();
 
         int[] sectionCounts = new int[SortState.DEBUG_NAMES.length];
@@ -311,7 +452,8 @@ public class RenderListManager {
 
                 while (iter.hasNext()) {
                     int sectionIndex = iter.nextByteAsInt();
-                    if (storage.getSliceMask(sectionIndex) != 0) {
+                    if (storage.getSliceMask(sectionIndex) != 0
+                        && (this.terrainPipeline == null || renderList.terrainSection(sectionIndex) != null)) {
                         numToAdd++;
                     }
                 }
@@ -326,7 +468,8 @@ public class RenderListManager {
 
                 while (iter.hasNext()) {
                     int sectionIndex = iter.nextByteAsInt();
-                    var section = region.getSection(sectionIndex);
+                    var section = this.terrainPipeline == null ? region.getSection(sectionIndex)
+                        : renderList.terrainSection(sectionIndex);
 
                     if(section == null || section.getHighestSortingIndex() == RenderSection.NO_TRANSLUCENT_GEOMETRY) {
                         continue;

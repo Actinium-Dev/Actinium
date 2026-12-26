@@ -43,7 +43,35 @@ class SectionMetaBufferTest extends GLStateManagerIntegrationFixture {
 
     @AfterEach
     void tearDown() {
+        this.meta.shutdown();
         STRATEGY.freeHeap(this.heap);
+    }
+
+    @Test
+    void ownedSlotsDistinguishRenderersEvenAcrossAnUnloadAndSlotReuse() {
+        var first = new Object();
+        var second = new Object();
+        int index = LocalSectionIndex.pack(0, 0, 0);
+        var ranges = Map.of(ModelQuadFacing.UNASSIGNED, new VertexRange(0, 4));
+        STRATEGY.writeMeshesAndSliceMask(heap, index, 0, 0, ranges, PRIMITIVE_TYPE);
+        int mask = STRATEGY.getSliceMask(heap, index);
+        long row = STRATEGY.heapPointer(heap, index);
+        int a = meta.updateOwned(first, 0, 0, 0, index, row, mask, STRATEGY, PRIMITIVE_TYPE);
+        int b = meta.updateOwned(second, 0, 0, 0, index, row, mask, STRATEGY, PRIMITIVE_TYPE);
+        assertTrue(meta.owns(first, index, a));
+        assertTrue(meta.owns(second, index, b));
+        assertFalse(meta.owns(first, index, b));
+        meta.releaseOwner(first);
+        meta.worldUnloaded();
+        assertTrue(meta.owns(second, index, b));
+        var next = new Object();
+        assertEquals(a, meta.updateOwned(next, 0, 0, 0, index, row, mask, STRATEGY, PRIMITIVE_TYPE));
+        meta.removeOwned(first, index);
+        assertTrue(meta.owns(next, index, a));
+        assertFalse(meta.owns(first, index, a));
+        meta.releaseOwner(second);
+        meta.releaseOwner(next);
+        assertNull(meta.getMirrorForReadOnly());
     }
 
     @Test

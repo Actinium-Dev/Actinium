@@ -5,6 +5,7 @@ import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
 import lombok.Getter;
 import dhj.embeddedt.embeddium.impl.gl.arena.GlBufferArena;
 import dhj.embeddedt.embeddium.impl.gl.arena.PendingUpload;
+import dhj.embeddedt.embeddium.impl.gl.arena.TerrainRetirement;
 import dhj.embeddedt.embeddium.impl.gl.arena.staging.StagingBuffer;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlBuffer;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
@@ -12,6 +13,7 @@ import dhj.embeddedt.embeddium.impl.gl.tessellation.GlTessellation;
 import dhj.embeddedt.embeddium.impl.gl.texture.GlBufferTexture;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderPassConfiguration;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
+import dhj.embeddedt.embeddium.impl.render.chunk.TerrainCleanup;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataStorage;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.culling.RenderPassIndex;
@@ -72,6 +74,8 @@ public class RenderRegion {
     private final Map<TerrainRenderPass, SectionRenderDataStorage> sectionRenderData = new Reference2ReferenceOpenHashMap<>();
 
     private @Nullable DeviceResources resources;
+    private @Nullable TerrainRetirement terrainRetirement;
+    private @Nullable Set<TerrainRenderPass> terrainPassKeys;
 
     /**
      * Incremented each time the set of render passes in the region is changed.
@@ -144,6 +148,19 @@ public class RenderRegion {
     }
 
     public void delete(CommandList commandList) {
+        if (this.terrainRetirement != null) {
+            try (var cleanup = new TerrainCleanup()) {
+                for (var storage : this.sectionRenderData.values()) cleanup.run(() -> storage.delete(commandList));
+                this.sectionRenderData.clear();
+                if (this.resources != null) {
+                    cleanup.run(() -> this.resources.delete(commandList));
+                    this.resources = null;
+                }
+                Arrays.fill(this.sections, null);
+                Arrays.fill(this.sectionLoadTimes, 0);
+            }
+            return;
+        }
         for (var storage : this.sectionRenderData.values()) {
             storage.delete(commandList);
         }
@@ -171,28 +188,49 @@ public class RenderRegion {
         return this.sectionRenderData.get(pass);
     }
 
+    void setTerrainRetirement(TerrainRetirement retirement) {
+        if (this.terrainRetirement != null || this.resources != null || !this.sectionRenderData.isEmpty()) {
+            throw new IllegalStateException("Terrain retirement must be attached once before region resources are created");
+        }
+        this.terrainRetirement = retirement;
+        this.terrainPassKeys = Collections.unmodifiableSet(this.sectionRenderData.keySet());
+    }
+
+    public @Nullable TerrainRetirement terrainRetirement() {
+        return this.terrainRetirement;
+    }
+
     public SectionRenderDataStorage createStorage(TerrainRenderPass pass, RenderPassConfiguration<?> renderPassConfiguration) {
         var storage = this.sectionRenderData.get(pass);
-
         if (storage == null) {
-            boolean pulled = pass.vertexFetchMode().isPulled();
-            int stride = pulled ? pass.bytesPerPrimitive() : pass.vertexType().getVertexFormat().getStride();
-
-            if (this.commonVertexStride % stride != 0) {
-                throw new IllegalStateException("Pass " + pass + " record size " + stride
-                        + " does not divide the region geometry stride " + this.commonVertexStride);
-            }
-
-            var primitiveType = renderPassConfiguration.getPrimitiveTypeForPass(pass);
-            int verticesPerRecord = pulled ? primitiveType.getVerticesPerPrimitive() : 1;
-            storage = new SectionRenderDataStorage(primitiveType, pass.isSorted(),
-                    this.commonVertexStride / stride * verticesPerRecord);
-            storage.attachRegion(this, RenderPassIndex.indexOf(pass));
-            this.sectionRenderData.put(pass, storage);
-            this.passSetUpdateCount++;
+            storage = allocateStorage(pass, renderPassConfiguration);
+            publishStorage(pass, storage);
         }
-
         return storage;
+    }
+
+    /** A transaction can validate a new pass without exposing it through the region's live pass set. */
+    SectionRenderDataStorage allocateStorage(TerrainRenderPass pass, RenderPassConfiguration<?> configuration) {
+        boolean pulled = pass.vertexFetchMode().isPulled();
+        int stride = pulled ? pass.bytesPerPrimitive() : pass.vertexType().getVertexFormat().getStride();
+        if (this.commonVertexStride % stride != 0) {
+            throw new IllegalStateException("Pass " + pass + " record size " + stride
+                + " does not divide the region geometry stride " + this.commonVertexStride);
+        }
+        var primitive = configuration.getPrimitiveTypeForPass(pass);
+        int verticesPerRecord = pulled ? primitive.getVerticesPerPrimitive() : 1;
+        int passIndex = RenderPassIndex.indexOf(pass);
+        return new SectionRenderDataStorage(primitive, pass.isSorted(),
+            this.commonVertexStride / stride * verticesPerRecord, this, passIndex);
+    }
+
+    void publishStorage(TerrainRenderPass pass, SectionRenderDataStorage storage) {
+        this.sectionRenderData.put(pass, storage);
+        this.passSetUpdateCount++;
+    }
+
+    void withdrawStorage(TerrainRenderPass pass, SectionRenderDataStorage storage) {
+        if (this.sectionRenderData.remove(pass, storage)) this.passSetUpdateCount++;
     }
 
     public void removeEmptyStorages(CommandList commandList) {
@@ -228,7 +266,7 @@ public class RenderRegion {
     }
 
     public Set<TerrainRenderPass> getPasses() {
-        return this.sectionRenderData.keySet();
+        return this.terrainPassKeys == null ? this.sectionRenderData.keySet() : this.terrainPassKeys;
     }
 
     public void refresh(CommandList commandList) {
@@ -239,6 +277,15 @@ public class RenderRegion {
 
         for (var storage : this.sectionRenderData.values()) {
             storage.onBufferResized();
+        }
+    }
+
+    void refreshAfterTerrainUpload(CommandList commands) {
+        var resources = this.resources;
+        if (resources != null && resources.buffersMoved) {
+            this.refresh(commands);
+            this.onSectionDataChanged();
+            resources.buffersMoved = false;
         }
     }
 
@@ -311,7 +358,8 @@ public class RenderRegion {
 
     public DeviceResources createResources(CommandList commandList) {
         if (this.resources == null) {
-            this.resources = new DeviceResources(commandList, this.stagingBuffer, this.commonVertexStride, this.maxGeometryBytes);
+            this.resources = new DeviceResources(commandList, this.stagingBuffer, this.commonVertexStride,
+                    this.maxGeometryBytes, this.terrainRetirement);
         }
 
         return this.resources;
@@ -338,22 +386,28 @@ public class RenderRegion {
         private final StagingBuffer stagingBuffer;
         private final int stride;
         private final long maxGeometryBytes;
+        private final @Nullable TerrainRetirement terrainRetirement;
+        private final @Nullable Runnable markBuffersMoved;
+        private boolean buffersMoved;
         private GlBufferArena indexArena;
 
         public DeviceResources(CommandList commandList, StagingBuffer stagingBuffer, int stride) {
-            this(commandList, stagingBuffer, stride, Long.MAX_VALUE);
+            this(commandList, stagingBuffer, stride, Long.MAX_VALUE, null);
         }
 
-        private DeviceResources(CommandList commandList, StagingBuffer stagingBuffer, int stride, long maxGeometryBytes) {
+        private DeviceResources(CommandList commandList, StagingBuffer stagingBuffer, int stride, long maxGeometryBytes,
+                                @Nullable TerrainRetirement terrainRetirement) {
             this.stagingBuffer = stagingBuffer;
             this.stride = stride;
             this.maxGeometryBytes = maxGeometryBytes / stride * stride;
+            this.terrainRetirement = terrainRetirement;
+            this.markBuffersMoved = terrainRetirement != null ? () -> this.buffersMoved = true : null;
             this.addGeometryPage(commandList);
         }
 
         private GeometryPage addGeometryPage(CommandList commands) {
             var page = new GeometryPage(new GlBufferArena(commands, this.stride, MINIMUM_GEOMETRY_ARENA_BYTES,
-                    this.maxGeometryBytes, this.stagingBuffer));
+                    this.maxGeometryBytes, this.stagingBuffer, this.terrainRetirement, this.markBuffersMoved));
             this.geometryPages.add(page);
             return page;
         }
@@ -419,6 +473,18 @@ public class RenderRegion {
         }
 
         public void delete(CommandList commandList) {
+            if (this.terrainRetirement != null) {
+                try (var cleanup = new TerrainCleanup()) {
+                    for (var page : this.geometryPages) {
+                        cleanup.run(() -> page.deleteTessellations(commandList));
+                        cleanup.run(page::deleteGeometryTexture);
+                        cleanup.run(() -> page.arena.delete(commandList));
+                    }
+                    this.geometryPages.clear();
+                    if (this.indexArena != null) cleanup.run(() -> this.indexArena.delete(commandList));
+                }
+                return;
+            }
             for (var page : this.geometryPages) page.delete(commandList);
             this.geometryPages.clear();
             if (this.indexArena != null) {
@@ -436,7 +502,8 @@ public class RenderRegion {
 
         public GlBufferArena getOrCreateIndexArena(CommandList commandList) {
             if (this.indexArena == null) {
-                this.indexArena = new GlBufferArena(commandList, 4, MINIMUM_INDEX_ARENA_BYTES, this.stagingBuffer);
+                this.indexArena = new GlBufferArena(commandList, 4, MINIMUM_INDEX_ARENA_BYTES, Long.MAX_VALUE,
+                        this.stagingBuffer, this.terrainRetirement, this.markBuffersMoved);
             }
             return this.indexArena;
         }

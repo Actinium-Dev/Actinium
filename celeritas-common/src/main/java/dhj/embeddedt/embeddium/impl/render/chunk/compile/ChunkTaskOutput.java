@@ -4,17 +4,37 @@ import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
 import com.gtnewhorizons.angelica.glsm.profiling.TaskTrace;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
+import dhj.embeddedt.embeddium.impl.render.chunk.TerrainTask;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainScope;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureContext;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import java.util.Locale;
 import java.util.Map;
+import org.jetbrains.annotations.Nullable;
+import org.apache.logging.log4j.LogManager;
 
 public abstract class ChunkTaskOutput {
     public final RenderSection render;
     public final int buildTime;
     private TaskTrace profileTask;
     private CaptureContext renderCapture = RenderCaptures.context();
+    private @Nullable TerrainTask terrainTask;
+    private @Nullable TerrainScope lifetime;
+
+    /** Transfer the job's retained state to the native output owner. */
+    public final void retainUntilDeleted(TerrainScope lifetime) {
+        if (this.lifetime != null) throw new IllegalStateException("Output already has a lifetime");
+        this.lifetime = lifetime;
+    }
+
+    /** Keep the admission until the render thread publishes or discards this output. */
+    public final void attachTerrainTask(TerrainTask terrainTask) {
+        if (this.terrainTask != null) throw new IllegalStateException("Output already has a terrain admission");
+        this.terrainTask = terrainTask;
+    }
+
+    public final @Nullable TerrainTask terrainTask() { return terrainTask; }
 
     /** Supplies copied build attribution to the mesh installed by this result. */
     public CaptureContext renderCapture() { return renderCapture; }
@@ -61,6 +81,14 @@ public abstract class ChunkTaskOutput {
     }
 
     public void delete() {
-
+        var scope = lifetime;
+        lifetime = null;
+        if (scope != null) {
+            try {
+                scope.close();
+            } catch (RuntimeException failure) {
+                LogManager.getLogger("Actinium/Terrain").error("Output release callback failed for {}", render, failure);
+            }
+        }
     }
 }

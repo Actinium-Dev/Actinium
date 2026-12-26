@@ -1,5 +1,7 @@
 package dhj.embeddedt.embeddium.impl.gl.device;
 
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainRange;
+import dhj.embeddedt.embeddium.impl.render.chunk.multidraw.TerrainCommands;
 import dhj.embeddedt.embeddium.impl.gl.tessellation.GlIndexType;
 import dhj.embeddedt.embeddium.impl.gl.tessellation.GlPrimitiveType;
 import dhj.embeddedt.embeddium.impl.gl.tessellation.GlTessellation;
@@ -50,6 +52,13 @@ public class DirectMultiDrawBatch extends MultiDrawBatch {
     }
 
     @Override
+    protected void checkTerrainCommand(TerrainCommands commands, TerrainRange range, int index) {
+        commands.check(range, LWJGL.memGetInt(pBaseVertex + ((long) index << 2)),
+            LWJGL.memGetInt(pElementCount + ((long) index << 2)),
+            LWJGL.memGetAddress(pElementPointer + ((long) index << POINTER_SHIFT)));
+    }
+
+    @Override
     public void appendDrawCommand(int baseVertex, int elementCount, long elementPointer) {
         int index = this.size;
 
@@ -81,7 +90,14 @@ public class DirectMultiDrawBatch extends MultiDrawBatch {
     @Override
     public void execute(CommandList commandList, GlTessellation tessellation, GlPrimitiveType primitiveType) {
         try (DrawCommandList drawCommandList = commandList.beginTessellating(tessellation)) {
-            drawCommandList.multiDrawElementsBaseVertex(this, primitiveType, GlIndexType.UNSIGNED_INT);
+            var terrain = terrainCommands();
+            var observation = terrain == null ? null : terrain.observation();
+            if (observation != null && drawCommandList instanceof DrawCommandList.Ranges ranges) {
+                observation.direct(this, (first, count) -> ranges.multiDrawElementsBaseVertex(
+                    this, first, count, primitiveType, GlIndexType.UNSIGNED_INT));
+            } else {
+                drawCommandList.multiDrawElementsBaseVertex(this, primitiveType, GlIndexType.UNSIGNED_INT);
+            }
         }
     }
 }

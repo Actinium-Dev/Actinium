@@ -25,21 +25,30 @@ public final class IndividualDrawEmitter {
         }
 
         try (DrawCommandList ignored = commandList.beginTessellating(tessellation)) {
-            final int mode = primitiveType.getId();
-            final int type = GlIndexType.UNSIGNED_INT.getFormatId();
-            final int pointerSize = LWJGL.getPointerSize();
+            var terrain = batch.terrainCommands();
+            var observation = terrain == null ? null : terrain.observation();
+            if (observation == null) {
+                draw(batch, primitiveType.getId(), 0, commandCount);
+            } else {
+                observation.direct(batch, (first, count) -> draw(batch, primitiveType.getId(), first, count));
+            }
+        }
+    }
 
-            for (int i = 0; i < commandCount; i++) {
-                final int count = LWJGL.memGetInt(batch.pElementCount + (long) i * Integer.BYTES);
-                if (count > 0) {
-                    LWJGL.glDrawElementsBaseVertex(
-                        mode,
-                        count,
-                        type,
-                        LWJGL.memGetAddress(batch.pElementPointer + (long) i * pointerSize),
-                        LWJGL.memGetInt(batch.pBaseVertex + (long) i * Integer.BYTES)
-                    );
-                }
+    private static void draw(DirectMultiDrawBatch batch, int mode, int first, int commands) {
+        final int type = GlIndexType.UNSIGNED_INT.getFormatId();
+        final int pointerSize = LWJGL.getPointerSize();
+        int end = first + commands;
+        for (int i = first; i < end; i++) {
+            final int count = LWJGL.memGetInt(batch.pElementCount + (long) i * Integer.BYTES);
+            if (count > 0) {
+                LWJGL.glDrawElementsBaseVertex(
+                    mode,
+                    count,
+                    type,
+                    LWJGL.memGetAddress(batch.pElementPointer + (long) i * pointerSize),
+                    LWJGL.memGetInt(batch.pBaseVertex + (long) i * Integer.BYTES)
+                );
             }
         }
     }

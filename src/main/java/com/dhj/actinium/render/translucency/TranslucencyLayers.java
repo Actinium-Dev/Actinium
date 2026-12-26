@@ -271,11 +271,8 @@ public final class TranslucencyLayers {
     public void renderNested(Framebuffer outerWorldTarget, Runnable draw) {
         if (replayingGlows) return;
         if (!RENDER_BACKEND.isOpenGL() || !RENDER_BACKEND.hasContextOnThread()) {
-            RenderWorldRecursionGuard.enter();
-            try {
+            try (var scope = RenderWorldRecursionGuard.enterPass()) {
                 draw.run();
-            } finally {
-                RenderWorldRecursionGuard.exit();
             }
             return;
         }
@@ -289,42 +286,42 @@ public final class TranslucencyLayers {
         final boolean previousLayerBlending = GLSMBlend.isLayerBlending();
         final boolean suspendCapture = open != null && !captureSuspended;
         final Framebuffer previousNestedTarget = nestedWorldTarget;
-        RenderWorldRecursionGuard.enter();
-        try {
-            if (suspendCapture) {
-                captureSuspended = true;
-                final int layerFramebuffer = layers[open.ordinal()].framebuffer.getId();
-                bindFramebuffers(previousDraw == layerFramebuffer ? savedDraw : previousDraw,
-                    previousRead == layerFramebuffer ? savedRead : previousRead);
-                restoreAlphaMask(savedAlphaMask);
-                GLSMBlend.setLayerBlending(savedLayerBlending);
-            }
-            Framebuffer enclosingWorld = outerWorldTarget == null ? previousNestedTarget : outerWorldTarget;
-            nestedWorldTarget = null;
-            if (enclosingWorld != null && isWorldDrawBound(enclosingWorld)) {
-                if (PortalRenderState.isRenderingPortal()) {
-                    // The portal mask lives in the enclosing target's stencil attachment.
-                    nestedWorldTarget = enclosingWorld;
-                } else {
-                    WorldFramebuffer.bindNative(Minecraft.getMinecraft().getFramebuffer(), true);
-                }
-            }
-            draw.run();
-        } finally {
+        try (var scope = RenderWorldRecursionGuard.enterPass()) {
             try {
-                try {
-                    BatchStateGuard.beforeChange();
-                } finally {
-                    bindFramebuffers(previousDraw, previousRead);
-                    GLSMPrograms.glUseProgram(previousProgram);
-                    GLSMRasterizer.glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
-                    restoreAlphaMask(previousAlphaMask);
-                    GLSMBlend.setLayerBlending(previousLayerBlending);
+                if (suspendCapture) {
+                    captureSuspended = true;
+                    final int layerFramebuffer = layers[open.ordinal()].framebuffer.getId();
+                    bindFramebuffers(previousDraw == layerFramebuffer ? savedDraw : previousDraw,
+                        previousRead == layerFramebuffer ? savedRead : previousRead);
+                    restoreAlphaMask(savedAlphaMask);
+                    GLSMBlend.setLayerBlending(savedLayerBlending);
                 }
+                Framebuffer enclosingWorld = outerWorldTarget == null ? previousNestedTarget : outerWorldTarget;
+                nestedWorldTarget = null;
+                if (enclosingWorld != null && isWorldDrawBound(enclosingWorld)) {
+                    if (PortalRenderState.isRenderingPortal()) {
+                        // The portal mask lives in the enclosing target's stencil attachment.
+                        nestedWorldTarget = enclosingWorld;
+                    } else {
+                        WorldFramebuffer.bindNative(Minecraft.getMinecraft().getFramebuffer(), true);
+                    }
+                }
+                draw.run();
             } finally {
-                if (suspendCapture) captureSuspended = false;
-                nestedWorldTarget = previousNestedTarget;
-                RenderWorldRecursionGuard.exit();
+                try {
+                    try {
+                        BatchStateGuard.beforeChange();
+                    } finally {
+                        bindFramebuffers(previousDraw, previousRead);
+                        GLSMPrograms.glUseProgram(previousProgram);
+                        GLSMRasterizer.glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+                        restoreAlphaMask(previousAlphaMask);
+                        GLSMBlend.setLayerBlending(previousLayerBlending);
+                    }
+                } finally {
+                    if (suspendCapture) captureSuspended = false;
+                    nestedWorldTarget = previousNestedTarget;
+                }
             }
         }
     }

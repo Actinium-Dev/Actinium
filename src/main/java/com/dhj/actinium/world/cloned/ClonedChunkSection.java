@@ -54,11 +54,9 @@ public class ClonedChunkSection {
     private volatile Object[] unpackedFluidData;
 
     private final Biome[] biomeData = new Biome[16 * 16];
+    private @Nullable ColumnBiomes columnBiomes;
 
-    // Light arrays are copied eagerly while this section is being cloned on the main thread.
-    // Chunk-builder workers read them while the light engine keeps mutating the live
-    // NibbleArrays, and a torn read bakes transient darkness into the mesh (e.g. water and
-    // fluidlogged quads turning black after a burst of relighting).
+    // Workers must never read the live light engine's mutable arrays.
     private final NibbleArray[] lightData = new NibbleArray[LIGHT_TYPE_COUNT];
 
     private long lastUsedTimestamp = Long.MAX_VALUE;
@@ -73,6 +71,34 @@ public class ClonedChunkSection {
 
     ClonedChunkSection(World world) {
         this.world = world;
+    }
+
+    /** One prepare call can create several snapshots of the same column at the same sea-level sample plane. */
+    static final class ColumnBiomes {
+        private Chunk chunk;
+        private int sampleY;
+        private Biome[] sampled;
+
+        void copy(Chunk chunk, int sampleY, Biome[] target, World world, SectionPos pos) {
+            if (this.chunk == chunk && this.sampleY == sampleY && chunk.x == pos.x() && chunk.z == pos.z()) {
+                System.arraycopy(sampled, 0, target, 0, target.length);
+            } else {
+                sampleBiomes(target, world, pos.x(), pos.z(), sampleY);
+                this.chunk = chunk.x == pos.x() && chunk.z == pos.z() ? chunk : null;
+                this.sampleY = sampleY;
+                this.sampled = target;
+            }
+        }
+    }
+
+    /** Keep the sampling context local to initialization. Cached snapshots never retain a live column. */
+    void initForSlice(SectionPos pos, WorldHeight height, @Nullable ColumnBiomes biomes) {
+        this.columnBiomes = biomes;
+        try {
+            init(pos, height);
+        } finally {
+            this.columnBiomes = null;
+        }
     }
 
     /**
@@ -102,10 +128,20 @@ public class ClonedChunkSection {
         } else {
             ExtendedBlockStorage live = height.section(storage, pos.y());
             this.data = live == null || live.isEmpty() ? EMPTY_SECTION : copyIntoOwnedStorage(live);
-            copyLightData(live, this.lightData);
+            if (this.data == EMPTY_SECTION) {
+                copyLightData(live, this.lightData);
+            } else {
+                this.lightData[EnumSkyBlock.BLOCK.ordinal()] = copyLightArray(live.getBlockLight(), data.getBlockLight());
+                this.lightData[EnumSkyBlock.SKY.ordinal()] = copyLightArray(live.getSkyLight(), data.getSkyLight());
+            }
         }
         copyBlockEntities(this.blockEntities, chunk, pos);
-        copyBiomeData(this.biomeData, this.world, pos.x(), pos.z(), height);
+        if (columnBiomes == null) {
+            copyBiomeData(this.biomeData, this.world, pos.x(), pos.z(), height);
+        } else {
+            columnBiomes.copy(chunk, Math.clamp(world.getSeaLevel(), height.minY(), height.maxY() - 1),
+                biomeData, world, pos);
+        }
         this.fluidData = FluidloggedCompat.IS_LOADED ? new FluidStateStorage(chunk, pos.minY()) : null;
         this.unpackedFluidData = null;
     }
@@ -180,21 +216,34 @@ public class ClonedChunkSection {
      * without sky) is stored as {@code null} so the previous position's light cannot survive.
      */
     static void copyLightData(@Nullable ExtendedBlockStorage source, NibbleArray[] target) {
-        target[EnumSkyBlock.BLOCK.ordinal()] = copyLightArray(source == null ? null : source.getBlockLight());
-        target[EnumSkyBlock.SKY.ordinal()] = copyLightArray(source == null ? null : source.getSkyLight());
+        target[EnumSkyBlock.BLOCK.ordinal()] = copyLightArray(source == null ? null : source.getBlockLight(), null);
+        target[EnumSkyBlock.SKY.ordinal()] = copyLightArray(source == null ? null : source.getSkyLight(), null);
     }
 
-    private static NibbleArray copyLightArray(@Nullable NibbleArray source) {
-        return source == null ? null : new NibbleArray(source.getData().clone());
+    /** Only the exclusively owned, nonempty block storage can supply reusable arrays. */
+    static @Nullable NibbleArray copyLightArray(@Nullable NibbleArray source, @Nullable NibbleArray owned) {
+        if (source == null) return null;
+        byte[] bytes = source.getData();
+        if (owned != null && owned.getClass() == NibbleArray.class) {
+            byte[] destination = owned.getData();
+            if (bytes != destination && bytes.length == destination.length) {
+                System.arraycopy(bytes, 0, destination, 0, bytes.length);
+                return owned;
+            }
+        }
+        return new NibbleArray(bytes.clone());
     }
 
     /** Re-fills the whole biome table of the chunk column {@code (chunkX, chunkZ)}. */
     static void copyBiomeData(Biome[] target, World world, int chunkX, int chunkZ, WorldHeight height) {
+        sampleBiomes(target, world, chunkX, chunkZ, Math.clamp(world.getSeaLevel(), height.minY(), height.maxY() - 1));
+    }
+
+    private static void sampleBiomes(Biome[] target, World world, int chunkX, int chunkZ, int sampleY) {
         BlockPos.MutableBlockPos biomePos = new BlockPos.MutableBlockPos();
 
         int baseX = chunkX << 4;
         int baseZ = chunkZ << 4;
-        int sampleY = Math.clamp(world.getSeaLevel(), height.minY(), height.maxY() - 1);
 
         for (int z = 0; z < 16; z++) {
             for (int x = 0; x < 16; x++) {

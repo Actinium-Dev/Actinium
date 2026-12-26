@@ -22,13 +22,16 @@ public final class WorldPass {
     public void render(Minecraft mc, int pass, float partialTicks, Runnable draw) {
         long view = GpuTimings.beginView(RenderViewKind.WORLD);
         long cpuToken = RenderProfiling.beginCpu(ProfilePoint.WORLD);
-        long stageScope = IrisGlDebug.beginWorldPassTiming(pass);
+        long stageScope = 0;
         try {
+            stageScope = IrisGlDebug.beginWorldPassTiming(pass);
             if (RenderWorldRecursionGuard.outerPassId() != 0 || RenderWorldRecursionGuard.isNested()) {
                 Framebuffer outerWorld = WorldRenderFrames.active() ? WorldRenderFrames.target() : null;
                 TranslucencyLayers.INSTANCE.renderNested(outerWorld, draw);
             } else {
-                renderOuter(mc, pass, partialTicks, draw);
+                try (var scope = RenderWorldRecursionGuard.enterPass()) {
+                    renderOuter(mc, pass, partialTicks, draw);
+                }
             }
         } finally {
             try {
@@ -47,7 +50,6 @@ public final class WorldPass {
         boolean displayView = GuiWorldFrames.isDisplayTarget(mc.getFramebuffer());
         boolean layerFrame = !mc.gameSettings.anaglyph;
         Throwable interrupted = null;
-        RenderWorldRecursionGuard.enter();
         try {
             if (displayView && pass == 2) {
                 worldFrameStarted = true;
@@ -71,13 +73,9 @@ public final class WorldPass {
                     if (layerFrame) TranslucencyLayers.INSTANCE.endFrame();
                 }
             } finally {
-                try {
-                    if (worldFrameStarted) {
-                        worldFrameStarted = false;
-                        WorldRenderFrames.end();
-                    }
-                } finally {
-                    RenderWorldRecursionGuard.exit();
+                if (worldFrameStarted) {
+                    worldFrameStarted = false;
+                    WorldRenderFrames.end();
                 }
             }
         }

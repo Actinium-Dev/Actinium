@@ -1,5 +1,8 @@
 package dhj.embeddedt.embeddium.impl.gl.device;
 
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainRange;
+import dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataStorage;
+import dhj.embeddedt.embeddium.impl.render.chunk.multidraw.TerrainCommands;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlMutableBuffer;
 import dhj.embeddedt.embeddium.impl.gl.tessellation.GlPrimitiveType;
 import dhj.embeddedt.embeddium.impl.gl.tessellation.GlTessellation;
@@ -23,6 +26,29 @@ public abstract class MultiDrawBatch {
 
     protected int maxElementCount;
     private List<SectionCommands> sectionCommands;
+    private @Nullable TerrainCommands terrain;
+
+    /** Bind identity checks to nonempty commands before an indirect upload releases its CPU memory. */
+    public final void recordSection(SectionRenderDataStorage storage, int sectionIndex, int firstCommand) {
+        if (size == firstCommand) return;
+        if (storage.tracksTerrain()) {
+            if (terrain == null) terrain = new TerrainCommands(storage, 0);
+            var range = terrain.record(sectionIndex, firstCommand, size - firstCommand, -1);
+            if (range != null) {
+                for (int i = firstCommand; i < size; i++) checkTerrainCommand(terrain, range, i);
+            }
+        }
+        recordSection(sectionIndex, firstCommand);
+    }
+
+    /** GPU-generated commands are validated during the compute walk. */
+    protected void checkTerrainCommand(TerrainCommands commands, TerrainRange range, int index) {
+        throw new UnsupportedOperationException("No CPU terrain command layout");
+    }
+
+    public final @Nullable TerrainCommands terrainCommands() {
+        return terrain;
+    }
 
     /** Identifies commands that the assembler actually emitted for one section. */
     public record SectionCommands(int sectionIndex, int firstCommand, int commandCount) {}
@@ -58,6 +84,7 @@ public abstract class MultiDrawBatch {
     }
 
     public void clear() {
+        this.terrain = null;
         this.size = 0;
         this.maxElementCount = 0;
         if (sectionCommands != null) sectionCommands.clear();

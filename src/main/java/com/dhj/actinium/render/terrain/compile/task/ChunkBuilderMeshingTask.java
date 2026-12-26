@@ -19,6 +19,7 @@ import com.dhj.actinium.world.WorldSlice;
 import com.dhj.actinium.world.cloned.ActiniumBlockAccess;
 import com.dhj.actinium.world.cloned.ChunkRenderContext;
 import com.dhj.actinium.world.cloned.DeferredSlice;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainWork;
 import dhj.embeddedt.embeddium.api.shader.BlockRenderLayer;
 import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
@@ -29,6 +30,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildBuffers;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
+import dhj.embeddedt.embeddium.impl.render.chunk.TerrainTask;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobResult;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderTask;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.BuiltSectionMeshParts;
@@ -71,12 +73,7 @@ import java.util.Objects;
 /**
  * Builds one section mesh.
  *
- * <p>A block keeps its build-thread path unless the player listed it in
- * {@code performance.deferred_block_ids}, which moves its geometry to a render-thread capture: such a
- * block needs render state that only exists on the render thread. The two halves of that handoff are
- * this class' {@link #captureDeferred(DeferredSectionMesh)} and
- * {@link #finishDeferred(DeferredSectionMesh, ChunkBuildContext)}; the scan below decides which
- * blocks travel that way and renders everything else on the build thread.</p>
+ * The worker scans configured blocks and applies any additional capture mask from the admitted work.
  */
 public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> implements DeferredSectionMesh.Handler {
     private static final ProxyClassGenerator<WorldSlice, ActiniumBlockAccess> WORLD_SLICE_LOCAL_GENERATOR = new ProxyClassGenerator<>(WorldSlice.class, "WorldSliceLocal", ActiniumBlockAccess.class);
@@ -109,6 +106,8 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
     /** Cancellation token of the build that handed a mesh over, or {@code null} before the handoff. */
     @Nullable
     private CancellationToken handoffToken;
+    @Nullable
+    private DeferredSectionMesh terrainHandoff;
 
     /** Blocks of this section that need the render thread, in the order the scan found them. */
     private final ObjectArrayList<DeferredRender> deferredRenders = new ObjectArrayList<>();
@@ -165,9 +164,42 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
     public boolean captureDeferred() { return handoffToken != null; }
 
     @Override
+    public void publishTerrainHandoff() {
+        DeferredSectionMesh mesh = this.terrainHandoff;
+        if (mesh != null) {
+            this.scheduler.submit(mesh);
+            this.terrainHandoff = null;
+        }
+    }
+
+    @Override
+    public void abortTerrainHandoff(Throwable failure) {
+        DeferredSectionMesh mesh = this.terrainHandoff;
+        if (mesh != null) {
+            this.terrainHandoff = null;
+            this.handoffToken = null;
+            this.scheduler.releaseUnsubmitted(mesh, failure);
+        }
+    }
+
+    @Override
     public ChunkBuildOutput execute(ChunkBuildContext context, CancellationToken cancellationToken) {
         long start = System.nanoTime();
-        VintageChunkBuildContext buildContext = (VintageChunkBuildContext)context;
+        VintageChunkBuildContext buildContext;
+        WorldSlice worldSlice;
+        try {
+            buildContext = (VintageChunkBuildContext) context;
+            worldSlice = buildContext.getWorldSlice();
+            worldSlice.copyData(this.renderContext);
+        } catch (RuntimeException | Error failure) {
+            try {
+                this.renderContext.release();
+            } catch (RuntimeException | Error cleanup) {
+                if (failure != cleanup) failure.addSuppressed(cleanup);
+            }
+            throw failure;
+        }
+
         MinecraftBuiltRenderSectionData<TextureAtlasSprite, TileEntity> renderData = new MinecraftBuiltRenderSectionData<>();
         this.renderData = renderData;
         this.deferredRenders.clear();
@@ -182,12 +214,7 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
         int maxY = minY + 16;
         int maxZ = minZ + 16;
 
-        // Initialise with minX/minY/minZ so initial getBlockState crash context is correct
         BlockPos.MutableBlockPos blockPos = new BlockPos.MutableBlockPos(minX, minY, minZ);
-
-        WorldSlice worldSlice = buildContext.getWorldSlice();
-        worldSlice.copyData(this.renderContext);
-
         var slice = WORLD_SLICE_LOCAL_GENERATOR.generateWrapper(worldSlice);
 
         var dispatcher = Minecraft.getMinecraft().getBlockRendererDispatcher();
@@ -195,8 +222,6 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
         Map<Block, BlockRenderLayer> blockTypeIds =
                 provider != null && provider.isShadersEnabled() ? provider.getBlockTypeIds() : null;
 
-        // A build thread scans the section first so it knows which blocks have to wait for the render
-        // thread. Without such a block the build keeps its original path and never touches the pool.
         boolean handoff = this.prepareHandoff(buildContext, worldSlice, minX, minY, minZ);
         long[] deferredMask = buildContext.getDeferredMask();
         ChunkBuildBuffers buffers = buildContext.buffers;
@@ -312,8 +337,6 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
                 ComponentModelHiderCompat.endBuild();
             }
 
-            // The blocks that stayed on this thread are encoded here in both paths: a handoff keeps
-            // their geometry in the pooled buffers the render-thread capture and the finisher complete.
             buildContext.convertVanillaDataToCeleritasData(buffers);
 
             if (this.rasterOcclusion) {
@@ -324,9 +347,19 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
             if (handoff) {
                 DeferredSectionMesh mesh = this.createHandoffMesh(buildContext, buffers, cancellationToken,
                         System.nanoTime() - start);
-                // From here the scheduler owns the buffers, the snapshot and the mesh.
                 handoffBuffers = null;
-                Objects.requireNonNull(this.scheduler, "Deferred meshing scheduler").submit(mesh);
+                if (this.terrainTask() != null) {
+                    this.terrainHandoff = mesh;
+                } else {
+                    DeferredMeshScheduler scheduler = Objects.requireNonNull(this.scheduler, "Deferred meshing scheduler");
+                    try {
+                        scheduler.submit(mesh);
+                    } catch (RuntimeException | Error failure) {
+                        this.handoffToken = null;
+                        scheduler.releaseUnsubmitted(mesh, failure);
+                        throw failure;
+                    }
+                }
                 return null;
             }
 
@@ -347,15 +380,33 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
             return false;
         }
 
-        if (!BlockRenderSafetyRegistry.hasDeferredBlocks()) {
+        TerrainTask terrainTask = this.terrainTask();
+        boolean configuredDeferred = BlockRenderSafetyRegistry.hasDeferredBlocks();
+        if (!configuredDeferred && terrainTask == null) {
             return false;
         }
 
-        SectionBlockLookup fluidBlocks = FluidloggedCompat.IS_LOADED
-                ? (x, y, z) -> FluidloggedCompat.getStoredFluidBlock(worldSlice, x, y, z)
-                : null;
-        return prescanDeferred((x, y, z) -> worldSlice.getBlockState(x, y, z).getBlock(), fluidBlocks,
-                minX, minY, minZ, buildContext.getDeferredMask());
+        long[] mask = buildContext.getDeferredMask();
+        boolean deferred = false;
+        if (configuredDeferred) {
+            SectionBlockLookup fluidBlocks = FluidloggedCompat.IS_LOADED
+                    ? (x, y, z) -> FluidloggedCompat.getStoredFluidBlock(worldSlice, x, y, z)
+                    : null;
+            deferred = prescanDeferred((x, y, z) -> worldSlice.getBlockState(x, y, z).getBlock(), fluidBlocks,
+                    minX, minY, minZ, mask);
+        } else {
+            Arrays.fill(mask, 0L);
+        }
+
+        if (terrainTask == null) {
+            return deferred;
+        }
+        TerrainWork work = terrainTask.work();
+        if (!deferred) return work.deferBlocks(mask, false);
+        long[] required = buildContext.saveDeferredMask();
+        work.deferBlocks(mask, true);
+        for (int i = 0; i < mask.length; i++) mask[i] |= required[i];
+        return true;
     }
 
     /** Keeps build-thread and deferred rendering on the same layer and validation rules. */
@@ -486,14 +537,16 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
 
         this.handoffToken = cancellationToken;
 
-        return new DeferredSectionMesh(this, cancellationToken, buffers, snapshot, this.important, priority, workerNanos);
+        boolean blocking = this.important || this.terrainTask() != null && this.terrainTask().blocking();
+        return new DeferredSectionMesh(this, cancellationToken, buffers, snapshot, blocking, priority, workerNanos);
     }
 
     /** {@return whether this mesh must be dropped instead of being captured or finished} */
     @Override
     public boolean isObsolete() {
         CancellationToken token = Objects.requireNonNull(this.handoffToken, "Handoff token");
-        return token.isCancelled() || this.render.isDisposed() || this.render.getLastBuiltFrame() > this.buildTime;
+        return token.isCancelled() || this.render.isDisposed()
+            || this.terrainTask() == null && this.render.getLastBuiltFrame() > this.buildTime;
     }
 
     /**
@@ -687,13 +740,15 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
         int minY = this.render.getOriginY();
         int minZ = this.render.getOriginZ();
 
-        Reference2ReferenceMap<TerrainRenderPass, BuiltSectionMeshParts> meshes = BuiltSectionMeshParts.groupFromBuildBuffers(buffers,(float)camera.x - minX, (float)camera.y - minY, (float)camera.z - minZ);
-
-        if (!meshes.isEmpty()) {
-            renderData.hasBlockGeometry = true;
+        Reference2ReferenceMap<TerrainRenderPass, BuiltSectionMeshParts> meshes = BuiltSectionMeshParts.groupFromBuildBuffers(
+            buffers, (float) camera.x - minX, (float) camera.y - minY, (float) camera.z - minZ);
+        try {
+            if (!meshes.isEmpty()) renderData.hasBlockGeometry = true;
+            return new ChunkBuildOutput(this.render, renderData, meshes, this.buildTime);
+        } catch (RuntimeException | Error failure) {
+            for (var mesh : meshes.values()) mesh.free();
+            throw failure;
         }
-
-        return new ChunkBuildOutput(this.render, renderData, meshes, this.buildTime);
     }
 
     private ReportedException fillCrashInfo(CrashReport report, IBlockAccess slice, BlockPos pos) {
@@ -702,7 +757,9 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
         IBlockState state = null;
         try {
             state = slice.getBlockState(pos);
-        } catch (Exception ignored) {}
+        } catch (Exception failure) {
+            crashReportSection.addCrashSection("Failed to read the block state", failure);
+        }
         CrashReportCategory.addBlockInfo(crashReportSection, pos, state);
 
         crashReportSection.addCrashSection("Chunk section", this.render);

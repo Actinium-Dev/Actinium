@@ -1,6 +1,9 @@
 package com.dhj.actinium.render.terrain;
 
 import com.dhj.actinium.api.render.terrain.TerrainProjection;
+import com.dhj.actinium.render.RenderWorldRecursionGuard;
+import com.dhj.actinium.api.render.terrain.TerrainRenderApi;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainScope;
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
 import org.joml.FrustumIntersection;
@@ -70,6 +73,7 @@ public class VintageRenderSectionManager extends RenderSectionManager {
     private final WorldClient world;
     @Getter
     private final ClonedChunkSectionCache sectionCache;
+    private @Nullable TerrainScope terrainCameraRegistration;
     private int shadowSearchSubmissions;
     private final TerrainPassPreparation terrainPassPreparation = new TerrainPassPreparation();
 
@@ -98,6 +102,22 @@ public class VintageRenderSectionManager extends RenderSectionManager {
         this.captureContext = new VintageChunkBuildContext(world, configuration);
         this.deferredScheduler = new DeferredMeshScheduler(configuration, this.getBuilder(), () -> new WorldSlice(world),
                 this::scheduleAsyncTask, this::cancelAsyncTask, this.getBuildResults());
+        var factory = TerrainRenderApi.factory();
+        if (factory != null) {
+            try {
+                this.openTerrainPipeline(access -> factory.open(world, access));
+                if (this.terrainPipeline() != null) {
+                    this.terrainCameraRegistration = RenderWorldRecursionGuard.trackTerrainRenderer();
+                }
+            } catch (RuntimeException | Error failure) {
+                try {
+                    this.destroy();
+                } catch (RuntimeException | Error cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+                throw failure;
+            }
+        }
     }
 
     public static VintageRenderSectionManager create(ChunkVertexType vertexType, WorldClient world, int renderDistance,
@@ -135,6 +155,20 @@ public class VintageRenderSectionManager extends RenderSectionManager {
             renderer.projection = projection;
             this.markGraphDirty();
         }
+    }
+
+    @Override
+    public TerrainScope saveTerrainView() {
+        var projection = ((ChunkRenderer) this.chunkRenderer).projection;
+        var saved = super.saveTerrainView();
+        return () -> {
+            try {
+                saved.close();
+            } finally {
+                this.setTerrainProjection(projection);
+                this.markTerrainPreparationPending();
+            }
+        };
     }
 
     @Override
@@ -196,14 +230,17 @@ public class VintageRenderSectionManager extends RenderSectionManager {
             return null;
         }
 
-        ChunkBuilderMeshingTask task = new ChunkBuilderMeshingTask(render, context, frame, this.cameraPosition,
+        try {
+            ChunkBuilderMeshingTask task = new ChunkBuilderMeshingTask(render, context, frame, this.cameraPosition,
                 this.useRasterOcclusionCulling(), this.captureContext);
-        // submitRebuildTasks keeps the pending update until the job was scheduled, so it is the type
-        // this rebuild was queued for.
-        task.bindScheduler(this.deferredScheduler,
+            task.bindScheduler(this.deferredScheduler,
                 Objects.requireNonNull(render.getPendingUpdate(), "Pending update").isImportant(),
                 () -> this.scheduleSectionForRebuild(render.getChunkX(), render.getChunkY(), render.getChunkZ(), false));
-        return task;
+            return task;
+        } catch (RuntimeException | Error failure) {
+            context.release();
+            throw failure;
+        }
     }
 
     @Override
@@ -224,29 +261,47 @@ public class VintageRenderSectionManager extends RenderSectionManager {
         FluxLoadingCompat.onRenderSectionManagerUpdateChunks();
     }
 
-    /**
-     * Stops the deferred pipeline before the shared executor goes away and releases what it still
-     * holds.
-     *
-     * <p>The order matters: the scheduler has to refuse new captures first, then the base teardown
-     * cancels and joins the build jobs, then the meshes that were still queued for their capture are
-     * captured and released, and finally everything left is released with the pools. The capture
-     * context is destroyed last because the release of those meshes may still render with it.</p>
-     */
+    @Override
+    protected void finishBlockingTerrain() {
+        this.deferredScheduler.runImportant();
+    }
+
     @Override
     public void destroy() {
         this.deferredScheduler.markDestroyed();
-        super.destroy();
-        this.deferredScheduler.runImportant();
-        this.deferredScheduler.releaseOrphans();
-        this.captureContext.destroy();
+        try {
+            super.destroy();
+            if (this.terrainPipeline() == null) this.releaseDeferredResources();
+        } finally {
+            if (this.terrainCameraRegistration != null) {
+                this.terrainCameraRegistration.close();
+                this.terrainCameraRegistration = null;
+            }
+        }
     }
 
-    /**
-     * This ridiculous workaround is needed because some mods rely on side effects of calling getRenderBoundingBox
-     * to initialize tile entity state. It can be removed if we start using getRenderBoundingBox for TE rendering
-     * again.
-     */
+    @Override
+    protected void releaseDeferredResources() {
+        if (this.terrainPipeline() != null) {
+            try (var cleanup = new TerrainCleanup()) {
+                cleanup.run(this.deferredScheduler::runImportant);
+                cleanup.run(this.deferredScheduler::releaseOrphans);
+                cleanup.run(this.captureContext::destroy);
+            }
+            return;
+        }
+        try {
+            this.deferredScheduler.runImportant();
+        } finally {
+            try {
+                this.deferredScheduler.releaseOrphans();
+            } finally {
+                this.captureContext.destroy();
+            }
+        }
+    }
+
+    /** Some tile entities initialize their rendering state when their bounds are first queried. */
     @SuppressWarnings("unchecked")
     private static void retrieveBBForList(List<?> blockEntities) {
         if (!blockEntities.isEmpty()) {
@@ -258,11 +313,16 @@ public class VintageRenderSectionManager extends RenderSectionManager {
 
     @Override
     protected boolean updateSectionInfo(RenderSection render, @Nullable BuiltRenderSectionData info) {
+        this.prepareSectionInfo(info);
+        return super.updateSectionInfo(render, info);
+    }
+
+    @Override
+    protected void prepareSectionInfo(@Nullable BuiltRenderSectionData info) {
         if (info instanceof MinecraftBuiltRenderSectionData<?,?> mcData) {
             retrieveBBForList(mcData.culledBlockEntities);
             retrieveBBForList(mcData.globalBlockEntities);
         }
-        return super.updateSectionInfo(render, info);
     }
 
     @Override
@@ -353,7 +413,20 @@ public class VintageRenderSectionManager extends RenderSectionManager {
      * manager, which owns the culling backend.
      */
     private void dispatchTerrainPasses(ChunkRenderMatrices matrices, CameraTransform occlusionCamera, CameraTransform camera) {
-        ((ChunkRenderer) this.chunkRenderer).prepareTerrainPasses(this.getRenderLists(), matrices, occlusionCamera, camera);
+        var renderer = (ChunkRenderer) this.chunkRenderer;
+        if (renderer.culler == null) return;
+        var lists = this.getRenderLists();
+        var pipeline = this.terrainPipeline();
+        if (pipeline == null) {
+            renderer.prepareTerrainPasses(lists, matrices, occlusionCamera, camera);
+        } else if (lists.terrainView() != null) {
+            try (TerrainScope ignored = pipeline.enterView(lists.terrainView(), null, camera);
+                 TerrainScope indices = this.prepareTerrainIndices(lists, camera)) {
+                if (lists.terrainCurrent()) {
+                    renderer.prepareTerrainPasses(lists, matrices, occlusionCamera, camera);
+                }
+            }
+        }
     }
 
     static class ChunkRenderer extends DefaultChunkRenderer {

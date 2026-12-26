@@ -37,8 +37,10 @@ public class ChunkBuildOutput extends ChunkTaskOutput {
 
     @Override
     public void delete() {
-        for (BuiltSectionMeshParts data : this.meshes.values()) {
-            data.free();
+        try {
+            for (BuiltSectionMeshParts data : this.meshes.values()) data.free();
+        } finally {
+            super.delete();
         }
     }
 }

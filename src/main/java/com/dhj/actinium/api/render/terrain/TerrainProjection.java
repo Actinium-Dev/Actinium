@@ -1,5 +1,7 @@
 package com.dhj.actinium.api.render.terrain;
 
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainScope;
+
 import java.util.Arrays;
 
 /**
@@ -47,5 +49,11 @@ public final class TerrainProjection {
     /** Stable identity until the matrix changes, or null for the default perspective camera. */
     public static TerrainProjection current() {
         return current;
+    }
+
+    /** Restore the same projection identity after a nested camera changes its hint. */
+    public static TerrainScope save() {
+        var saved = current;
+        return () -> current = saved;
     }
 }

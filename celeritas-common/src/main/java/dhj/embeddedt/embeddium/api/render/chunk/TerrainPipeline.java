@@ -1,0 +1,106 @@
+package dhj.embeddedt.embeddium.api.render.chunk;
+
+import dhj.embeddedt.embeddium.impl.render.chunk.ChunkUpdateType;
+import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
+import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
+import org.jetbrains.annotations.Nullable;
+
+/** Optional policies and notifications for one renderer lifetime. Unless noted, callbacks run on its render thread. */
+public interface TerrainPipeline extends AutoCloseable {
+    /** Require the normal admission and snapshot path even for a newly attached, visually empty section. */
+    default boolean deferEmpty(RenderSection section) {
+        return false;
+    }
+
+    /** The section is attached. Empty is true only for an immediately published empty section. */
+    default void sectionAdded(RenderSection section, boolean empty) {
+    }
+
+    /** Retire the old owner before its storage and cancellation token are released. */
+    default void sectionRemoved(RenderSection section) {
+    }
+
+    /** A world or render-only change requested new geometry. */
+    default void dirty(RenderSection section, boolean important, boolean renderOnly) {
+    }
+
+    /** Consume client input changes and offer additional pending builds before dispatch. */
+    default void beforeUpdate(boolean shadow) {
+    }
+
+    /** Capture ordering for one selection. CLAIM can run on a worker. Null preserves native ordering. */
+    default @Nullable TerrainOrder order(TerrainOrder.Stage stage, boolean blocking) {
+        return null;
+    }
+
+    /** Acquire optional per-job state before the executor publishes the job to its queue. */
+    default @Nullable TerrainJob job(TerrainWork work, TerrainWork.Phase phase) {
+        return null;
+    }
+
+    /** Return per-request state or an admission decision. Null accepts the native work without client state. */
+    default @Nullable TerrainWork admit(RenderSection section, ChunkUpdateType type, int frame,
+                                        double cameraX, double cameraY, double cameraZ) {
+        return null;
+    }
+
+    /** Change this value when client visibility or draw eligibility changes between camera setup and drawing. */
+    default long viewEpoch() {
+        return 0;
+    }
+
+    /** Reports the camera associated with the next derived lists for its pass. */
+    default void viewReady(TerrainView view) {
+    }
+
+    /** Filter a captured section without changing the original search result. */
+    default boolean visible(TerrainView view, RenderSection section) {
+        return true;
+    }
+
+    /** Bind a view for compute preparation (null pass) or for one draw pass. */
+    default @Nullable TerrainScope enterView(TerrainView view, @Nullable TerrainRenderPass pass, CameraTransform camera) {
+        return null;
+    }
+
+    /** Request temporary camera-specific indices for a secondary view's resortable geometry. */
+    default boolean sortForView(TerrainView view, TerrainRenderPass pass, CameraTransform camera) {
+        return false;
+    }
+
+    /** A final veto for an actual batch member. Rejecting a member suppresses the entire shared batch. */
+    default boolean allowDraw(TerrainView view, RenderSection section, TerrainRenderPass pass, TerrainRange range) {
+        return true;
+    }
+
+    /**
+     * Observe an accepted batch immediately before submission. The scope closes on return or failure.
+     * Return a {@link TerrainDrawObserver} for member boundaries or command access. All other scopes
+     * keep the native batch intact. Keep the renderer, draw bindings and visibility unchanged.
+     */
+    default @Nullable TerrainScope beginDraw(TerrainView view, TerrainRenderPass pass, TerrainBatch batch) {
+        return null;
+    }
+
+    /**
+     * Called once after a successful submission and after the draw scope closes. The default notifies each member.
+     * Override this overload to inspect compute slots and the global command base without retaining the batch.
+     */
+    default void submitted(TerrainView view, TerrainRenderPass pass, TerrainBatch batch) {
+        for (int i = 0; i < batch.memberCount(); i++) {
+            var member = batch.member(i);
+            submitted(view, member.section(), pass, member.range(), member.firstCommand(), member.commandCount());
+        }
+    }
+
+    /** Reports a member's batch-relative command interval. GPU visibility and sample counts are separate facts. */
+    default void submitted(TerrainView view, RenderSection section, TerrainRenderPass pass, TerrainRange range,
+                           int firstCommand, int commandCount) {
+    }
+
+    /** Release renderer-local data after all work has reached a terminal state. */
+    @Override
+    default void close() {
+    }
+}

@@ -2,6 +2,7 @@ package dhj.embeddedt.embeddium.impl.render.chunk.lists;
 
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
 
@@ -25,6 +26,7 @@ public final class RenderListPool {
     private final Slot[] slots = new Slot[SLOT_COUNT];
 
     private int generation;
+    private @Nullable Slot spareCaptured;
 
     public RenderListPool() {
         for (int i = 0; i < SLOT_COUNT; i++) {
@@ -44,14 +46,34 @@ public final class RenderListPool {
         return slot;
     }
 
+    /** A nested view can hold the published slot for longer than the ordinary two-search rotation. */
+    Slot beginCapturedSearch(int regionIdsLength) {
+        var slot = this.spareCaptured;
+        this.spareCaptured = null;
+        if (slot == null) slot = new Slot(true);
+        slot.begin(regionIdsLength);
+        return slot;
+    }
+
+    /** Only the renderer that displaced a publication may recycle it. Saved parent views keep their slot. */
+    void releaseCapturedSearch(@Nullable Slot slot) {
+        if (slot != null) this.spareCaptured = slot;
+    }
+
     /** One rotating set of render list containers. */
     public static final class Slot {
         private final ObjectArrayList<ChunkRenderList> lists = new ObjectArrayList<>();
+        private final boolean captureTerrain;
         private ChunkRenderList[] listsByRegion = new ChunkRenderList[0];
         private int[] searchOfRegion = new int[0];
         private int search;
 
         private Slot() {
+            this(false);
+        }
+
+        private Slot(boolean captureTerrain) {
+            this.captureTerrain = captureTerrain;
         }
 
         /** Ordered render lists of the current search; backs its {@link SortedRenderLists}. */
@@ -84,9 +106,9 @@ public final class RenderListPool {
             ChunkRenderList list = this.listsByRegion[regionId];
 
             if (list != null && list.getRegion() == region) {
-                list.reset();
+                list.resetForSearch();
             } else {
-                list = new ChunkRenderList(region);
+                list = new ChunkRenderList(region, this.captureTerrain);
                 this.listsByRegion[regionId] = list;
             }
 
@@ -96,6 +118,13 @@ public final class RenderListPool {
         }
 
         private void begin(int regionIdsLength) {
+            if (this.captureTerrain) {
+                for (int i = 0; i < this.lists.size(); i++) {
+                    var list = this.lists.get(i);
+                    if (list.getRegion().isEmpty()) this.listsByRegion[list.getRegion().getId()] = null;
+                    else list.resetForSearch();
+                }
+            }
             this.lists.clear();
             this.search++;
 

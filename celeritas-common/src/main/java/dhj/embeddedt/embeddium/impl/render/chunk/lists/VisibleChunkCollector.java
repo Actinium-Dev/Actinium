@@ -1,5 +1,6 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.lists;
 
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainOrder;
 import dhj.embeddedt.embeddium.impl.render.chunk.ChunkUpdateType;
 import dhj.embeddedt.embeddium.impl.render.chunk.PackedSectionMetadata;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
@@ -12,6 +13,7 @@ import it.unimi.dsi.fastutil.longs.LongHeaps;
 import it.unimi.dsi.fastutil.objects.Object2IntLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3ic;
 
 import java.util.Arrays;
@@ -20,29 +22,32 @@ import java.util.List;
 import java.util.Objects;
 
 public class VisibleChunkCollector implements OcclusionCuller.Visitor {
-    // Owned by the render list pool; the search fills the slot it was handed and never allocates a
-    // container of its own, so a reused slot starts empty.
     private final RenderListPool.Slot renderLists;
     private final EnumMap<ChunkUpdateType, ObjectArrayFIFOQueue<RenderSection>> sortedRebuildLists;
     private final int[] rebuildQueueOverflowCounts;
 
     private final LongArrayList[] rebuildCandidates;
 
-    private final int frame;
-
     private final int targetQueueSize;
 
     private final SectionLattice lattice;
 
-    // Camera position in blocks, used as the origin for the rebuild ordering
+    private final boolean captureTerrain;
+    private final @Nullable TerrainOrder terrainOrder;
     private final int cameraX, cameraY, cameraZ;
 
     private boolean hasAdditionalUpdates;
     private boolean rebuildListsFinished;
 
     public VisibleChunkCollector(SectionLattice lattice, RenderListPool.Slot renderLists, int frame, int targetQueueSize, Vector3ic cameraBlockPos) {
+        this(lattice, renderLists, targetQueueSize, cameraBlockPos, false, null);
+    }
+
+    VisibleChunkCollector(SectionLattice lattice, RenderListPool.Slot renderLists, int targetQueueSize, Vector3ic cameraBlockPos,
+                          boolean captureTerrain, @Nullable TerrainOrder terrainOrder) {
         this.lattice = lattice;
-        this.frame = frame;
+        this.captureTerrain = captureTerrain;
+        this.terrainOrder = terrainOrder;
 
         this.renderLists = renderLists;
         this.sortedRebuildLists = new EnumMap<>(ChunkUpdateType.class);
@@ -72,18 +77,22 @@ public class VisibleChunkCollector implements OcclusionCuller.Visitor {
 
     @Override
     public void visit(int latticeIndex, int regionId, int sectionIndex, int chunkX, int chunkY, int chunkZ, int meta, boolean visible) {
-        // Note: even if a section does not have render objects, we must ensure the render list is initialized and put
-        // into the sorted queue of lists, so that we maintain the correct order of draw calls.
         ChunkRenderList renderList = this.renderLists.get(regionId);
+        RenderSection section = this.captureTerrain || renderList == null ? this.lattice.sectionAt(latticeIndex) : null;
 
         if (renderList == null) {
-            renderList = this.createRenderList(this.lattice.sectionAt(latticeIndex).getRegion());
+            renderList = this.createRenderList(Objects.requireNonNull(section).getRegion());
         }
 
         if (visible) {
             int visualsFlags = PackedSectionMetadata.getCompactVisualsFlags(meta);
             if (visualsFlags != 0) {
-                renderList.add(sectionIndex, visualsFlags);
+                if (this.captureTerrain) {
+                    var owner = Objects.requireNonNull(section);
+                    renderList.capture(sectionIndex, visualsFlags, owner, owner.terrainGeometryId());
+                } else {
+                    renderList.add(sectionIndex, visualsFlags);
+                }
             }
 
             ChunkUpdateType type = PackedSectionMetadata.getCompactPendingUpdate(meta);
@@ -91,17 +100,26 @@ public class VisibleChunkCollector implements OcclusionCuller.Visitor {
             // Skip sections with an in-flight build to avoid redundant work. This is an advisory
             // check only: submitRebuildTasks() will validate getPendingUpdate() independently before
             // scheduling, so a stale read here cannot cause a double submission.
-            if (type != null && !PackedSectionMetadata.isCompactBuildInFlight(meta)) {
-                this.addRebuildCandidate(latticeIndex, chunkX, chunkY, chunkZ, type);
+            if (type != null && !PackedSectionMetadata.isCompactBuildInFlight(meta)
+                    && (!this.captureTerrain || !Objects.requireNonNull(section).terrainSuspended())) {
+                this.addRebuildCandidate(latticeIndex, chunkX, chunkY, chunkZ, type, section);
             }
         }
     }
 
-    private void addRebuildCandidate(int latticeIndex, int chunkX, int chunkY, int chunkZ, ChunkUpdateType type) {
+    private void addRebuildCandidate(int latticeIndex, int chunkX, int chunkY, int chunkZ, ChunkUpdateType type,
+                                     @Nullable RenderSection section) {
         long dx = ((long) chunkX << 4) + 8 - this.cameraX;
         long dy = ((long) chunkY << 4) + 8 - this.cameraY;
         long dz = ((long) chunkZ << 4) + 8 - this.cameraZ;
         long distanceSq = Math.min(dx * dx + dy * dy + dz * dz, Integer.MAX_VALUE);
+        long rank = distanceSq;
+        if (this.terrainOrder != null) {
+            rank = this.terrainOrder.rank(Objects.requireNonNull(section), type, null, distanceSq, latticeIndex);
+            if (rank != (int) rank) {
+                throw new IllegalArgumentException("VISIBLE terrain rank must fit a signed int");
+            }
+        }
 
         var candidates = this.rebuildCandidates[type.ordinal()];
 
@@ -109,7 +127,7 @@ public class VisibleChunkCollector implements OcclusionCuller.Visitor {
             candidates = this.rebuildCandidates[type.ordinal()] = new LongArrayList();
         }
 
-        candidates.add((distanceSq << 32) | (latticeIndex & 0xFFFFFFFFL));
+        candidates.add((rank << 32) | Integer.toUnsignedLong(latticeIndex));
     }
 
     public void finishRebuildLists() {
@@ -136,6 +154,12 @@ public class VisibleChunkCollector implements OcclusionCuller.Visitor {
             int limit = type == ChunkUpdateType.INITIAL_BUILD ? Math.min(count, this.targetQueueSize) : count;
 
             // Only use max-heap selection when we need 1/3 or less of the full list
+            if (limit == 0) {
+                this.rebuildQueueOverflowCounts[i] += count;
+                this.hasAdditionalUpdates = true;
+                this.rebuildCandidates[i] = null;
+                continue;
+            }
             if (limit * 3 < count) {
                 keys = selectSmallest(keys, count, limit);
             } else {
@@ -185,7 +209,7 @@ public class VisibleChunkCollector implements OcclusionCuller.Visitor {
     }
 
     public SortedRenderLists createRenderLists() {
-        return new SortedRenderLists(this.renderLists.lists());
+        return new SortedRenderLists(this.renderLists.lists(), this.captureTerrain);
     }
 
     public ChunkRebuildLists getRebuildLists() {

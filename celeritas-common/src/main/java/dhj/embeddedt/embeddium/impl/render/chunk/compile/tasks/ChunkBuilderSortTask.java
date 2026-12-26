@@ -1,5 +1,6 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks;
 
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainWork;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderPassConfiguration;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
@@ -33,17 +34,31 @@ public class ChunkBuilderSortTask extends ChunkBuilderTask<ChunkSortOutput> {
     public RenderSection captureSection() { return render; }
 
     @Override
+    public TerrainWork.Phase terrainPhase() { return TerrainWork.Phase.SORT; }
+
+    @Override
     public ChunkSortOutput execute(ChunkBuildContext context, CancellationToken cancellationSource) {
         var meshes = new Reference2ReferenceOpenHashMap<TerrainRenderPass, ChunkSortOutput.SortedMesh>();
-        for(Map.Entry<TerrainRenderPass, SortState.Resortable> entry : translucentMeshes.entrySet()) {
-            var sortInfo = entry.getValue();
-            var primitiveType = this.renderPassConfiguration.getPrimitiveTypeForPass(entry.getKey());
-            var newIndexBuffer = new NativeBuffer(primitiveType.getIndexBufferSize(sortInfo.quadCount()));
-            primitiveType.generateSortedIndexBuffer(newIndexBuffer.getDirectBuffer(), sortInfo.quadCount(), sortInfo, (float) (cameraX - this.render.getOriginX()), (float) (cameraY - this.render.getOriginY()), (float) (cameraZ - this.render.getOriginZ()));
-            meshes.put(entry.getKey(), new ChunkSortOutput.SortedMesh(
-                    newIndexBuffer
-            ));
+        var admission = terrainTask();
+        boolean transferred = false;
+        try {
+            for (var entry : translucentMeshes.entrySet()) {
+                if (admission != null && (cancellationSource.isCancelled() || !admission.valid())) return null;
+                var sortInfo = entry.getValue();
+                var primitiveType = this.renderPassConfiguration.getPrimitiveTypeForPass(entry.getKey());
+                var indices = new NativeBuffer(primitiveType.getIndexBufferSize(sortInfo.quadCount()));
+                meshes.put(entry.getKey(), new ChunkSortOutput.SortedMesh(indices));
+                primitiveType.generateSortedIndexBuffer(indices.getDirectBuffer(), sortInfo.quadCount(), sortInfo,
+                    (float) (cameraX - render.getOriginX()), (float) (cameraY - render.getOriginY()),
+                    (float) (cameraZ - render.getOriginZ()));
+            }
+            var output = new ChunkSortOutput(render, this.frame, meshes);
+            transferred = true;
+            return output;
+        } finally {
+            if (!transferred) {
+                for (var mesh : meshes.values()) mesh.indexData().free();
+            }
         }
-        return new ChunkSortOutput(render, this.frame, meshes);
     }
 }

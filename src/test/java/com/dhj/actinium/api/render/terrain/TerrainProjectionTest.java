@@ -13,6 +13,23 @@ class TerrainProjectionTest {
     }
 
     @Test
+    void nestedFailureRestoresTheExactOuterProjection() {
+        TerrainProjection.setOrthographic(new Matrix4f().ortho(-8, 8, -8, 8, 0.1f, 256).get(new float[16]));
+        var original = TerrainProjection.current();
+        assertThrows(IllegalStateException.class, () -> {
+            try (var outer = TerrainProjection.save()) {
+                TerrainProjection.setOrthographic(null);
+                try (var inner = TerrainProjection.save()) {
+                    TerrainProjection.setOrthographic(new Matrix4f().get(new float[16]));
+                }
+                assertNull(TerrainProjection.current());
+                throw new IllegalStateException("interrupted draw");
+            }
+        });
+        assertSame(original, TerrainProjection.current());
+    }
+
+    @Test
     void stationaryCameraInvalidatesOnlyOnProjectionChanges() {
         float[] matrix = new Matrix4f().ortho(-16, 16, -8, 8, 0.05f, 256).get(new float[16]);
         TerrainProjection.setOrthographic(matrix);

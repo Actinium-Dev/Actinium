@@ -1204,6 +1204,12 @@ public abstract class RenderBackend {
 
     /** Whether the query methods below can return real sample visibility results. */
     public boolean supportsOcclusionQueries() { return false; }
+
+    /** True for backends with real OpenGL sample queries and addressable OpenGL command buffers. */
+    public boolean supportsDrawObservation() {
+        return isOpenGL() && supportsOcclusionQueries() && !RenderSystem.isGLES();
+    }
+
     public void genQueries(IntBuffer ids) { throw new UnsupportedOperationException("occlusion queries unsupported"); }
     public int genQueries() { throw new UnsupportedOperationException("occlusion queries unsupported"); }
     public void deleteQueries(int id) { throw new UnsupportedOperationException("occlusion queries unsupported"); }

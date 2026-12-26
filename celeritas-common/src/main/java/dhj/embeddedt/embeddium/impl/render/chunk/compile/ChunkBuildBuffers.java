@@ -113,29 +113,25 @@ public final class ChunkBuildBuffers {
         int numPrimitives = vertexCount / primitiveType.getVerticesPerPrimitive();
 
         var mergedBuffer = new NativeBuffer(numPrimitives * pass.bytesPerPrimitive());
-        var mergedBufferBuilder = mergedBuffer.getDirectBuffer();
-
-        final var bufferCount = vertexBuffers.size();
-        final Object[] bufferArray = vertexBuffers.elements();
-        for (int i = 0; i < bufferCount; i++) {
-            ByteBuffer buffer = (ByteBuffer) bufferArray[i];
-            mergedBufferBuilder.put(buffer);
+        NativeBuffer mergedIndexBuffer = null;
+        try {
+            var mergedBufferBuilder = mergedBuffer.getDirectBuffer();
+            final var bufferCount = vertexBuffers.size();
+            final Object[] bufferArray = vertexBuffers.elements();
+            for (int i = 0; i < bufferCount; i++) {
+                mergedBufferBuilder.put((ByteBuffer) bufferArray[i]);
+            }
+            mergedBufferBuilder.flip();
+            if (pass.isSorted()) {
+                mergedIndexBuffer = new NativeBuffer(primitiveType.getIndexBufferSize(numPrimitives));
+                primitiveType.generateSortedIndexBuffer(mergedIndexBuffer.getDirectBuffer(), numPrimitives, sortState, camX, camY, camZ);
+            }
+            return new BuiltSectionMeshParts(mergedBuffer, mergedIndexBuffer, sortState, vertexRanges);
+        } catch (RuntimeException | Error failure) {
+            mergedBuffer.free();
+            if (mergedIndexBuffer != null) mergedIndexBuffer.free();
+            throw failure;
         }
-
-        mergedBufferBuilder.flip();
-
-        NativeBuffer mergedIndexBuffer;
-
-        if (pass.isSorted()) {
-            mergedIndexBuffer = new NativeBuffer(primitiveType.getIndexBufferSize(numPrimitives));
-
-            primitiveType.generateSortedIndexBuffer(mergedIndexBuffer.getDirectBuffer(), numPrimitives, sortState, camX, camY, camZ);
-        } else {
-            mergedIndexBuffer = null;
-        }
-
-        // Uncompacted: the consumer needs the sorting level before it throws away the data behind it.
-        return new BuiltSectionMeshParts(mergedBuffer, mergedIndexBuffer, sortState, vertexRanges);
     }
 
     /**

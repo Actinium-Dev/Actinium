@@ -15,6 +15,15 @@ public final class CameraCoordinates {
     private final Vector3f offset = new Vector3f();
     private final Vector3f forwardDirection = new Vector3f(0, 0, -1);
 
+    /** Preserve vector identities held by camera users when restoring an enclosing render pass. */
+    void set(CameraCoordinates source) {
+        modelView.set(source.modelView);
+        position.set(source.position);
+        eyePosition.set(source.eyePosition);
+        offset.set(source.offset);
+        forwardDirection.set(source.forwardDirection);
+    }
+
     /** Converts vanilla's feet-relative view to coordinates relative to the physical camera. */
     public void update(Matrix4fc raw, double feetX, double feetY, double feetZ, double eyeHeight) {
         inverse.set(raw).invert();

@@ -1,10 +1,17 @@
 package com.dhj.actinium.render;
 
+import com.dhj.actinium.api.render.terrain.TerrainProjection;
+import com.gtnewhorizons.angelica.compat.mojang.Camera;
+import com.gtnewhorizons.angelica.rendering.RenderingState;
+import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.minecraft.client.renderer.culling.ClippingHelper;
 import net.minecraft.client.renderer.culling.Frustum;
+import org.joml.Matrix4f;
+import org.joml.Vector3d;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -123,6 +130,40 @@ class RenderWorldRecursionGuardTest {
     }
 
     @Test
+    void interruptedDependencyRestoresTheCameraAndShaderInputs() {
+        var state = RenderingState.INSTANCE;
+        var iris = CapturedRenderingState.INSTANCE;
+        var projection = new Matrix4f(state.getProjectionMatrix());
+        var view = new Matrix4f(state.getModelViewMatrix());
+        var position = new Vector3d(state.getCameraPosition());
+        var physical = new Vector3d(Camera.INSTANCE.getPos());
+        var gbuffer = new Matrix4f(iris.getGbufferProjection());
+        var hint = TerrainProjection.current();
+        float delta = iris.getTickDelta();
+        var failure = new IllegalStateException("dependency interrupted");
+        try (var registration = RenderWorldRecursionGuard.trackTerrainRenderer()) {
+            assertSame(failure, assertThrows(IllegalStateException.class, () ->
+                RenderWorldRecursionGuard.renderPortalSubviews(() -> {
+                    Camera.INSTANCE.getPos().add(16, 8, 24);
+                    state.setCameraPosition(64, 128, -128);
+                    state.setProjectionMatrix(new Matrix4f().ortho(-8, 8, -8, 8, 1, 256));
+                    state.setModelViewMatrix(new Matrix4f().translation(8, 5, 1));
+                    iris.setGbufferProjection(state.getProjectionMatrix());
+                    iris.setTickDelta(delta + 0.25f);
+                    TerrainProjection.setOrthographic(state.getProjectionMatrix().get(new float[16]));
+                    throw failure;
+                })));
+        }
+        assertEquals(physical, Camera.INSTANCE.getPos());
+        assertEquals(position, state.getCameraPosition());
+        assertEquals(projection, state.getProjectionMatrix());
+        assertEquals(view, state.getModelViewMatrix());
+        assertEquals(gbuffer, iris.getGbufferProjection());
+        assertEquals(delta, iris.getTickDelta());
+        assertSame(hint, TerrainProjection.current());
+    }
+
+    @Test
     void exitWithoutMatchingEnterFails() {
         assertThrows(IllegalStateException.class, RenderWorldRecursionGuard::exit);
     }
@@ -131,21 +172,17 @@ class RenderWorldRecursionGuardTest {
     void exceptionInNestedPassLeavesNoLeakedDepth() {
         RuntimeException failure = new RuntimeException("nested pass failed");
 
-        RuntimeException thrown = assertThrows(RuntimeException.class, () -> {
-            RenderWorldRecursionGuard.enter();
-            try {
-                RenderWorldRecursionGuard.enter();
-                try {
+        try (var outer = RenderWorldRecursionGuard.enterPass()) {
+            long pass = RenderWorldRecursionGuard.outerPassId();
+            RuntimeException thrown = assertThrows(RuntimeException.class, () -> {
+                try (var nested = RenderWorldRecursionGuard.enterPass()) {
+                    assertTrue(RenderWorldRecursionGuard.isNested());
                     throw failure;
-                } finally {
-                    RenderWorldRecursionGuard.exit();
                 }
-            } finally {
-                RenderWorldRecursionGuard.exit();
-            }
-        });
-
-        assertSame(failure, thrown);
+            });
+            assertSame(failure, thrown);
+            assertEquals(pass, RenderWorldRecursionGuard.outerPassId());
+        }
         assertFalse(RenderWorldRecursionGuard.isNested());
         assertThrows(IllegalStateException.class, RenderWorldRecursionGuard::exit);
     }

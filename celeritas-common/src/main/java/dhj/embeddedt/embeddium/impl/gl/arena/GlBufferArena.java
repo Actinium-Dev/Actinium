@@ -1,11 +1,14 @@
 package dhj.embeddedt.embeddium.impl.gl.arena;
 
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import dhj.embeddedt.embeddium.impl.gl.arena.staging.StagingBuffer;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlBuffer;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlBufferUsage;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlMutableBuffer;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import org.jetbrains.annotations.Nullable;
+import org.lwjgl.opengl.GL11;
 
 import java.nio.ByteBuffer;
 import java.util.LinkedList;
@@ -23,6 +26,8 @@ public class GlBufferArena {
     private static final int LARGE_GROWTH_FACTOR = 2;
 
     private final StagingBuffer stagingBuffer;
+    private final @Nullable TerrainRetirement retirement;
+    private final @Nullable Runnable buffersMoved;
     private GlMutableBuffer arenaBuffer;
 
     private GlBufferSegment head;
@@ -40,6 +45,11 @@ public class GlBufferArena {
 
     public GlBufferArena(CommandList commands, int stride, int minimumCapacityBytes, long maximumCapacityBytes,
                          StagingBuffer stagingBuffer) {
+        this(commands, stride, minimumCapacityBytes, maximumCapacityBytes, stagingBuffer, null, null);
+    }
+
+    public GlBufferArena(CommandList commands, int stride, int minimumCapacityBytes, long maximumCapacityBytes,
+                         StagingBuffer stagingBuffer, @Nullable TerrainRetirement retirement, @Nullable Runnable buffersMoved) {
         if (stride <= 0 || maximumCapacityBytes < stride) {
             throw new IllegalArgumentException("Arena capacity must fit at least one element of positive stride");
         }
@@ -51,10 +61,21 @@ public class GlBufferArena {
         this.capacity = 0;
         this.head = null;
 
-        this.arenaBuffer = commands.createMutableBuffer();
-        commands.allocateStorage(this.arenaBuffer, 0L, BUFFER_USAGE);
-
         this.stagingBuffer = stagingBuffer;
+        this.retirement = retirement;
+        this.buffersMoved = buffersMoved;
+        this.arenaBuffer = commands.createMutableBuffer();
+        if (retirement == null) {
+            commands.allocateStorage(this.arenaBuffer, 0L, BUFFER_USAGE);
+        } else {
+            try {
+                commands.allocateStorage(this.arenaBuffer, 0L, BUFFER_USAGE);
+                checkGlError("Terrain buffer creation failed");
+            } catch (RuntimeException | Error failure) {
+                retirement.retire(this.arenaBuffer);
+                throw failure;
+            }
+        }
     }
 
     private void resize(CommandList commandList, int newCapacity) {
@@ -67,18 +88,31 @@ public class GlBufferArena {
         int tail = newCapacity - this.used;
 
         ObjectArrayList<GlBufferSegment> usedSegments = this.getUsedSegments();
-        ObjectArrayList<PendingBufferCopyCommand> pendingCopies = this.buildTransferList(usedSegments, tail);
+        boolean deferRelocation = this.retirement != null;
+        ObjectArrayList<PendingBufferCopyCommand> pendingCopies = this.buildTransferList(usedSegments, tail, deferRelocation);
+        GlBufferSegment freeHead = tail == 0 ? null : new GlBufferSegment(this, 0, tail);
 
         this.transferSegments(commandList, pendingCopies, newCapacity);
 
-        if (tail == 0) {
+        if (deferRelocation) {
+            int size = usedSegments.size();
+            Object[] segments = usedSegments.elements();
+            int writeOffset = tail;
+            for (int i = 0; i < size; i++) {
+                GlBufferSegment segment = (GlBufferSegment) segments[i];
+                relocateSegment(segments, size, i, segment, writeOffset);
+                writeOffset += segment.getLength();
+            }
+        }
+
+        if (freeHead == null) {
             this.head = usedSegments.isEmpty() ? null : usedSegments.get(0);
 
             if (this.head != null) {
                 this.head.setPrev(null);
             }
         } else {
-            this.head = new GlBufferSegment(this, 0, tail);
+            this.head = freeHead;
             this.head.setFree(true);
 
             if (usedSegments.isEmpty()) {
@@ -90,10 +124,15 @@ public class GlBufferArena {
             }
         }
 
+        if (this.buffersMoved != null) {
+            this.buffersMoved.run();
+        }
+
         this.checkAssertions();
     }
 
-    private ObjectArrayList<PendingBufferCopyCommand> buildTransferList(ObjectArrayList<GlBufferSegment> usedSegments, int base) {
+    private ObjectArrayList<PendingBufferCopyCommand> buildTransferList(ObjectArrayList<GlBufferSegment> usedSegments,
+                                                                       int base, boolean deferRelocation) {
         ObjectArrayList<PendingBufferCopyCommand> pendingCopies = new ObjectArrayList<>();
         PendingBufferCopyCommand currentCopyCommand = null;
 
@@ -114,18 +153,8 @@ public class GlBufferArena {
                 currentCopyCommand.length += s.getLength();
             }
 
-            s.setOffset(writeOffset);
-
-            if (i + 1 < size) {
-                s.setNext((GlBufferSegment) array[i + 1]);
-            } else {
-                s.setNext(null);
-            }
-
-            if (i - 1 < 0) {
-                s.setPrev(null);
-            } else {
-                s.setPrev((GlBufferSegment) array[i - 1]);
+            if (!deferRelocation) {
+                relocateSegment(array, size, i, s, writeOffset);
             }
 
             writeOffset += s.getLength();
@@ -138,10 +167,39 @@ public class GlBufferArena {
         return pendingCopies;
     }
 
+    private static void relocateSegment(Object[] segments, int size, int index, GlBufferSegment segment, int offset) {
+        segment.setOffset(offset);
+        segment.setNext(index + 1 < size ? (GlBufferSegment) segments[index + 1] : null);
+        segment.setPrev(index > 0 ? (GlBufferSegment) segments[index - 1] : null);
+    }
+
     private void transferSegments(CommandList commandList, ObjectArrayList<PendingBufferCopyCommand> list, int capacity) {
         GlMutableBuffer srcBufferObj = this.arenaBuffer;
         GlMutableBuffer dstBufferObj = commandList.createMutableBuffer();
 
+        if (this.retirement == null) {
+            this.copySegments(commandList, srcBufferObj, dstBufferObj, list, capacity);
+            commandList.deleteBuffer(srcBufferObj);
+        } else {
+            boolean transferred = false;
+            try {
+                this.copySegments(commandList, srcBufferObj, dstBufferObj, list, capacity);
+                checkGlError("Terrain buffer migration failed");
+                this.retirement.retire(srcBufferObj);
+                transferred = true;
+            } finally {
+                if (!transferred) {
+                    this.retirement.retire(dstBufferObj);
+                }
+            }
+        }
+
+        this.arenaBuffer = dstBufferObj;
+        this.capacity = capacity;
+    }
+
+    private void copySegments(CommandList commandList, GlBuffer srcBufferObj, GlMutableBuffer dstBufferObj,
+                              ObjectArrayList<PendingBufferCopyCommand> list, int capacity) {
         commandList.allocateStorage(dstBufferObj, (long)capacity * this.stride, BUFFER_USAGE);
 
         final var cmdCount = list.size();
@@ -153,11 +211,13 @@ public class GlBufferArena {
                     (long)cmd.writeOffset * this.stride,
                     (long)cmd.length * this.stride);
         }
+    }
 
-        commandList.deleteBuffer(srcBufferObj);
-
-        this.arenaBuffer = dstBufferObj;
-        this.capacity = capacity;
+    private static void checkGlError(String operation) {
+        int error = GLSMQueries.glGetError();
+        if (error != GL11.GL_NO_ERROR) {
+            throw new IllegalStateException(operation + " with GL error 0x" + Integer.toHexString(error));
+        }
     }
 
     private ObjectArrayList<GlBufferSegment> getUsedSegments() {
@@ -276,7 +336,11 @@ public class GlBufferArena {
     }
 
     public void delete(CommandList commands) {
-        commands.deleteBuffer(this.arenaBuffer);
+        if (this.retirement == null) {
+            commands.deleteBuffer(this.arenaBuffer);
+        } else {
+            this.retirement.retire(this.arenaBuffer);
+        }
         this.capacity = -1;
     }
 
@@ -324,8 +388,23 @@ public class GlBufferArena {
     }
 
     private void tryUploads(CommandList commandList, List<PendingUpload> queue) {
-        queue.removeIf(upload -> this.tryUpload(commandList, upload));
-        this.stagingBuffer.flush(commandList);
+        if (this.retirement == null) {
+            queue.removeIf(upload -> this.tryUpload(commandList, upload));
+            this.stagingBuffer.flush(commandList);
+            return;
+        }
+
+        try {
+            queue.removeIf(upload -> this.tryUpload(commandList, upload));
+            this.stagingBuffer.flush(commandList);
+        } catch (RuntimeException | Error failure) {
+            try {
+                this.stagingBuffer.abortPendingCopies(commandList);
+            } catch (RuntimeException | Error abortFailure) {
+                failure.addSuppressed(abortFailure);
+            }
+            throw failure;
+        }
     }
 
     private boolean tryUpload(CommandList commandList, PendingUpload upload) {
@@ -333,6 +412,9 @@ public class GlBufferArena {
                 .getDirectBuffer();
 
         int elementCount = this.elementsFor(data.remaining());
+        if (elementCount == 0 && this.retirement != null) {
+            throw new IllegalArgumentException("A terrain buffer upload requires at least one byte");
+        }
 
         GlBufferSegment dst = this.alloc(elementCount);
 
@@ -340,9 +422,10 @@ public class GlBufferArena {
             return false;
         }
 
+        // A managed transfer must retain its reservation for rollback even if enqueueCopy throws.
+        if (this.retirement != null) upload.setResult(dst);
         this.stagingBuffer.enqueueCopy(commandList, data, this.arenaBuffer, (long)dst.getOffset() * this.stride);
-
-        upload.setResult(dst);
+        if (this.retirement == null) upload.setResult(dst);
 
         return true;
     }

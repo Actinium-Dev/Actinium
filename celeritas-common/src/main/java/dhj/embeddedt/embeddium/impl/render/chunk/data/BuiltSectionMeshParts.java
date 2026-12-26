@@ -23,14 +23,15 @@ public record BuiltSectionMeshParts(NativeBuffer vertexBuffer, @Nullable NativeB
     public static Reference2ReferenceMap<TerrainRenderPass, BuiltSectionMeshParts> groupFromBuildBuffers(ChunkBuildBuffers buffers, float relativeCameraX, float relativeCameraY, float relativeCameraZ) {
         Reference2ReferenceMap<TerrainRenderPass, BuiltSectionMeshParts> meshes = new Reference2ReferenceOpenHashMap<>();
 
-        for (TerrainRenderPass pass : buffers.getBuilderPasses()) {
-            BuiltSectionMeshParts mesh = buffers.createMesh(pass, relativeCameraX, relativeCameraY, relativeCameraZ);
-
-            if (mesh != null) {
-                meshes.put(pass, mesh);
+        try {
+            for (TerrainRenderPass pass : buffers.getBuilderPasses()) {
+                BuiltSectionMeshParts mesh = buffers.createMesh(pass, relativeCameraX, relativeCameraY, relativeCameraZ);
+                if (mesh != null) meshes.put(pass, mesh);
             }
+            return meshes;
+        } catch (RuntimeException | Error failure) {
+            for (var mesh : meshes.values()) mesh.free();
+            throw failure;
         }
-
-        return meshes;
     }
 }

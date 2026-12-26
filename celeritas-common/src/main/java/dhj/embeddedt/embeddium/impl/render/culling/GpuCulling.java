@@ -127,7 +127,7 @@ public final class GpuCulling {
      * Drops every published section, so a new world does not inherit slots of the previous one.
      */
     public static void onWorldUnload() {
-        SECTION_META.reset();
+        SECTION_META.worldUnloaded();
     }
 
     /**

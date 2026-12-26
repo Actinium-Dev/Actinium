@@ -149,6 +149,16 @@ public class MappedStagingBuffer implements StagingBuffer {
         this.start = this.pos;
     }
 
+    @Override
+    public void abortPendingCopies(CommandList commandList) {
+        this.pendingCopies.clear();
+        int bytes = this.pendingBytes;
+        this.pendingBytes = 0;
+        this.start = this.pos;
+        this.fenceBatch.addTransferredBytes(bytes);
+        this.fenceTransferredBytes(commandList);
+    }
+
     private void fenceTransferredBytes(CommandList commandList) {
         int bytes = this.fenceBatch.takeFenceBytes();
         if (bytes > 0) {

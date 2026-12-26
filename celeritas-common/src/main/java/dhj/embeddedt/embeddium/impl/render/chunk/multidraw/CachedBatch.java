@@ -4,6 +4,7 @@ import dhj.embeddedt.embeddium.impl.gl.buffer.GlMutableBuffer;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.gl.device.MultiDrawBatch;
 import dhj.embeddedt.embeddium.impl.gl.tessellation.GlTessellation;
+import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderList;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import org.jetbrains.annotations.Nullable;
 
@@ -29,17 +30,17 @@ public class CachedBatch {
                        int cameraMinX, int cameraMaxX,
                        int cameraMinY, int cameraMaxY,
                        int cameraMinZ, int cameraMaxZ) {
-        this(batch, tessellation, List.of(), sections, sectionCount,
+        this(batch, tessellation, List.of(), Arrays.copyOf(sections, sectionCount),
                 cameraMinX, cameraMaxX, cameraMinY, cameraMaxY, cameraMinZ, cameraMaxZ);
     }
 
     CachedBatch(@Nullable MultiDrawBatch batch, @Nullable GlTessellation tessellation,
-                List<PageBatch> pageBatches, byte[] sections, int sectionCount,
+                List<PageBatch> pageBatches, byte[] sectionSnapshot,
                 int cameraMinX, int cameraMaxX, int cameraMinY, int cameraMaxY, int cameraMinZ, int cameraMaxZ) {
         this.batch = batch;
         this.tessellation = tessellation;
         this.pageBatches = pageBatches;
-        this.sections = Arrays.copyOf(sections, sectionCount);
+        this.sections = sectionSnapshot;
         this.cameraMinX = cameraMinX;
         this.cameraMaxX = cameraMaxX;
         this.cameraMinY = cameraMinY;
@@ -49,11 +50,19 @@ public class CachedBatch {
     }
 
     public boolean isValidFor(byte[] sections, int sectionCount, int cameraX, int cameraY, int cameraZ) {
+        return containsCamera(cameraX, cameraY, cameraZ) && sectionCount == this.sections.length
+                && Arrays.equals(this.sections, 0, sectionCount, sections, 0, sectionCount);
+    }
+
+    /** Compare a captured list without copying its geometry on every cache hit. */
+    public boolean isValidFor(ChunkRenderList list, int cameraX, int cameraY, int cameraZ) {
+        return containsCamera(cameraX, cameraY, cameraZ) && list.matchesGeometry(this.sections);
+    }
+
+    private boolean containsCamera(int cameraX, int cameraY, int cameraZ) {
         return cameraX >= this.cameraMinX && cameraX < this.cameraMaxX
                 && cameraY >= this.cameraMinY && cameraY < this.cameraMaxY
-                && cameraZ >= this.cameraMinZ && cameraZ < this.cameraMaxZ
-                && sectionCount == this.sections.length
-                && Arrays.equals(this.sections, 0, sectionCount, sections, 0, sectionCount);
+                && cameraZ >= this.cameraMinZ && cameraZ < this.cameraMaxZ;
     }
 
     public @Nullable MultiDrawBatch getBatch() {

@@ -1,14 +1,23 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.lists;
 
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainPipeline;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainView;
 import dhj.embeddedt.embeddium.impl.render.chunk.LocalSectionIndex;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
+import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.util.iterator.ByteArrayIterator;
 import dhj.embeddedt.embeddium.impl.util.iterator.ByteIterator;
-import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.Arrays;
+import java.util.BitSet;
 
 public class ChunkRenderList {
     private final RenderRegion region;
+
+    private final boolean captureTerrain;
+    private @Nullable TerrainEntries terrainEntries;
+    private final @Nullable BitSet terrainSelection;
 
     private final byte[] sectionsWithGeometry = new byte[RenderRegion.REGION_SIZE];
     private int sectionsWithGeometryCount = 0;
@@ -25,15 +34,37 @@ public class ChunkRenderList {
     private int size;
 
     public ChunkRenderList(RenderRegion region) {
-        this.region = region;
+        this(region, false);
     }
 
-    /**
-     * Forgets every section of the previous search while keeping the region binding, so the list can
-     * be filled again without keeping stale sections. The section arrays are not cleared: the counts
-     * bound every read, and the next {@link #add(int, int)} overwrites the entries from index 0.
-     */
+    ChunkRenderList(RenderRegion region, boolean captureTerrain) {
+        this.region = region;
+        this.captureTerrain = captureTerrain;
+        this.terrainSelection = null;
+    }
+
+    private ChunkRenderList(RenderRegion region, TerrainEntries terrainEntries) {
+        this.region = region;
+        this.captureTerrain = true;
+        this.terrainEntries = terrainEntries;
+        this.terrainSelection = new BitSet(RenderRegion.REGION_SIZE);
+    }
+
+    /** Captured lists remain read-only while published, including across nested view setup. */
     public void reset() {
+        if (this.captureTerrain) {
+            throw new IllegalStateException("Cannot reset a captured terrain list");
+        }
+        this.resetForSearch();
+    }
+
+    void resetForSearch() {
+        if (this.terrainEntries != null) {
+            for (int i = 0; i < this.size; i++) {
+                int index = Byte.toUnsignedInt(this.terrainEntries.order[i]);
+                this.terrainEntries.sections[index] = null;
+            }
+        }
         this.size = 0;
         this.sectionsWithGeometryCount = 0;
         this.sectionsWithSpritesCount = 0;
@@ -50,6 +81,29 @@ public class ChunkRenderList {
      * The collector uses this overload so it does not reread mutable section state after the async search.
      */
     public void add(int sectionIndex, int flags) {
+        if (this.captureTerrain) {
+            throw new IllegalStateException("Cannot append to a captured terrain list");
+        }
+        this.append(sectionIndex, flags);
+    }
+
+    void capture(int sectionIndex, int flags, RenderSection section, long geometryId) {
+        if (!this.captureTerrain || this.terrainSelection != null) {
+            throw new IllegalStateException("Only a terrain search can capture section identities");
+        }
+        var entries = this.terrainEntries;
+        if (entries == null) {
+            entries = this.terrainEntries = new TerrainEntries();
+        }
+        int entry = this.size;
+        this.append(sectionIndex, flags);
+        entries.order[entry] = (byte) sectionIndex;
+        entries.flags[sectionIndex] = (byte) flags;
+        entries.sections[sectionIndex] = section;
+        entries.geometryIds[sectionIndex] = geometryId;
+    }
+
+    private void append(int sectionIndex, int flags) {
         if (this.size >= RenderRegion.REGION_SIZE) {
             throw new ArrayIndexOutOfBoundsException("Render list is full");
         }
@@ -69,12 +123,82 @@ public class ChunkRenderList {
         this.sectionsNeedingDynamicSortCount += (flags >>> RenderVisualsService.NEEDS_DYNAMIC_SORT) & 1;
     }
 
-    /**
-     * Returns the backing array containing local section indices with geometry. Only the first
-     * {@link #getSectionsWithGeometryCount()} entries are valid.
-     */
+    /** Returns the captured section while the region slot and its geometry still match. */
+    public @Nullable RenderSection terrainSection(int sectionIndex) {
+        var entries = this.terrainEntries;
+        if (entries == null || (this.terrainSelection != null && !this.terrainSelection.get(sectionIndex))) {
+            return null;
+        }
+        var section = entries.sections[sectionIndex];
+        if (section == null || this.region.getSection(sectionIndex) != section
+                || section.terrainGeometryId() != entries.geometryIds[sectionIndex]) {
+            return null;
+        }
+        return section;
+    }
+
+    /** Resolves a block entity entry against the section identity used to build this list. */
+    public @Nullable RenderSection blockEntitySection(int sectionIndex) {
+        return this.captureTerrain ? this.terrainSection(sectionIndex) : this.region.getSection(sectionIndex);
+    }
+
+    @Nullable ChunkRenderList deriveTerrain(TerrainView view, TerrainPipeline pipeline) {
+        var entries = this.terrainEntries;
+        if (entries == null || this.size == 0) {
+            return null;
+        }
+        boolean filtered = false;
+        ChunkRenderList derived = null;
+        for (int i = 0; i < this.size; i++) {
+            int index = Byte.toUnsignedInt(entries.order[i]);
+            var section = this.terrainSection(index);
+            if (section == null || !pipeline.visible(view, section)) {
+                if (!filtered && i != 0) {
+                    derived = new ChunkRenderList(this.region, entries);
+                    for (int j = 0; j < i; j++) derived.select(Byte.toUnsignedInt(entries.order[j]));
+                }
+                filtered = true;
+                continue;
+            }
+            if (filtered) {
+                if (derived == null) derived = new ChunkRenderList(this.region, entries);
+                derived.select(index);
+            }
+        }
+        return filtered ? derived : this;
+    }
+
+    private void select(int index) {
+        append(index, terrainEntries.flags[index]);
+        terrainSelection.set(index);
+    }
+
+    private static final class TerrainEntries {
+        private final byte[] order = new byte[RenderRegion.REGION_SIZE];
+        private final byte[] flags = new byte[RenderRegion.REGION_SIZE];
+        private final RenderSection[] sections = new RenderSection[RenderRegion.REGION_SIZE];
+        private final long[] geometryIds = new long[RenderRegion.REGION_SIZE];
+    }
+
+    /** Native lists expose their backing array. Captured searches and their derived views retain exclusive ownership. */
     public byte[] getSectionsWithGeometry() {
-        return this.sectionsWithGeometry;
+        return this.captureTerrain ? copyGeometry() : this.sectionsWithGeometry;
+    }
+
+    /** Read one unsigned slot without allocating an array in the draw loop. */
+    public final int geometrySectionIndex(int cursor) {
+        return Byte.toUnsignedInt(this.sectionsWithGeometry[cursor]);
+    }
+
+    /** A cached batch keeps the exact section order independently of the search pool. */
+    public byte[] copyGeometry() {
+        return Arrays.copyOf(this.sectionsWithGeometry, this.sectionsWithGeometryCount);
+    }
+
+    /** Compare a cached batch without handing its caller the mutable search array. */
+    public boolean matchesGeometry(byte[] snapshot) {
+        return snapshot.length == this.sectionsWithGeometryCount
+            && Arrays.equals(snapshot, 0, snapshot.length, this.sectionsWithGeometry, 0, snapshot.length);
     }
 
     /**
@@ -122,6 +246,11 @@ public class ChunkRenderList {
 
     public int getSectionsWithSpritesCount() {
         return this.sectionsWithSpritesCount;
+    }
+
+    /** Resolve a visible sprite source without allocating a per-region iterator on each camera update. */
+    public @Nullable RenderSection terrainSpriteSection(int cursor) {
+        return terrainSection(Byte.toUnsignedInt(this.sectionsWithSprites[cursor]));
     }
 
     public int getSectionsWithEntitiesCount() {

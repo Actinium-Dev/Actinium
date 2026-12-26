@@ -2,10 +2,12 @@ package com.dhj.actinium.resourcepack;
 
 import com.dhj.actinium.render.FastLitItemDisplayListCache;
 import com.dhj.actinium.render.terrain.ActiniumWorldRenderer;
+import com.dhj.actinium.render.terrain.TerrainReload;
 import com.dhj.actinium.resourcepack.cem.ResourcePackModels;
 import com.dhj.actinium.resourcepack.hd.ResourcePackHd;
 import com.gtnewhorizons.angelica.rendering.items.DroppedItemInstancer;
 import com.gtnewhorizons.angelica.rendering.tesr.AngelicaTesrMeshCache;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainScope;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.client.resources.IResourceManager;
@@ -162,28 +164,33 @@ public final class ResourcePackReload {
     }
 
     private static void runFrame(IResourceManager manager, Runnable action, boolean prepareImmediately) {
-        if (manager != Minecraft.getMinecraft().getResourceManager() || MODULES.isEmpty()) {
+        if (manager != Minecraft.getMinecraft().getResourceManager()) {
             action.run();
             return;
         }
         if (current != null) {
             throw new IllegalStateException("Nested client resource pack reload");
         }
-        var renderer = Minecraft.getMinecraft().world != null ? ActiniumWorldRenderer.instanceNullable() : null;
-        boolean suspended = renderer != null && renderer.suspendForResourceReload();
-        try {
-            current = new Frame(manager);
-            if (prepareImmediately) {
-                current.prepare();
+        try (var subscribed = TerrainReload.suspendSubscribed()) {
+            if (MODULES.isEmpty()) {
+                action.run();
+                return;
             }
-            action.run();
-            if (current.ready) {
-                publish(current);
-            }
-        } finally {
-            current = null;
-            if (suspended) {
-                renderer.resumeAfterResourceReload();
+            var renderer = Minecraft.getMinecraft().world != null ? ActiniumWorldRenderer.instanceNullable() : null;
+            try (TerrainScope primary = renderer != null && renderer.suspendForResourceReload()
+                    ? renderer::resumeAfterResourceReload : null) {
+                try {
+                    current = new Frame(manager);
+                    if (prepareImmediately) {
+                        current.prepare();
+                    }
+                    action.run();
+                    if (current.ready) {
+                        publish(current);
+                    }
+                } finally {
+                    current = null;
+                }
             }
         }
     }

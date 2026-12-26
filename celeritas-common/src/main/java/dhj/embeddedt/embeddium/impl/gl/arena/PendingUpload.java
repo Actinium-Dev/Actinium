@@ -30,6 +30,11 @@ public class PendingUpload {
         this.result = result;
     }
 
+    /** Returns the reserved segment even if staging the copy failed. */
+    public @Nullable GlBufferSegment allocation() {
+        return this.result;
+    }
+
     public GlBufferSegment getResult() {
         if (this.result == null) {
             throw new IllegalStateException("Result not computed");

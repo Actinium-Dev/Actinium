@@ -83,6 +83,7 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
     // scan of the build that owns this context and read again while it renders, so no per-build
     // allocation is needed.
     private final long[] deferredMask = new long[64];
+    private long[] requiredDeferredMask;
 
     public VintageChunkBuildContext(WorldClient world, RenderPassConfiguration renderPassConfiguration) {
         super(renderPassConfiguration);
@@ -141,6 +142,13 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
      */
     public long[] getDeferredMask() {
         return this.deferredMask;
+    }
+
+    /** Preserve the host's required cells across an optional client mask edit. */
+    public long[] saveDeferredMask() {
+        if (this.requiredDeferredMask == null) this.requiredDeferredMask = new long[this.deferredMask.length];
+        System.arraycopy(this.deferredMask, 0, this.requiredDeferredMask, 0, this.deferredMask.length);
+        return this.requiredDeferredMask;
     }
 
     public void setupTranslation(int x, int y, int z) {

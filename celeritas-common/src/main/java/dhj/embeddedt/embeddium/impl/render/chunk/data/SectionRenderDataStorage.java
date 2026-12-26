@@ -2,6 +2,10 @@ package dhj.embeddedt.embeddium.impl.render.chunk.data;
 
 import dhj.embeddedt.embeddium.impl.gl.arena.GlBufferArena;
 import dhj.embeddedt.embeddium.impl.gl.arena.GlBufferSegment;
+import dhj.embeddedt.embeddium.impl.gl.arena.TerrainRetirement;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainRange;
+import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
+import dhj.embeddedt.embeddium.impl.render.chunk.TerrainCleanup;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlMutableBuffer;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.gl.util.VertexRange;
@@ -15,6 +19,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureContext;
@@ -37,6 +42,149 @@ public class SectionRenderDataStorage {
     }
     private final GlBufferSegment[] allocations = new GlBufferSegment[RenderRegion.REGION_SIZE];
     private final GlBufferSegment[] indexAllocations = new GlBufferSegment[RenderRegion.REGION_SIZE];
+    private @Nullable TerrainRetirement retirement;
+    private @Nullable TerrainRow[] terrainRows;
+    private @Nullable TerrainRow[] viewRows;
+    private @Nullable TerrainRange[] drawRanges;
+
+    /** Enable transactional rows only for a renderer with a client policy. */
+    private void setTerrainRetirement(TerrainRetirement retirement) {
+        this.retirement = retirement;
+        this.terrainRows = new TerrainRow[RenderRegion.REGION_SIZE];
+        this.drawRanges = new TerrainRange[RenderRegion.REGION_SIZE];
+    }
+
+    public boolean tracksTerrain() {
+        return terrainRows != null;
+    }
+
+    /** A complete replacement, retaining layout and allocation identity through an arena migration. */
+    public record TerrainRow(RenderSection owner, long geometryId, long indexId,
+                             GlBufferSegment vertices, @Nullable GlBufferSegment indices,
+                             int vertexCount, Map<ModelQuadFacing, VertexRange> ranges, @Nullable TerrainMesh capture) {
+        public TerrainRow withIndices(GlBufferSegment indices, long indexId, @Nullable CaptureContext source) {
+            var nextCapture = capture == null ? null : new TerrainMesh(capture.generation(),
+                NEXT_CAPTURE_GENERATION.incrementAndGet(), capture.build(), source);
+            return new TerrainRow(owner, geometryId, indexId, vertices, indices, vertexCount, ranges, nextCapture);
+        }
+    }
+
+    public @Nullable TerrainRow terrainRow(int slot) {
+        return terrainRows == null ? null : terrainRows[slot];
+    }
+
+    /** The temporary index selection never takes ownership of a resident allocation. */
+    public @Nullable TerrainRow terrainDrawRow(int slot) {
+        return viewRows != null && viewRows[slot] != null ? viewRows[slot] : terrainRow(slot);
+    }
+
+    /** Rebind only the metadata used by draws. An intervening replacement cancels this borrow. */
+    public void selectTerrainIndices(TerrainRow resident, @Nullable TerrainRow selected) {
+        int slot = resident.owner().getSectionIndex();
+        if (terrainRow(slot) != resident) return;
+        if (selected == null && (viewRows == null || viewRows[slot] == null)) return;
+        if (viewRows == null) viewRows = new TerrainRow[RenderRegion.REGION_SIZE];
+        viewRows[slot] = selected;
+        var row = selected == null ? resident : selected;
+        if (captureMeshes != null) captureMeshes[slot] = row.capture();
+        invalidateCachedBatches();
+        storageStrategy.rebase(getDataPointer(slot), row.vertices().getOffset() * verticesPerArenaElement,
+            row.indices().getOffset() * Integer.BYTES, primitiveType);
+        pushSectionMeta(slot);
+    }
+
+    /** Resolve offsets from the live segments, whose addresses can change during compaction. */
+    public @Nullable TerrainRange terrainRange(RenderSection section) {
+        int slot = section.getSectionIndex();
+        var row = terrainDrawRow(slot);
+        if (row == null || row.owner() != section || row.geometryId() != section.terrainGeometryId()
+            || !section.ownsTerrainSlot() || section.getRegion() != region
+            || allocations[slot] != row.vertices() || indexAllocations[slot] != terrainRows[slot].indices()) return null;
+        var vertices = row.vertices();
+        var indices = row.indices();
+        if (vertices.getArena().isDeleted() || indices != null && indices.getArena().isDeleted()) return null;
+        int vertexBuffer = vertices.getArena().getBufferObject().handle();
+        int indexBuffer = indices == null ? 0 : indices.getArena().getBufferObject().handle();
+        int baseVertex = vertices.getOffset() * verticesPerArenaElement;
+        int firstIndex = indices == null ? 0 : indices.getOffset();
+        var cached = drawRanges[slot];
+        if (cached != null && cached.geometryId() == row.geometryId() && cached.indexId() == row.indexId()
+            && cached.vertexBuffer() == vertexBuffer && cached.indexBuffer() == indexBuffer
+            && cached.baseVertex() == baseVertex && cached.firstIndex() == firstIndex) return cached;
+        return drawRanges[slot] = new TerrainRange(row.geometryId(), row.indexId(), vertexBuffer,
+            indexBuffer, baseVertex, row.vertexCount(), firstIndex, indices == null ? 0 : indices.getLength());
+    }
+
+    /** Freeze the input ranges before any row of the batch is modified. */
+    public TerrainRow prepareTerrainRow(RenderSection section, long generation, GlBufferSegment vertices,
+                                        @Nullable GlBufferSegment indices, BuiltSectionMeshParts mesh,
+                                        @Nullable CaptureContext source) {
+        int count = 0;
+        var ranges = Map.copyOf(mesh.ranges());
+        if (indices != null && (ranges.size() != 1 || !ranges.containsKey(ModelQuadFacing.UNASSIGNED))) {
+            throw new IllegalArgumentException("A sorted terrain mesh requires one unassigned range for " + section);
+        }
+        for (var facing : ModelQuadFacing.VALUES) {
+            var part = ranges.get(facing);
+            if (part == null) continue;
+            if (part.vertexStart() != count || part.vertexCount() <= 0
+                || part.vertexCount() % primitiveType.getVerticesPerPrimitive() != 0) {
+                throw new IllegalArgumentException("Invalid terrain facing range for " + section);
+            }
+            count = Math.addExact(count, part.vertexCount());
+        }
+        long captureId = captureMeshes == null ? 0 : NEXT_CAPTURE_GENERATION.incrementAndGet();
+        var capture = captureMeshes == null ? null : new TerrainMesh(captureId, captureId, source, null);
+        return new TerrainRow(section, generation, indices == null ? 0 : generation, vertices, indices, count, ranges, capture);
+    }
+
+    /** Check all arithmetic and page ownership before switching the first live row. */
+    public void validateTerrainRow(TerrainRow row) {
+        var owner = row.owner();
+        if (owner.getRegion() != region || !owner.ownsTerrainSlot()) {
+            throw new IllegalStateException("Terrain row lost its section");
+        }
+        var resources = Objects.requireNonNull(region.getResources());
+        var v = row.vertices();
+        var i = row.indices();
+        resources.getGeometryPage(v.getArena());
+        if (row.vertexCount() <= 0 || v.getArena().isDeleted() || v.getOffset() < 0
+            || (long) v.getLength() * verticesPerArenaElement < row.vertexCount()
+            || (long) v.getOffset() * verticesPerArenaElement + row.vertexCount() > Integer.MAX_VALUE
+            || (i != null) != (storageStrategy == SectionRenderDataUnsafe.Strategy.FULL)) {
+            throw new IllegalStateException("Invalid terrain vertex allocation for " + owner);
+        }
+        if (i != null && (i.getArena() != resources.getIndexArena() || i.getArena().isDeleted() || i.getOffset() < 0
+            || i.getLength() != SectionRenderDataUnsafe.elementsForVertices(row.vertexCount(), primitiveType)
+            || ((long) i.getOffset() + i.getLength()) * Integer.BYTES > Integer.MAX_VALUE)) {
+            throw new IllegalStateException("Invalid terrain index allocation for " + owner);
+        }
+    }
+
+    /** The caller retains the displaced row until all rows and callbacks have committed. */
+    public void installTerrainRow(int slot, @Nullable TerrainRow row) {
+        var rows = Objects.requireNonNull(terrainRows);
+        if (rows[slot] != null) numAllocations--;
+        rows[slot] = row;
+        if (viewRows != null) viewRows[slot] = null;
+        allocations[slot] = row == null ? null : row.vertices();
+        indexAllocations[slot] = row == null ? null : row.indices();
+        if (captureMeshes != null) captureMeshes[slot] = row == null ? null : row.capture();
+        invalidateCachedBatches();
+        if (row == null) {
+            storageStrategy.clearRow(pMeshDataArray, slot);
+        } else {
+            numAllocations++;
+            storageStrategy.writeMeshesAndSliceMask(pMeshDataArray, slot, row.vertices().getOffset() * verticesPerArenaElement,
+                row.indices() == null ? 0 : row.indices().getOffset() * Integer.BYTES, row.ranges(), primitiveType);
+        }
+        pushSectionMeta(slot);
+    }
+
+    private void release(GlBufferSegment allocation) {
+        if (retirement == null) allocation.delete();
+        else retirement.retire(allocation);
+    }
 
     private final long pMeshDataArray;
     private final ChunkPrimitiveType primitiveType;
@@ -116,13 +264,23 @@ public class SectionRenderDataStorage {
      * @param verticesPerArenaElement number of vertices one element of the owning region's geometry arena holds
      */
     public SectionRenderDataStorage(ChunkPrimitiveType primitiveType, boolean sorted, int verticesPerArenaElement) {
+        this(primitiveType, sorted, verticesPerArenaElement, null, -1);
+    }
+
+    /** Probe the region's compute support and allocate optional tables before acquiring the native heap. */
+    public SectionRenderDataStorage(ChunkPrimitiveType primitiveType, boolean sorted, int verticesPerArenaElement,
+                                    @Nullable RenderRegion region, int passIndex) {
         this.storageStrategy = sorted ? SectionRenderDataUnsafe.Strategy.FULL : SectionRenderDataUnsafe.Strategy.COMPACT;
+        this.primitiveType = primitiveType;
+        this.verticesPerArenaElement = verticesPerArenaElement;
+        if (region != null) {
+            this.attachRegion(region, passIndex);
+            if (region.terrainRetirement() != null) this.setTerrainRetirement(region.terrainRetirement());
+        }
         this.pMeshDataArray = this.storageStrategy.allocateHeap();
         if (this.pMeshDataArray == 0) {
             throw new OutOfMemoryError("Failed to allocate mesh data array");
         }
-        this.primitiveType = primitiveType;
-        this.verticesPerArenaElement = verticesPerArenaElement;
     }
 
     public boolean isEmpty() {
@@ -141,9 +299,7 @@ public class SectionRenderDataStorage {
     }
 
     /**
-     * Attaches the storage to the region that owns it, which is what allows its sections to be published to the
-     * section mirror. {@link RenderRegion#createStorage} is the only caller: it attaches each storage exactly once,
-     * right after construction, which is also the point where the publish gate is decided.
+     * Attaches the storage to its region once, deciding whether to publish sections to the compute mirror.
      *
      * @param region    the owning region, whose origin addresses the storage's sections
      * @param passIndex the stable index of the render pass this storage holds, see {@code RenderPassIndex}
@@ -182,6 +338,7 @@ public class SectionRenderDataStorage {
     public void setMeshes(int localSectionIndex,
                           GlBufferSegment allocation, @Nullable GlBufferSegment indexAllocation,
                           Map<ModelQuadFacing, VertexRange> ranges) {
+        if (terrainRows != null) throw new IllegalStateException("Managed meshes require a terrain upload transaction");
         if (this.allocations[localSectionIndex] != null) {
             this.allocations[localSectionIndex].delete();
             this.allocations[localSectionIndex] = null;
@@ -212,9 +369,12 @@ public class SectionRenderDataStorage {
     }
 
     public void removeMeshes(int localSectionIndex) {
+        if (terrainRows != null) terrainRows[localSectionIndex] = null;
+        if (drawRanges != null) drawRanges[localSectionIndex] = null;
+        if (viewRows != null) viewRows[localSectionIndex] = null;
         if (captureMeshes != null) captureMeshes[localSectionIndex] = null;
         if (this.allocations[localSectionIndex] != null) {
-            this.allocations[localSectionIndex].delete();
+            this.release(this.allocations[localSectionIndex]);
             this.allocations[localSectionIndex] = null;
             this.numAllocations--;
 
@@ -227,8 +387,9 @@ public class SectionRenderDataStorage {
     }
 
     public void removeIndexBuffer(int localSectionIndex) {
+        if (terrainRow(localSectionIndex) != null) throw new IllegalStateException("Cannot detach live terrain indices");
         if (this.indexAllocations[localSectionIndex] != null) {
-            this.indexAllocations[localSectionIndex].delete();
+            this.release(this.indexAllocations[localSectionIndex]);
             this.indexAllocations[localSectionIndex] = null;
 
             this.invalidateCachedBatches();
@@ -236,6 +397,7 @@ public class SectionRenderDataStorage {
     }
 
     public void replaceIndexBuffer(int localSectionIndex, GlBufferSegment indexAllocation) {
+        if (terrainRows != null) throw new IllegalStateException("Managed indices require a terrain upload transaction");
         if (this.storageStrategy == SectionRenderDataUnsafe.Strategy.COMPACT) {
             throw new UnsupportedOperationException("COMPACT metadata does not support index buffer replacement");
         }
@@ -281,7 +443,8 @@ public class SectionRenderDataStorage {
             return;
         }
 
-        var indexAllocation = this.indexAllocations[sectionIndex];
+        var indexAllocation = viewRows != null && viewRows[sectionIndex] != null
+            ? viewRows[sectionIndex].indices() : this.indexAllocations[sectionIndex];
         int vertexOffset = allocation.getOffset() * this.verticesPerArenaElement;
         int indexOffset = indexAllocation != null ? indexAllocation.getOffset() * 4 : 0;
 
@@ -340,7 +503,11 @@ public class SectionRenderDataStorage {
             return;
         }
 
-        int slot = GpuCulling.sectionMeta()
+        var row = terrainRow(localSectionIndex);
+        int slot = row != null ? GpuCulling.sectionMeta().updateOwned(this,
+                row.owner().getOriginX(), row.owner().getOriginY(), row.owner().getOriginZ(), localSectionIndex,
+                this.getDataPointer(localSectionIndex), sliceMask, this.storageStrategy, this.primitiveType)
+            : GpuCulling.sectionMeta()
                 .update(this.passIndex, region.getOriginX(), region.getOriginY(), region.getOriginZ(),
                         localSectionIndex, this.getDataPointer(localSectionIndex), sliceMask, this.storageStrategy,
                         this.primitiveType);
@@ -376,6 +543,10 @@ public class SectionRenderDataStorage {
             cache[localSectionIndex] = -1;
         }
 
+        if (this.retirement != null) {
+            GpuCulling.sectionMeta().removeOwned(this, localSectionIndex);
+            return;
+        }
         GpuCulling.sectionMeta()
                 .remove(this.passIndex, region.getOriginX(), region.getOriginY(), region.getOriginZ(),
                         localSectionIndex);
@@ -462,7 +633,9 @@ public class SectionRenderDataStorage {
     }
 
     private void discardCachedBatch(CommandList commands, CachedBatch batch) {
-        if (EmbeddiumRuntimeOptions.reuseIndirectTerrainBuffers()) {
+        if (retirement != null) {
+            batch.detachBuffers(retirement::retire);
+        } else if (EmbeddiumRuntimeOptions.reuseIndirectTerrainBuffers()) {
             batch.detachBuffers(buffer -> this.batchBufferRecycler.retire(buffer, commands::deleteBuffer));
         }
         batch.delete(commands);
@@ -470,6 +643,17 @@ public class SectionRenderDataStorage {
 
     public void delete(CommandList commands) {
         if (captureMeshes != null) Arrays.fill(captureMeshes, null);
+        if (retirement != null) {
+            try (var cleanup = new TerrainCleanup()) {
+                if (firstCachedBatch != null) cleanup.run(() -> discardCachedBatch(commands, firstCachedBatch));
+                if (secondCachedBatch != null) cleanup.run(() -> discardCachedBatch(commands, secondCachedBatch));
+                firstCachedBatch = secondCachedBatch = null;
+                firstBatchParams = secondBatchParams = null;
+                cleanup.run(this::releaseAllSectionMeta);
+                cleanup.run(this::releaseRows);
+            }
+            return;
+        }
         if (firstCachedBatch != null) {
             firstCachedBatch.delete(commands);
             firstCachedBatch = null;
@@ -483,21 +667,27 @@ public class SectionRenderDataStorage {
         this.batchBufferRecycler.drain(commands::deleteBuffer);
 
         this.releaseAllSectionMeta();
+        this.releaseRows();
+    }
 
+    private void releaseRows() {
         for (var allocation : this.allocations) {
             if (allocation != null) {
-                allocation.delete();
+                release(allocation);
             }
         }
 
         for (var allocation : this.indexAllocations) {
             if (allocation != null) {
-                allocation.delete();
+                release(allocation);
             }
         }
 
         Arrays.fill(this.allocations, null);
         Arrays.fill(this.indexAllocations, null);
+        if (terrainRows != null) Arrays.fill(terrainRows, null);
+        if (viewRows != null) Arrays.fill(viewRows, null);
+        if (drawRanges != null) Arrays.fill(drawRanges, null);
 
         this.storageStrategy.freeHeap(this.pMeshDataArray);
 
@@ -508,6 +698,10 @@ public class SectionRenderDataStorage {
      * Retires every mirror slot this storage still holds.
      */
     private void releaseAllSectionMeta() {
+        if (retirement != null) {
+            GpuCulling.sectionMeta().releaseOwner(this);
+            return;
+        }
         int[] cache = this.slotCache;
         RenderRegion region = this.region;
 

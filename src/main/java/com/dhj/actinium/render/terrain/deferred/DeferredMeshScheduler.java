@@ -2,10 +2,14 @@ package com.dhj.actinium.render.terrain.deferred;
 
 import com.dhj.actinium.render.terrain.deferred.DeferredSectionMesh.DeferredCapture;
 import com.dhj.actinium.world.cloned.DeferredSlice;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainOrder;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainPipeline;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderPassConfiguration;
+import dhj.embeddedt.embeddium.impl.render.chunk.TerrainCleanup;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildBuffers;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkTaskOutput;
+import dhj.embeddedt.embeddium.impl.render.chunk.TerrainTask;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkBuilder;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobCollector;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobResult;
@@ -72,6 +76,8 @@ public final class DeferredMeshScheduler {
     private final int minFree;
 
     private volatile boolean destroyed;
+    @Nullable
+    private volatile TerrainPipeline terrainPipeline;
 
     /**
      * @param config render pass configuration of the pooled build buffers
@@ -121,12 +127,38 @@ public final class DeferredMeshScheduler {
     /** Queues a mesh for its render-thread capture and counts it as pending. */
     public void submit(DeferredSectionMesh mesh) {
         this.pending.incrementAndGet();
+        if (mesh.terrainTask != null && this.terrainPipeline == null) {
+            this.terrainPipeline = mesh.terrainTask.pipeline();
+        }
 
-        if (mesh.important) {
-            this.important.add(mesh);
-        } else {
-            this.normal.add(mesh);
-            scheduleNextNormalCapture();
+        try {
+            if (mesh.important) {
+                this.important.add(mesh);
+            } else {
+                this.normal.add(mesh);
+            }
+        } catch (RuntimeException | Error failure) {
+            this.pending.decrementAndGet();
+            throw failure;
+        }
+        if (!mesh.important) {
+            try {
+                this.scheduleNextNormalCapture();
+            } catch (RuntimeException | Error failure) {
+                if (this.normal.remove(mesh)) {
+                    this.pending.decrementAndGet();
+                    throw failure;
+                }
+                LOGGER.error("Capture dispatch failed after the mesh left the deferred queue", failure);
+            }
+        }
+    }
+
+    /** Returns the staged mesh when its BUILD scope failed before submission. */
+    public void releaseUnsubmitted(DeferredSectionMesh mesh, Throwable failure) {
+        Throwable releaseFailure = this.releaseResources(mesh);
+        if (releaseFailure != null && failure != releaseFailure) {
+            failure.addSuppressed(releaseFailure);
         }
     }
 
@@ -142,8 +174,23 @@ public final class DeferredMeshScheduler {
         ChunkJobCollector collector = new ChunkJobCollector(Integer.MAX_VALUE, this.resultSink);
         DeferredSectionMesh mesh;
 
-        while ((mesh = this.important.poll()) != null) {
-            run(mesh, collector);
+        TerrainOrder order = this.captureOrder(true);
+        if (order == null) {
+            while ((mesh = this.important.poll()) != null) {
+                run(mesh, collector, null);
+            }
+        } else {
+            ObjectArrayList<DeferredSectionMesh> batch = new ObjectArrayList<>();
+            while (!this.important.isEmpty()) {
+                while ((mesh = this.important.poll()) != null) {
+                    batch.add(mesh);
+                }
+                this.rankCaptureSlots(batch, order);
+                for (DeferredSectionMesh entry : batch) {
+                    run(entry, collector, order);
+                }
+                batch.clear();
+            }
         }
 
         collector.awaitCompletion(this.builder);
@@ -154,14 +201,7 @@ public final class DeferredMeshScheduler {
         this.destroyed = true;
     }
 
-    /**
-     * Releases every mesh the scheduler still holds and frees the pools.
-     *
-     * <p>Call this once the build executor is shut down: its queued finish jobs were dropped without
-     * reaching their consumers, so nothing but this method releases the meshes they carried. The
-     * shared render-thread task is removed first so a stale task cannot capture into a pool that is
-     * being freed.</p>
-     */
+    /** After the executor stops, release captures that never reached a finish job and close their pools. */
     public void releaseOrphans() {
         this.mainThreadUnqueue.accept(this.runNext);
 
@@ -181,9 +221,17 @@ public final class DeferredMeshScheduler {
             }
         }
 
-        this.captures.close();
-        this.slices.close();
-        this.buffers.close();
+        if (this.terrainPipeline != null) {
+            try (var cleanup = new TerrainCleanup()) {
+                cleanup.run(this.captures::close);
+                cleanup.run(this.slices::close);
+                cleanup.run(this.buffers::close);
+            }
+        } else {
+            this.captures.close();
+            this.slices.close();
+            this.buffers.close();
+        }
     }
 
     /** {@return meshes submitted but not yet captured or released} */
@@ -226,19 +274,36 @@ public final class DeferredMeshScheduler {
             } catch (Throwable releaseFailure) {
                 mesh.captureEvent("deferred_release_failed", Map.of("exception", releaseFailure.getClass().getName(),
                     "message", String.valueOf(releaseFailure.getMessage())));
-                out = new ChunkJobResult.Failure<>(releaseFailure);
-                discardMesh(completed);
+                if (completed instanceof ChunkJobResult.Failure<ChunkBuildOutput> failure) {
+                    out = mergeFailure(failure, releaseFailure);
+                } else {
+                    ChunkJobResult.Failure<ChunkBuildOutput> failure = new ChunkJobResult.Failure<>(releaseFailure);
+                    try {
+                        discardMesh(completed);
+                    } catch (Throwable discardFailure) {
+                        failure = mergeFailure(failure, discardFailure);
+                    }
+                    out = failure;
+                }
+            }
+            if (mesh.terrainTask != null && !(out instanceof ChunkJobResult.Success<?>)) {
+                mesh.terrainTask.abandon(out instanceof ChunkJobResult.Failure<?> failure ? failure.throwable() : null);
+                out = null;
             }
         } else {
-            // releaseOrphans already returned the resources to pools that may hand them out again,
-            // so a late result must not reach the upload path.
             LOGGER.debug("Dropping the result of a deferred mesh that was released as an orphan");
             mesh.captureEvent("deferred_result_discarded", Map.of("reason", "released_as_orphan"));
+            try {
+                discardMesh(out);
+            } catch (Throwable discardFailure) {
+                LOGGER.error("Failed to free a late deferred build result", discardFailure);
+            }
             out = null;
         }
 
         if (collector != null) {
-            collector.onJobFinished(out);
+            if (mesh.terrainTask == null) collector.onJobFinished(out);
+            else collector.onTerrainJobFinished(out);
         } else if (out != null) {
             this.results.add(out);
         }
@@ -266,10 +331,8 @@ public final class DeferredMeshScheduler {
     }
 
     /**
-     * Drops the normal meshes that became obsolete and bounds the queue to {@link #minFree} entries,
-     * keeping the nearest ones. A trimmed mesh releases its pooled buffers and snapshot and asks its
-     * handler to rebuild the section on a later frame, so a burst of hand-offs cannot grow the queue
-     * and its pooled snapshots without bound.
+     * Bounds the normal queue by client rank when available, otherwise by native distance.
+     * Trimmed meshes retry on a later frame.
      */
     private void trimNormalQueue() {
         if (this.normal.isEmpty()) {
@@ -284,22 +347,31 @@ public final class DeferredMeshScheduler {
         final Object[] meshTraversalArray = queued.elements();
         for (int meshTraversalIndex = 0; meshTraversalIndex < meshTraversalSize; meshTraversalIndex++) {
             DeferredSectionMesh mesh = (DeferredSectionMesh) meshTraversalArray[meshTraversalIndex];
-            if (mesh.isObsolete()) {
-                releaseOrphan(mesh, "obsolete");
-            } else {
+            if (!this.discardObsolete(mesh)) {
                 live.add(mesh);
             }
         }
 
         live.sort(NEAREST_FIRST);
+        if (live.size() > this.minFree) {
+            TerrainOrder order = this.captureOrder(false);
+            if (order != null) {
+                this.rankCaptureSlots(live, order);
+            }
+        }
 
         final var liveSize = live.size();
         final Object[] liveArray = live.elements();
+        int kept = 0;
         for (int index = 0; index < liveSize; index++) {
             DeferredSectionMesh mesh = (DeferredSectionMesh) liveArray[index];
 
-            if (index < this.minFree) {
+            if (mesh.terrainTask != null && this.discardObsolete(mesh)) {
+                continue;
+            }
+            if (kept < this.minFree) {
                 this.normal.add(mesh);
+                kept++;
             } else {
                 retryTrimmed(mesh);
             }
@@ -318,20 +390,19 @@ public final class DeferredMeshScheduler {
     }
 
     /**
-     * Captures at most one normal mesh. Obsolete meshes at the head of the queue are released in the
-     * same pass, so they cannot use up the one capture the pass allows.
+     * Captures at most one live mesh from the normal queue each time the render thread runs it.
      */
     private void runNext() {
         try {
             DeferredSectionMesh mesh;
+            TerrainOrder order = this.captureOrder(false);
 
-            while ((mesh = this.normal.poll()) != null) {
-                if (mesh.isObsolete()) {
-                    releaseOrphan(mesh, "obsolete");
+            while ((mesh = this.pollCapture(this.normal, order)) != null) {
+                if (this.discardObsolete(mesh)) {
                     continue;
                 }
 
-                run(mesh, null);
+                run(mesh, null, order);
                 return;
             }
         } finally {
@@ -339,10 +410,125 @@ public final class DeferredMeshScheduler {
         }
     }
 
+    private boolean discardObsolete(DeferredSectionMesh mesh) {
+        try {
+            if (!mesh.isObsolete()) {
+                return false;
+            }
+        } catch (Throwable failure) {
+            if (mesh.terrainTask != null) {
+                releaseOrphan(mesh, "validity_check_failed", failure);
+            } else {
+                releaseOrphan(mesh, "validity_check_failed");
+                this.results.add(new ChunkJobResult.Failure<ChunkBuildOutput>(failure));
+            }
+            return true;
+        }
+        releaseOrphan(mesh, "obsolete");
+        return true;
+    }
+
+    @Nullable
+    private TerrainOrder captureOrder(boolean important) {
+        TerrainPipeline pipeline = this.terrainPipeline;
+        if (pipeline == null || this.destroyed) {
+            return null;
+        }
+        try {
+            return pipeline.order(TerrainOrder.Stage.DEFERRED, important);
+        } catch (Throwable failure) {
+            LOGGER.error("Could not obtain deferred mesh order", failure);
+            return null;
+        }
+    }
+
+    @Nullable
+    private DeferredSectionMesh pollCapture(Queue<DeferredSectionMesh> queue, @Nullable TerrainOrder order) {
+        if (order == null) {
+            return queue.poll();
+        }
+
+        DeferredSectionMesh first = queue.peek();
+        if (first == null || first.terrainTask == null) {
+            return queue.poll();
+        }
+
+        DeferredSectionMesh selected = first;
+        try {
+            if (first.isObsolete()) {
+                return queue.poll();
+            }
+            long bestRank = rank(order, first);
+            for (DeferredSectionMesh candidate : queue.toArray(new DeferredSectionMesh[0])) {
+                if (candidate == first || candidate.terrainTask == null || candidate.isObsolete()) {
+                    continue;
+                }
+                long rank = rank(order, candidate);
+                if (rank < bestRank || (rank == bestRank && serial(candidate) < serial(selected))) {
+                    selected = candidate;
+                    bestRank = rank;
+                }
+            }
+        } catch (Throwable failure) {
+            LOGGER.error("Could not rank deferred meshes for capture", failure);
+            return queue.poll();
+        }
+
+        return queue.remove(selected) ? selected : queue.poll();
+    }
+
+    private void rankCaptureSlots(ObjectArrayList<DeferredSectionMesh> live, TerrainOrder order) {
+        ObjectArrayList<RankedMesh> ranked = new ObjectArrayList<>();
+        int groupStart = 0;
+        TerrainTask previous = null;
+        try {
+            for (int index = 0; index < live.size(); index++) {
+                DeferredSectionMesh mesh = live.get(index);
+                var task = mesh.terrainTask;
+                if (task == null || mesh.isObsolete()) {
+                    previous = null;
+                    continue;
+                }
+                // Immediate builds can share the blocking capture queue with important rebuilds.
+                if (previous == null || previous.type().isImportant() != task.type().isImportant()) groupStart = index;
+                ranked.add(new RankedMesh(mesh, groupStart, rank(order, mesh)));
+                previous = task;
+            }
+        } catch (Throwable failure) {
+            LOGGER.error("Could not rank deferred meshes", failure);
+            return;
+        }
+
+        ranked.sort(Comparator.comparingInt(RankedMesh::groupStart).thenComparingLong(RankedMesh::rank)
+            .thenComparingLong(entry -> serial(entry.mesh())));
+        int next = 0;
+        for (var entry : ranked) {
+            next = Math.max(next, entry.groupStart());
+            live.set(next++, entry.mesh());
+        }
+    }
+
+    private static long rank(TerrainOrder order, DeferredSectionMesh mesh) {
+        TerrainTask task = mesh.terrainTask;
+        long priority = mesh.important ? Long.MIN_VALUE : mesh.priority;
+        return order.rank(task.section(), task.type(), task.work(), priority, task.serial());
+    }
+
+    private static long serial(DeferredSectionMesh mesh) {
+        return mesh.terrainTask.serial();
+    }
+
+    private record RankedMesh(DeferredSectionMesh mesh, int groupStart, long rank) {}
+
     /** Keeps one normal capture in the render queue instead of draining a whole build burst in one pass. */
     private void scheduleNextNormalCapture() {
         if (this.normalCaptureQueued.compareAndSet(false, true)) {
-            this.mainThreadQueue.accept(this.runNext);
+            try {
+                this.mainThreadQueue.accept(this.runNext);
+            } catch (RuntimeException | Error failure) {
+                this.normalCaptureQueued.set(false);
+                throw failure;
+            }
         }
     }
 
@@ -351,16 +537,16 @@ public final class DeferredMeshScheduler {
      * happens on the render thread, so it must not let an exception escape: a capture that throws or
      * a build executor that already shut down becomes a failure result instead of aborting the frame.
      */
-    private void run(DeferredSectionMesh mesh, @Nullable ChunkJobCollector collector) {
+    private void run(DeferredSectionMesh mesh, @Nullable ChunkJobCollector collector, @Nullable TerrainOrder order) {
         ChunkJobResult<ChunkBuildOutput> failure;
 
         try {
-            failure = captureAndSubmit(mesh, collector);
+            failure = captureAndSubmit(mesh, collector, order);
         } catch (Throwable t) {
             failure = new ChunkJobResult.Failure<>(t);
         }
 
-        if (failure != null) {
+        if (failure != null && mesh.terrainTask == null) {
             deliver(failure, collector);
         }
     }
@@ -372,16 +558,18 @@ public final class DeferredMeshScheduler {
      *         job owns the mesh
      */
     @Nullable
-    private ChunkJobResult.Failure<ChunkBuildOutput> captureAndSubmit(DeferredSectionMesh mesh, @Nullable ChunkJobCollector collector) {
+    private ChunkJobResult.Failure<ChunkBuildOutput> captureAndSubmit(DeferredSectionMesh mesh,
+            @Nullable ChunkJobCollector collector, @Nullable TerrainOrder order) {
         ChunkJobResult.Failure<ChunkBuildOutput> failure = null;
         boolean scheduled = false;
 
         try {
             if (!this.destroyed && !mesh.isObsolete()) {
+                if (order != null && mesh.terrainTask != null) order.claimed(mesh.terrainTask.work());
                 mesh.capture = this.captures.acquire();
                 failure = captureFailure(mesh);
 
-                if (failure == null) {
+                if (failure == null && (mesh.terrainTask == null || !mesh.isObsolete())) {
                     mesh.captureEvent("deferred_capture_completed", Map.of());
                     DeferredFinishTask task = new DeferredFinishTask(mesh, this, collector);
                     this.inFlight.add(mesh);
@@ -406,6 +594,9 @@ public final class DeferredMeshScheduler {
                     release(mesh);
                 } catch (Throwable releaseFailure) {
                     failure = mergeFailure(failure, releaseFailure);
+                }
+                if (mesh.terrainTask != null) {
+                    mesh.terrainTask.abandon(failure == null ? null : failure.throwable());
                 }
             }
         }
@@ -448,11 +639,19 @@ public final class DeferredMeshScheduler {
     }
 
     private void releaseOrphan(DeferredSectionMesh mesh, String reason) {
+        this.releaseOrphan(mesh, reason, null);
+    }
+
+    private void releaseOrphan(DeferredSectionMesh mesh, String reason, @Nullable Throwable failure) {
         mesh.captureEvent("deferred_discarded", Map.of("reason", reason));
         try {
             release(mesh);
         } catch (Throwable releaseFailure) {
-            LOGGER.error("Failed to release a deferred mesh while shutting the scheduler down", releaseFailure);
+            LOGGER.error("Failed to release a discarded deferred mesh", releaseFailure);
+            failure = merge(failure, releaseFailure);
+        }
+        if (mesh.terrainTask != null) {
+            mesh.terrainTask.abandon(failure);
         }
     }
 
@@ -462,17 +661,9 @@ public final class DeferredMeshScheduler {
      * the snapshot or the capture of the same mesh, and the pending count always drops exactly once.
      */
     private void release(DeferredSectionMesh mesh) {
-        Throwable failure = null;
-        DeferredCapture capture = mesh.capture;
-        mesh.capture = null;
-
+        Throwable failure;
         try {
-            failure = releaseBuffers(mesh.buffers, failure);
-            failure = releaseSlice(mesh.slice, failure);
-
-            if (capture != null) {
-                failure = releaseCapture(capture, failure);
-            }
+            failure = this.releaseResources(mesh);
         } finally {
             this.pending.decrementAndGet();
         }
@@ -480,6 +671,19 @@ public final class DeferredMeshScheduler {
         if (failure != null) {
             throw asReleaseFailure(failure);
         }
+    }
+
+    @Nullable
+    private Throwable releaseResources(DeferredSectionMesh mesh) {
+        DeferredCapture capture = mesh.capture;
+        mesh.capture = null;
+
+        Throwable failure = releaseBuffers(mesh.buffers, null);
+        failure = releaseSlice(mesh.slice, failure);
+        if (capture != null) {
+            failure = releaseCapture(capture, failure);
+        }
+        return failure;
     }
 
     /** Resets and returns the build buffers, keeping an earlier release failure instead of replacing it. */

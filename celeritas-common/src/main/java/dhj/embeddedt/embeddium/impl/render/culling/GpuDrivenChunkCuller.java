@@ -3,6 +3,7 @@ package dhj.embeddedt.embeddium.impl.render.culling;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainDrawCommands;
 import dhj.embeddedt.embeddium.impl.gl.shader.GlProgram;
 import dhj.embeddedt.embeddium.impl.gl.shader.GlShader;
 import dhj.embeddedt.embeddium.impl.gl.shader.ShaderConstants;
@@ -34,7 +35,7 @@ public final class GpuDrivenChunkCuller {
     /** Bytes of one visible-list entry: the section slot followed by the packed facing mask and output base. */
     public static final int VISIBLE_ENTRY_BYTES = 8;
     /** Bytes of one {@code DrawElementsIndirectCommand}: count, instance count, first index, base vertex, base instance. */
-    public static final int INDIRECT_COMMAND_BYTES = 20;
+    public static final int INDIRECT_COMMAND_BYTES = TerrainDrawCommands.STRIDE;
     /** One indirect command per facing, so one entry can expand to at most this many draws. */
     public static final int FACINGS_PER_SECTION = 7;
     /** Threads per work group; must match {@code local_size_x} in the compute shader. */

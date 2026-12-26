@@ -31,11 +31,14 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Verifies that a cloned section owns its snapshot: the block states, light arrays, biome table and
@@ -57,6 +60,43 @@ class ClonedChunkSectionSnapshotTest {
     @BeforeAll
     static void bootstrapRegistries() {
         Bootstrap.register();
+    }
+
+    @Test
+    void workerReleaseDoesNotWaitForWorldReadsOrRecycleAStillReferencedSnapshot() throws Exception {
+        var world = new FixtureWorld();
+        var cache = new ClonedChunkSectionCache(world, WorldHeight.detect(world));
+        var snapshot = new ClonedChunkSection(world);
+        snapshot.refs = 2;
+        snapshot.getBiomeData()[0] = Biomes.FOREST;
+        var slice = new ClonedChunkSection[]{null, snapshot};
+        var release = new FutureTask<>(() -> cache.release(slice), null);
+        synchronized (cache) {
+            new Thread(release, "snapshot-release").start();
+            release.get(5, TimeUnit.SECONDS);
+        }
+        assertSame(Biomes.FOREST, snapshot.getBiomeData()[0]);
+        cache.release(slice);
+        assertNull(snapshot.getBiomeData()[0]);
+        assertThrows(IllegalStateException.class, () -> cache.release(slice));
+        assertEquals(0, snapshot.refs);
+    }
+
+    @Test
+    void overwritingOwnedLightStoragePreservesEarlierSnapshotsAndDoesNotAliasTheSource() {
+        var source = new NibbleArray();
+        var owned = new NibbleArray();
+        source.set(0, 1, 2, BLOCK_LIGHT);
+        owned.set(15, 15, 15, SKY_LIGHT);
+        var prior = ClonedChunkSection.copyLightArray(source, null);
+        assertSame(owned, ClonedChunkSection.copyLightArray(source, owned));
+        source.set(0, 1, 2, SKY_LIGHT);
+        assertEquals(BLOCK_LIGHT, owned.get(0, 1, 2));
+        assertEquals(0, owned.get(15, 15, 15));
+        assertSame(owned, ClonedChunkSection.copyLightArray(source, owned));
+        assertEquals(SKY_LIGHT, owned.get(0, 1, 2));
+        assertEquals(BLOCK_LIGHT, prior.get(0, 1, 2));
+        assertNull(ClonedChunkSection.copyLightArray(null, owned));
     }
 
     @Test
@@ -198,6 +238,29 @@ class ClonedChunkSectionSnapshotTest {
     }
 
     @Test
+    void biomeReuseRequiresTheSameColumnAndPlaneAndNeverAliasesAnotherSection() {
+        var world = new FixtureWorld();
+        var chunk = new Chunk(world, 3, 4);
+        var first = new Biome[256];
+        var second = new Biome[256];
+        var samples = new ClonedChunkSection.ColumnBiomes();
+        int plane = world.getSeaLevel();
+        var upper = new SectionPos(3, 2, 4);
+        samples.copy(chunk, plane, first, world, new SectionPos(3, 1, 4));
+        int calls = world.biomeQueries;
+        samples.copy(chunk, plane, second, world, upper);
+        assertEquals(calls, world.biomeQueries);
+        Arrays.fill(first, Biomes.DESERT);
+        assertSame(Biomes.FOREST, second[0]);
+        samples.copy(chunk, plane + 1, first, world, upper);
+        assertEquals(2 * calls, world.biomeQueries);
+        samples.copy(new Chunk(world, 3, 4), plane + 1, second, world, upper);
+        assertEquals(3 * calls, world.biomeQueries);
+        samples.copy(chunk, plane + 1, first, world, new SectionPos(4, 2, 4));
+        assertSame(Biomes.PLAINS, first[0]);
+    }
+
+    @Test
     void copyBiomeDataFillsEveryColumnOfTheChunk() {
         FixtureWorld world = new FixtureWorld();
         Biome[] snapshot = new Biome[256];
@@ -234,6 +297,8 @@ class ClonedChunkSectionSnapshotTest {
     }
 
     private static final class FixtureWorld extends World {
+        private int biomeQueries;
+
         private FixtureWorld() {
             super(new SaveHandlerMP(),
                     new WorldInfo(new WorldSettings(0L, GameType.SURVIVAL, false, false, WorldType.DEFAULT), "SnapshotTest"),
@@ -253,6 +318,7 @@ class ClonedChunkSectionSnapshotTest {
 
         @Override
         public Biome getBiome(BlockPos pos) {
+            biomeQueries++;
             return (pos.getX() >> 4) == 3 && (pos.getZ() >> 4) == 4 ? Biomes.FOREST : Biomes.PLAINS;
         }
     }

@@ -1,5 +1,6 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.occlusion;
 
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainScope;
 import grondag.bitraster.PackedBox;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceMap;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
@@ -203,6 +204,7 @@ public final class SectionLattice {
     private static final class SnapshotBuffers {
         private final int[][] buffers = new int[2][];
         private int parity;
+        private int @Nullable [] spare;
 
         int[] acquire(int length) {
             int slot = this.parity;
@@ -216,10 +218,29 @@ public final class SectionLattice {
 
             return buffer;
         }
+
+        /** Remove the enclosing publication from rotation until all nested searches have joined. */
+        @Nullable TerrainScope retain(int[] published) {
+            int slot = buffers[0] == published ? 0 : buffers[1] == published ? 1 : -1;
+            if (slot < 0) return null;
+            buffers[slot] = spare;
+            spare = null;
+            return () -> {
+                // The next search writes the parity slot. Restore the parent in its opposite slot.
+                int previous = parity ^ 1;
+                spare = buffers[previous];
+                buffers[previous] = published;
+            };
+        }
     }
 
     private final SnapshotBuffers mainSnapshotBuffers = new SnapshotBuffers();
     private final SnapshotBuffers shadowSnapshotBuffers = new SnapshotBuffers();
+
+    /** Pin a published camera snapshot while a dependent view reuses this lattice for its own searches. */
+    public @Nullable TerrainScope retainVisibility(VisibilitySnapshot snapshot, boolean shadow) {
+        return (shadow ? shadowSnapshotBuffers : mainSnapshotBuffers).retain(snapshot.visibleFrames());
+    }
 
     /**
      * @param hasShadowPass whether the lattice must also support {@link #findShadowVisible}, which costs a second

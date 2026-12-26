@@ -1,6 +1,7 @@
 package com.dhj.actinium.world.cloned;
 
 import com.dhj.actinium.world.WorldHeight;
+import com.dhj.actinium.world.WorldSlice;
 import dhj.embeddedt.embeddium.impl.util.PositionUtil;
 import dhj.embeddedt.embeddium.impl.util.position.SectionPos;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceLinkedOpenHashMap;
@@ -8,6 +9,7 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
 import net.minecraft.world.World;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.concurrent.TimeUnit;
 
@@ -31,6 +33,7 @@ public class ClonedChunkSectionCache {
 
     private final Long2ReferenceLinkedOpenHashMap<ClonedChunkSection> positionToEntry = new Long2ReferenceLinkedOpenHashMap<>();
 
+    /** The LRU lock may nest this lock. Workers only take this lock and never wait for world reads. */
     private final ObjectList<ClonedChunkSection> free = new ObjectArrayList<>();
 
     private long time; // updated once per frame to be the elapsed time since application start
@@ -61,6 +64,29 @@ public class ClonedChunkSectionCache {
 
     @NotNull
     public synchronized ClonedChunkSection acquire(int x, int y, int z) {
+        return acquire(x, y, z, null);
+    }
+
+    /** Fill a single snapshot in column order. The caller releases all filled slots even after a partial failure. */
+    public synchronized void acquireSlice(SectionPos origin, ClonedChunkSection[] sections) {
+        int radius = WorldSlice.NEIGHBOR_CHUNK_RADIUS;
+        int last = radius * 2;
+        if (WorldSlice.getLocalSectionIndex(last, last, last) >= sections.length) {
+            throw new IllegalArgumentException("The section table cannot hold a full world slice");
+        }
+        var biomes = new ClonedChunkSection.ColumnBiomes();
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dz = -radius; dz <= radius; dz++) {
+                for (int dy = -radius; dy <= radius; dy++) {
+                    int slot = WorldSlice.getLocalSectionIndex(dx + radius, dy + radius, dz + radius);
+                    sections[slot] = acquire(origin.x() + dx, origin.y() + dy, origin.z() + dz, biomes);
+                }
+            }
+        }
+    }
+
+    /** A cache hit must not supply an earlier snapshot's biome table to a new section. */
+    private @NotNull ClonedChunkSection acquire(int x, int y, int z, @Nullable ClonedChunkSection.ColumnBiomes biomes) {
         long pos = PositionUtil.packSection(x, y, z);
         ClonedChunkSection section = this.positionToEntry.getAndMoveToLast(pos);
         // The packed key has 20 Y bits. A teleport can reuse a previous window's key.
@@ -74,24 +100,30 @@ public class ClonedChunkSectionCache {
                 evict(this.positionToEntry.removeFirst());
             }
 
-            section = this.createSection(pos, x, y, z);
+            section = this.createSection(pos, x, y, z, biomes);
         }
 
-        section.refs++;
+        synchronized (this.free) {
+            section.refs++;
+        }
         section.setLastUsedTimestamp(this.time);
 
         return section;
     }
 
     @NotNull
-    private ClonedChunkSection createSection(long key, int x, int y, int z) {
-        ClonedChunkSection section = this.free.isEmpty() ? null : this.free.remove(this.free.size() - 1);
+    private ClonedChunkSection createSection(long key, int x, int y, int z,
+                                            @Nullable ClonedChunkSection.ColumnBiomes biomes) {
+        ClonedChunkSection section;
+        synchronized (this.free) {
+            section = this.free.isEmpty() ? null : this.free.remove(this.free.size() - 1);
+        }
 
         if (section == null) {
             section = new ClonedChunkSection(this.world);
         }
 
-        section.init(new SectionPos(x, y, z), this.height);
+        section.initForSlice(new SectionPos(x, y, z), this.height, biomes);
         section.cached = true;
         this.positionToEntry.putAndMoveToLast(key, section);
 
@@ -99,9 +131,10 @@ public class ClonedChunkSectionCache {
     }
 
     public synchronized void invalidate(int x, int y, int z) {
-        ClonedChunkSection section = this.positionToEntry.remove(PositionUtil.packSection(x, y, z));
-
-        if (section != null) {
+        long key = PositionUtil.packSection(x, y, z);
+        var section = this.positionToEntry.get(key);
+        if (section != null && section.getPosition().y() == y) {
+            this.positionToEntry.remove(key);
             evict(section);
         }
     }
@@ -112,26 +145,25 @@ public class ClonedChunkSectionCache {
      *
      * @throws IllegalStateException when a section is released more often than it was acquired
      */
-    public synchronized void release(ClonedChunkSection[] sections) {
-        for (ClonedChunkSection section : sections) {
-            if (section == null) {
-                continue;
+    public void release(ClonedChunkSection[] sections) {
+        synchronized (this.free) {
+            for (ClonedChunkSection section : sections) {
+                if (section == null) continue;
+                if (section.refs == 0) {
+                    throw new IllegalStateException("Released a ClonedChunkSection more often than acquired: "
+                            + section.getPosition());
+                }
+                section.refs--;
+                recycleIfIdle(section);
             }
-
-            section.refs--;
-
-            if (section.refs < 0) {
-                throw new IllegalStateException("Released a ClonedChunkSection more often than acquired: "
-                        + section.getPosition());
-            }
-
-            recycleIfIdle(section);
         }
     }
 
     private void evict(ClonedChunkSection section) {
-        section.cached = false;
-        recycleIfIdle(section);
+        synchronized (this.free) {
+            section.cached = false;
+            recycleIfIdle(section);
+        }
     }
 
     private void recycleIfIdle(ClonedChunkSection section) {
@@ -142,7 +174,6 @@ public class ClonedChunkSectionCache {
     }
 
     private static long getMonotonicTimeSource() {
-        // Should be monotonic in JDK 17 on sane platforms...
         return System.nanoTime();
     }
 }

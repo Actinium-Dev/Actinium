@@ -4,6 +4,8 @@ import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainDrawCommands.Kind;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainDrawObserver;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.gl.device.DrawCommandList;
@@ -17,12 +19,15 @@ import dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataStorage;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataUnsafe;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderList;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderListIterable;
+import dhj.embeddedt.embeddium.impl.render.chunk.lists.SortedRenderLists;
 import dhj.embeddedt.embeddium.impl.render.chunk.multidraw.BatchAssembler;
+import dhj.embeddedt.embeddium.impl.render.chunk.multidraw.TerrainCommands;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.joml.Matrix4f;
@@ -91,19 +96,25 @@ public final class GpuTerrainCuller {
     private PassState buildPass;
     private PassState current;
     private ChunkRenderListIterable preparedRenderLists;
+    private CameraTransform preparedCamera;
+    private CameraTransform preparedOcclusionCamera;
     private boolean computeActiveThisPass;
+    private boolean reportedMissingMetadata;
     private int totalAppendedEntries;
     private int passOutputBase;
     private ChunkPrimitiveType walkPrimitiveType;
 
     private int currentDrawStart;
     private int currentDrawCount;
+    private RenderRegion currentRegion;
     private boolean indirectBufferBound;
 
     private ByteBuffer frustumUboBytes;
     private boolean preparedBypassesFrustum;
     private ByteBuffer uboBytes;
     private Matrix4f mvp;
+
+    private record ComputedBatch(ChunkRenderList list, TerrainCommands commands) {}
 
     /**
      * Per-pass slice of the visible list and of the indirect command buffer, plus the region ranges of one walk.
@@ -121,6 +132,8 @@ public final class GpuTerrainCuller {
         private long[] regionRanges = EMPTY_RANGES;
         private int[] regionStamps = EMPTY_STAMPS;
         private final Map<Integer, List<SectionCommands>> captureCommands = DebugCapabilities.isAvailable() ? new HashMap<>() : null;
+        private Int2ObjectOpenHashMap<ComputedBatch> terrainCommands;
+        private Int2ObjectOpenHashMap<ComputedBatch> previousCommands;
 
         private PassState(TerrainRenderPass pass) {
             this.pass = pass;
@@ -138,6 +151,14 @@ public final class GpuTerrainCuller {
                 Arrays.fill(this.regionStamps, 0);
                 this.stamp = 1;
             }
+        }
+
+        /** Keep at most one previous walk for reuse. Discard its list references on the next invalidation. */
+        private void invalidateCommands() {
+            if (previousCommands != null) previousCommands.clear();
+            var spare = previousCommands;
+            previousCommands = terrainCommands;
+            terrainCommands = spare;
         }
 
         private void putRange(int regionId, long packed) {
@@ -159,6 +180,8 @@ public final class GpuTerrainCuller {
 
         private void releaseRanges() {
             if (captureCommands != null) captureCommands.clear();
+            terrainCommands = null;
+            previousCommands = null;
             this.regionRanges = EMPTY_RANGES;
             this.regionStamps = EMPTY_STAMPS;
         }
@@ -206,7 +229,14 @@ public final class GpuTerrainCuller {
      */
     public void beginRenderPass(ChunkRenderMatrices matrices, ChunkRenderListIterable renderLists, TerrainRenderPass renderPass,
                                 CameraTransform occlusionCamera, CameraTransform camera, boolean useBlockFaceCulling) {
+        if (renderLists instanceof SortedRenderLists lists && !lists.terrainCurrent()) {
+            invalidatePreparedPasses();
+            this.current = null;
+            return;
+        }
         if (renderLists == this.preparedRenderLists && this.preparedBypassesFrustum == bypassesFrustum(matrices)
+                && (!(renderLists instanceof SortedRenderLists lists) || lists.terrainPipeline() == null
+                    || camera.equals(this.preparedCamera) && occlusionCamera.equals(this.preparedOcclusionCamera))
                 && renderLists.hasPass(renderPass)) {
             final PassState prepared = this.states.get(renderPass);
             if (prepared != null && selectPrepared(prepared)) {
@@ -224,12 +254,15 @@ public final class GpuTerrainCuller {
 
         walkSinglePass(matrices, renderLists, renderPass, occlusionCamera, camera, useBlockFaceCulling);
         this.preparedRenderLists = renderLists;
+        this.preparedCamera = camera;
+        this.preparedOcclusionCamera = occlusionCamera;
     }
 
     /**
      * Finishes the pass that was just drawn and releases the indirect buffer it bound.
      */
     public void endPass() {
+        this.currentRegion = null;
         if (this.indirectBufferBound) {
             GLSMBuffers.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);
             this.indirectBufferBound = false;
@@ -252,6 +285,7 @@ public final class GpuTerrainCuller {
         if (this.currentDrawCount == 0) {
             return null;
         }
+        this.currentRegion = region;
         this.batch.prepare(this.currentDrawStart, this.currentDrawCount, this.current.maxElementCount,
             this.current.captureCommands == null ? List.of() : this.current.captureCommands.getOrDefault(region.getId(), List.of()));
         return this.batch;
@@ -268,10 +302,14 @@ public final class GpuTerrainCuller {
     }
 
     private void invalidatePreparedPasses() {
+        this.currentRegion = null;
         this.preparedRenderLists = null;
+        this.preparedCamera = null;
+        this.preparedOcclusionCamera = null;
         this.preparedStates.clear();
         for (PassState state : this.states.values()) {
             state.prepared = false;
+            state.invalidateCommands();
         }
         this.computeActiveThisPass = false;
     }
@@ -291,6 +329,7 @@ public final class GpuTerrainCuller {
     public void prepareAllPasses(ChunkRenderMatrices matrices, ChunkRenderListIterable renderLists, CameraTransform occlusionCamera,
                                  CameraTransform camera, boolean useBlockFaceCulling) {
         invalidatePreparedPasses();
+        if (renderLists instanceof SortedRenderLists lists && !lists.terrainCurrent()) return;
 
         final ObjectArrayList<TerrainRenderPass> passes = orderedPasses(renderLists);
         if (passes.isEmpty()) {
@@ -301,6 +340,8 @@ public final class GpuTerrainCuller {
             walkPasses(matrices, renderLists, passes, occlusionCamera, camera, useBlockFaceCulling);
             dispatchPreparedPasses();
             this.preparedRenderLists = renderLists;
+            this.preparedCamera = camera;
+            this.preparedOcclusionCamera = occlusionCamera;
         } catch (RuntimeException | Error failure) {
             invalidatePreparedPasses();
             throw failure;
@@ -321,7 +362,7 @@ public final class GpuTerrainCuller {
         }
 
         prepareFrustumUbo(matrices, camera);
-        syncSectionMetaIfDirty();
+        if (!syncSectionMetaIfDirty(renderLists)) return;
 
         final var passCount = passes.size();
         final Object[] passArray = passes.elements();
@@ -333,6 +374,7 @@ public final class GpuTerrainCuller {
             this.current = state;
 
             walkPass(renderLists, pass, occlusionCamera, useBlockFaceCulling);
+            if (!this.computeActiveThisPass) return;
 
             state.entryCount = this.totalAppendedEntries - state.entryBase;
             state.prepared = true;
@@ -362,8 +404,9 @@ public final class GpuTerrainCuller {
         }
 
         prepareFrustumUbo(matrices, camera);
-        syncSectionMetaIfDirty();
+        if (!syncSectionMetaIfDirty(renderLists)) return;
         walkPass(renderLists, renderPass, occlusionCamera, useBlockFaceCulling);
+        if (!this.computeActiveThisPass) return;
 
         state.entryCount = this.totalAppendedEntries - state.entryBase;
         state.prepared = true;
@@ -396,9 +439,43 @@ public final class GpuTerrainCuller {
         return matrices.bypassFrustumCulling() || ShaderProviderHolder.isShadowPass();
     }
 
-    private void syncSectionMetaIfDirty() {
-        this.culler.ensureReady();
+    private boolean syncSectionMetaIfDirty(ChunkRenderListIterable renderLists) {
+        boolean ready = this.culler.ensureReady();
         this.sectionMeta.syncIfDirty(this.uploadSectionMetaSink);
+        if (renderLists instanceof SortedRenderLists lists && lists.terrainPipeline() != null
+            && (!ready || this.sectionMeta.isDirty())) {
+            useCpuForMissingMetadata();
+            return false;
+        }
+        return true;
+    }
+
+    private void useCpuForMissingMetadata() {
+        this.computeActiveThisPass = false;
+        if (!this.reportedMissingMetadata) {
+            this.reportedMissingMetadata = true;
+            LOG.warn("Terrain metadata unavailable or stale, using CPU commands for affected passes");
+        }
+    }
+
+    /** Never dispatch a shader with a stale slot, even if the corresponding draw would later be rejected. */
+    private boolean finishTerrainRegion(SectionRenderDataStorage storage, TerrainCommands commands, int count) {
+        if (!commands.finishRecording(count) || count > 0 && !this.sectionMeta.ownsBatch(storage, commands)) {
+            useCpuForMissingMetadata();
+            return false;
+        }
+        return true;
+    }
+
+    private TerrainCommands recordTerrainBatch(ChunkRenderList list, SectionRenderDataStorage storage, int first) {
+        if (this.buildPass.terrainCommands == null) this.buildPass.terrainCommands = new Int2ObjectOpenHashMap<>();
+        int id = list.getRegion().getId();
+        var old = this.buildPass.previousCommands == null ? null : this.buildPass.previousCommands.remove(id);
+        var commands = old == null ? null : old.commands();
+        if (commands == null || !commands.restart(storage, first)) commands = new TerrainCommands(storage, first);
+        this.buildPass.terrainCommands.put(id, old != null && old.list() == list && old.commands() == commands
+            ? old : new ComputedBatch(list, commands));
+        return commands;
     }
 
     private void walkPass(ChunkRenderListIterable renderLists, TerrainRenderPass renderPass, CameraTransform occlusionCamera,
@@ -408,6 +485,7 @@ public final class GpuTerrainCuller {
         } else {
             walkMergedPass(renderLists, renderPass, occlusionCamera, useBlockFaceCulling && renderPass.allowsBlockFaceCulling());
         }
+        if (this.buildPass.previousCommands != null) this.buildPass.previousCommands.clear();
     }
 
     /**
@@ -431,7 +509,6 @@ public final class GpuTerrainCuller {
             if (storage == null || region.hasMultipleGeometryPages()) {
                 continue;
             }
-            final byte[] sections = list.getSectionsWithGeometry();
             final int sectionCount = list.getSectionsWithGeometryCount();
             if (sectionCount == 0) {
                 continue;
@@ -440,6 +517,10 @@ public final class GpuTerrainCuller {
             trackPrimitiveType(primitiveType);
             final int[] slotCache = storage.getSlotCache();
             if (slotCache == null) {
+                if (storage.tracksTerrain() && !storage.isEmpty()) {
+                    useCpuForMissingMetadata();
+                    return;
+                }
                 continue;
             }
 
@@ -454,13 +535,14 @@ public final class GpuTerrainCuller {
                 : ModelQuadFacing.ALL;
 
             final int regionDrawStart = this.passOutputBase;
+            final var terrain = storage.tracksTerrain() ? recordTerrainBatch(list, storage, regionDrawStart) : null;
             int regionDrawCount = 0;
             int regionMaxElements = 0;
 
             int cursor = reverse ? sectionCount - 1 : 0;
 
             for (int index = 0; index < sectionCount; index++, cursor += step) {
-                final int sectionIndex = sections[cursor] & 0xFF;
+                final int sectionIndex = list.geometrySectionIndex(cursor);
 
                 int slices = uniformMask != BatchAssembler.MASK_NOT_UNIFORM
                     ? uniformMask
@@ -475,12 +557,18 @@ public final class GpuTerrainCuller {
 
                 final int slot = slotCache[sectionIndex];
                 if (slot < 0) {
+                    if (terrain != null) {
+                        useCpuForMissingMetadata();
+                        return;
+                    }
                     continue;
                 }
 
                 final long meshData = rowBase + (sectionIndex * stride);
                 final long runs = BatchAssembler.packRuns(slices & 0x7F);
                 final int sectionDraws = BatchAssembler.runCount(runs);
+                var range = terrain == null ? null : terrain.record(sectionIndex,
+                    this.passOutputBase - regionDrawStart, sectionDraws, slot);
                 captureSection(region.getId(), sectionIndex, this.passOutputBase - regionDrawStart, sectionDraws);
                 appendSection(slot, slices, this.passOutputBase);
                 this.passOutputBase += sectionDraws;
@@ -491,6 +579,7 @@ public final class GpuTerrainCuller {
                     final int startVertex = SectionRenderDataUnsafe.Strategy.COMPACT.getVertexOffset(meshData, BatchAssembler.runFirst(runs, run));
                     final int endVertex = SectionRenderDataUnsafe.Strategy.COMPACT.getRunVertexEnd(meshData, BatchAssembler.runLast(runs, run), primitiveType);
                     final int elementCount = SectionRenderDataUnsafe.elementsForVertices(endVertex - startVertex, primitiveType);
+                    if (range != null) terrain.check(range, startVertex, elementCount, 0);
                     if (elementCount > maxElements) {
                         maxElements = elementCount;
                     }
@@ -500,6 +589,7 @@ public final class GpuTerrainCuller {
                 }
             }
 
+            if (terrain != null && !finishTerrainRegion(storage, terrain, regionDrawCount)) return;
             if (regionDrawCount > 0) {
                 recordRegion(region, regionDrawStart, regionDrawCount, regionMaxElements);
             }
@@ -523,7 +613,6 @@ public final class GpuTerrainCuller {
             if (storage == null || region.hasMultipleGeometryPages()) {
                 continue;
             }
-            final byte[] sections = list.getSectionsWithGeometry();
             final int sectionCount = list.getSectionsWithGeometryCount();
             if (sectionCount == 0) {
                 continue;
@@ -532,6 +621,10 @@ public final class GpuTerrainCuller {
             trackPrimitiveType(primitiveType);
             final int[] slotCache = storage.getSlotCache();
             if (slotCache == null) {
+                if (storage.tracksTerrain() && !storage.isEmpty()) {
+                    useCpuForMissingMetadata();
+                    return;
+                }
                 continue;
             }
 
@@ -540,13 +633,14 @@ public final class GpuTerrainCuller {
             final long rowBase = storage.getRowBasePointer();
 
             final int regionDrawStart = this.passOutputBase;
+            final var terrain = storage.tracksTerrain() ? recordTerrainBatch(list, storage, regionDrawStart) : null;
             int regionDrawCount = 0;
             int regionMaxElements = 0;
 
             int cursor = reverse ? sectionCount - 1 : 0;
 
             for (int index = 0; index < sectionCount; index++, cursor += step) {
-                final int sectionIndex = sections[cursor] & 0xFF;
+                final int sectionIndex = list.geometrySectionIndex(cursor);
 
                 final int slices = ModelQuadFacing.ALL & storage.getSliceMask(sectionIndex);
                 if (slices == 0) {
@@ -555,11 +649,17 @@ public final class GpuTerrainCuller {
 
                 final int slot = slotCache[sectionIndex];
                 if (slot < 0) {
+                    if (terrain != null) {
+                        useCpuForMissingMetadata();
+                        return;
+                    }
                     continue;
                 }
 
                 final long meshData = rowBase + (sectionIndex * stride);
                 final int sectionDraws = Integer.bitCount(slices);
+                var range = terrain == null ? null : terrain.record(sectionIndex,
+                    this.passOutputBase - regionDrawStart, sectionDraws, slot);
                 captureSection(region.getId(), sectionIndex, this.passOutputBase - regionDrawStart, sectionDraws);
                 appendSection(slot, slices, this.passOutputBase);
                 this.passOutputBase += sectionDraws;
@@ -568,6 +668,11 @@ public final class GpuTerrainCuller {
                 int maxElements = 0;
                 for (int facing = 0; facing < ModelQuadFacing.COUNT; facing++) {
                     final int elementCount = SectionRenderDataUnsafe.Strategy.FULL.getElementCount(meshData, facing, primitiveType);
+                    if (range != null && (slices & (1 << facing)) != 0) {
+                        var layout = SectionRenderDataUnsafe.Strategy.FULL;
+                        terrain.check(range, layout.getVertexOffset(meshData, facing), elementCount,
+                            layout.getIndexOffset(meshData, facing));
+                    }
                     if (elementCount > maxElements) {
                         maxElements = elementCount;
                     }
@@ -577,6 +682,7 @@ public final class GpuTerrainCuller {
                 }
             }
 
+            if (terrain != null && !finishTerrainRegion(storage, terrain, regionDrawCount)) return;
             if (regionDrawCount > 0) {
                 recordRegion(region, regionDrawStart, regionDrawCount, regionMaxElements);
             }
@@ -757,6 +863,20 @@ public final class GpuTerrainCuller {
             return;
         }
 
+        var state = this.current;
+        var region = this.currentRegion;
+        var lists = this.preparedRenderLists instanceof SortedRenderLists sorted ? sorted : null;
+        ComputedBatch computed = null;
+        if (lists != null && lists.terrainPipeline() != null) {
+            if (region == null || state.terrainCommands == null || region.getResources() == null) return;
+            computed = state.terrainCommands.get(region.getId());
+            if (computed == null || computed.list().getRegion() != region || computed.commands().batch().commandBase() != drawStart
+                || !computed.commands().allow(lists, computed.list(), state.pass, region.getResources().getGeometryPage(0),
+                    tessellation, drawCount, this.sectionMeta) || this.current != state || this.currentRegion != region) return;
+        } else if (region != null && region.terrainRetirement() != null) {
+            return;
+        }
+
         if (!this.indirectBufferBound) {
             GLSMBuffers.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, this.indirectSsboGlId);
             this.indirectBufferBound = true;
@@ -765,7 +885,23 @@ public final class GpuTerrainCuller {
         final long offsetBytes = (long) drawStart * GpuDrivenChunkCuller.INDIRECT_COMMAND_BYTES;
         captureCommands(offsetBytes, drawCount);
         try (DrawCommandList ignored = commandList.beginTessellating(tessellation)) {
-            GLSMDraws.glMultiDrawElementsIndirect(primitiveType.getId(), GL11.GL_UNSIGNED_INT, offsetBytes, drawCount, 0);
+            if (computed == null) {
+                GLSMDraws.glMultiDrawElementsIndirect(primitiveType.getId(), GL11.GL_UNSIGNED_INT, offsetBytes, drawCount, 0);
+                return;
+            }
+            try (var draw = computed.commands().beginDraw(lists, state.pass);
+                 var observer = draw.openObserver()) {
+                if (observer instanceof TerrainDrawObserver members) draw.observe(members, Kind.COMPUTE);
+                var observation = draw.observation();
+                if (observation == null) {
+                    GLSMDraws.glMultiDrawElementsIndirect(primitiveType.getId(), GL11.GL_UNSIGNED_INT, offsetBytes, drawCount, 0);
+                } else {
+                    observation.indirect(indirectSsboGlId, (first, count) ->
+                        GLSMDraws.glMultiDrawElementsIndirect(primitiveType.getId(), GL11.GL_UNSIGNED_INT,
+                            offsetBytes + (long) first * GpuDrivenChunkCuller.INDIRECT_COMMAND_BYTES, count, 0));
+                }
+                draw.complete();
+            }
         }
     }
 

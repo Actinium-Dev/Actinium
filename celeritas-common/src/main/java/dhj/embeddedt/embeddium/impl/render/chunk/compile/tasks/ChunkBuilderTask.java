@@ -1,5 +1,9 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks;
 
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainWork;
+import dhj.embeddedt.embeddium.impl.render.chunk.TerrainTask;
+import org.jetbrains.annotations.Nullable;
+
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
 import dhj.embeddedt.embeddium.impl.util.task.CancellationToken;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
@@ -17,6 +21,27 @@ import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
  * on the main thread.
  */
 public abstract class ChunkBuilderTask<OUTPUT> {
+    private @Nullable TerrainTask terrainTask;
+
+    /** Keep the admission attached to the task even when execution changes threads. */
+    public final void attachTerrainTask(TerrainTask terrainTask) {
+        if (this.terrainTask != null) throw new IllegalStateException("Task already has a terrain admission");
+        this.terrainTask = terrainTask;
+    }
+
+    public final @Nullable TerrainTask terrainTask() { return this.terrainTask; }
+
+    /** Deferred finishers override this to bind the original build's client state. */
+    public TerrainWork.Phase terrainPhase() { return TerrainWork.Phase.BUILD; }
+
+    /** A capture may begin as soon as the build scope has released its thread-local state. */
+    public void publishTerrainHandoff() {
+    }
+
+    /** Release a handoff that could not be published because the scope failed to close. */
+    public void abortTerrainHandoff(Throwable failure) {
+    }
+
     /** Identifies section work while allowing non-section executor jobs to use their enclosing subject. */
     public RenderSection captureSection() { return null; }
 

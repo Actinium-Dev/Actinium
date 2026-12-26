@@ -81,10 +81,14 @@ public final class SectionGraph {
     <T> CompletableFuture<T> submit(Supplier<T> task, boolean async) {
         this.inFlight++;
 
-        if (async && this.executor != null) {
-            return CompletableFuture.supplyAsync(task, this.executor);
-        } else {
+        try {
+            if (async && this.executor != null) {
+                return CompletableFuture.supplyAsync(task, this.executor);
+            }
             return CompletableFuture.completedFuture(task.get());
+        } catch (RuntimeException | Error failure) {
+            this.inFlight--;
+            throw failure;
         }
     }
 

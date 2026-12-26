@@ -28,6 +28,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Provides an extension to a game's regular world renderer.
@@ -72,16 +73,15 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
         this.world = world;
         this.chunkTrackerSubscription = ChunkTrackerHolder.get(world).subscribe();
 
-        boolean loaded = false;
-        try {
-            try (CommandList commandList = RenderDevice.INSTANCE.createCommandList()) {
-                this.initRenderer(commandList);
-            }
-            loaded = true;
-        } finally {
-            if (!loaded) {
+        try (CommandList commandList = RenderDevice.INSTANCE.createCommandList()) {
+            this.initRenderer(commandList);
+        } catch (RuntimeException | Error failure) {
+            try {
                 this.unloadWorld();
+            } catch (RuntimeException | Error cleanup) {
+                if (failure != cleanup) failure.addSuppressed(cleanup);
             }
+            throw failure;
         }
     }
 
@@ -157,33 +157,37 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
             this.renderSectionManager.prepareTerrainFrustumMode(viewport);
         }
 
-        // The last shadow pass used the same camera position with its own fog parameters. Comparing the player pass's
-        // state against it would report a camera move that never happened and dirty the graph the shadow pass already
-        // searched, so the shadow pass's state is reused for this terrain setup.
-        CameraState effectiveCameraState =
-                this.renderSectionManager.didShadowPassRunThisFrame() && this.lastCameraState != null
-                        ? this.lastCameraState
-                        : cameraState;
+        SECTIONMANAGER manager = this.renderSectionManager;
+        try {
+            this.beginTerrainSetup(manager, viewport, frame, false);
 
-        this.prepareFrame(viewport, effectiveCameraState, updateChunksImmediately);
+            // Reuse the shadow pass's fog state to avoid dirtying the graph at the same camera position.
+            CameraState effectiveCameraState = manager.didShadowPassRunThisFrame() && this.lastCameraState != null
+                    ? this.lastCameraState : cameraState;
 
-        // After a shadow pass the uploads already happened there; uploading here would join the searches it submitted,
-        // which is only worth it for rebuilds the render thread just waited on.
-        if (!this.renderSectionManager.didShadowPassRunThisFrame() || this.renderSectionManager.hasBlockingResultsPending()) {
-            this.renderSectionManager.uploadChunks();
+            this.prepareFrame(viewport, effectiveCameraState, updateChunksImmediately);
+
+            // The shadow pass already uploaded completed meshes before it submitted its searches.
+            if (!manager.didShadowPassRunThisFrame() || manager.hasBlockingResultsPending()) {
+                manager.uploadChunks();
+            }
+
+            if (manager.needsUpdate()) {
+                manager.update(viewport, frame, spectator);
+            }
+
+            if (updateChunksImmediately) {
+                manager.finishImmediateUpdates(viewport, frame, spectator);
+            } else {
+                manager.finishTerrainFrustumTransition(viewport);
+            }
+
+            this.finishTerrainSetup(manager, false, true);
+        } catch (RuntimeException | Error failure) {
+            this.abortTerrainSetup(manager, false, failure);
+            throw failure;
         }
-
-        if (this.renderSectionManager.needsUpdate()) {
-            this.renderSectionManager.update(viewport, frame, spectator);
-        }
-
-        if (updateChunksImmediately) {
-            this.renderSectionManager.finishImmediateUpdates(viewport, frame, spectator);
-        } else {
-            this.renderSectionManager.finishTerrainFrustumTransition(viewport);
-        }
-
-        this.renderSectionManager.tickVisibleRenders();
+        manager.tickVisibleRenders();
     }
 
     /**
@@ -215,21 +219,48 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
             restoreRenderDistance = true;
         }
 
+        SECTIONMANAGER manager = this.renderSectionManager;
         try {
-            this.renderSectionManager.finishAllGraphUpdates();
+            try {
+                this.beginTerrainSetup(manager, shadowViewport, frame, true);
 
-            this.processChunkEvents();
+                manager.finishAllGraphUpdates();
 
-            this.prepareFrame(shadowViewport, cameraState, false);
+                this.processChunkEvents();
 
-            this.renderSectionManager.uploadChunks();
+                this.prepareFrame(shadowViewport, cameraState, false);
 
-            this.renderSectionManager.updateForShadowPass(playerViewport, shadowViewport, frame, spectator);
+                manager.uploadChunks();
 
-            this.renderSectionManager.tickVisibleRenders();
+                manager.updateForShadowPass(playerViewport, shadowViewport, frame, spectator);
+
+                this.finishTerrainSetup(manager, true, true);
+            } catch (RuntimeException | Error failure) {
+                this.abortTerrainSetup(manager, true, failure);
+                throw failure;
+            }
+            manager.tickVisibleRenders();
         } finally {
             if (restoreRenderDistance) {
                 this.renderDistance = previousRenderDistance;
+            }
+        }
+    }
+
+    /** Binds the setup to the manager that will submit its build work and visibility searches. */
+    protected void beginTerrainSetup(SECTIONMANAGER manager, Viewport viewport, int frame, boolean shadow) {
+    }
+
+    /** Ends setup before processing the visible lists, including on failure. */
+    protected void finishTerrainSetup(SECTIONMANAGER manager, boolean shadow, boolean completed) {
+    }
+
+    private void abortTerrainSetup(SECTIONMANAGER manager, boolean shadow, Throwable failure) {
+        try {
+            this.finishTerrainSetup(manager, shadow, false);
+        } catch (RuntimeException | Error cleanupFailure) {
+            if (failure != cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
             }
         }
     }
@@ -308,7 +339,11 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
         this.renderDistance = getEffectiveRenderDistance();
 
         this.renderSectionManager = this.createRenderSectionManager(commandList);
+        this.attachReadyChunks();
+    }
 
+    /** A host suspending a newly created renderer can defer its initial world snapshot until resume. */
+    protected void attachReadyChunks() {
         LongCollection readyChunks = Objects.requireNonNull(
             this.chunkTrackerSubscription,
             "Loaded world must have a chunk tracker subscription"
@@ -320,11 +355,18 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
      * {@return an iterator over all visible block entities}
      */
     public Iterator<BLOCKENTITY> blockEntityIterator() {
-        return MinecraftBuiltRenderSectionData.generateBlockEntityIterator(this.renderSectionManager.getRenderLists(), this.renderSectionManager.getSectionsWithGlobalEntities());
+        return MinecraftBuiltRenderSectionData.generateBlockEntityIterator(this.renderSectionManager.getRenderLists(),
+                this.renderSectionManager.getSectionsWithGlobalEntities(), this.globalBlockEntityFilter());
     }
 
     public void forEachVisibleBlockEntity(Consumer<BLOCKENTITY> consumer) {
-        MinecraftBuiltRenderSectionData.forEachBlockEntity(consumer, this.renderSectionManager.getRenderLists(), this.renderSectionManager.getSectionsWithGlobalEntities());
+        MinecraftBuiltRenderSectionData.forEachBlockEntity(consumer, this.renderSectionManager.getRenderLists(),
+                this.renderSectionManager.getSectionsWithGlobalEntities(), this.globalBlockEntityFilter());
+    }
+
+    /** Supplies view eligibility for globally registered sections outside the visibility search. */
+    protected @Nullable Predicate<RenderSection> globalBlockEntityFilter() {
+        return null;
     }
 
     protected abstract void renderBlockEntityList(List<BLOCKENTITY> list, BLOCKENTITY_RENDER_CONTEXT context);
@@ -357,7 +399,6 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
         while (renderListIterator.hasNext()) {
             var renderList = renderListIterator.next();
 
-            var renderRegion = renderList.getRegion();
             var renderSectionIterator = renderList.sectionsWithEntitiesIterator();
 
             if (renderSectionIterator == null) {
@@ -366,7 +407,7 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
 
             while (renderSectionIterator.hasNext()) {
                 var renderSectionId = renderSectionIterator.nextByteAsInt();
-                var renderSection = renderRegion.getSection(renderSectionId);
+                var renderSection = renderList.blockEntitySection(renderSectionId);
 
                 if (renderSection == null) {
                     continue;
@@ -393,7 +434,11 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
 
     private int renderGlobalBlockEntities(BLOCKENTITY_RENDER_CONTEXT renderContext) {
         int count = 0;
+        var globalFilter = this.globalBlockEntityFilter();
         for (var renderSection : this.renderSectionManager.getSectionsWithGlobalEntities()) {
+            if (globalFilter != null && !globalFilter.test(renderSection)) {
+                continue;
+            }
             var context = renderSection.getBuiltContext();
 
             if (!(context instanceof MinecraftBuiltRenderSectionData mcData)) {
