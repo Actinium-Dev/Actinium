@@ -5,6 +5,7 @@ import com.dhj.actinium.render.ItemVertexAlphaOverrides;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.google.common.collect.ImmutableMap;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
+import com.gtnewhorizons.angelica.rendering.tesr.BatchEligibility;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.renderer.block.model.BakedQuad;
@@ -35,7 +36,6 @@ import java.net.URL;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -43,18 +43,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Covers which dropped items the instancer refuses and why. Every refusal here has to end in the
- * vanilla draw, so the reported reason is the only thing that distinguishes "handled by the batch"
- * from "left to the renderer".
- *
- * <p>The alpha override source is registered for one case and removed again, so no other test in
- * the JVM sees a registration this class added.</p>
- */
+/** Verifies which item draws require vanilla rendering and how they are counted. */
 class DroppedItemBailTest {
 
     private static final AtomicReference<Float> ALPHA = new AtomicReference<>(1.0F);
@@ -97,6 +89,7 @@ class DroppedItemBailTest {
     @AfterEach
     void leaveDroppedItemScope() {
         DroppedItemInstancer.exitScope();
+        DroppedItemInstancer.clear();
         ItemVertexAlphaOverrides.clear();
         ALPHA.set(1.0F);
         ForgeModContainer.allowEmissiveItems = this.savedEmissive;
@@ -130,6 +123,61 @@ class DroppedItemBailTest {
     }
 
     @Test
+    void inventoryAndNestedHeldDrawsSkipTheDroppedPackProbe() {
+        final CountingQuads quads = new CountingQuads();
+        final ItemStack stack = stack();
+        final long checks = DroppedItemInstancer.statPackChecks();
+        final long immediate = BatchEligibility.immediateParts();
+        DroppedItemInstancer.exitScope();
+        assertEquals(DroppedItemInstancer.RUN,
+            DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack, quads.model, () -> {}));
+        DroppedItemInstancer.enterScope();
+        DroppedItemInstancer.renderHeldItem(null, stack, quads.model, ItemCameraTransforms.TransformType.GUI, () -> {
+            assertEquals(DroppedItemInstancer.BailReason.SCOPE, DroppedItemInstancer.check(stack, quads.model));
+            assertEquals(DroppedItemInstancer.RUN,
+                DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack, quads.model, () -> {}));
+        });
+        assertEquals(checks, DroppedItemInstancer.statPackChecks());
+        assertEquals(immediate, BatchEligibility.immediateParts());
+        assertEquals(0, quads.faces.getCalls());
+    }
+
+    @Test
+    void nestedScopeCleanupPreservesTheOuterFallback() {
+        final IBakedModel model = model();
+        final long checks = DroppedItemInstancer.statPackChecks();
+        final long immediate = BatchEligibility.immediateParts();
+        assertEquals(GLSMDraws.drawCalls, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), model, () -> {
+            DroppedItemInstancer.enterScope();
+            try {
+                assertEquals(DroppedItemInstancer.RUN,
+                    DroppedItemInstancer.renderItemPart(QUADS, COLORS, ItemStack.EMPTY, null, () -> {}));
+            } finally {
+                DroppedItemInstancer.exitScope();
+            }
+        }));
+        assertEquals(immediate + 1, BatchEligibility.immediateParts());
+        assertEquals(checks + 1, DroppedItemInstancer.statPackChecks());
+    }
+
+    @Test
+    void nestedFallbackCannotHideAFollowingForeignDraw() {
+        final long before = GLSMDraws.drawCalls;
+        final IBakedModel model = model();
+        BatchEligibility.begin(BatchEligibility.UNKNOWN, before);
+        try {
+            assertEquals(before, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), model, () ->
+                assertEquals(before, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), model,
+                    () -> GLSMDraws.drawCalls++))));
+            GLSMDraws.drawCalls++;
+            assertEquals(BatchEligibility.DENIED, BatchEligibility.end(BatchEligibility.UNKNOWN, GLSMDraws.drawCalls));
+        } finally {
+            GLSMDraws.drawCalls = before;
+            BatchEligibility.reset();
+        }
+    }
+
+    @Test
     void anEmptyStackStaysVanilla() {
         assertEquals(DroppedItemInstancer.BailReason.STACK, DroppedItemInstancer.check(ItemStack.EMPTY, model()));
         assertEquals(DroppedItemInstancer.BailReason.STACK, DroppedItemInstancer.check(null, model()));
@@ -148,23 +196,33 @@ class DroppedItemBailTest {
     }
 
     @Test
-    void forgeEmissiveSupportKeepsAnOrdinaryItemEligible() {
+    void forgeLightingOnlyRejectsModelsWithSpecialLighting() {
         ForgeModContainer.allowEmissiveItems = true;
-
         assertNull(DroppedItemInstancer.check(stack(), model()));
+
+        final BakedQuad lit = quad(DefaultVertexFormats.BLOCK);
+        final IBakedModel mixed = new SimpleBakedModel(List.of(quad(DefaultVertexFormats.ITEM)), faces(lit),
+            false, true, null, ItemCameraTransforms.DEFAULT, ItemOverrideList.NONE);
+        assertEquals(DroppedItemInstancer.BailReason.EMISSIVE, DroppedItemInstancer.check(stack(), mixed));
+        ForgeModContainer.allowEmissiveItems = false;
+        assertEquals(DroppedItemInstancer.BailReason.FORMAT, DroppedItemInstancer.check(stack(), mixed));
     }
 
     @Test
-    void anEmissiveItemStaysVanilla() {
-        ForgeModContainer.allowEmissiveItems = true;
-
-        final BakedQuad ordinary = quad(DefaultVertexFormats.ITEM);
-        final BakedQuad unshaded = new BakedQuad(ordinary.getVertexData(), ordinary.getTintIndex(),
-            ordinary.getFace(), ordinary.getSprite(), false, ordinary.getFormat());
-        final IBakedModel model = new SimpleBakedModel(List.of(unshaded), faces(ordinary), false, true, null,
+    void nonDiffuseGeneralQuadFollowsTheLiveForgeSettingAndResourceReload() {
+        final BakedQuad diffuse = quad(DefaultVertexFormats.ITEM);
+        final BakedQuad unlit = new BakedQuad(diffuse.getVertexData(), diffuse.getTintIndex(), EnumFacing.NORTH,
+            null, false, DefaultVertexFormats.ITEM);
+        final List<BakedQuad> general = new ArrayList<>(List.of(diffuse, unlit));
+        final IBakedModel mixed = new SimpleBakedModel(general, faces(diffuse), false, true, null,
             ItemCameraTransforms.DEFAULT, ItemOverrideList.NONE);
 
-        assertEquals(DroppedItemInstancer.BailReason.EMISSIVE, DroppedItemInstancer.check(stack(), model));
+        assertNull(DroppedItemInstancer.check(stack(), mixed));
+        ForgeModContainer.allowEmissiveItems = true;
+        assertEquals(DroppedItemInstancer.BailReason.EMISSIVE, DroppedItemInstancer.check(stack(), mixed));
+        general.remove(unlit);
+        DroppedItemInstancer.clear();
+        assertNull(DroppedItemInstancer.check(stack(), mixed));
     }
 
     @Test
@@ -214,25 +272,14 @@ class DroppedItemBailTest {
     }
 
     @Test
-    void modelCheckSamplesEveryFaceAndTheGeneralQuadList() {
+    void modelChecksReuseOneSampleAcrossForgeSettings() {
         final CountingQuads quads = new CountingQuads();
 
         assertNull(DroppedItemInstancer.check(stack(), quads.model));
-        assertEquals(EnumFacing.VALUES.length, quads.faces.getCalls(),
-            "the model check queries every directional face once");
-        assertEquals(EnumFacing.VALUES.length + 1, quads.iterations(),
-            "the model check validates each directional list and the general list once");
-    }
-
-    @Test
-    void renderSamplingCollectsEveryFaceAndTheGeneralQuadListOnce() {
-        final CountingQuads quads = new CountingQuads();
-
-        assertNotNull(DroppedItemInstancer.gatherItemQuads(quads.model));
-        assertEquals(EnumFacing.VALUES.length, quads.faces.getCalls(),
-            "the render sample queries every directional face once");
-        assertEquals(EnumFacing.VALUES.length + 1, quads.iterations(),
-            "the render sample checks each directional list and the general list once");
+        ForgeModContainer.allowEmissiveItems = true;
+        assertNull(DroppedItemInstancer.check(stack(), quads.model));
+        assertEquals(EnumFacing.VALUES.length + 1, DroppedItemInstancer.modelGeometry(quads.model).quads().size());
+        assertEquals(EnumFacing.VALUES.length, quads.faces.getCalls());
     }
 
     @Test
@@ -244,7 +291,6 @@ class DroppedItemBailTest {
         assertEquals(drawsBefore, DroppedItemInstancer.renderItemPart(QUADS, COLORS, stack(), quads.model, () -> {}),
             "the rejected item remains on the vanilla path with its expected draw count");
         assertEquals(0, quads.faces.getCalls(), "a closed batch rejects before querying directional quads");
-        assertEquals(0, quads.iterations(), "a closed batch rejects before iterating quad lists");
         assertEquals(refused + 1, DroppedItemInstancer.statBail(DroppedItemInstancer.BailReason.NOT_ALLOWED));
     }
 
@@ -319,28 +365,15 @@ class DroppedItemBailTest {
 
     private static final class CountingQuads {
         private final CountingFaceMap faces = new CountingFaceMap();
-        private final CountingList general = new CountingList(quad(DefaultVertexFormats.ITEM));
         private final SimpleBakedModel model;
 
         private CountingQuads() {
             for (EnumFacing facing : EnumFacing.VALUES) {
-                this.faces.put(facing, new CountingList(quad(DefaultVertexFormats.ITEM)));
+                this.faces.put(facing, List.of(quad(DefaultVertexFormats.ITEM)));
             }
-            this.model = new SimpleBakedModel(this.general, this.faces, false, true, null,
+            this.model = new SimpleBakedModel(List.of(quad(DefaultVertexFormats.ITEM)), this.faces, false, true, null,
                 ItemCameraTransforms.DEFAULT, ItemOverrideList.NONE);
             this.faces.resetCounts();
-            this.general.resetIterations();
-            for (List<BakedQuad> quads : this.faces.values()) {
-                ((CountingList) quads).resetIterations();
-            }
-        }
-
-        private int iterations() {
-            int count = this.general.iterations();
-            for (List<BakedQuad> quads : this.faces.values()) {
-                count += ((CountingList) quads).iterations();
-            }
-            return count;
         }
     }
 
@@ -365,36 +398,6 @@ class DroppedItemBailTest {
 
         private void resetCounts() {
             this.gets = 0;
-        }
-    }
-
-    private static final class CountingList extends ArrayList<BakedQuad> {
-        private static final long serialVersionUID = 1L;
-
-        private int iterations;
-
-        private CountingList(BakedQuad quad) {
-            super(Collections.singletonList(quad));
-        }
-
-        @Override
-        public Iterator<BakedQuad> iterator() {
-            this.iterations++;
-            return super.iterator();
-        }
-
-        @Override
-        public Object[] toArray() {
-            this.iterations++;
-            return super.toArray();
-        }
-
-        private int iterations() {
-            return this.iterations;
-        }
-
-        private void resetIterations() {
-            this.iterations = 0;
         }
     }
 

@@ -4,7 +4,9 @@ import com.gtnewhorizons.angelica.rendering.RenderFailures;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.api.tesr.TesrShader;
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
+import com.gtnewhorizons.angelica.glsm.GLSMFog;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.hooks.TextureUtilHooks;
 import com.gtnewhorizons.angelica.rendering.tesr.DrawState;
@@ -233,6 +235,7 @@ public final class RenderLayer implements BlendingStateHolder {
 
     public void startDrawing() {
         boolean filtering = false;
+        boolean fogSaved = false;
         Runnable rollback = null;
         try {
             state.apply();
@@ -250,6 +253,12 @@ public final class RenderLayer implements BlendingStateHolder {
                 GLSMTextures.disableTexture();
             }
             if (hook != null) {
+                if (hook == BEACON_BEAM_HOOK) {
+                    // Both shells need fog disabled at draw time, including deferred and replayed draws.
+                    GLSMAttribStack.pushState(GL11.GL_FOG_BIT);
+                    fogSaved = true;
+                    GLSMFog.disableFog();
+                }
                 rollback = hook.rollback;
                 hook.begin.run();
             }
@@ -257,6 +266,13 @@ public final class RenderLayer implements BlendingStateHolder {
             if (rollback != null) {
                 try {
                     rollback.run();
+                } catch (Throwable cleanup) {
+                    RenderFailures.suppress(failure, cleanup);
+                }
+            }
+            if (fogSaved) {
+                try {
+                    GLSMAttribStack.popState();
                 } catch (Throwable cleanup) {
                     RenderFailures.suppress(failure, cleanup);
                 }
@@ -279,6 +295,13 @@ public final class RenderLayer implements BlendingStateHolder {
         } catch (Throwable t) {
             failure = t;
         } finally {
+            if (hook == BEACON_BEAM_HOOK) {
+                try {
+                    GLSMAttribStack.popState();
+                } catch (Throwable cleanup) {
+                    failure = RenderFailures.suppress(failure, cleanup);
+                }
+            }
             if (textureId != null && unfilteredAtlas) {
                 try {
                     TextureUtilHooks.restoreFilterAfterNearest();

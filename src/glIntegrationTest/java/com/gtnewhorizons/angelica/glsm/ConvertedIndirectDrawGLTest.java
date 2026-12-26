@@ -1,13 +1,14 @@
 package com.gtnewhorizons.angelica.glsm;
 
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL40;
+import org.lwjgl.opengl.GL46;
 
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
@@ -17,8 +18,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class ConvertedIndirectDrawGLTest extends GLStateManagerIntegrationFixture {
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void convertedQuadsPreserveIndirectDrawNumbersAndBindings(boolean indexed) {
+    @CsvSource({"false,false", "true,false", "false,true", "true,true"})
+    void convertedQuadsPreserveIndirectDrawNumbersAndBindings(boolean indexed, boolean countBuffer) {
         assumeTrue(GL.getCapabilities().OpenGL46);
         installDefaultGlsmConfig();
         GLStateManager.markSplashComplete("ConvertedIndirectDrawGLTest");
@@ -27,6 +28,7 @@ class ConvertedIndirectDrawGLTest extends GLStateManagerIntegrationFixture {
         final int program = program();
         final int elements = GLSMBuffers.glGenBuffers();
         final int indirect = GLSMBuffers.glGenBuffers();
+        final int parameter = countBuffer ? GLSMBuffers.glGenBuffers() : 0;
         try {
             GLSMPrograms.glUseProgram(program);
             GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, elements);
@@ -40,7 +42,17 @@ class ConvertedIndirectDrawGLTest extends GLStateManagerIntegrationFixture {
             GL11.glClearColor(0, 0, 0, 1);
             GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
 
-            if (indexed) {
+            final long previousCalls = GLSMDraws.drawCalls;
+            if (countBuffer) {
+                GLSMBuffers.glBindBuffer(GL46.GL_PARAMETER_BUFFER, parameter);
+                GLSMBuffers.glBufferData(GL46.GL_PARAMETER_BUFFER, ints(0, 2), GL15.GL_STATIC_DRAW);
+                if (indexed) {
+                    GLStateManager.glMultiDrawElementsIndirectCount(GL11.GL_QUADS, GL11.GL_UNSIGNED_INT, 0L, Integer.BYTES, 4, 0);
+                } else {
+                    GLStateManager.glMultiDrawArraysIndirectCount(GL11.GL_QUADS, 0L, Integer.BYTES, 4, 0);
+                }
+                assertEquals(parameter, GL11.glGetInteger(GL46.GL_PARAMETER_BUFFER_BINDING));
+            } else if (indexed) {
                 GLStateManager.glMultiDrawElementsIndirect(GL11.GL_QUADS, GL11.GL_UNSIGNED_INT, 0L, 2, 0);
             } else {
                 GLStateManager.glMultiDrawArraysIndirect(GL11.GL_QUADS, 0L, 2, 0);
@@ -49,6 +61,7 @@ class ConvertedIndirectDrawGLTest extends GLStateManagerIntegrationFixture {
             final ByteBuffer pixel = BufferUtils.createByteBuffer(4);
             GL11.glReadPixels(WINDOW_WIDTH / 2, WINDOW_HEIGHT / 2, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixel);
             assertEquals(255, Byte.toUnsignedInt(pixel.get(0)));
+            assertEquals(2, GLSMDraws.drawCalls - previousCalls);
             assertEquals(elements, GL11.glGetInteger(GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING));
             assertEquals(indirect, GL11.glGetInteger(GL40.GL_DRAW_INDIRECT_BUFFER_BINDING));
             assertEquals(GL11.GL_NO_ERROR, GLSMQueries.glGetError());
@@ -57,6 +70,7 @@ class ConvertedIndirectDrawGLTest extends GLStateManagerIntegrationFixture {
             GLSMPrograms.glDeleteProgram(program);
             GLSMBuffers.glDeleteBuffers(elements);
             GLSMBuffers.glDeleteBuffers(indirect);
+            if (countBuffer) GLSMBuffers.glDeleteBuffers(parameter);
         }
     }
 

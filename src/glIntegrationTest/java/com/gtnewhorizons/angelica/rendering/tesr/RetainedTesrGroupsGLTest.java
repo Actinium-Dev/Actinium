@@ -6,10 +6,12 @@ import com.gtnewhorizons.angelica.glsm.DepthPeel;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
+import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMFog;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMLighting;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
@@ -17,6 +19,7 @@ import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.ffp.CubeParams;
 import com.gtnewhorizons.angelica.rendering.tesr.RetainedTesrGroups.InstanceColumns;
 import com.gtnewhorizons.angelica.rendering.tesr.RetainedTesrGroups.TexRun;
@@ -36,12 +39,15 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
 
 import static com.gtnewhorizon.gtnhlib.client.renderer.cel.util.ModelQuadUtil.COLOR_INDEX;
 import static com.gtnewhorizon.gtnhlib.client.renderer.cel.util.ModelQuadUtil.POSITION_INDEX;
 import static com.gtnewhorizon.gtnhlib.client.renderer.cel.util.ModelQuadUtil.VERTEX_SIZE;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RetainedTesrGroupsGLTest extends GLStateManagerIntegrationFixture {
@@ -70,6 +76,7 @@ class RetainedTesrGroupsGLTest extends GLStateManagerIntegrationFixture {
 
     @BeforeEach
     void setUp() {
+        routeVertexFormats(true);
         previousMode = ActiniumRuntime.options().performance.translucencyMode;
         ActiniumRuntime.options().performance.translucencyMode = TranslucencyMode.FANCY;
         ShaderManager.enable();
@@ -114,6 +121,7 @@ class RetainedTesrGroupsGLTest extends GLStateManagerIntegrationFixture {
 
     @AfterEach
     void tearDown() {
+        routeVertexFormats(false);
         batcher.clearRetained();
         TranslucentPeel.endPass();
         TranslucentPeel.destroy();
@@ -137,6 +145,107 @@ class RetainedTesrGroupsGLTest extends GLStateManagerIntegrationFixture {
         assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
         assertPixel(CENTER, CENTER, 0, 0, 255, "opaque material color");
         assertPixel(1, 1, 0, 0, 0, "outside the quad coverage");
+    }
+
+    @Test
+    void customProgramAndLightStayImmediateUntilThePassInputsReturn() {
+        final TemplateBuffer quad = quadTemplate(0.18f);
+        final TesrMaterial lit = TesrMaterial.builder().stream().build();
+        final int program = BatchDrawDefaultsGLTest.linkProgram();
+        try {
+            queue(quad, OPAQUE_BLUE, -0.5f, 0);
+            assertTrue(batcher.hasQueuedGeometry());
+            GLSMPrograms.glUseProgram(program);
+            queue(quad, OPAQUE_BLUE, 0, 0);
+            assertFalse(batcher.hasQueuedGeometry());
+            assertEquals(program, GLSMPrograms.getActiveProgram());
+            assertPixel(SIZE / 4, CENTER, 0, 0, 255, "the pass program draws the earlier mesh");
+        } finally {
+            GLSMPrograms.glUseProgram(0);
+            GLSMPrograms.glDeleteProgram(program);
+        }
+        GLSMLighting.enableLighting();
+        GLSMLighting.enableLight(0);
+        try {
+            final long before = GLSMDraws.drawCalls;
+            queue(quad, lit, 0, 0);
+            assertTrue(GLSMDraws.drawCalls > before);
+            assertFalse(batcher.hasQueuedGeometry());
+        } finally {
+            GLSMLighting.disableLight(0);
+            GLSMLighting.disableLighting();
+        }
+        queue(quad, OPAQUE_BLUE, 0.5f, 0);
+        assertTrue(batcher.hasQueuedGeometry());
+        batcher.flush();
+        assertPixel(3 * SIZE / 4, CENTER, 0, 0, 255, "later compatible mesh");
+        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+    }
+
+    @Test
+    void beamIgnoresFogOnlyWhileDrawingAndLeavesTheNextLayerFogged() {
+        final TemplateBuffer quad = quadTemplate(0.18f);
+        final TesrMaterial beam = TesrMaterial.builder().stream().unlit().color(1, 0, 0, 1)
+            .special(TesrMaterial.SpecialRender.BEACON_BEAM).build();
+        GLSMFog.glFogi(GL11.GL_FOG_MODE, GL11.GL_LINEAR);
+        GLSMFog.glFogf(GL11.GL_FOG_START, 0);
+        GLSMFog.glFogf(GL11.GL_FOG_END, 0.1f);
+        GLSMFog.fogColor(0, 1, 0, 1);
+        GLSMFog.enableFog();
+        final List<Boolean> notifiedFog = new ArrayList<>();
+        GLSMHooks.FOG_STATE_CHANGE.addListener(event -> notifiedFog.add(GLSMFog.getFogMode().isEnabled()));
+        try {
+            queue(quad, beam, -0.5f, -0.5f);
+            queue(quad, OPAQUE_BLUE, 0.5f, -0.5f);
+            assertTrue(batcher.hasQueuedGeometry());
+            batcher.flush();
+            assertPixel(SIZE / 4, CENTER, 255, 0, 0, "unfogged beam");
+            assertPixel(3 * SIZE / 4, CENTER, 0, 255, 0, "world fog on the next mesh");
+            assertTrue(GLSMFog.getFogMode().isEnabled());
+            assertEquals(List.of(false, true), notifiedFog, "Iris sees each beam fog transition exactly once");
+        } finally {
+            GLSMFog.disableFog();
+        }
+        queue(quad, beam, 0, -0.5f);
+        assertFalse(GLSMFog.getFogMode().isEnabled(), "an immediate beam must preserve disabled fog");
+        assertPixel(CENTER, CENTER, 255, 0, 0, "immediate beam");
+        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+    }
+
+    @Test
+    void stateChangeIsolatesOnlyTheCurrentTileAndItsNestedMeshes() {
+        final TemplateBuffer quad = quadTemplate(0.18f);
+        queue(quad, OPAQUE_BLUE, -0.5f, 0);
+        batcher.beginScope();
+        BatchEligibility.begin(BatchEligibility.SAFE, GLSMDraws.drawCalls);
+        try {
+            GLSMRasterizer.enableScissorTest();
+            GLSMRasterizer.glScissor(0, 0, SIZE, SIZE);
+            assertPixel(SIZE / 4, CENTER, 0, 0, 255, "previous batch precedes the scissor change");
+            batcher.beginScope();
+            try {
+                queue(quad, OPAQUE_BLUE, 0, 0);
+                assertFalse(batcher.hasQueuedGeometry());
+                assertPixel(CENTER, CENTER, 0, 0, 255, "nested mesh uses the tile's live state");
+            } finally {
+                batcher.endScope();
+            }
+        } finally {
+            GLSMRasterizer.disableScissorTest();
+            BatchEligibility.end(BatchEligibility.SAFE, GLSMDraws.drawCalls);
+            batcher.endScope();
+        }
+        batcher.beginScope();
+        try {
+            queue(quad, OPAQUE_BLUE, 0.5f, 0);
+            assertTrue(batcher.hasQueuedGeometry(), "the next tile can batch again");
+            assertPixel(3 * SIZE / 4, CENTER, 0, 0, 0, "later mesh is still queued");
+        } finally {
+            batcher.endScope();
+        }
+        batcher.flush();
+        assertPixel(3 * SIZE / 4, CENTER, 0, 0, 255, "later mesh drawn at pass exit");
+        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
     }
 
     @Test

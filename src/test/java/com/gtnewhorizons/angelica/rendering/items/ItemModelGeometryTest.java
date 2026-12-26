@@ -1,5 +1,7 @@
 package com.gtnewhorizons.angelica.rendering.items;
 
+import com.gtnewhorizons.angelica.rendering.tesr.SharedVertexLayout;
+import com.gtnewhorizons.angelica.rendering.tesr.TemplateBuffer;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.minecraft.client.renderer.EntityRenderer;
 import net.minecraft.client.renderer.block.model.BakedQuad;
@@ -22,6 +24,7 @@ import org.junit.jupiter.api.Test;
 
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -30,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -71,6 +75,31 @@ class ItemModelGeometryTest {
         DroppedItemInstancer.clear();
         assertNotSame(first, DroppedItemInstancer.modelGeometry(model));
         assertEquals(sampled * 2, faces.queries);
+    }
+
+    @Test
+    void emittedGeometryUsesOnlyTheLiveRangeAndRetainsItsOwnCopy() {
+        final IBakedModel model = model(faces(), List.of(quad(-1, -1)));
+        final int count = 8;
+        final int size = count * SharedVertexLayout.VERTEX_INTS;
+        final int[] producer = new int[size * 2];
+        Arrays.setAll(producer, i -> i);
+        final int[] original = Arrays.copyOf(producer, size);
+        final TemplateBuffer template = DroppedItemInstancer.emittedTemplate(model, producer, count);
+
+        producer[size] = -1;
+        assertSame(template, DroppedItemInstancer.emittedTemplate(model, producer, count));
+        assertNull(DroppedItemInstancer.emittedTemplate(model, producer, count / 2));
+        for (int i = 0; i < size; i++) {
+            producer[i] ^= 1;
+            assertNull(DroppedItemInstancer.emittedTemplate(model, producer, count));
+            producer[i] ^= 1;
+        }
+        assertArrayEquals(original, template.data);
+        assertSame(template, DroppedItemInstancer.emittedTemplate(model, producer, count));
+        assertEquals(1, DroppedItemInstancer.modelGeometry(model).quads().size());
+        DroppedItemInstancer.clear();
+        assertNotSame(template, DroppedItemInstancer.emittedTemplate(model, producer, count));
     }
 
     @Test

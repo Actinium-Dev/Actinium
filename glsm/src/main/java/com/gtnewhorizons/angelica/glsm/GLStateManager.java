@@ -194,6 +194,8 @@ public class GLStateManager {
     }
 
     static void rejectExitCapture() {
+        // Commands such as texture uploads, framebuffer clears and readbacks require submission order.
+        BatchStateGuard.flushLiveDraw();
         if (ExitStateCapture.anyOpen()) ctx().exitCapture.reject();
     }
 
@@ -2927,6 +2929,7 @@ public class GLStateManager {
             public static void glClearTexImage(int texture, int level, int format, int type, ByteBuffer data) { GLSMTextures.glClearTexImage(texture, level, format, type, data); }
 
     public static void glClearTexSubImage(int texture, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type, ByteBuffer data) {
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
         DeferredTextureBinding.consume();
         recordGpuCommand(GpuCommandType.CLEAR_TEX_IMAGE, GpuCommandPhase.BEGIN, texture, level);
         RENDER_BACKEND.clearTexSubImage(texture, level, xoffset, yoffset, zoffset, width, height, depth, format, type, data);
@@ -3050,6 +3053,7 @@ public class GLStateManager {
     }
 
     public static void glCompressedTexImage2D(int target, int level, int internalFormat, int width, int height, int border, ByteBuffer pixels) {
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
         final int texture = getBoundTextureForGpuDiagnostics();
         recordGpuCommand(GpuCommandType.TEX_IMAGE_2D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         suspendPixelUnpackBuffer();
@@ -3064,6 +3068,7 @@ public class GLStateManager {
     }
 
     public static void glCompressedTexImage2D(int target, int level, int internalFormat, int width, int height, int border, int imageSize, long data) {
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
         final int texture = getBoundTextureForGpuDiagnostics();
         recordGpuCommand(GpuCommandType.TEX_IMAGE_2D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         RENDER_BACKEND.compressedTexImage2D(target, level, internalFormat, width, height, border, imageSize, data);
@@ -3112,6 +3117,7 @@ public class GLStateManager {
     }
 
     public static void glCopyTextureSubImage3D(int texture, int level, int xoffset, int yoffset, int zoffset, int x, int y, int width, int height) {
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
         recordGpuCommand(GpuCommandType.COPY_TEX_SUB_IMAGE_2D, GpuCommandPhase.BEGIN, texture, packDimensions(width, height));
         RENDER_BACKEND.copyTextureSubImage3D(texture, level, xoffset, yoffset, zoffset, x, y, width, height);
         recordGpuCommand(GpuCommandType.COPY_TEX_SUB_IMAGE_2D, GpuCommandPhase.END, texture, packDimensions(width, height));
@@ -3119,6 +3125,7 @@ public class GLStateManager {
     }
 
     public static void glGenerateTextureMipmap(int texture) {
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
         recordGpuCommand(GpuCommandType.GENERATE_MIPMAP, GpuCommandPhase.BEGIN, texture, 0);
         RENDER_BACKEND.generateTextureMipmap(texture);
         recordGpuCommand(GpuCommandType.GENERATE_MIPMAP, GpuCommandPhase.END, texture, 0);
@@ -3946,6 +3953,7 @@ public class GLStateManager {
     static final boolean FFP_WARN_ON_UNSUPPORTED = Boolean.parseBoolean(System.getProperty("angelica.ffp.warnOnUnsupported", "false"));
 
     public static void popState() {
+        BatchStateGuard.flushLiveDraw();
         final GLContextState glCtx = ctx();
         if (glCtx.attribDepth <= 0) {
             throw new IllegalStateException("Attrib stack underflow");
