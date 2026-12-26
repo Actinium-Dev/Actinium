@@ -164,6 +164,9 @@ import java.util.function.Supplier;
  * Encapsulates the compiled shader program objects for the currently loaded shaderpack.
  */
 public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, RenderTargetStateListener, TesrInstancingPipeline, PendingProgramSelection  {
+	private static final ProfilePoint VARIANT_PREWARM = new ProfilePoint("iris.variant-prewarm");
+	private static final ProfilePoint VARIANT_LINK = new ProfilePoint("iris.variant-link");
+
 	private final RenderTargets renderTargets;
 
 	@Nullable
@@ -282,7 +285,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     private final IntSet flippedAfterPrepare;
     private final IntSet flippedAfterTranslucent;
     private final Matrix3f voxelizationNormalScratch = new Matrix3f();
-    private boolean instancedVariantsCompiled;
     private boolean hasRenderedPreparePass = false;
     private GlUniformMatrix4f voxelizationModelView;
     private ChunkVoxelizationLayout voxelizationLayout;
@@ -717,6 +719,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 
         this.dhCompat = new DHCompat(this, shadowDirectives.isDhShadowEnabled().orElse(false));
+        compileVariants();
         customUniforms.optimise(realtimeSettings);
     }
 
@@ -1677,8 +1680,10 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		final String tessEval = transformed.get(PatchShaderType.TESS_EVAL);
 		final String fragment = transformed.get(PatchShaderType.FRAGMENT);
 		PatchedShaderPrinter.debugPatchedShaders(name, vertex, geometry, tessControl, tessEval, fragment);
+		final long linkToken = RenderProfiling.beginCpu(VARIANT_LINK);
 		linkingVariant = true;
 		try {
+			RenderProfiling.detail(linkToken, name);
 			final ProgramBuilder builder = ProgramBuilder.begin(name, vertex, geometry, tessControl, tessEval, fragment,
 				IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
 			wireGbufferProgram(builder, availability, shadow);
@@ -1689,6 +1694,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 			return variant;
 		} finally {
 			linkingVariant = false;
+			RenderProfiling.endCpu(linkToken);
 		}
 	}
 
@@ -1777,8 +1783,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         }
         final Pass target = isRenderingShadow ? table.match(RenderCondition.SHADOW, SHADOW_INPUTS)
             : linePass != null ? linePass : previous;
-        if (target == null || target.variantSource == null) return false;
-        final LineProgram variant = target.lineProgram(isRenderingShadow ? LineMode.WIDE : lineMode);
+        if (target == null) return false;
+        final LineProgram variant = target.lineProgram(isRenderingShadow ? LineMode.WIDE : lineMode,
+            GLSMRasterizer.clipEmulationActive());
         if (variant == null) return false;
 
         final var viewport = GLSMRasterizer.getViewportState();
@@ -1838,17 +1845,16 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
     private record LineProgram(Program program, int width, int screenSize) {}
 
-	/**
-	 * Resolves every variant the pack can produce, once. The full-compile path calls this so the
-	 * binaries are written to the pack cache; the batch host calls it before it opens a batch, when
-	 * creating a variant would otherwise happen while queued vertices wait for a bound program.
-	 */
-	public void compileInstancedVariants() {
-		if (instancedVariantsCompiled) {
-			return;
-		}
-		instancedVariantsCompiled = true;
-		forEachInstancingTarget(table, (pass, kind) -> pass.instancedVariant(kind));
+    private void compileVariants() {
+        final long prewarmToken = RenderProfiling.beginCpu(VARIANT_PREWARM);
+        try {
+            forEachInstancingTarget(table, Pass::instancedVariant);
+            if (linePass != null) linePass.lineProgram(lineMode, false);
+            final Pass shadowPass = table.match(RenderCondition.SHADOW, SHADOW_INPUTS);
+            if (shadowPass != null) shadowPass.lineProgram(LineMode.WIDE, false);
+        } finally {
+            RenderProfiling.endCpu(prewarmToken);
+        }
     }
 
     private IntSet getFlippedDuringShadow() {
@@ -3058,14 +3064,14 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         }
 
         @Nullable
-        LineProgram lineProgram(LineMode mode) {
+        LineProgram lineProgram(LineMode mode, boolean clipped) {
+            if (variantSource == null) return null;
             final String vertexSource = variantSource.getVertexSource().orElse("");
             if (mode == LineMode.WIDE && (vertexSource.contains("imageStore(")
                 || vertexSource.contains("atomic") || vertexSource.contains("buffer "))) {
                 Iris.logger.warn("Skipping wide-line shader {} because its vertex stage has side effects", variantSource.getName());
                 return null;
             }
-            final boolean clipped = GLSMRasterizer.clipEmulationActive();
             final int index = clipped ? 1 : 0;
             final int bit = 1 << index;
             if ((lineProgramsAttempted & bit) == 0) {

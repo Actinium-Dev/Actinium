@@ -68,6 +68,7 @@ import net.coderbot.iris.Iris;
 import net.coderbot.iris.celeritas.WorldRendererCompatBridge;
 import net.coderbot.iris.compat.dh.DHCompat;
 import net.coderbot.iris.debug.IrisDebugOptions;
+import net.coderbot.iris.gl.shader.StandardMacros;
 import net.coderbot.iris.pipeline.AdaptiveShadowBoundsStats;
 import net.coderbot.iris.pipeline.InstancingSupportProvider;
 import net.coderbot.iris.rendertarget.IRenderTargetExt;
@@ -114,6 +115,7 @@ public class Actinium {
             throw new IllegalStateException("Actinium includes Continuity. Remove the standalone Continuity mod from the mods directory.");
         }
         ResourcePackOptions.importContinuityOptions(Loader.instance().getConfigDir().toPath());
+        StandardMacros.setConnectedTexturesEnabledProvider(() -> ResourcePackOptions.enabled("connectedTextures"));
         TerrainPackRules.register();
         ResourcePackItemFeatures.register();
         ResourcePackColors.register();

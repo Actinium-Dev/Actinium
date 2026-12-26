@@ -36,13 +36,15 @@ import net.minecraft.entity.Entity;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 
 import java.nio.ByteBuffer;
 
-import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -367,12 +369,16 @@ class ParticleInstancingGLTest extends GLStateManagerIntegrationFixture {
         assertEquals(0, run.getVertexCount());
     }
 
-    @Test
-    void replayingOneGroupIntoTheRunReproducesTheQuad() {
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1})
+    void replayingOneGroupIntoTheRunReproducesTheQuad(int previousInstances) {
         final ParticleRenderState state = new ParticleRenderState();
-        final ByteBuffer list = MeshBuffer.ensureCapacity(null, ParticleInstancedAttribs.STRIDE, true);
-        ParticleInstancedAttribs.writeInstance(memAddress0(list), 4.0F, 5.0F, 6.0F, HALF, 0.75F, 0.5F, 0.25F, 0.125F, COLOR, LIGHT);
-        list.limit(ParticleInstancedAttribs.STRIDE);
+        final int start = previousInstances * ParticleInstancedAttribs.STRIDE;
+        final int end = start + ParticleInstancedAttribs.STRIDE;
+        final ByteBuffer list = MeshBuffer.ensureCapacity(null, end, true);
+        list.limit(end);
+        list.position(start);
+        ParticleInstancedAttribs.writeInstance(memAddress(list), 4.0F, 5.0F, 6.0F, HALF, 0.75F, 0.5F, 0.25F, 0.125F, COLOR, LIGHT);
 
         final BufferBuilder run = beginRun();
         ParticleInstancer.replayGroupAsVertices(state, list, 1, run, ROT_X, ROT_XZ, ROT_Z, ROT_YZ, ROT_XY);
