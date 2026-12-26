@@ -1155,6 +1155,50 @@ class GlesIntegrationTest {
     }
 
     @Test
+    void unpackOffsetsSurviveOneRowAndLayeredBgraConversion() {
+        int row = GLStateManager.glGenTextures();
+        int volume = GLStateManager.glGenTextures();
+        int pbo = GLSMBuffers.glGenBuffers();
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            var source = stack.ints(0x88123def, 0x43ffa25e, 0xff783915, 0x55aaccee, 0x7f087542);
+            GLSMBuffers.glBindBuffer(GL21C.GL_PIXEL_UNPACK_BUFFER, pbo);
+            GLSMBuffers.glBufferData(GL21C.GL_PIXEL_UNPACK_BUFFER, source, GL15C.GL_STREAM_DRAW);
+            int format = GL12C.GL_BGRA;
+            int type = GL12C.GL_UNSIGNED_INT_8_8_8_8_REV;
+            var result = stack.mallocInt(2);
+            GLStateManager.glBindTexture(GL11C.GL_TEXTURE_1D, row);
+            GLStateManager.glTexImage1D(GL11C.GL_TEXTURE_1D, 0, GL11C.GL_RGBA8, 2, 0, format, type, 0L);
+            GLStateManager.glTexSubImage1D(GL11C.GL_TEXTURE_1D, 0, 1, 1, format, type, 4L * Integer.BYTES);
+            GLStateManager.glGetTexImage(GL11C.GL_TEXTURE_1D, 0, format, type, result);
+            assertEquals(stack.ints(source.get(0), source.get(4)), result);
+
+            GLStateManager.glBindTexture(GL12C.GL_TEXTURE_3D, volume);
+            GLSMTextures.glPixelStorei(GL12C.GL_UNPACK_SKIP_IMAGES, 1);
+            GLSMTextures.glPixelStorei(GL12C.GL_UNPACK_IMAGE_HEIGHT, 2);
+            GLStateManager.glTexImage3D(GL12C.GL_TEXTURE_3D, 0, GL11C.GL_RGBA8, 1, 1, 2, 0, format, type, 0L);
+            GLStateManager.glGetTexImage(GL12C.GL_TEXTURE_3D, 0, format, type, result);
+            assertEquals(stack.ints(source.get(2), source.get(4)), result);
+            GLStateManager.glTexSubImage3D(GL12C.GL_TEXTURE_3D, 0, 0, 0, 1, 1, 1, 1, format, type, (long) Integer.BYTES);
+            assertThrows(IllegalArgumentException.class, () -> GLStateManager.glTexSubImage3D(GL12C.GL_TEXTURE_3D,
+                0, 0, 0, 0, 1, 1, 1, format, type, 3L * Integer.BYTES));
+            GLStateManager.glGetTexImage(GL12C.GL_TEXTURE_3D, 0, format, type, result);
+            assertEquals(stack.ints(source.get(2), source.get(3)), result);
+            assertEquals(pbo, GL11C.glGetInteger(GL21C.GL_PIXEL_UNPACK_BUFFER_BINDING));
+            assertEquals(1, GL11C.glGetInteger(GL12C.GL_UNPACK_SKIP_IMAGES));
+            assertEquals(2, GL11C.glGetInteger(GL12C.GL_UNPACK_IMAGE_HEIGHT));
+        } finally {
+            GLSMTextures.glPixelStorei(GL12C.GL_UNPACK_SKIP_IMAGES, 0);
+            GLSMTextures.glPixelStorei(GL12C.GL_UNPACK_IMAGE_HEIGHT, 0);
+            GLSMBuffers.glBindBuffer(GL21C.GL_PIXEL_UNPACK_BUFFER, 0);
+            GLSMBuffers.glDeleteBuffers(pbo);
+            GLStateManager.glBindTexture(GL12C.GL_TEXTURE_3D, 0);
+            GLStateManager.glBindTexture(GL11C.GL_TEXTURE_1D, 0);
+            GLStateManager.glDeleteTextures(volume);
+            GLStateManager.glDeleteTextures(row);
+        }
+    }
+
+    @Test
     void volumeTransfersHonorSkippedSlicesAndBufferOffsets() {
         int texture = GLSMTextures.glGenTextures();
         int pbo = GLSMBuffers.glGenBuffers();

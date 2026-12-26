@@ -316,7 +316,7 @@ public final class PixelOps {
 
     public static ByteBuffer prepareUploadBuffer(int format, int type, int dstSdlFormat, ByteBuffer src, int width, int height) {
         if (src == null) return null;
-        if (ColorUpload.supports(dstSdlFormat))
+        if (ColorUpload.supports(dstSdlFormat, format, type, null))
             return ColorUpload.convert(format, type, dstSdlFormat, 0, src, width, height, 1, false, null, null);
         if (dstSdlFormat == SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM) return prepareRgb10A2Upload(format, type, src, width, height);
         final boolean storageBgra = isBgraSdlFormat(dstSdlFormat);
@@ -329,11 +329,19 @@ public final class PixelOps {
         return src;
     }
 
+    private static boolean requiresUnpack(ByteBuffer source, ContextState.PixelStoreState store, int width, int height, int format, int type) {
+        if (store == null) return false;
+        if (source.remaining() < unpackedBytes(width, height, 1, format, type, false, store)) {
+            throw new IllegalArgumentException("Pixel unpack layout exceeds source buffer");
+        }
+        return !store.isDefault() || height > 1 && (long) width * glPixelSize(format, type) % store.unpackAlignment != 0;
+    }
+
     public static ByteBuffer prepareUploadBuffer(int format, int type, int dstSdlFormat, ByteBuffer src,
         int width, int height, ContextState.PixelStoreState ps) {
-        if (src != null && ColorUpload.supports(dstSdlFormat))
+        if (src != null && ColorUpload.supports(dstSdlFormat, format, type, ps))
             return ColorUpload.convert(format, type, dstSdlFormat, 0, src, width, height, 1, false, ps, null);
-        if (src == null || ps == null || ps.isDefault()) {
+        if (src == null || !requiresUnpack(src, ps, width, height, format, type)) {
             return prepareUploadBuffer(format, type, dstSdlFormat, src, width, height);
         }
         final int pixelBytes = glPixelSize(format, type);
@@ -362,9 +370,9 @@ public final class PixelOps {
         int width, int height, ContextState.PixelStoreState ps, NumericBuffer inputView,
         IntFunction<NumericBuffer> destination) {
         if (src == null) return null;
-        if (ColorUpload.supports(dstSdlFormat))
+        if (ColorUpload.supports(dstSdlFormat, format, type, ps))
             return ColorUpload.convert(format, type, dstSdlFormat, 0, src, width, height, 1, false, ps, destination);
-        final boolean unpack = ps != null && !ps.isDefault();
+        final boolean unpack = requiresUnpack(src, ps, width, height, format, type);
         final int channels;
         final boolean alphaOnly;
         final boolean quantize = dstSdlFormat == SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM;
@@ -426,7 +434,7 @@ public final class PixelOps {
     }
 
     public static ByteBuffer applyUnpackPixelStore(ByteBuffer src, int width, int height, int format, int type, ContextState.PixelStoreState ps) {
-        if (src == null || ps == null || ps.isDefault()) return src;
+        if (src == null || !requiresUnpack(src, ps, width, height, format, type)) return src;
         final int pixelBytes = glPixelSize(format, type);
         if (pixelBytes <= 0) return src;
         final int srcStride = alignedRowStride(ps.unpackRowLength > 0 ? ps.unpackRowLength : width, pixelBytes, ps.unpackAlignment);

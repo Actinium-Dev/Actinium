@@ -39,6 +39,56 @@ class NativeTextureStripeUploadTest {
     private static ResourceManager resources;
     private static boolean videoInitialized;
 
+    private static void releaseState(ContextState state) {
+        state.pixelUploads.close();
+        MemoryUtilities.nmemFree(state.vboBindingsAddr);
+        state.eboBinding.free();
+        state.cachedViewport.free();
+        state.cachedScissor.free();
+        state.cachedBlendColor.free();
+        state.fragSamplerBindings.free();
+        state.vertSamplerBindings.free();
+    }
+
+    @Test
+    void midFrameCopySeesTheLatestTransferWithoutFlushingUnrelatedUploads() throws InterruptedException {
+        int source = resources.genTexture();
+        int destination = resources.genTexture();
+        ContextState state = new ContextState();
+        state.deferUploads = true;
+        TransferThread transfers = new TransferThread(device, resources);
+        resources.setTransferThread(transfers);
+        try {
+            long src = resources.createTexture(source, GL11.GL_TEXTURE_2D, GL11.GL_RGBA8, 1, 1, 1, 1);
+            long dst = resources.createTexture(destination, GL11.GL_TEXTURE_2D, GL11.GL_RGBA8, 1, 1, 1, 1);
+            assertTrue(src != 0 && dst != 0, SDLError::SDL_GetError);
+            frames.beginFrame();
+            frames.frame().swapchainUnavailable = true;
+            ByteBuffer pixel = ByteBuffer.allocateDirect(Integer.BYTES);
+            assertTrue(resources.enqueueDeferredTextureUpload(state, pixel, src, 0, 0, 1, 1, 0));
+            assertTrue(resources.shouldDeferTextureUpload(state, source, src));
+            pixel.putInt(0, 0x12345678);
+            assertTrue(resources.enqueueDeferredTextureUpload(state, pixel, src, 0, 0, 1, 1, 0));
+            frames.submitMidFrame();
+            assertTrue(transfers.getSubmittedSeq() < state.frameHighestEnqueuedSeq);
+
+            TextureOps.copyTexture(resources, frames.ensureCopyPass(), src, 0, 0, 0, dst, 0, 0, 0, 1, 1);
+            frames.submitMidFrame();
+            ByteBuffer actual = ByteBuffer.allocateDirect(pixel.capacity());
+            TextureTransfers.download(device, resources, destination, 0, 0, 1, 1, 1, actual);
+            assertEquals(pixel, actual);
+        } finally {
+            if (frames.isFrameActive()) frames.endFrame();
+            transfers.awaitSubmittedUpTo(state.frameHighestEnqueuedSeq);
+            transfers.shutdown();
+            transfers.getThread().join();
+            resources.setTransferThread(null);
+            releaseState(state);
+            resources.deleteTexture(source);
+            resources.deleteTexture(destination);
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {GL11.GL_RGBA, GL12.GL_BGRA})
     void packedRevIntBufferPixelsReachTheTextureThroughTheBatchedUploadPath(int format) {
@@ -88,7 +138,7 @@ class NativeTextureStripeUploadTest {
             }
         } finally {
             if (frames.isFrameActive()) frames.endFrame();
-            state.pixelUploads.close();
+            releaseState(state);
             operations.shutdown();
             shaders.shutdown();
             resources.deleteTexture(texture);

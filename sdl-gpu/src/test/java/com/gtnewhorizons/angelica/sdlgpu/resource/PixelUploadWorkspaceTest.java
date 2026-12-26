@@ -7,6 +7,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL30;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -14,11 +15,70 @@ import java.nio.IntBuffer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8_UNORM;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
 
 class PixelUploadWorkspaceTest {
+    @Test
+    void singleChannelSlicesHonorDefaultRowAlignment() {
+        final var store = new ContextState.PixelStoreState();
+        final var meta = new ResourceManager.TextureMeta(GL12.GL_TEXTURE_3D, GL30.GL_R8,
+            SDL_GPU_TEXTUREFORMAT_R8_UNORM, 1, 1, 2, 1, 0);
+        final ByteBuffer source = MemoryUtilities.memCalloc(5);
+        try (var workspace = new PixelUploadWorkspace()) {
+            source.put(0, (byte) 11).put(4, (byte) 22);
+            ByteBuffer pixels = workspace.prepare(GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, meta, source, 1, 1, 2, true, store);
+            try {
+                assertEquals(2, pixels.remaining());
+                assertEquals(11, pixels.get(0));
+                assertEquals(22, pixels.get(1));
+            } finally {
+                workspace.release(pixels, source);
+            }
+            source.limit(4);
+            assertThrows(IllegalArgumentException.class, () -> workspace.prepare(
+                GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, meta, source, 1, 1, 2, true, store));
+        } finally {
+            MemoryUtilities.memFree(source);
+        }
+    }
+
+    @Test
+    void paddedVolumeUsesTheLastTexelAsTheBufferBoundary() {
+        final var store = new ContextState.PixelStoreState();
+        store.unpackAlignment = 8;
+        store.unpackRowLength = 3;
+        store.unpackSkipPixels = 1;
+        store.unpackSkipRows = 1;
+        store.unpackImageHeight = 3;
+        store.unpackSkipImages = 1;
+        final var meta = new ResourceManager.TextureMeta(GL12.GL_TEXTURE_3D, GL11.GL_RGBA8,
+            SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, 1, 2, 2, 1, 0);
+        final ByteBuffer source = MemoryUtilities.memCalloc(140);
+        try (var workspace = new PixelUploadWorkspace()) {
+            source.position(4);
+            source.putInt(72, 11).putInt(88, 22).putInt(120, 33).putInt(136, 44);
+            assertEquals(source.remaining(), PixelOps.unpackedBytes(1, 2, 2, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, true, store));
+            ByteBuffer pixels = workspace.prepare(GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, meta, source, 1, 2, 2, true, store);
+            try {
+                assertEquals(11, pixels.getInt(0));
+                assertEquals(22, pixels.getInt(4));
+                assertEquals(33, pixels.getInt(8));
+                assertEquals(44, pixels.getInt(12));
+            } finally {
+                workspace.release(pixels, source);
+            }
+            source.limit(source.limit() - 1);
+            assertThrows(IllegalArgumentException.class, () -> workspace.prepare(
+                GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, meta, source, 1, 2, 2, true, store));
+        } finally {
+            MemoryUtilities.memFree(source);
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {GL11.GL_RGBA, GL12.GL_BGRA})
     void nativePackedRevIntsUseWorkspaceWithoutChangingBufferMetadata(int format) {
