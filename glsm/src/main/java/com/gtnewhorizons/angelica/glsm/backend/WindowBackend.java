@@ -46,12 +46,4 @@ public interface WindowBackend {
 
     /** Processes pending window-system events without presenting a frame. */
     void pumpMessages();
-
-    /** An ordinary swap always honors the caller's request to process or skip messages. */
-    default void beforePresent(boolean processMessages) {
-        if (processMessages) pumpMessages();
-    }
-
-    /** Second pump after an uncapped swap. Platforms with a blocking pump keep their normal path. */
-    default void pumpAfterPresent() { pumpMessages(); }
 }

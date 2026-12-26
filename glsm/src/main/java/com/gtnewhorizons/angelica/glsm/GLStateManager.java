@@ -2190,9 +2190,7 @@ public class GLStateManager {
             return;
         }
         var swap = DisplaySwap.take();
-        if (swap == null && !RENDER_BACKEND.isPresentSuppressed()) {
-            RENDER_BACKEND.beforePresent(processMessages);
-        } else if (processMessages) {
+        if (processMessages) {
             RENDER_BACKEND.pumpDisplayMessages();
         }
         if (swap != null) {

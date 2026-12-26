@@ -148,16 +148,6 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     }
 
     @Override
-    public void beforePresent(boolean processMessages) {
-        WindowBackends.get().beforePresent(processMessages);
-    }
-
-    @Override
-    public void pumpAfterPresent() {
-        WindowBackends.get().pumpAfterPresent();
-    }
-
-    @Override
     public boolean isAvailable() {
         try {
             Class.forName("org.lwjgl.opengl.GL31C");
