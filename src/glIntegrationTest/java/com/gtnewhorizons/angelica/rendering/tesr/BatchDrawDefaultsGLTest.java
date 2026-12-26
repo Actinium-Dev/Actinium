@@ -59,7 +59,7 @@ class BatchDrawDefaultsGLTest extends GLStateManagerIntegrationFixture {
         assertEquals(framebuffer, GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING), "driver draw framebuffer binding");
     }
 
-    private static int linkProgram() {
+    static int linkProgram() {
         final int vertex = compile(GL20.GL_VERTEX_SHADER, """
             #version 330 core
             void main() { gl_Position = vec4(0.0); }

@@ -360,6 +360,11 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         this.portalMatrices = portalCamera ? PortalChunkRenderMatrices.capture() : null;
     }
 
+    /** Portal views use their own matrices even when rendered outside a nested world pass. */
+    public boolean isPortalCamera() {
+        return this.portalCamera;
+    }
+
     @Override
     public void setupTerrain(Viewport viewport, CameraState cameraState, int frame, boolean spectator, boolean updateChunksImmediately) {
         this.shadowPassPlayerViewport = null;

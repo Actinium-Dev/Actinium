@@ -214,11 +214,24 @@ public final class TesrBrackets {
         }
     }
 
-    /** Scopes each layer submission while preserving immediate held-block draw ordering. */
-    @SuppressWarnings("unchecked")
+    /** A layer's custom draws and state changes belong to that layer alone. */
     public static void renderLayer(LayerRenderer<?> layer, EntityLivingBase entity, float limbSwing,
                                    float limbSwingAmount, float partialTicks, float ageInTicks,
                                    float netHeadYaw, float headPitch, float scale) {
+        final boolean isolated = ModelPartBatcher.INSTANCE.entitiesActive() && BatchEligibility.insideRenderer();
+        final byte state = BatchEligibility.batchingAllowed() ? BatchEligibility.SAFE : BatchEligibility.UNKNOWN;
+        if (isolated) BatchEligibility.beginIsolated(state, GLSMDraws.drawCalls);
+        try {
+            drawLayer(layer, entity, limbSwing, limbSwingAmount, partialTicks, ageInTicks, netHeadYaw, headPitch, scale);
+        } finally {
+            if (isolated) BatchEligibility.endEntityLayer(state, GLSMDraws.drawCalls);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void drawLayer(LayerRenderer<?> layer, EntityLivingBase entity, float limbSwing,
+                                  float limbSwingAmount, float partialTicks, float ageInTicks,
+                                  float netHeadYaw, float headPitch, float scale) {
         final boolean batching = ModelPartBatcher.isBatchingActive() && BatchEligibility.batchingAllowed();
         if (batching) ModelPartBatcher.INSTANCE.beginModelSubmission();
         try {
