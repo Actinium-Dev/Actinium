@@ -56,7 +56,7 @@ public final class FinalPassInputs {
         if (index >= targets.getRenderTargetCount()) {
             throw new IllegalArgumentException("Temporal colortex" + index + " is not available in this pack");
         }
-        RenderTarget target = targets.get(index);
+        RenderTarget target = targets.getOrCreate(index);
         if (target.getWidth() != width || target.getHeight() != height) {
             throw new IllegalArgumentException("Temporal colortex" + index + " must be " + width + "x" + height
                 + ", got " + target.getWidth() + "x" + target.getHeight());
@@ -89,6 +89,7 @@ public final class FinalPassInputs {
     /** Generates levels from the image the final program will sample, including an upscaled scene. */
     public void setupMipmapping(int index) {
         RenderTarget target = targets.get(index);
+        if (target == null) return;
         if (replacement == 0 || index != inputs.scene()) {
             target.setupMipmapping(flipped.contains(index));
             return;

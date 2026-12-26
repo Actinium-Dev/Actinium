@@ -26,6 +26,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
+import static com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.STAGE_STORE;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -263,8 +264,8 @@ class SDLGPUUniformDedupTest {
             compile(manager, vertex, first);
             compile(manager, fragment, fragmentSource);
             assertGain(manager, program, 2f);
-            final var transform = ShaderStageSerializer.decodeTransform(ShaderDiskCache.get(
-                ShaderManager.transformDiskKey(first, GL20.GL_VERTEX_SHADER, null, null)));
+            final var transform = STAGE_STORE.loadTransform(
+                STAGE_STORE.transformKey(first, GL20.GL_VERTEX_SHADER, null, null));
             assertNotNull(transform);
             assertArrayEquals(new int[]{Float.floatToRawIntBits(2f)}, transform.uniformDefaults().get("gain"));
             assertTrue(transform.explicitVsInputs().contains("position"));
@@ -278,8 +279,8 @@ class SDLGPUUniformDedupTest {
             assertGain(manager, program, 2f);
 
             ShaderManager.prewarmSpirv(second, GL20.GL_VERTEX_SHADER);
-            final var cached = ShaderStageSerializer.decode(ShaderDiskCache.get(
-                ShaderManager.prewarmKey(second, GL20.GL_VERTEX_SHADER, null, null, false)));
+            final var cached = STAGE_STORE.load(
+                STAGE_STORE.prewarmKey(second, GL20.GL_VERTEX_SHADER, null, null, false), GL20.GL_VERTEX_SHADER);
             assertNotNull(cached);
             assertArrayEquals(new int[]{Float.floatToRawIntBits(3f)}, cached.uniformDefaults().get("gain"));
             ShaderManager.clearPrewarmCache();

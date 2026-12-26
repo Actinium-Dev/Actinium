@@ -6,6 +6,7 @@ import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileCache;
 import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileCache.Output;
 import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileUtil;
 import com.gtnewhorizons.angelica.spirv.patch.SpirvPatcher;
+import com.gtnewhorizons.angelica.spirv.prewarm.StorePayloads;
 import com.gtnewhorizons.angelica.spirv.reflect.SpirvReflector;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -44,7 +45,7 @@ public final class MslCrossCompile {
     private MslCrossCompile() {}
 
     private static CrossCompileCache cache(String layer, int version) {
-        return new CrossCompileCache(layer, CrossCompileUtil::spvcId,
+        return new CrossCompileCache(layer, StorePayloads::spvcId,
             (spirv, glShaderType) -> compileAtVersion(spirv, glShaderType, version));
     }
 

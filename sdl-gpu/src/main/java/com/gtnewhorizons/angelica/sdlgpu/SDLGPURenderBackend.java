@@ -97,7 +97,6 @@ import com.gtnewhorizons.angelica.spirv.link.UniformNames;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.DrawableGL;
@@ -124,6 +123,7 @@ import org.lwjgl.sdl.SDLGPU;
 import org.lwjgl.sdl.SDLTimer;
 import org.lwjgl.sdl.SDL_GPUBufferLocation;
 import org.lwjgl.sdl.SDL_GPUDepthStencilTargetInfo;
+import org.lwjgl.sdl.SDL_GPUIndexedIndirectDrawCommand;
 import org.lwjgl.sdl.SDL_GPUTextureLocation;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.Pointer;
@@ -136,7 +136,6 @@ import java.nio.ByteBuffer;
 import java.nio.DoubleBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
-import java.nio.ShortBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
@@ -188,7 +187,7 @@ import static org.lwjgl.sdl.SDLSurface.SDL_FLIP_NONE;
 import static org.lwjgl.sdl.SDLSurface.SDL_FLIP_VERTICAL;
 
 /** SDL GPU implementation of {@link RenderBackend}. */
-public class SDLGPURenderBackend extends RenderBackend {
+public class SDLGPURenderBackend extends GpuRenderBackend {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
 
     private static final ProfilePoint Z_SDL_INDIRECT_DRAW = new ProfilePoint("sdlIndirectDraw", 256);
@@ -198,10 +197,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
 
     public static Set<String> advertisedCapabilities() {
-        final Set<String> caps = new ObjectOpenHashSet<>(ADVERTISED_VERSIONS.length + ADVERTISED_EXTENSIONS.length);
-        Collections.addAll(caps, ADVERTISED_VERSIONS);
-        Collections.addAll(caps, ADVERTISED_EXTENSIONS);
-        return caps;
+        return CapabilityNames.ALL;
     }
 
     private volatile Presenter presenter;
@@ -215,7 +211,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     private String cachedRenderer;
     private String cachedVendor;
     private String cachedVersion;
-    private String cachedExtensions = "";
     private int[] cachedSwapchainFormatArray;
 
     private DebugLabels debugLabels;
@@ -494,37 +489,8 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
     }
 
-    private static final String[] ADVERTISED_EXTENSIONS = {
-        "GL_ARB_framebuffer_object", "GL_ARB_vertex_array_object", "GL_ARB_vertex_buffer_object",
-        "GL_ARB_vertex_shader", "GL_ARB_fragment_shader", "GL_ARB_shader_objects",
-        "GL_ARB_shading_language_100", "GL_ARB_texture_non_power_of_two", "GL_ARB_multitexture",
-        "GL_ARB_sampler_objects", "GL_ARB_uniform_buffer_object", "GL_ARB_map_buffer_range",
-        "GL_ARB_copy_buffer", "GL_ARB_copy_image", "GL_ARB_blend_func_extended", "GL_ARB_explicit_attrib_location",
-        "GL_ARB_texture_storage", "GL_ARB_texture_swizzle", "GL_ARB_depth_clamp",
-        "GL_ARB_seamless_cube_map", "GL_ARB_sync",
-        "GL_ARB_draw_elements_base_vertex", "GL_ARB_instanced_arrays", "GL_ARB_draw_instanced",
-        "GL_ARB_provoking_vertex", "GL_ARB_compute_shader", "GL_ARB_shader_storage_buffer_object",
-        "GL_ARB_shader_image_load_store", "GL_ARB_buffer_storage", "GL_ARB_clear_texture",
-        "GL_ARB_clear_buffer_object",
-        "GL_EXT_framebuffer_object", "GL_EXT_framebuffer_blit", "GL_EXT_framebuffer_multisample",
-        "GL_EXT_framebuffer_sRGB", "GL_EXT_texture_filter_anisotropic",
-        "GL_EXT_texture_compression_s3tc", "GL_EXT_blend_func_separate",
-        "GL_EXT_blend_equation_separate", "GL_EXT_texture_sRGB", "GL_EXT_shader_image_load_store",
-        "GL_EXT_gpu_shader4", "GL_KHR_debug",
-    };
-
-    private static final String[] ADVERTISED_VERSIONS = {
-        "OpenGL11", "OpenGL12", "OpenGL13", "OpenGL14", "OpenGL15",
-        "OpenGL20", "OpenGL21",
-        "OpenGL30", "OpenGL31", "OpenGL32", "OpenGL33",
-        "OpenGL40", "OpenGL41", "OpenGL42", "OpenGL43", "OpenGL44", "OpenGL45", "OpenGL46",
-    };
-
-
     private void populateGLCapabilities() {
-        final Set<String> caps = advertisedCapabilities();
-        SDLHostHooks.installCapabilities(caps);
-        cachedExtensions = String.join(" ", ADVERTISED_EXTENSIONS);
+        SDLHostHooks.installCapabilities(advertisedCapabilities());
 
         LOG.info("Populated GL capabilities for SDL GPU backend");
     }
@@ -752,8 +718,6 @@ public class SDLGPURenderBackend extends RenderBackend {
         return true;
     }
 
-    @Override public boolean isOpenGL() { return false; }
-    @Override public boolean requiresSpirvShaders() { return true; }
     @Override public boolean requiresSamplerAliasDedup() { return true; }
     @Override public boolean requiresClipDistanceMask() { return true; }
     @Override public boolean supportsGraphicsStageStorageWrites() { return false; }
@@ -761,7 +725,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override public boolean supportsIntegerTextureSampling() { return false; }
     @Override public boolean supportsTessellationShaders() { return false; }
     @Override public List<String> shaderPackMacros() { return List.of("IS_ANGELICA_SDLGPU"); }
-    @Override public boolean hidesMacOsFromShaderPacks() { return true; }
     @Override public boolean prefersUnorderedBufferWrites() { return true; }
 
     @Override
@@ -792,11 +755,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     public GpuCubeInstances createGpuCubeInstances() {
         return new SdlGpuCubeInstancesImpl(this, computeBinder, resourceManager, frameManager, SDLGPURenderBackend::s,
             this::onBufferContentsWritten, this::deleteBuffer, InstanceUploadBuffer.DEFAULT_CAPACITY, device.getDriverName());
-    }
-
-    @Override
-    public int getMinGLSLVersion() {
-        return 460;
     }
 
     @Override
@@ -1841,15 +1799,26 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     private long prepareIndexedDrawBind(ContextState st, int mode, int type, String opName) {
+        return prepareIndexedDrawBind(st, mode, type, opName, st.primitiveRestartEnabled);
+    }
+
+    private long prepareIndexedDrawBind(ContextState st, int mode, int type, String opName, boolean splitAtRestart) {
         if (st.rasterizerDiscard) return 0;
         prepareVertexWrites(st);
-        if (!drawDispatch.prepareIndexedDraw(st, mode, type)) return 0;
         final int ebo = st.currentVao.elementBuffer;
         final long eboHandle = resourceManager.getBufferHandle(ebo);
         if (eboHandle == 0) {
             LOG.warn("{}: EBO {} has no GPU handle, skipping draw", opName, ebo);
             return 0;
         }
+        if (splitAtRestart && frameManager.isFrameActive()) {
+            // GPU writes invalidate the split positions. Read them back before opening the render pass.
+            drainMappedWrites(st, ebo);
+            if (!resourceManager.hasEboShadow(ebo)) {
+                downloadIndexShadow(ebo, eboHandle, Math.toIntExact(resourceManager.getBufferSize(ebo)));
+            }
+        }
+        if (!drawDispatch.prepareIndexedDraw(st, mode, type)) return 0;
         final long rp = frameManager.getRenderPass();
         drawDispatch.bindIndexBufferIfChanged(st, rp, eboHandle, FormatMap.mapIndexElementSize(type), 0);
         return rp;
@@ -1868,14 +1837,18 @@ public class SDLGPURenderBackend extends RenderBackend {
             }
             return;
         }
-        final long rp = prepareIndexedDrawBind(st, mode, type, "multiDrawElementsBaseVertex");
-        if (rp == 0) return;
+        long rp = 0;
         final int elementSize = FormatMap.indexElementSize(type);
         final int ebo = st.currentVao.elementBuffer;
         for (int i = 0; i < drawcount; i++) {
             final long offset = (long) i * Integer.BYTES;
             final int count = MemoryUtilities.memGetInt(pCount + offset);
             if (count <= 0) continue;
+            // An emulated logic op samples a copy of the destination taken when the pass is prepared.
+            if (rp == 0 || st.activeLogicOpVariant != null) {
+                rp = prepareIndexedDrawBind(st, mode, type, "multiDrawElementsBaseVertex");
+                if (rp == 0) return;
+            }
             final long indices = MemoryUtilities.memGetAddress(pIndices + (long) i * Pointer.POINTER_SIZE);
             final int firstIndex = (int) (indices / elementSize);
             final int baseVertex = MemoryUtilities.memGetInt(pBaseVertex + offset);
@@ -1887,32 +1860,42 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void multiDrawElementsIndirect(int mode, int type, long indirect, int drawcount, int stride) {
-        final ContextState cs = s();
         if (drawcount <= 0) return;
-        if (hasGeometry(cs)) {
-            drawGeometryIndirect(cs, mode, type, indirect, drawcount, stride);
+        final ContextState st = s();
+        if (hasGeometry(st)) {
+            drawGeometryIndirect(st, mode, type, indirect, drawcount, stride);
             return;
         }
+        if (stride < 0 || (stride & 3) != 0)
+            throw new IllegalArgumentException("Indirect draw stride must be a nonnegative multiple of four");
         long sdlIndirectDrawToken1 = RenderProfiling.beginCpu(Z_SDL_INDIRECT_DRAW);
         try {
-            final ContextState st = cs;
-            final long rp = prepareIndexedDrawBind(st, mode, type, "multiDrawElementsIndirect");
+            long rp = prepareIndexedDrawBind(st, mode, type, "multiDrawElementsIndirect", false);
             if (rp == 0) return;
             final long indirectHandle = resourceManager.getBufferHandle(st.boundIndirectBuffer);
             if (indirectHandle == 0) {
                 LOG.warn("multiDrawElementsIndirect: indirect buffer {} has no GPU handle", st.boundIndirectBuffer);
                 return;
             }
-            if (stride != 0 && stride != 20) {
-                LOG.warn("multiDrawElementsIndirect: non-standard stride {} (expected 0 or 20)", stride);
-            }
-            if (cs.primitiveRestartEnabled) {
+            if (st.primitiveRestartEnabled) {
                 LOG.warn("multiDrawElementsIndirect with primitive restart is not supported on the SDL backend; "
                     + "sentinel indices in the EBO will be drawn as regular indices.");
             }
             drawCapture.indirect(st, mode, type, indirect, drawcount, stride);
-            SDL_DrawGPUIndexedPrimitivesIndirect(rp, indirectHandle, (int) indirect, drawcount);
             st.frameUses.add(indirectHandle);
+            final int commandStride = stride == 0 ? SDL_GPUIndexedIndirectDrawCommand.SIZEOF : stride;
+            if (st.activeLogicOpVariant == null && commandStride == SDL_GPUIndexedIndirectDrawCommand.SIZEOF) {
+                SDL_DrawGPUIndexedPrimitivesIndirect(rp, indirectHandle, (int) indirect, drawcount);
+            } else {
+                for (int i = 0; i < drawcount; i++) {
+                    if (i > 0 && st.activeLogicOpVariant != null) {
+                        rp = prepareIndexedDrawBind(st, mode, type, "multiDrawElementsIndirect", false);
+                        if (rp == 0) break;
+                    }
+                    final int offset = (int) (indirect + (long) i * commandStride);
+                    SDL_DrawGPUIndexedPrimitivesIndirect(rp, indirectHandle, offset, 1);
+                }
+            }
             if (st.boundProgramObj != null && st.boundProgramObj.vertexWriteReplay != null)
                 vertexWriteReplayer.noteIndirectDraw();
         } finally {
@@ -2075,13 +2058,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     @Override
-    public void genTextures(IntBuffer textures) {
-        for (int i = 0; i < textures.remaining(); i++) {
-            textures.put(textures.position() + i, resourceManager.genTexture());
-        }
-    }
-
-    @Override
     public void deleteTextures(int texture) {
         textureOps.clearPendingMipGen(texture);
         fboClearTracker.scrubPendingClearsForTexture(s(), texture);
@@ -2237,21 +2213,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     @Override
-    public void texImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, DoubleBuffer pixels) {
-        texImage2D(target, level, internalFormat, width, height, border, format, type, pixels != null ? MemoryUtilities.memByteBuffer(pixels) : (ByteBuffer) null);
-    }
-
-    @Override
-    public void texImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, FloatBuffer pixels) {
-        texImage2D(target, level, internalFormat, width, height, border, format, type, pixels != null ? MemoryUtilities.memByteBuffer(pixels) : (ByteBuffer) null);
-    }
-
-    @Override
-    public void texImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, IntBuffer pixels) {
-        texImage2D(target, level, internalFormat, width, height, border, format, type, pixels != null ? MemoryUtilities.memByteBuffer(pixels) : (ByteBuffer) null);
-    }
-
-    @Override
     public void texImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, ByteBuffer pixels) {
         final ContextState st = s();
         if (isProxyTarget(target)) {
@@ -2280,11 +2241,6 @@ public class SDLGPURenderBackend extends RenderBackend {
             st.pixelUploads.release(prepped, pixels);
         }
         textureOps.trackMipUploadForTexture(glId, level, meta.levels());
-    }
-
-    @Override
-    public void texImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, IntBuffer pixels) {
-        texImage3D(target, level, internalFormat, width, height, depth, border, format, type, pixels != null ? MemoryUtilities.memByteBuffer(pixels) : (ByteBuffer) null);
     }
 
     @Override
@@ -2344,12 +2300,6 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int glId = boundTextureFor(st, target);
         if (glId == 0 || pixels == null) return;
         textureOps.uploadTextureRegion(st, glId, resourceManager.getTextureMeta(glId), resourceManager.getTextureHandle(glId), pixels, xoffset, yoffset, width, height, level, format, type);
-    }
-
-    @Override
-    public void texSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, IntBuffer pixels) {
-        if (pixels != null)
-            texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, MemoryUtilities.memByteBuffer(pixels));
     }
 
     @Override
@@ -3327,11 +3277,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     @Override
-    public int getDebugMessageLog(int count, IntBuffer sources, IntBuffer types, IntBuffer ids, IntBuffer severities, IntBuffer lengths, ByteBuffer messageLog) {
-        return DebugMessageRelay.drain(count, sources, types, ids, severities, lengths, messageLog);
-    }
-
-    @Override
     public void objectLabel(int identifier, int name, CharSequence label) {
         debugLabels.objectLabel(identifier, name, label);
     }
@@ -3961,8 +3906,8 @@ public class SDLGPURenderBackend extends RenderBackend {
                 case GL31.GL_UNIFORM_BUFFER -> {
                     final ContextState st = cs;
                     st.boundUboByIndex[index] = buffer;
-                    st.uboRangeOffset[index] = (int) offset;
-                    st.uboRangeSize[index] = (int) size;
+                    st.uboRangeOffset[index] = buffer == 0 ? 0 : (int) offset;
+                    st.uboRangeSize[index] = buffer == 0 ? 0 : (int) size;
                     st.uboRangeGen++;
                 }
                 case GL43.GL_SHADER_STORAGE_BUFFER -> {
@@ -4001,22 +3946,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     @Override
-    public long getInteger64Indexed(int pname, int index) {
-        final ContextState state = s();
-        if (isVertexBindingQuery(pname)) return vertexBindingParam(state, pname, index);
-        if (index < 0 || index >= ContextState.MAX_INDEXED_BUFFERS) {
-            throw new IllegalArgumentException("Indexed buffer slot out of range: " + index);
-        }
-        return switch (pname) {
-            case GL43.GL_SHADER_STORAGE_BUFFER_START -> state.ssboRangeOffset[index];
-            case GL43.GL_SHADER_STORAGE_BUFFER_SIZE -> state.ssboRangeSize[index];
-            case GL31.GL_UNIFORM_BUFFER_START -> Integer.toUnsignedLong(state.uboRangeOffset[index]);
-            case GL31.GL_UNIFORM_BUFFER_SIZE -> Integer.toUnsignedLong(state.uboRangeSize[index]);
-            default -> getIntegerIndexed(pname, index);
-        };
-    }
-
-    @Override
     public float getFloatIndexed(int pname, int index) {
         return (float) getDoubleIndexed(pname, index);
     }
@@ -4033,18 +3962,36 @@ public class SDLGPURenderBackend extends RenderBackend {
                 requireViewportZero(index);
                 yield s().viewportDepthNear;
             }
-            default -> getIntegerIndexed(pname, index);
+            default -> getInteger64Indexed(pname, index);
         };
     }
 
     @Override
     public int getIntegerIndexed(int pname, int index) {
+        final long value = getInteger64Indexed(pname, index);
+        return pname == GL43.GL_VERTEX_BINDING_OFFSET ? (int) Math.min(value, Integer.MAX_VALUE) : (int) value;
+    }
+
+    @Override
+    public long getInteger64Indexed(int pname, int index) {
         final ContextState cs = s();
-        if (isVertexBindingQuery(pname)) {
-            final long value = vertexBindingParam(cs, pname, index);
-            return pname == GL43.GL_VERTEX_BINDING_OFFSET ? (int) Math.min(value, Integer.MAX_VALUE) : (int) value;
+        if (isVertexBindingQuery(pname)) return vertexBindingParam(cs, pname, index);
+        if (index < 0 || index >= ContextState.MAX_INDEXED_BUFFERS) {
+            throw new IllegalArgumentException("Indexed buffer slot out of range: " + index);
         }
-        if (index < 0 || index >= ContextState.MAX_IMAGE_UNITS) return unknownGetInteger(pname);
+        return switch (pname) {
+            case GL43.GL_SHADER_STORAGE_BUFFER_BINDING -> cs.boundSsboByIndex[index];
+            case GL43.GL_SHADER_STORAGE_BUFFER_START -> cs.ssboRangeOffset[index];
+            case GL43.GL_SHADER_STORAGE_BUFFER_SIZE -> cs.ssboRangeSize[index];
+            case GL31.GL_UNIFORM_BUFFER_BINDING -> cs.boundUboByIndex[index];
+            case GL31.GL_UNIFORM_BUFFER_START -> Integer.toUnsignedLong(cs.uboRangeOffset[index]);
+            case GL31.GL_UNIFORM_BUFFER_SIZE -> Integer.toUnsignedLong(cs.uboRangeSize[index]);
+            default -> indexedState(cs, pname, index);
+        };
+    }
+
+    private int indexedState(ContextState cs, int pname, int index) {
+        if (index >= ContextState.MAX_IMAGE_UNITS) return unknownGetInteger(pname);
         return switch (pname) {
             case GL11.GL_BLEND, GL11.GL_SCISSOR_TEST -> isEnabledIndexed(pname, index) ? GL11.GL_TRUE : GL11.GL_FALSE;
             case GL11.GL_COLOR_WRITEMASK -> {
@@ -4196,26 +4143,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
 
-    @Override
-    public void bufferData(int target, FloatBuffer data, int usage) {
-        if (data != null) bufferData(target, MemoryUtilities.memByteBuffer(data), usage);
-    }
-
-    @Override
-    public void bufferData(int target, ShortBuffer data, int usage) {
-        if (data != null) bufferData(target, MemoryUtilities.memByteBuffer(data), usage);
-    }
-
-    @Override
-    public void bufferData(int target, IntBuffer data, int usage) {
-        if (data != null) bufferData(target, MemoryUtilities.memByteBuffer(data), usage);
-    }
-
-    @Override
-    public void bufferData(int target, DoubleBuffer data, int usage) {
-        if (data != null) bufferData(target, MemoryUtilities.memByteBuffer(data), usage);
-    }
-
     private static final int STACK_PRIM_BYTES_MAX = 64 * 1024;
 
     @Override
@@ -4305,26 +4232,6 @@ public class SDLGPURenderBackend extends RenderBackend {
             onBufferContentsWritten(glId);
             if (unpack) resourceManager.stagePixelUnpackWrite(glId, offset, data, previous);
         }
-    }
-
-    @Override
-    public void bufferSubData(int target, long offset, ShortBuffer data) {
-        if (data != null) bufferSubData(target, offset, MemoryUtilities.memByteBuffer(data));
-    }
-
-    @Override
-    public void bufferSubData(int target, long offset, IntBuffer data) {
-        if (data != null) bufferSubData(target, offset, MemoryUtilities.memByteBuffer(data));
-    }
-
-    @Override
-    public void bufferSubData(int target, long offset, FloatBuffer data) {
-        if (data != null) bufferSubData(target, offset, MemoryUtilities.memByteBuffer(data));
-    }
-
-    @Override
-    public void bufferSubData(int target, long offset, DoubleBuffer data) {
-        if (data != null) bufferSubData(target, offset, MemoryUtilities.memByteBuffer(data));
     }
 
     @Override
@@ -4538,24 +4445,28 @@ public class SDLGPURenderBackend extends RenderBackend {
             if (resourceManager.isEboShadowWanted(glId)) {
                 final long fullSize = resourceManager.getBufferSize(glId);
                 if (fullSize > 0 && fullSize <= Integer.MAX_VALUE && offset >= 0 && offset <= fullSize - rem) {
-                    final ByteBuffer full = MemoryUtilities.memAlloc((int) fullSize);
-                    try {
-                        downloadBufferBlocking(handle, 0, (int) fullSize, full);
-                        if (!full.hasRemaining()) {
-                            full.flip();
-                            resourceManager.mirrorEboShadowFull(glId, full);
-                            serveFromShadow(full, (int) offset, dst, rem);
-                            return true;
-                        }
-                    } finally {
-                        MemoryUtilities.memFree(full);
-                    }
+                    final ByteBuffer full = downloadIndexShadow(glId, handle, (int) fullSize);
+                    serveFromShadow(full, (int) offset, dst, rem);
+                    return true;
                 }
             } else {
                 resourceManager.markEboShadowWanted(glId);
             }
         }
         return false;
+    }
+
+    private ByteBuffer downloadIndexShadow(int buffer, long handle, int size) {
+        final ByteBuffer shadow = MemoryUtilities.memAlloc(size);
+        try {
+            downloadBufferBlocking(handle, 0, size, shadow);
+            if (shadow.hasRemaining()) throw new IllegalStateException("Incomplete index buffer read for " + buffer);
+            resourceManager.adoptIndexShadow(buffer, handle, shadow.flip());
+            return shadow;
+        } catch (RuntimeException | Error failure) {
+            MemoryUtilities.memFree(shadow);
+            throw failure;
+        }
     }
 
     @Override
@@ -4698,26 +4609,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     @Override
-    public void getBufferSubData(int target, long offset, ShortBuffer data) {
-        getBufferSubData(target, offset, MemoryUtilities.memByteBuffer(data));
-    }
-
-    @Override
-    public void getBufferSubData(int target, long offset, IntBuffer data) {
-        getBufferSubData(target, offset, MemoryUtilities.memByteBuffer(data));
-    }
-
-    @Override
-    public void getBufferSubData(int target, long offset, FloatBuffer data) {
-        getBufferSubData(target, offset, MemoryUtilities.memByteBuffer(data));
-    }
-
-    @Override
-    public void getBufferSubData(int target, long offset, DoubleBuffer data) {
-        getBufferSubData(target, offset, MemoryUtilities.memByteBuffer(data));
-    }
-
-    @Override
     public int getBufferParameteri(int target, int pname) {
         if (BufferParams.isUnknownPname(pname)) {
             GLStateManager.LOGGER.warn("getBufferParameteri: unsupported pname 0x{} on target 0x{}",
@@ -4792,11 +4683,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     private final AtomicInteger nextQueryId = new AtomicInteger(1);
-
-    @Override
-    public void genQueries(IntBuffer ids) {
-        for (int i = ids.position(); i < ids.limit(); i++) ids.put(i, nextQueryId.getAndIncrement());
-    }
 
     @Override
     public int genQueries() {
@@ -5118,14 +5004,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     @Override
-    public void textureImage2DEXT(int texture, int target, int level, int internalformat, int width, int height, int border, int format, int type, IntBuffer pixels) {
-        if (pixels != null)
-            textureImage2DEXT(texture, target, level, internalformat, width, height, border, format, type, MemoryUtilities.memByteBuffer(pixels));
-        else
-            textureImage2DEXT(texture, target, level, internalformat, width, height, border, format, type, (ByteBuffer) null);
-    }
-
-    @Override
     public void textureSubImage2D(int texture, int level, int xoffset, int yoffset, int width, int height, int format, int type, ByteBuffer pixels) {
         if (texture == 0 || pixels == null) return;
         if (resourceManager.textureTarget(texture) == GL30.GL_TEXTURE_1D_ARRAY) {
@@ -5135,12 +5013,6 @@ public class SDLGPURenderBackend extends RenderBackend {
         textureOps.uploadTextureRegion(s(), texture, resourceManager.getTextureMeta(texture),
             resourceManager.getTextureHandle(texture),
             pixels, xoffset, yoffset, width, height, level, format, type);
-    }
-
-    @Override
-    public void textureSubImage2D(int texture, int level, int xoffset, int yoffset, int width, int height, int format, int type, IntBuffer pixels) {
-        if (pixels != null)
-            textureSubImage2D(texture, level, xoffset, yoffset, width, height, format, type, MemoryUtilities.memByteBuffer(pixels));
     }
 
     @Override
@@ -5354,11 +5226,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     @Override
-    public void namedBufferData(int buffer, FloatBuffer data, int usage) {
-        if (data != null) namedBufferData(buffer, MemoryUtilities.memByteBuffer(data), usage);
-    }
-
-    @Override
     public void namedBufferSubData(int buffer, long offset, ByteBuffer data) {
         if (buffer == 0 || data == null) return;
         writeSubData(s(), namedStoreTarget(buffer), buffer, offset, data);
@@ -5470,6 +5337,8 @@ public class SDLGPURenderBackend extends RenderBackend {
             case GL32.GL_MAX_SAMPLE_MASK_WORDS -> 1;
             case GL30.GL_MAX_COLOR_ATTACHMENTS -> 8;
             case GL15.GL_ARRAY_BUFFER_BINDING -> cs.boundArrayBuffer;
+            case GL21.GL_PIXEL_PACK_BUFFER_BINDING -> cs.boundPixelPackBuffer;
+            case GL21.GL_PIXEL_UNPACK_BUFFER_BINDING -> cs.boundPixelUnpackBuffer;
             case GL31.GL_UNIFORM_BUFFER_BINDING -> cs.boundUniformBuffer;
             case GL43.GL_SHADER_STORAGE_BUFFER_BINDING -> cs.boundSSBO;
             case GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING -> cs.currentVao.elementBuffer;
@@ -5477,11 +5346,12 @@ public class SDLGPURenderBackend extends RenderBackend {
             case GL32.GL_CONTEXT_PROFILE_MASK -> GL32.GL_CONTEXT_CORE_PROFILE_BIT;
             case GL30.GL_MAJOR_VERSION -> 4;
             case GL30.GL_MINOR_VERSION -> 6;
-            case GL30.GL_NUM_EXTENSIONS -> ADVERTISED_EXTENSIONS.length;
-            case GL42.GL_MAX_IMAGE_UNITS -> 8;
+            case GL30.GL_NUM_EXTENSIONS -> CapabilityNames.EXTENSIONS.size();
+            case GL42.GL_MAX_IMAGE_UNITS -> ContextState.MAX_IMAGE_UNITS;
             case GL31.GL_MAX_UNIFORM_BUFFER_BINDINGS, GL42.GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS -> ContextState.MAX_INDEXED_BUFFERS;
             case GL30.GL_MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS -> 4;
             case GL31.GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, GL43.GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT -> Integer.BYTES;
+            case GL11.GL_LOGIC_OP_MODE -> cs.logicOpMode;
             case GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS -> 13;
             case GL43.GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS, GL43.GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS ->
                 ContextState.MAX_STORAGE_BUFFERS_PER_STAGE;
@@ -5599,6 +5469,8 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public float getFloat(int pname) {
         return switch (pname) {
+            case GL11.GL_POLYGON_OFFSET_FACTOR -> s().pipeline.depthBiasSlopeFactor;
+            case GL11.GL_POLYGON_OFFSET_UNITS -> s().pipeline.depthBiasConstant / DEPTH_BIAS_PER_OFFSET_UNIT;
             case GL11.GL_LINE_WIDTH -> 1.0f;
             case GL11.GL_POINT_SIZE -> 1.0f;
             case EXTTextureFilterAnisotropic.GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT -> MAX_ANISOTROPY;
@@ -5652,14 +5524,14 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (pname == GL11.GL_VENDOR) return cachedVendor;
         if (pname == GL11.GL_VERSION) return cachedVersion;
         if (pname == GL20.GL_SHADING_LANGUAGE_VERSION) return "4.60";
-        if (pname == GL11.GL_EXTENSIONS) return cachedExtensions;
+        if (pname == GL11.GL_EXTENSIONS) return CapabilityNames.EXTENSION_STRING;
         return "";
     }
 
     @Override
     public String getStringi(int name, int index) {
-        if (name == GL11.GL_EXTENSIONS && index >= 0 && index < ADVERTISED_EXTENSIONS.length) {
-            return ADVERTISED_EXTENSIONS[index];
+        if (name == GL11.GL_EXTENSIONS && index >= 0 && index < CapabilityNames.EXTENSIONS.size()) {
+            return CapabilityNames.EXTENSIONS.get(index);
         }
         return "";
     }

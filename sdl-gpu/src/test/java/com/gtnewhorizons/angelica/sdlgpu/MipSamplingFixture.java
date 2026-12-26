@@ -1,15 +1,7 @@
 package com.gtnewhorizons.angelica.sdlgpu;
 
-import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
-import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
-import com.gtnewhorizons.angelica.glsm.backend.RenderBackendCandidates;
-import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.TestInstance;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -18,46 +10,17 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL43;
-import org.lwjgl.sdl.SDLInit;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertSame;
 
-@Tag("sdl-gpu-device")
-@TestInstance(TestInstance.Lifecycle.PER_CLASS)
-abstract class MipSamplingFixture {
-    SDLGPURenderBackend backend;
+abstract class MipSamplingFixture extends SdlDeviceFixture {
     private final List<Integer> textures = new ArrayList<>();
     private final List<Integer> programs = new ArrayList<>();
     private int fbo, vao, vbo;
-
-    @BeforeAll
-    void startDevice() {
-        SdlTestDevice.create();
-        ClientRenderThread.bind(Thread.currentThread());
-        GLSMConfig.sdlGpuPresenterThread = false;
-        backend = new SDLGPURenderBackend() {
-            @Override public boolean isAvailable() { return true; }
-        };
-        RenderBackendCandidates.register(() -> backend);
-        assertSame(backend, BackendManager.RENDER_BACKEND);
-        backend.onPostWindowCreate(0);
-        backend.init();
-    }
-
-    @AfterAll
-    void stopDevice() {
-        try {
-            if (backend != null) backend.shutdown();
-        } finally {
-            ClientRenderThread.bind(null);
-            SDLInit.SDL_QuitSubSystem(SDLInit.SDL_INIT_VIDEO);
-        }
-    }
 
     @BeforeEach
     void beginFrame() {

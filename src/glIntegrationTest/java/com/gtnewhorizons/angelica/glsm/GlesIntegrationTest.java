@@ -1047,24 +1047,69 @@ class GlesIntegrationTest {
     }
 
     @Test
+    void lateColorAllocationClearsBothSidesOutsideScissorAndRestoresBindings() {
+        var directives = PackDirectivesFixtures.colortex0();
+        var format = DepthBufferFormat.DEPTH24;
+        var depth = new DepthTexture(SIZE, SIZE, format);
+        var targets = new RenderTargets(SIZE, SIZE, depth.getTextureId(), 0, format,
+            directives.getRenderTargetDirectives().getRenderTargetSettings(), directives);
+        var probe = new GlFramebuffer();
+        GLSMAttribStack.glPushAttrib(GL11.GL_FOG_BIT);
+        try {
+            targets.onFullClear();
+            clearTarget();
+            GLSMFog.fogColor(0, 1, 0, 0);
+            GLSMTextures.glBindTexture(GL11C.GL_TEXTURE_2D, depth.getTextureId());
+            GLSMRasterizer.glScissor(0, 0, 1, 1);
+            GLSMRasterizer.enableScissorTest();
+            GLSMBlend.glColorMask(false, false, false, false);
+            var target = targets.getOrCreate(0);
+            assertNotEquals(target.getMainTexture(), target.getAltTexture());
+            assertEquals(framebuffer, GL11C.glGetInteger(GL30C.GL_READ_FRAMEBUFFER_BINDING));
+            assertEquals(framebuffer, GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING));
+            assertEquals(depth.getTextureId(), GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D));
+            assertTrue(GL11C.glIsEnabled(GL11C.GL_SCISSOR_TEST));
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                var mask = stack.malloc(4);
+                GL11C.glGetBooleanv(GL11C.GL_COLOR_WRITEMASK, mask);
+                for (int i = 0; i < 4; i++) assertEquals(0, mask.get(i));
+            }
+            for (int texture : new int[]{target.getMainTexture(), target.getAltTexture()}) {
+                probe.addColorAttachment(0, texture);
+                assertTrue(probe.isComplete());
+                assertEquals(0x00ff00ff, readPixel(SIZE - 1, SIZE - 1), "colortex0 uses opaque fog color");
+            }
+        } finally {
+            GLSMAttribStack.glPopAttrib();
+            GLSMBlend.glColorMask(true, true, true, true);
+            GLSMRasterizer.disableScissorTest();
+            GLSMTextures.glBindTexture(GL11C.GL_TEXTURE_2D, 0);
+            GLSMFramebuffer.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, framebuffer);
+            probe.destroy();
+            targets.destroy();
+            depth.destroy();
+        }
+    }
+
+    @Test
     void computeWritesFollowRenderTargetFlipsAndResizedFramebufferAttachments() {
         var sources = Map.of(
             "/composite.vsh", FULLSCREEN_VERTEX,
             "/composite.fsh", """
                 #version 430 core
-                const int colortex0Format = RG16F;
+                const int colortex4Format = RG16F;
                 void main() {}
                 """,
             "/setup.csh", """
                 #version 430 core
                 layout(local_size_x = 1) in;
-                coherent uniform image2D colorimg0;
+                coherent uniform image2D colorimg4;
                 layout(rgba8) writeonly uniform image2D sourceImage;
                 void main() {
                     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-                    imageStore(colorimg0, p, vec4(0.0, 1.0, 1.0, 0.0));
+                    imageStore(colorimg4, p, vec4(0.0, 1.0, 1.0, 0.0));
                     memoryBarrierImage();
-                    imageStore(sourceImage, p, imageLoad(colorimg0, p));
+                    imageStore(sourceImage, p, imageLoad(colorimg4, p));
                 }
                 """);
         var pack = mock(ShaderPack.class, withSettings().mockMaker(MockMakers.SUBCLASS));
@@ -1073,37 +1118,47 @@ class GlesIntegrationTest {
         var directives = programs.getPackDirectives();
         var format = DepthBufferFormat.DEPTH24_STENCIL8;
         var depth = new DepthTexture(SIZE, SIZE, format);
-        var resizedDepth = new DepthTexture(SIZE + 3, SIZE - 5, format);
+        int resizedWidth = SIZE + 3;
+        int resizedHeight = SIZE - 5;
+        var resizedDepth = new DepthTexture(resizedWidth, resizedHeight, format);
         var targets = new RenderTargets(SIZE, SIZE, depth.getTextureId(), 0, format,
             directives.getRenderTargetDirectives().getRenderTargetSettings(), directives);
-        var main = targets.createFramebufferWritingToMain(new int[] {0});
-        var alt = targets.createFramebufferWritingToAlt(new int[] {0});
         var inputRead = new GlFramebuffer();
         var flipped = new IntOpenHashSet();
         var input = new GlImage.Relative("sourceImage", null, InternalTextureFormat.RGBA8.getPixelFormat(),
             InternalTextureFormat.RGBA8, PixelType.UNSIGNED_BYTE, true, 1.0f, 1.0f, SIZE, SIZE);
         var source = TransformPatcher.patchCompute(programs.getSetup()[0], TextureStage.SETUP, null, targets);
+        assertEquals(InternalTextureFormat.RGBA16F, targets.getFormat(4));
+        assertEquals(0, targets.getCreatedTargetCount(), "Compute translation only needs the GLES storage format");
         var builder = ProgramBuilder.beginCompute("color_write", source, IntSets.EMPTY_SET);
         builder.addTextureImage(input::getId, input.getInternalFormat(), input.getName());
         IrisImages.addRenderTargetImages(builder, () -> flipped, targets);
         var program = builder.buildCompute();
         try {
+            assertEquals(1, targets.getCreatedTargetCount(), "Only the linked image needs a color target");
+            var target = targets.get(4);
+            assertEquals(InternalTextureFormat.RGBA16F, target.getInternalFormat());
+            var main = targets.createFramebufferWritingToMain(new int[] {4});
+            var alt = targets.createFramebufferWritingToAlt(new int[] {4});
             for (int size = 0; size < 2; size++) {
+                int width = size == 0 ? SIZE : resizedWidth;
+                int height = size == 0 ? SIZE : resizedHeight;
                 if (size != 0) {
-                    assertTrue(targets.resizeIfNeeded(1, resizedDepth.getTextureId(), SIZE + 3, SIZE - 5, format, directives));
-                    input.updateNewSize(SIZE + 3, SIZE - 5);
+                    assertTrue(targets.resizeIfNeeded(1, resizedDepth.getTextureId(), width, height, format, directives));
+                    input.updateNewSize(width, height);
                 }
-                var target = targets.get(0);
+                assertEquals(1, targets.getCreatedTargetCount());
+                assertNotEquals(target.getMainTexture(), target.getAltTexture());
                 inputRead.addColorAttachment(0, input.getId());
                 assertEquals(GL30C.GL_FRAMEBUFFER_COMPLETE, main.checkStatus());
                 assertEquals(GL30C.GL_FRAMEBUFFER_COMPLETE, alt.checkStatus());
                 assertEquals(target.getMainTexture(), main.getAttachmentParameter(0, GL30C.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME));
                 assertEquals(target.getAltTexture(), alt.getAttachmentParameter(0, GL30C.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME));
-                int width = target.getWidth();
-                int height = target.getHeight();
+                assertEquals(width, target.getWidth());
+                assertEquals(height, target.getHeight());
                 for (var destination : new GlFramebuffer[] {main, alt}) {
                     if (destination == main) flipped.clear();
-                    else flipped.add(0);
+                    else flipped.add(4);
                     destination.bind();
                     GLSMBlend.glClearColor(0, 0, 0, 0);
                     GLSMFramebuffer.glClear(GL11C.GL_COLOR_BUFFER_BIT);
@@ -1116,7 +1171,10 @@ class GlesIntegrationTest {
                     assertEquals(0x00ff00ff, readPixel(width - 1, height - 1));
                     RenderSystem.generateMipmaps(destination.getColorAttachment(0), GL11C.GL_TEXTURE_2D);
                     GLSMTextures.glBindTexture(GL11C.GL_TEXTURE_2D, destination.getColorAttachment(0));
+                    assertEquals(GL30C.GL_RGBA16F, GL11C.glGetTexLevelParameteri(GL11C.GL_TEXTURE_2D, 0,
+                        GL11C.GL_TEXTURE_INTERNAL_FORMAT));
                     assertEquals(width, GLSMTextures.glGetTexLevelParameteri(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_TEXTURE_WIDTH));
+                    assertEquals(height, GLSMTextures.glGetTexLevelParameteri(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_TEXTURE_HEIGHT));
                     assertEquals(width / 2, GLSMTextures.glGetTexLevelParameteri(GL11C.GL_TEXTURE_2D, 1, GL11C.GL_TEXTURE_WIDTH));
                     assertNoDriverError();
                 }

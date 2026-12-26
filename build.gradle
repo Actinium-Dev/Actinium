@@ -216,6 +216,7 @@ repositories {
 sourceSets {
     main.java.srcDir 'src/normal/java'
     glIntegrationTest {
+        java.srcDir 'glsm/src/sharedTest/java'
         compileClasspath += sourceSets.main.output
         runtimeClasspath += sourceSets.main.output
     }

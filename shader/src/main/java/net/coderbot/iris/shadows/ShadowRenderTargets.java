@@ -225,6 +225,16 @@ public class ShadowRenderTargets {
 		terrainSnapshotValid = false;
 	}
 
+	/** Keep allocated textures but skip copying when the next pass must redraw terrain. */
+	public boolean updateTerrainSnapshot(boolean alwaysRelay, boolean searchPending, boolean graphDirty) {
+		if (alwaysRelay || searchPending || graphDirty) {
+			invalidateTerrainSnapshot();
+			return false;
+		}
+		captureTerrainSnapshot();
+		return true;
+	}
+
 	public void captureTerrainSnapshot() {
 		invalidateTerrainSnapshot();
 		copyTerrainSnapshot(true);

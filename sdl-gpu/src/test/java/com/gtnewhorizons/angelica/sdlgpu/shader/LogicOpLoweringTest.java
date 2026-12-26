@@ -28,8 +28,8 @@ class LogicOpLoweringTest {
             }
             """;
         int format = LogicOpFormats.classOf(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM);
-        long key = LogicOpFormats.mesaOp(GL11.GL_XOR);
-        for (int location = 1; location <= 4; location++) key = LogicOpFormats.withClass(key, location, format);
+        long key = LogicOpKey.mesaOp(GL11.GL_XOR);
+        for (int location = 1; location <= 4; location++) key = LogicOpKey.withClass(key, location, format);
         String lowered = LogicOpLowering.lower(source, key, 7);
         var result = SpirvCompiler.compile(lowered, Shaderc.shaderc_fragment_shader, "logic.frag",
             SpirvCompiler.Options.vulkanForced460Core(), false);
@@ -51,6 +51,6 @@ class LogicOpLoweringTest {
             layout(location = slot + 1) out vec4 color;
             void main() { color = vec4(1.0); }
             """;
-        assertThrows(IllegalStateException.class, () -> LogicOpLowering.lower(source, LogicOpFormats.mesaOp(GL11.GL_XOR), 7));
+        assertThrows(IllegalStateException.class, () -> LogicOpLowering.lower(source, LogicOpKey.mesaOp(GL11.GL_XOR), 7));
     }
 }

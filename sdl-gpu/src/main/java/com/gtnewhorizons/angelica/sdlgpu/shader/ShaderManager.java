@@ -4,11 +4,9 @@ import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.config.SystemProperties;
 import com.gtnewhorizons.angelica.glsm.debug.capture.ShaderCapture;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
-import com.gtnewhorizons.angelica.glsm.backend.BackendOptions;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.PerFrameUniformBlock;
-import com.gtnewhorizons.angelica.glsm.hooks.PerFrameUniformBlock.Member;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
@@ -17,7 +15,6 @@ import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
 import com.gtnewhorizons.angelica.glsm.shader.UniformDefaults;
 import com.gtnewhorizons.angelica.glsm.texture.StorageImageReads;
 import com.gtnewhorizons.angelica.glsm.threading.AngelicaWorkers;
-import com.gtnewhorizons.angelica.sdlgpu.SDLGPUGate;
 import com.gtnewhorizons.angelica.sdlgpu.compute.VertexWriteReplayer;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
@@ -41,6 +38,7 @@ import com.gtnewhorizons.angelica.spirv.link.UnwrittenInputs;
 import com.gtnewhorizons.angelica.spirv.patch.SpirvPatcher;
 import com.gtnewhorizons.angelica.spirv.prewarm.PrewarmCache;
 import com.gtnewhorizons.angelica.spirv.prewarm.PrewarmCache.SourceKey;
+import com.gtnewhorizons.angelica.spirv.prewarm.PrewarmCache.Stage;
 import com.gtnewhorizons.angelica.spirv.reflect.ResourceCounts;
 import com.gtnewhorizons.angelica.spirv.reflect.SpirvReflector;
 import com.gtnewhorizons.angelica.spirv.reflect.SpvImageFormatMap;
@@ -147,106 +145,15 @@ public final class ShaderManager {
 
     private static final TransformOptions TRANSFORM_OPTIONS = new TransformOptions(true, true, true,
         ContextState.MAX_SAMPLERS, ContextState.MAX_IMAGE_UNITS, true, SpirvCompiler.Options.vulkanForced460Core());
+    static final SdlStageStore STAGE_STORE = new SdlStageStore(TRANSFORM_OPTIONS);
     private static final PrewarmCache<GraphicsBindingMap> PREWARM_CACHE = new PrewarmCache<>(
-        GRAPHICS_POLICY, TRANSFORM_OPTIONS, DEFAULT_UBO_BINDING, new PrewarmStore());
+        GRAPHICS_POLICY, TRANSFORM_OPTIONS, DEFAULT_UBO_BINDING, STAGE_STORE);
     private static final int TRANSFORM_CACHE_MAX = 256;
     private static final Object2ObjectLinkedOpenHashMap<SourceKey, Transformed> TRANSFORM_CACHE = new Object2ObjectLinkedOpenHashMap<>();
 
     public static void clearPrewarmCache() {
         PREWARM_CACHE.clear();
         synchronized (TRANSFORM_CACHE) { TRANSFORM_CACHE.clear(); }
-    }
-
-    static ShaderDiskCache.Key stageKey(Transformed source, int glShaderType, boolean positionChain) {
-        return stageKey(source.source(), glShaderType, positionChain, source.explicitVsInputs());
-    }
-
-    static ShaderDiskCache.Key stageKey(String source, int glShaderType, boolean positionChain, Set<String> explicitInputs) {
-        final ShaderDiskCache.Key key = ShaderDiskCache.key("sdl-stage-v4").str(SpirvCompiler.toolchainId()).str(CrossCompileUtil.spvcId())
-            .str(source).i(glShaderType);
-        if (glShaderType == GL20.GL_VERTEX_SHADER) {
-            key.b(positionChain).i(explicitInputs.size());
-            explicitInputs.stream().sorted().forEach(key::str);
-        }
-        return key;
-    }
-
-    static ShaderDiskCache.Key prewarmKey(String source, int glShaderType, PerFrameUniformBlock perFrame,
-                                          PerFrameUniformBlock perPass, boolean positionChain) {
-        final String namespace = glShaderType == GL20.GL_FRAGMENT_SHADER ? "sdl-prewarm-v3" : "sdl-prewarm-v2";
-        final ShaderDiskCache.Key key = ShaderDiskCache.key(namespace).str(SpirvCompiler.toolchainId()).str(CrossCompileUtil.spvcId());
-        appendTransformInputs(key, source, glShaderType, perFrame, perPass);
-        return glShaderType == GL20.GL_VERTEX_SHADER ? key.b(positionChain) : key;
-    }
-
-    static ShaderDiskCache.Key transformDiskKey(String source, int glShaderType, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass) {
-        final String namespace = switch (glShaderType) {
-            case GL20.GL_VERTEX_SHADER -> "sdl-vertex-transform-v3";
-            case GL43.GL_COMPUTE_SHADER -> "sdl-compute-transform-v3";
-            default -> "sdl-transform-v2";
-        };
-        return appendTransformInputs(ShaderDiskCache.key(namespace), source, glShaderType, perFrame, perPass);
-    }
-
-    private static ShaderDiskCache.Key appendTransformInputs(ShaderDiskCache.Key key, String source, int glShaderType,
-                                                              PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass) {
-        key.str(source).i(glShaderType);
-        if (glShaderType == GL20.GL_VERTEX_SHADER) key.b(BackendOptions.precisePosition());
-        appendBlock(key, perFrame);
-        appendBlock(key, perPass);
-        return key;
-    }
-
-    private static void appendBlock(ShaderDiskCache.Key key, PerFrameUniformBlock block) {
-        if (block == null) {
-            key.i(-1);
-            return;
-        }
-        key.i(block.members().size());
-        for (Member m : block.members()) key.str(m.name()).str(m.type().name());
-    }
-
-    private static boolean positionChain(Device device, int glShaderType) {
-        return glShaderType == GL20.GL_VERTEX_SHADER && BackendOptions.precisePosition() && device.isVulkan();
-    }
-
-    private static ShaderStageSerializer.Stage loadStage(ShaderDiskCache.Key key) {
-        final byte[] payload = ShaderDiskCache.get(key);
-        return payload == null ? null : ShaderStageSerializer.decode(payload);
-    }
-
-    private static Transformed loadTransform(ShaderDiskCache.Key key) {
-        final byte[] payload = ShaderDiskCache.get(key);
-        return payload == null ? null : ShaderStageSerializer.decodeTransform(payload);
-    }
-
-    private static void warnSeparateSamplerOnHit(StageReflection reflection, int glShaderType) {
-        if (!reflection.extraUniformNames().isEmpty()) {
-            warnSeparateSampler(glShaderType == GL20.GL_VERTEX_SHADER ? "vertex" : "fragment");
-        }
-    }
-
-    private static final class PrewarmStore implements PrewarmCache.Store<GraphicsBindingMap> {
-        @Override
-        public ShaderDiskCache.Key prewarmKey(String source, int glShaderType, PerFrameUniformBlock perFrame,
-                                              PerFrameUniformBlock perPass, boolean positionChain) {
-            return ShaderManager.prewarmKey(source, glShaderType, perFrame, perPass, positionChain);
-        }
-
-        @Override
-        public PrewarmCache.Stage<GraphicsBindingMap> load(ShaderDiskCache.Key key, int glShaderType) {
-            final ShaderStageSerializer.Stage stage = loadStage(key);
-            if (stage == null) return null;
-            if (reflected(glShaderType)) warnSeparateSamplerOnHit(stage.reflection(), glShaderType);
-            return new PrewarmCache.Stage<>(stage.spirv(), stage.reflection(), stage.bindingMap(), stage.boolUniforms(),
-                stage.uniformDefaults(), stage.source());
-        }
-
-        @Override
-        public void save(ShaderDiskCache.Key key, PrewarmCache.Stage<GraphicsBindingMap> stage) {
-            ShaderDiskCache.put(key, ShaderStageSerializer.encode(new ShaderStageSerializer.Stage(
-                stage.spirv(), stage.reflection(), stage.bindingMap(), stage.boolUniforms(), stage.uniformDefaults(), stage.source())));
-        }
     }
 
     public ShaderManager(Device device) {
@@ -268,8 +175,8 @@ public final class ShaderManager {
 
         String raw = source.toString();
         if (raw.endsWith("\0")) raw = raw.substring(0, raw.length() - 1);
-        final SourceKey key = new SourceKey(raw, type, GLSMHooks.perFrameUniformBlock, GLSMHooks.perPassUniformBlock, positionChain(device, type));
-        final PrewarmCache.Stage<GraphicsBindingMap> hit = PREWARM_CACHE.lookup(key);
+        final SourceKey key = new SourceKey(raw, type, GLSMHooks.perFrameUniformBlock, GLSMHooks.perPassUniformBlock, STAGE_STORE.positionChain(device, type));
+        final Stage<GraphicsBindingMap> hit = PREWARM_CACHE.lookup(key);
         final Transformed transformed;
         if (hit != null) {
             final Set<String> explicit = new ObjectOpenHashSet<>();
@@ -303,12 +210,12 @@ public final class ShaderManager {
         if (transformed != null) return transformed;
 
         final ShaderDiskCache.Key diskKey = ShaderDiskCache.isEnabled()
-            ? transformDiskKey(key.source(), key.glShaderType(), key.perFrame(), key.perPass()) : null;
-        if (diskKey != null) transformed = loadTransform(diskKey);
+            ? STAGE_STORE.transformKey(key.source(), key.glShaderType(), key.perFrame(), key.perPass()) : null;
+        if (diskKey != null) transformed = STAGE_STORE.loadTransform(diskKey);
         if (transformed == null) {
             transformed = ShaderTransform.transformOrNull(TRANSFORM_OPTIONS, key.source(), key.glShaderType(), "shader" + shader, key.perFrame(), key.perPass());
             if (transformed == null) transformed = new Transformed(key.source(), Set.of(), Map.of(), Set.of());
-            else if (diskKey != null) ShaderDiskCache.put(diskKey, ShaderStageSerializer.encodeTransform(transformed));
+            else if (diskKey != null) STAGE_STORE.saveTransform(diskKey, transformed);
         }
         ShaderCacheIO.lruPut(TRANSFORM_CACHE, key, transformed, TRANSFORM_CACHE_MAX);
         return transformed;
@@ -345,11 +252,11 @@ public final class ShaderManager {
     }
 
     private static CompiledStage compileStage(Transformed source, int type, int shader, boolean positionChain) {
-        final ShaderDiskCache.Key diskKey = reflected(type) && ShaderDiskCache.isEnabled() ? stageKey(source, type, positionChain) : null;
+        final ShaderDiskCache.Key diskKey = reflected(type) && ShaderDiskCache.isEnabled()
+            ? STAGE_STORE.stageKey(source, type, positionChain) : null;
         if (diskKey != null) {
-            final ShaderStageSerializer.Stage stored = loadStage(diskKey);
+            final Stage<GraphicsBindingMap> stored = STAGE_STORE.load(diskKey, type);
             if (stored != null) {
-                warnSeparateSamplerOnHit(stored.reflection(), type);
                 return fromCache(stored.spirv(), stored.bindingMap(), stored.reflection());
             }
         }
@@ -358,9 +265,8 @@ public final class ShaderManager {
             final ByteBuffer spirv = stage.result().spirv();
             try {
                 // Different initializers can produce identical transformed GLSL and share this binary.
-                final var binary = new ShaderStageSerializer.Stage(ShaderCacheIO.toHeap(spirv), stage.reflection(),
-                    stage.graphicsBindingMap(), Set.of(), Map.of(), null);
-                ShaderDiskCache.put(diskKey, ShaderStageSerializer.encode(binary));
+                STAGE_STORE.save(diskKey, new Stage<>(ShaderCacheIO.toHeap(spirv), stage.reflection(),
+                    stage.graphicsBindingMap(), Set.of(), Map.of(), null));
             } catch (RuntimeException | Error failure) {
                 memFree(spirv);
                 throw failure;
@@ -408,7 +314,7 @@ public final class ShaderManager {
     }
 
     public static void prewarmSpirv(String source, GLSLParser.Translation_unitContext bodyTree, int headerLen, int glShaderType) {
-        PREWARM_CACHE.prewarm(source, bodyTree, headerLen, glShaderType, positionChain(SDLGPUGate.device(), glShaderType));
+        PREWARM_CACHE.prewarm(source, bodyTree, headerLen, glShaderType);
     }
 
     public static ComputeBindingMap remapSpirvForComputeSDLGPU(ByteBuffer spirv) {
@@ -839,20 +745,11 @@ public final class ShaderManager {
         return built;
     }
 
-    static ShaderDiskCache.Key variantKey(String vertexSource, List<UscaledRetype.Attrib> attribs, boolean positionChain) {
-        final ShaderDiskCache.Key key = ShaderDiskCache.key("sdl-vertex-variant").str(SpirvCompiler.toolchainId()).str(CrossCompileUtil.spvcId())
-            .str(vertexSource).b(positionChain).i(attribs.size());
-        for (UscaledRetype.Attrib a : attribs) {
-            key.str(a.name()).i(a.location()).i(a.declVecSize()).i(a.boundVecSize()).i(a.signed() ? 1 : 0);
-        }
-        return key;
-    }
-
     private VertexVariant buildVertexVariant(int program, ProgramObject prog, List<UscaledRetype.Attrib> attribs) {
-        final boolean positionChain = positionChain(device, GL20.GL_VERTEX_SHADER);
-        final ShaderDiskCache.Key diskKey = ShaderDiskCache.isEnabled() ? variantKey(prog.vertexSource, attribs, positionChain) : null;
-        final ShaderStageSerializer.Stage cached = diskKey != null ? loadStage(diskKey) : null;
-        final ShaderStageSerializer.Stage stage = cached != null ? cached : compileVertexVariant(program, prog.vertexSource, attribs, diskKey, positionChain);
+        final boolean positionChain = STAGE_STORE.positionChain(device, GL20.GL_VERTEX_SHADER);
+        final ShaderDiskCache.Key diskKey = ShaderDiskCache.isEnabled() ? STAGE_STORE.variantKey(prog.vertexSource, attribs, positionChain) : null;
+        final Stage<GraphicsBindingMap> cached = diskKey != null ? STAGE_STORE.loadVariant(diskKey) : null;
+        final Stage<GraphicsBindingMap> stage = cached != null ? cached : compileVertexVariant(program, prog.vertexSource, attribs, diskKey, positionChain);
         if (stage == null) return null;
 
         final StageReflection refl = stage.reflection();
@@ -890,7 +787,7 @@ public final class ShaderManager {
         return v;
     }
 
-    private static ShaderStageSerializer.Stage compileVertexVariant(int program, String vertexSource, List<UscaledRetype.Attrib> attribs, ShaderDiskCache.Key diskKey, boolean positionChain) {
+    private static Stage<GraphicsBindingMap> compileVertexVariant(int program, String vertexSource, List<UscaledRetype.Attrib> attribs, ShaderDiskCache.Key diskKey, boolean positionChain) {
         final String preprocessed = SpirvCompiler.preprocess(vertexSource, Shaderc.shaderc_vertex_shader, "variant" + program, TRANSFORM_OPTIONS.compileOptions());
         if (preprocessed == null) {
             LOG.warn("Vertex attribute conversion: program {} preprocessing failed; falling back to normalized coercion, values will be scaled", program);
@@ -909,10 +806,10 @@ public final class ShaderManager {
         try {
             remapSpirvForSDLGPU(r.spirv(), GL20.GL_VERTEX_SHADER);
             final StageReflection refl = reflectStage(r.spirv(), true);
-            final var stage = new ShaderStageSerializer.Stage(ShaderCacheIO.toHeap(r.spirv()), refl, GraphicsBindingMap.EMPTY,
+            final var stage = new Stage<>(ShaderCacheIO.toHeap(r.spirv()), refl, GraphicsBindingMap.EMPTY,
                 Set.of(), Map.of(), src);
             if (diskKey != null && refl != StageReflection.EMPTY) {
-                ShaderDiskCache.put(diskKey, ShaderStageSerializer.encode(stage));
+                STAGE_STORE.save(diskKey, stage);
             }
             return stage;
         } finally {
@@ -962,7 +859,7 @@ public final class ShaderManager {
                     throw new IllegalStateException("glLogicOp variant: program " + program + " unexpected appended sampler " + name);
                 }
                 final int loc = Integer.parseInt(name.substring(LogicOpLowering.DST_SAMPLER_PREFIX.length()));
-                if (loc <= prev || LogicOpFormats.classAt(key, loc) == 0) {
+                if (loc <= prev || LogicOpKey.classAt(key, loc) == 0) {
                     throw new IllegalStateException("glLogicOp variant: program " + program + " appended samplers " + names.subList(baseNames.size(), names.size()) + " are not in location order");
                 }
                 prev = loc;
@@ -1276,7 +1173,7 @@ public final class ShaderManager {
         if (SpirvReflector.countResources(resources, Spvc.SPVC_RESOURCE_TYPE_SEPARATE_SAMPLERS, stack) > 0) warnSeparateSampler(stage);
     }
 
-    private static void warnSeparateSampler(String stage) {
+    static void warnSeparateSampler(String stage) {
         LOG.error("{} shader declares a separate sampler; SDL_GPU cannot bind one and its descriptor will be left unremapped", stage);
     }
 
@@ -1315,7 +1212,7 @@ public final class ShaderManager {
             pending.run();
             compiled = pending.result.join();
         } else {
-            compiled = compileStage(obj.source, obj.stage.id, shader, positionChain(device, obj.stage.id));
+            compiled = compileStage(obj.source, obj.stage.id, shader, STAGE_STORE.positionChain(device, obj.stage.id));
         }
         final SpirvCompiler.Result result = compiled.result();
         if (result.spirv() == null) {

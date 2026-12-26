@@ -8,6 +8,7 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.PixelOps;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.TextureOps;
 import com.gtnewhorizons.angelica.sdlgpu.shader.LogicOpFormats;
+import com.gtnewhorizons.angelica.sdlgpu.shader.LogicOpKey;
 import com.gtnewhorizons.angelica.sdlgpu.shader.LogicOpVariant;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import org.apache.logging.log4j.LogManager;
@@ -40,8 +41,8 @@ public final class LogicOpEmulator {
     }
 
     private long computeKey(ContextState st, FboState fbo) {
-        final int op = LogicOpFormats.mesaOp(st.logicOpMode);
-        if (op == LogicOpFormats.OP_COPY || st.boundProgram == 0) return 0L;
+        final int op = LogicOpKey.mesaOp(st.logicOpMode);
+        if (op == LogicOpKey.OP_COPY || st.boundProgram == 0) return 0L;
         if (st.boundFboId != 0 && fbo == null) return 0L;
         final ShaderManager.ProgramObject prog = st.boundProgramObj;
         if (prog == null || !prog.linked) return 0L;
@@ -59,7 +60,7 @@ public final class LogicOpEmulator {
                 }
                 continue;
             }
-            key = LogicOpFormats.withClass(key, loc, cls);
+            key = LogicOpKey.withClass(key, loc, cls);
             any = true;
         }
         return any ? key : 0L;
@@ -70,7 +71,7 @@ public final class LogicOpEmulator {
         if (f.renderPass == 0) return;
         long cp = 0L;
         for (int loc = 0; loc < ContextState.MAX_COLOR_ATTACHMENTS; loc++) {
-            if (LogicOpFormats.classAt(key, loc) == 0) continue;
+            if (LogicOpKey.classAt(key, loc) == 0) continue;
             final long tex = targetTexture(fbo, loc);
             final int w = targetWidth(fbo, loc);
             final int h = targetHeight(fbo, loc);

@@ -184,6 +184,7 @@ class FinalPassInputsGLTest extends GLStateManagerIntegrationFixture {
             scene.initialize(root, stage, true);
             scene.render(true);
             RenderTargets targets = scene.targets;
+            assertEquals(6, targets.getCreatedTargetCount(), "Only the six declared temporal inputs need storage");
             assertEquals(1, scene.received.size());
             assertEquals(new ShaderFrame(targets.get(0).getAltTexture(), GL30.GL_RGBA16F, 3, 2,
                 targets.get(1).getMainTexture(), Coverage.DYNAMIC_OBJECTS, targets.get(2).getMainTexture(),
@@ -385,7 +386,7 @@ class FinalPassInputsGLTest extends GLStateManagerIntegrationFixture {
             TextureAccess noise = mock(TextureAccess.class, withSettings().mockMaker(MockMakers.SUBCLASS));
             when(noise.getTextureId()).thenReturn(() -> {
                 if (failSampler) throw new IllegalStateException("Noise texture unavailable");
-                return targets.get(6).getMainTexture();
+                return original.getAltTexture();
             });
             var context = new ProgramBuildContext(targets, noise, new FrameUpdateNotifier(),
                 mock(CenterDepthSampler.class, withSettings().mockMaker(MockMakers.SUBCLASS)),
@@ -510,8 +511,10 @@ class FinalPassInputsGLTest extends GLStateManagerIntegrationFixture {
             inputs.afterFinal();
             assertEquals(0, received.get(1).depthBeforeHandTexture());
             assertEquals(targets.getDepthTextureNoTranslucents().getTextureId(), received.get(1).depthBeforeTranslucentsTexture());
+            assertEquals(0, targets.getCreatedTargetCount(), "Depth snapshots need no color textures");
             var scene = new TemporalDirectives(0, -1, -1, Coverage.CAMERA, -1, 0, -1, ColorSpace.LINEAR, null);
             var declined = new FinalPassInputs(scene, targets, IntSets.singleton(0), uniforms);
+            assertEquals(1, targets.getCreatedTargetCount(), "The scene and reactive mask share colortex0");
             declined.beforeFinal();
             assertEquals(targets.get(0).getAltTexture(), received.get(2).colorTexture());
             assertEquals(ColorSpace.LINEAR, received.get(2).colorSpace());

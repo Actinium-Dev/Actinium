@@ -172,6 +172,8 @@ CPU 测试使用 Gradle 用户目录下的 `actinium-test-runs/<checkout SHA-256
 
 后端候选由启动代码检查宿主和依赖后注册到 `RenderBackendCandidates`。SDL provider 不写入分发服务清单，旧 Cleanroom 保留原 OpenGL 服务。SDL 类型只从宿主检查通过的分支加载。视频设置的「图形」页将后端选择、驱动、并行帧数、呈现线程和 OpenGL 版本保存到 `advanced`。启动代码在窗口创建前读取这些设置，修改后须重启。`advanced.gl_version` 控制 OpenGL 核心上下文的探测上限，`0` 从平台上限开始自动探测。
 
+`StageStore` 把编译结果、阶段接口和绑定信息写入着色器缓存。SDL 的 `SdlStageStore` 负责设备相关的绑定表。SPIR-V 缓存键包含编译工具版本、变换选项和着色器源码。切换 Metal 着色语言版本后，后端会使用对应版本的交叉编译缓存。
+
 Outlands 管理窗口和输入，并提供与 lwjgl3ify 对应的创建、销毁、能力覆盖及共享 drawable 入口。Actinium 通过回调认领无 GL 窗口，显式 transformer 负责 SDL 专用的呈现与共享 drawable 生命周期。GLSM 继续持有每个 drawable 的逻辑状态，SDL 后端将其应用到自己的 frame/context。退出前必须等待执行中的 GPU 提交并释放窗口认领，再销毁宿主窗口。
 
 `ShaderManager` 链接顶点和片元程序时，会检查片元输入是否有对应的顶点输出。需要为缺失输入提供零值时，链接器为当前程序单独编译片元阶段，其他程序仍可使用原着色器。嵌套 uniform 的名称、类型和偏移来自 SPIR-V 反射。D3D12 交叉编译时，`HlslUniformLayout` 为嵌套结构体补齐 std140 与 HLSL 常量缓冲之间的对齐空隙，并同步调整成员索引。
@@ -527,11 +529,13 @@ HUD 在 `RenderTickEvent.END` 绘制，此时 StellarCore/Gnetum 的 HUD 缓存�
 
 ## shader/ 子项目（Iris 风格光影管线）
 
+`RenderTargets` 保留光影包声明的附件格式和缩放设置。程序实际使用 sampler、image 或 framebuffer 附件时，`getOrCreate` 才分配对应的主、副纹理。读取格式或单独声明 mipmap 不会分配纹理。首次全量清除后新建的目标立即清除两侧，下一帧按实际目标数量重建清除列表。
+
 `RenderTarget` 分别记录主、副纹理的 mipmap 是否需要更新。普通绘制只标记写入的一侧，compute 和 image 写入会使相关目标的两侧都需要更新。后续通道首次请求该侧的 mipmap 时再生成，切换过滤模式时保留已有的有效层级。
 
 二维整数颜色目标需要保留完整的像素值。桌面 OpenGL 和 GLES 使用最近邻逐级复制，结束后恢复读写帧缓冲、裁剪和纹理绑定。SDL GPU 使用整数图像计算着色器，从上一层选取与目标像素中心对应的像素，按纹理的基准层和最大层限制写入范围。
 
-`ShadowRenderer` 在绘制地形后、绘制实体前保存地形阴影的深度与颜色。复用时先恢复这些纹理及对应的光照角度，再绘制当前帧的实体。更换世界、投影或阴影网格原点、地形列表失效和异步搜索结果到达都会触发重绘。地形快照最多复用 250 毫秒。将阴影列表重建角度设为 0 可逐帧重绘。体素化、启用 DH 远景渲染或要求保留阴影颜色的光影包也会逐帧绘制地形。
+`ShadowRenderer` 在绘制不透明地形后、绘制实体前保存地形阴影的深度与颜色。地形列表待更新、异步搜索未完成或下一帧必须重绘时，跳过这次复制。复用时先恢复这些纹理及对应的光照角度，再绘制当前帧的实体。更换世界、投影或阴影网格原点、地形列表失效和异步搜索结果到达都会触发重绘。地形快照最多复用 250 毫秒。将阴影列表重建角度设为 0 可逐帧重绘。体素化、启用 DH 远景渲染或要求保留阴影颜色的光影包也会逐帧绘制地形。
 
 源码含多个命名空间：`net.coderbot.iris`（主体）、`net.irisshaders.iris.api.v0`（对外公共 API）、
 `kroppeb.stareval`（自带表达式解析器，供 `#define` 常量表达式与自定义 uniform 解析）、

@@ -1036,9 +1036,13 @@ public class ShadowRenderer {
 				shadowProjection = ShadowMatrices.createOrthoMatrix(halfPlaneLength, nearPlane < 0 ? -DHCompat.getRenderDistance() : nearPlane, farPlane < 0 ? DHCompat.getRenderDistance() : farPlane);
 			}
 
-			boolean relayTerrain = celeritasRenderer == null || !canReuseShadowGraph()
+			// While ACTIVE, needsUpdate() reads the shadow list's dirty flag.
+			final var sections = celeritasRenderer instanceof SimpleWorldRenderer<?, ?, ?, ?, ?> renderer
+				? renderer.getRenderSectionManager() : null;
+			final boolean alwaysRelay = sections == null || !canReuseShadowGraph()
 				|| IrisVideoSettings.shadowGraphAngleMilliDegrees == 0
-				|| (shouldRenderDH && DHCompat.hasRenderingEnabled()) || targets.hasPersistentColors()
+				|| (shouldRenderDH && DHCompat.hasRenderingEnabled()) || targets.hasPersistentColors();
+			boolean relayTerrain = alwaysRelay || sections.needsUpdate()
 				|| !targets.isTerrainSnapshotValid() || world != terrainSnapshotWorld
 				|| !shadowSearchTracker.canReuseSnapshot(frameNanos, asynchronous, anchor, intervalSize, shadowProjection);
 			if (relayTerrain) targets.invalidateTerrainSnapshot();
@@ -1080,6 +1084,7 @@ public class ShadowRenderer {
 
 				if (celeritasRenderer != null) RenderDevice.enterManagedCode();
 				try {
+					boolean searchPending = false;
 					if (celeritasRenderer != null) {
 						final Viewport terrainViewport = ((ViewportProvider)terrainFrustumHolder.getFrustum()).sodium$createViewport();
 						if (!canReuseShadowGraph() || shadowSearchTracker.needsAngleUpdate(currentShadowAngle,
@@ -1111,7 +1116,9 @@ public class ShadowRenderer {
 						}
 						final int shadowSearchesAfter = celeritasRenderer.getShadowSearchSubmissions();
 						shadowSearchTracker.recordSubmissions(shadowSearchesBefore, shadowSearchesAfter, currentShadowAngle);
-						if (!relayTerrain && shadowSearchesAfter != shadowSearchesBefore) {
+						final boolean searchSubmitted = shadowSearchesAfter != shadowSearchesBefore;
+						searchPending = asynchronous && searchSubmitted;
+						if (!relayTerrain && searchSubmitted) {
 							targets.invalidateTerrainSnapshot();
 							relayTerrain = true;
 							activeShadowAngle = frameShadowAngle;
@@ -1129,11 +1136,13 @@ public class ShadowRenderer {
 					try {
 						if (relayTerrain) {
 							drawOpaqueShadowTerrain(renderingPipeline, entityX, entityY, entityZ, perfDebugEnabled);
-							if (shouldRenderTerrain) {
-								targets.captureTerrainSnapshot();
+							final boolean graphDirty = sections != null && sections.needsUpdate();
+							if (targets.updateTerrainSnapshot(alwaysRelay, searchPending, graphDirty)) {
 								terrainSnapshotWorld = world;
 								shadowSearchTracker.recordSnapshot(frameNanos, anchor, intervalSize, shadowProjection);
 								terrainSnapshotAngle = activeShadowAngle;
+							} else {
+								terrainSnapshotWorld = null;
 							}
 						} else {
 							targets.restoreTerrainSnapshot();

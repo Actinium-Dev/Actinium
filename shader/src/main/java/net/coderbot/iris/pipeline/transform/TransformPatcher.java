@@ -417,8 +417,7 @@ public class TransformPatcher {
 
         final Map<String, InternalTextureFormat> colorImageFormats = new HashMap<>();
         for (int i = 0; i < renderTargets.getRenderTargetCount(); i++) {
-            final var target = renderTargets.get(i);
-            if (target != null) colorImageFormats.put("colorimg" + i, target.getInternalFormat());
+            colorImageFormats.put("colorimg" + i, renderTargets.getFormat(i));
         }
         for (ImageInformation image : RwImageStoreExtractor.activeCustomImages().values()) {
             colorImageFormats.put(image.name(), image.internalTextureFormat());

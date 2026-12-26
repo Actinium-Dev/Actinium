@@ -1151,13 +1151,16 @@ public final class ResourceManager {
             final int bucket = exact ? -1 : findGpuBucketIndex(size);
             final long allocSize = bucket >= 0 ? GPU_BUFFER_BUCKET_SIZES[bucket] : size;
             try (var stack = stackPush()) {
+                // GL buffers can be rebound as writable SSBOs. Only D3D12 needs UAV access at allocation.
+                final int allocationUsage = "direct3d12".equals(device.getDriverName())
+                    ? usage | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE : usage;
                 final SDL_GPUBufferCreateInfo ci = SDL_GPUBufferCreateInfo.calloc(stack)
-                    .usage(usage)
+                    .usage(allocationUsage)
                     .size((int) allocSize);
 
                 final long handle = SDL_CreateGPUBuffer(device.getDevice(), ci);
                 if (handle == 0) {
-                    LOG.error("Failed to create buffer size={} usage={}: {}", allocSize, usage, SDLError.SDL_GetError());
+                    LOG.error("Failed to create buffer size={} usage={}: {}", allocSize, allocationUsage, SDLError.SDL_GetError());
                     return 0;
                 }
                 if (RenderProfiling.isEnabled()) bufferCreates.incrementAndGet();
@@ -1687,6 +1690,19 @@ public final class ResourceManager {
         if (existing != null) pendingFreeShadows.enqueue(existing);
         eboShadowVersions.remove(glId);
         invalidateSplitCacheFor(glId);
+    }
+
+    /** Takes ownership of a completed readback while the source store is still current. */
+    public void adoptIndexShadow(int glId, long handle, ByteBuffer shadow) {
+        wLock.lock();
+        try {
+            if (bufferHandles.get(glId) != handle || shadow.remaining() != bufferSizes.get(glId)) {
+                throw new IllegalStateException("Index buffer changed during readback: " + glId);
+            }
+            removeEboShadowLocked(glId);
+            eboShadowWanted.add(glId);
+            eboShadows.put(glId, shadow);
+        } finally { wLock.unlock(); }
     }
 
     /** Publishes a shadow only when the bytes cover the entire current store. */

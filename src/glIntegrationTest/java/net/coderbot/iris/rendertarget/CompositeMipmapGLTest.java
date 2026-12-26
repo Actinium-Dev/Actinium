@@ -138,7 +138,9 @@ class CompositeMipmapGLTest extends GLStateManagerIntegrationFixture {
             var composite = new CompositeRenderer(directives, new ProgramSource[0], new ComputeSource[0][],
                 targets, null, null, null, new BufferFlipper(), null, null, new Int2BooleanOpenHashMap(), null, null);
             var inputs = new FinalPassInputs(ShaderProperties.empty().getTemporalDirectives(), targets, IntSets.singleton(0), null);
-            int alt = targets.get(0).getAltTexture();
+            inputs.setupMipmapping(0);
+            assertEquals(0, targets.getCreatedTargetCount(), "An unused mipmap directive needs no storage");
+            int alt = targets.getOrCreate(0).getAltTexture();
             fill(alt, 4, RED);
             inputs.setupMipmapping(0);
             assertEquals(RED, levelOne(alt, 4));
@@ -169,6 +171,7 @@ class CompositeMipmapGLTest extends GLStateManagerIntegrationFixture {
             #version 430
             /* DRAWBUFFERS:1 */
             const bool colortex0MipmapEnabled = true;
+            const bool colortex6MipmapEnabled = true;
             layout(location=0) out vec4 result;
             """ + (preRaster ? "void main() { result = vec4(0.0); }" : """
             layout(rgba8) writeonly uniform image2D colorimg0;
@@ -198,7 +201,7 @@ class CompositeMipmapGLTest extends GLStateManagerIntegrationFixture {
         var previous = WorldViewBridge.setView(mock(WorldView.class, withSettings().mockMaker(MockMakers.SUBCLASS)));
         var uniforms = properties.getCustomUniforms().build(ViewportUniforms::addViewportUniforms);
         var noise = mock(TextureAccess.class, withSettings().mockMaker(MockMakers.SUBCLASS));
-        when(noise.getTextureId()).thenReturn(() -> targets.get(2).getMainTexture());
+        when(noise.getTextureId()).thenReturn(depth::getTextureId);
         var context = new ProgramBuildContext(targets, noise, new FrameUpdateNotifier(),
             mock(CenterDepthSampler.class, withSettings().mockMaker(MockMakers.SUBCLASS)), () -> null,
             Object2ObjectMaps.emptyMap(), uniforms, Set.of(), Object2ObjectMaps.emptyMap(), null, null);
@@ -212,9 +215,11 @@ class CompositeMipmapGLTest extends GLStateManagerIntegrationFixture {
             try {
                 uniforms.optimise();
                 uniforms.update();
+                assertEquals(2, targets.getCreatedTargetCount(), "Only the image and the draw buffer are active");
                 int texture = targets.get(0).getMainTexture();
                 fill(texture, 4, RED);
                 composite.renderAll();
+                assertEquals(2, targets.getCreatedTargetCount(), "An unused mipmap request must not allocate colortex6");
                 assertEquals(RED, levelOne(texture, 4));
                 targets.get(0).setupMipmapping(false);
                 assertEquals(GREEN, levelOne(texture, 4));

@@ -10,8 +10,9 @@ import java.util.List;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -116,6 +117,30 @@ class MainThreadPumpTest {
         assertTrue(executor.submitted.isEmpty(), "the main thread must not hop through the executor");
         assertEquals(1, pumps.get());
         assertEquals(1, polls.get());
+    }
+
+    @Test
+    void closelySpacedCallsShareAnEventPumpButEachRefreshesInput() {
+        final InlineExecutor executor = new InlineExecutor();
+        final AtomicInteger pumps = new AtomicInteger();
+        final AtomicInteger polls = new AtomicInteger();
+        final AtomicLong now = new AtomicLong();
+        final MainThreadPump p = new MainThreadPump(executor, () -> false, () -> {
+            pumps.incrementAndGet();
+            now.addAndGet(400_000L);
+        }, polls::incrementAndGet, now::get);
+
+        p.pumpMessages();
+        now.set(1_399_999L);
+        p.pumpMessages();
+        assertEquals(1, pumps.get());
+        assertEquals(2, polls.get());
+
+        now.incrementAndGet();
+        p.pumpMessages();
+        assertEquals(2, pumps.get());
+        assertEquals(3, polls.get());
+        assertSame(executor.submitted.get(0), executor.submitted.get(1));
     }
 
     @Test
