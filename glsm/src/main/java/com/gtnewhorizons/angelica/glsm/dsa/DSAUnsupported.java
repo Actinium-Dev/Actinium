@@ -1,7 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.dsa;
 
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
-import com.gtnewhorizons.angelica.glsm.stacks.TextureBindingStack;
 import com.gtnewhorizons.angelica.glsm.texture.TextureTargets;
 import org.lwjgl.opengl.GL11;
 
@@ -20,8 +19,12 @@ public class DSAUnsupported implements DSAAccess {
 
     @Override
     public void generateMipmaps(int texture, int target) {
-        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, texture);
-        RENDER_BACKEND.generateMipmap(target);
+        final int previous = bindForEdit(target, texture);
+        try {
+            RENDER_BACKEND.generateMipmap(target);
+        } finally {
+            restoreBinding(target, previous);
+        }
     }
 
     @Override
@@ -104,14 +107,24 @@ public class DSAUnsupported implements DSAAccess {
 
     @Override
     public void readBuffer(int framebuffer, int buffer) {
-        GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
-        RENDER_BACKEND.readBuffer(buffer);
+        final int previous = GLSMFramebuffer.getReadFramebuffer();
+        if (previous != framebuffer) GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, framebuffer);
+        try {
+            GLSMFramebuffer.glReadBuffer(buffer);
+        } finally {
+            if (previous != framebuffer) GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previous);
+        }
     }
 
     @Override
     public void drawBuffers(int framebuffer, IntBuffer buffers) {
-        GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
-        RENDER_BACKEND.drawBuffers(buffers);
+        final int previous = GLSMFramebuffer.getDrawFramebuffer();
+        if (previous != framebuffer) GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, framebuffer);
+        try {
+            GLSMFramebuffer.glDrawBuffers(buffers);
+        } finally {
+            if (previous != framebuffer) GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previous);
+        }
     }
 
     @Override
@@ -230,20 +243,11 @@ public class DSAUnsupported implements DSAAccess {
     }
 
     private static int previousBinding(int target) {
-        return target == GL11.GL_TEXTURE_2D ? previous2D() : RENDER_BACKEND.getInteger(TextureTargets.bindingQuery(target));
+        return GLSMTextures.getBoundTextureForTarget(target);
     }
 
-    /**
-     * The tracked per-unit binding stands in for the driver's 2D binding only while that slot still describes the
-     * 2D target; a slot tracking another texture type leaves the driver binding as the only source of truth.
-     */
     private static int previous2D() {
-        if (GLStateManager.isCachingEnabled()) {
-            final TextureBindingStack slot = GLStateManager.getTextures().getTextureUnitBindings(GLStateManager.getActiveTextureUnit());
-            final int trackedTarget = slot.getTarget();
-            if (trackedTarget == 0 || trackedTarget == GL11.GL_TEXTURE_2D) return slot.getBinding();
-        }
-        return RENDER_BACKEND.getInteger(GL11.GL_TEXTURE_BINDING_2D);
+        return GLSMTextures.getBoundTextureForServerState();
     }
 
     private static int bindForEdit(int target, int texture) {

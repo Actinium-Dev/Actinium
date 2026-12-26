@@ -7,23 +7,47 @@ import com.gtnewhorizons.angelica.glsm.hooks.DeferredDepthColorHandler;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.stacks.AlphaStateStack;
+import com.gtnewhorizons.angelica.glsm.stacks.ArrayStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.BooleanStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.DepthStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.StencilStateStack;
 import com.gtnewhorizons.angelica.glsm.states.AlphaState;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL30;
+
+import java.nio.DoubleBuffer;
 
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.BYPASS_CACHE;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.beforeUncapturedStateChange;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ctx;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.isCachingEnabled;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.mod;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.recordError;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
 public final class GLSMDepthStencilAlpha {
 
     private GLSMDepthStencilAlpha() {}
+
+    public static void glClampColor(int target, int clamp) {
+        rejectExitCapture();
+        final RecordMode mode = DisplayListManager.getRecordMode();
+        if (mode != RecordMode.NONE) {
+            DisplayListManager.recordStateCommand(() -> glClampColor(target, clamp));
+            if (mode == RecordMode.COMPILE) return;
+        }
+        if (target != GL30.GL_CLAMP_READ_COLOR || (clamp != GL30.GL_FIXED_ONLY && clamp != GL11.GL_TRUE && clamp != GL11.GL_FALSE)) {
+            recordError(GL11.GL_INVALID_ENUM);
+            return;
+        }
+        final GLContextState glCtx = ctx();
+        final boolean caching = isCachingEnabled();
+        if (caching && glCtx.clampReadColor.getValue() == clamp) return;
+        beforeUncapturedStateChange();
+        RENDER_BACKEND.clampColor(target, clamp);
+        if (caching) mod(glCtx.clampReadColor).setValue(clamp);
+    }
 
     public static void glDepthFunc(int func) {
         ctx().exitCapture.write(ExitStateCapture.DEPTH_FUNC);
@@ -372,14 +396,96 @@ public final class GLSMDepthStencilAlpha {
             ctx().depthTest.disable();
         }
 
-    public static void glDepthRange(double near, double far) {
+    public static void glDepthRange(double nearVal, double farVal) {
         rejectExitCapture();
-        if (!isCachingEnabled() || ctx().viewportState.depthRangeNear != near || ctx().viewportState.depthRangeFar != far) {
-            beforeUncapturedStateChange();
+        final double near = Math.clamp(nearVal, 0.0, 1.0);
+        final double far = Math.clamp(farVal, 0.0, 1.0);
+        final GLContextState glCtx = ctx();
+        final boolean caching = isCachingEnabled();
+        final boolean changed = !caching || glCtx.viewportState.depthRangeNear != near || glCtx.viewportState.depthRangeFar != far || glCtx.depthRanges.isSplit();
+        if (changed) beforeUncapturedStateChange();
+        if (caching) {
+            mod(glCtx.viewportState).setDepthRange(near, far);
+            glCtx.depthRanges.unsplit(glCtx);
         }
-            if (isCachingEnabled()) mod(ctx().viewportState).setDepthRange(near, far);
-            RENDER_BACKEND.depthRange(near, far);
+        RENDER_BACKEND.depthRange(near, far);
+    }
+
+    static double depthRangeValue(GLContextState glCtx, int index, boolean far) {
+        if (index != 0 && glCtx.depthRanges.isSplit()) return glCtx.depthRanges.getDouble(index * 2 + (far ? 1 : 0));
+        return far ? glCtx.viewportState.depthRangeFar : glCtx.viewportState.depthRangeNear;
+    }
+
+    private static boolean depthRangeMatches(GLContextState glCtx, int index, double near, double far) {
+        return depthRangeValue(glCtx, index, false) == Math.clamp(near, 0.0, 1.0) && depthRangeValue(glCtx, index, true) == Math.clamp(far, 0.0, 1.0);
+    }
+
+    private static void depthRangeIndexed(GLContextState glCtx, int index, double near, double far) {
+        final double n = Math.clamp(near, 0.0, 1.0);
+        final double f = Math.clamp(far, 0.0, 1.0);
+        final boolean caching = isCachingEnabled();
+        if (caching && !BYPASS_CACHE && depthRangeMatches(glCtx, index, n, f)) return;
+        RENDER_BACKEND.depthRangeIndexed(index, n, f);
+        if (caching) {
+            final ArrayStateStack ranges = glCtx.depthRanges;
+            if (ranges.prepareWrite(index)) {
+                ranges.setDouble(0, glCtx.viewportState.depthRangeNear);
+                ranges.setDouble(1, glCtx.viewportState.depthRangeFar);
+                ranges.splitFromFirst(2, GLSMRasterizer.maxViewports(glCtx));
+            }
+            if (index == 0) {
+                mod(glCtx.viewportState).setDepthRange(n, f);
+            } else {
+                ranges.setDouble(index * 2, n);
+                ranges.setDouble(index * 2 + 1, f);
+            }
         }
+    }
+
+    public static void glDepthRangeIndexed(int index, double near, double far) {
+        final RecordMode recordMode = DisplayListManager.getRecordMode();
+        if (recordMode != RecordMode.NONE) {
+            DisplayListManager.recordStateCommand(() -> glDepthRangeIndexed(index, near, far));
+            if (recordMode == RecordMode.COMPILE) return;
+        }
+        if (!GLSMRasterizer.validViewportRange(index, 1)) return;
+        final GLContextState glCtx = ctx();
+        if (isCachingEnabled() && !BYPASS_CACHE && depthRangeMatches(glCtx, index, near, far)) return;
+        beforeUncapturedStateChange();
+        depthRangeIndexed(glCtx, index, near, far);
+    }
+
+    public static void glDepthRangeArrayv(int first, DoubleBuffer v) {
+        if (DisplayListManager.isRecording()) {
+            final int pos = v.position();
+            if (!GLSMRasterizer.recordsViewportRange(first, v.remaining() / 2)) return;
+            for (int i = 0, count = v.remaining() / 2; i < count; i++) glDepthRangeIndexed(first + i, v.get(pos + i * 2), v.get(pos + i * 2 + 1));
+            return;
+        }
+        final int count = v.remaining() / 2;
+        if (!GLSMRasterizer.validViewportRange(first, count)) return;
+        final GLContextState glCtx = ctx();
+        final int pos = v.position();
+        boolean changed = BYPASS_CACHE || !isCachingEnabled();
+        for (int i = 0; i < count && !changed; i++) changed = !depthRangeMatches(glCtx, first + i, v.get(pos + i * 2), v.get(pos + i * 2 + 1));
+        if (!changed) return;
+        beforeUncapturedStateChange();
+        for (int i = 0; i < count; i++) depthRangeIndexed(glCtx, first + i, v.get(pos + i * 2), v.get(pos + i * 2 + 1));
+    }
+
+    public static void glDepthRangeArrayv(int first, double[] v) {
+        if (DisplayListManager.isRecording()) {
+            if (!GLSMRasterizer.recordsViewportRange(first, v.length / 2)) return;
+            for (int i = 0, count = v.length / 2; i < count; i++) glDepthRangeIndexed(first + i, v[i * 2], v[i * 2 + 1]);
+            return;
+        }
+        if (!GLSMRasterizer.validViewportRange(first, v.length / 2)) return;
+        glDepthRangeArrayv(first, DoubleBuffer.wrap(v));
+    }
+
+    public static void glDepthRangeArray(int first, DoubleBuffer v) {
+        glDepthRangeArrayv(first, v);
+    }
 
     public static DepthStateStack getDepthState() {
             return ctx().depthState;

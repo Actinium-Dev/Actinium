@@ -773,10 +773,90 @@ class NativeBufferOrderTest {
     }
 
     private void assertIndirectWords(int... expected) {
+        assertBufferWords(GL40.GL_DRAW_INDIRECT_BUFFER, expected);
+    }
+
+    private void assertBufferWords(int target, int... expected) {
         ByteBuffer actual = BufferUtils.createByteBuffer(expected.length * Integer.BYTES);
-        backend.getBufferSubData(GL40.GL_DRAW_INDIRECT_BUFFER, 0, actual);
+        backend.getBufferSubData(target, 0, actual);
         assertEquals(actual.capacity(), actual.position());
         assertEquals(words(expected), actual.flip());
+    }
+
+    @Test
+    void indexShadowFollowsWritesThroughOtherTargets() {
+        final int ebo = GL15.GL_ELEMENT_ARRAY_BUFFER;
+        final int index = store(ebo, words(0, 1, 2));
+        backend.bindBuffer(COPY, index);
+        backend.bufferSubData(COPY, Integer.BYTES, words(4));
+        assertBufferWords(ebo, 0, 4, 2);
+
+        backend.namedBufferSubData(index, 2L * Integer.BYTES, words(5));
+        assertBufferWords(ebo, 0, 4, 5);
+
+        final ByteBuffer map = backend.mapBufferRange(COPY, Integer.BYTES, Integer.BYTES, GL30.GL_MAP_WRITE_BIT);
+        assertNotNull(map);
+        assertEquals(4, map.getInt(0));
+        map.putInt(0, 6);
+        assertTrue(backend.unmapBuffer(COPY));
+        assertBufferWords(ebo, 0, 6, 5);
+
+        backend.clearBufferSubData(COPY, GL30.GL_R32UI, Integer.BYTES, Integer.BYTES,
+            GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_INT, words(7));
+        assertBufferWords(ebo, 0, 7, 5);
+
+        store(COPY, words(8));
+        backend.bindBuffer(GL31.GL_COPY_WRITE_BUFFER, index);
+        backend.copyBufferSubData(COPY, GL31.GL_COPY_WRITE_BUFFER, 0, Integer.BYTES, Integer.BYTES);
+        assertBufferWords(ebo, 0, 8, 5);
+
+        backend.namedBufferData(index, words(9, 10), GL15.GL_STATIC_DRAW);
+        assertBufferWords(ebo, 9, 10);
+    }
+
+    @Test
+    void indexReadbackObservesSuccessivePersistentFlushes() {
+        final int ebo = GL15.GL_ELEMENT_ARRAY_BUFFER;
+        final int index = newBuffer(ebo);
+        final int access = GL44.GL_MAP_PERSISTENT_BIT | GL30.GL_MAP_WRITE_BIT;
+        backend.bufferStorage(ebo, words(0, 1, 2), access);
+        assertBufferWords(ebo, 0, 1, 2);
+
+        backend.bindBuffer(COPY, index);
+        final ByteBuffer map = backend.mapBufferRange(COPY, Integer.BYTES, Integer.BYTES, access | GL30.GL_MAP_FLUSH_EXPLICIT_BIT);
+        assertNotNull(map);
+        map.putInt(0, 5);
+        backend.flushMappedBufferRange(COPY, 0, Integer.BYTES);
+        assertBufferWords(ebo, 0, 5, 2);
+        map.putInt(0, 9);
+        backend.flushMappedBufferRange(COPY, 0, Integer.BYTES);
+        assertBufferWords(ebo, 0, 9, 2);
+        assertTrue(backend.unmapBuffer(COPY));
+        assertBufferWords(ebo, 0, 9, 2);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void indexReadbackInvalidatesOnEveryComputeWrite(boolean indirect) {
+        final int ebo = GL15.GL_ELEMENT_ARRAY_BUFFER;
+        final int index = store(SSBO, words(3, 1, 2));
+        backend.bindBuffer(ebo, index);
+        backend.bindBufferBase(SSBO, 2, index);
+        ssbo(3, 6);
+        if (indirect) store(GL43.GL_DISPATCH_INDIRECT_BUFFER, words(1, 1, 1));
+        backend.useProgram(compute);
+
+        assertBufferWords(ebo, 3, 1, 2);
+        assertBufferWords(ebo, 3, 1, 2);
+        if (indirect) backend.dispatchComputeIndirect(0);
+        else backend.dispatchCompute(1, 1, 1);
+        backend.memoryBarrier(GL43.GL_BUFFER_UPDATE_BARRIER_BIT);
+        assertBufferWords(ebo, 9, 1, 2);
+
+        if (indirect) backend.dispatchComputeIndirect(0);
+        else backend.dispatchCompute(1, 1, 1);
+        backend.memoryBarrier(GL43.GL_BUFFER_UPDATE_BARRIER_BIT);
+        assertBufferWords(ebo, 15, 1, 2);
     }
 
     private int readWord(int buffer) {

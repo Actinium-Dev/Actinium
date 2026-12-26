@@ -1,12 +1,14 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureChanges;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResources;
 
 import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandPhase;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandType;
-import com.gtnewhorizons.angelica.glsm.stacks.IntegerStateStack;
+import com.gtnewhorizons.angelica.glsm.stacks.DrawBuffersStack;
+import com.gtnewhorizons.angelica.glsm.states.FramebufferState;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 
@@ -15,6 +17,7 @@ import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.beforeUncapturedStateChange;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.DEFAULT_DRAW_BUFFER;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ctx;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.gpuCheckpoint;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.initConfig;
@@ -22,6 +25,7 @@ import static com.gtnewhorizons.angelica.glsm.GLStateManager.isCachingEnabled;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.isGpuDiagnosticCacheTrusted;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.mod;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.recordGpuCommand;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.recordError;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.remapPixelTypeForGLES;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.requireContext;
@@ -41,6 +45,255 @@ public final class GLSMFramebuffer {
         firstClearPending = true;
     }
 
+    static FramebufferState framebufferState(GLContextState glCtx, int framebuffer) {
+        if (framebuffer == 0) return glCtx.defaultFramebufferState;
+        FramebufferState state = glCtx.framebufferStates.get(framebuffer);
+        if (state == null) {
+            state = new FramebufferState(GL30.GL_COLOR_ATTACHMENT0, GL30.GL_COLOR_ATTACHMENT0);
+            glCtx.framebufferStates.put(framebuffer, state);
+        }
+        return state;
+    }
+
+    static void syncBoundFramebufferStates(GLContextState glCtx, boolean draw, boolean read) {
+        if (draw) {
+            final FramebufferState state = framebufferState(glCtx, glCtx.drawFramebuffer);
+            if (state != glCtx.drawBuffer.current()) mod(glCtx.drawBuffer).setCurrent(state);
+        }
+        if (read) {
+            final FramebufferState state = framebufferState(glCtx, glCtx.readFramebuffer);
+            if (state != glCtx.readBuffer.current()) mod(glCtx.readBuffer).setCurrent(state);
+        }
+    }
+
+    static void applyRestoredDrawBuffers(GLContextState glCtx, int[] saved) {
+        boolean multiple = false;
+        for (int i = 1; i < saved.length; i++) multiple |= saved[i] != GL11.GL_NONE;
+        final int framebuffer = glCtx.drawFramebuffer;
+        if (!multiple) {
+            if (!validDrawBuffer(framebuffer, saved[0])) return;
+        } else {
+            final IntBuffer scratch = glCtx.drawBuffersScratch;
+            scratch.clear();
+            scratch.put(saved).flip();
+            if (!validDrawBuffers(framebuffer, scratch, 0)) return;
+        }
+        System.arraycopy(saved, 0, glCtx.drawBuffer.current().drawBuffers, 0, saved.length);
+        issueDrawBuffers(glCtx);
+    }
+
+    static void applyRestoredReadBuffer(GLContextState glCtx, int saved) {
+        if (!validReadBuffer(glCtx.readFramebuffer, saved)) return;
+        glCtx.readBuffer.current().readBuffer = saved;
+        RENDER_BACKEND.readBuffer(saved);
+    }
+
+    private static void issueSingleDrawBuffer(int mode) {
+        if (RenderSystem.isGLES()) {
+            RENDER_BACKEND.drawBuffers(mode);
+        } else {
+            RENDER_BACKEND.drawBuffer(mode);
+        }
+    }
+
+    static void issueDrawBuffers(GLContextState glCtx) {
+        final int[] buffers = glCtx.drawBuffer.current().drawBuffers;
+        int last = 0;
+        for (int i = 1; i < buffers.length; i++) {
+            if (buffers[i] != GL11.GL_NONE) last = i;
+        }
+        if (last == 0) {
+            issueSingleDrawBuffer(buffers[0]);
+            return;
+        }
+        final IntBuffer scratch = glCtx.drawBuffersScratch;
+        scratch.clear();
+        for (int i = 0; i <= last; i++) scratch.put(i, buffers[i]);
+        scratch.limit(last + 1);
+        RENDER_BACKEND.drawBuffers(scratch);
+    }
+
+    private static int drawBufferAt(IntBuffer bufs, int single, int count, int pos, int i) {
+        return i >= count ? GL11.GL_NONE : bufs == null ? single : bufs.get(pos + i);
+    }
+
+    private static void changeDrawBuffers(GLContextState glCtx, int framebuffer, IntBuffer bufs, int single) {
+        if (!isCachingEnabled()) {
+            beforeUncapturedStateChange();
+            return;
+        }
+        final FramebufferState state = framebufferState(glCtx, framebuffer);
+        final int[] buffers = state.drawBuffers;
+        final int count = bufs == null ? 1 : bufs.remaining();
+        final int pos = bufs == null ? 0 : bufs.position();
+        boolean same = true;
+        for (int i = 0; i < buffers.length && same; i++) same = buffers[i] == drawBufferAt(bufs, single, count, pos, i);
+        if (same) return;
+        glCtx.drawFramebufferGeneration++;
+        if (state == glCtx.drawBuffer.current()) {
+            beforeUncapturedStateChange();
+            glCtx.invalidateModelDrawInputs();
+            mod(glCtx.drawBuffer);
+        }
+        for (int i = 0; i < buffers.length; i++) buffers[i] = drawBufferAt(bufs, single, count, pos, i);
+    }
+
+    static boolean validDrawBufferIndex(int buf) {
+        if (buf >= 0 && buf < GLStateManager.MAX_DRAW_BUFFERS) return true;
+        recordError(GL11.GL_INVALID_VALUE);
+        return false;
+    }
+
+    private static boolean validDrawBufferCount(int count) {
+        if (count >= 0 && count <= GLStateManager.MAX_DRAW_BUFFERS) return true;
+        recordError(GL11.GL_INVALID_VALUE);
+        return false;
+    }
+
+    private static final int FRONT_LEFT_BIT = 1;
+    private static final int BACK_LEFT_BIT = 1 << 1;
+    private static final int FRONT_RIGHT_BIT = 1 << 2;
+    private static final int BACK_RIGHT_BIT = 1 << 3;
+    private static final int COLOR0_SHIFT = 4;
+    private static final int UNSUPPORTED_BIT = 1 << (COLOR0_SHIFT + GLStateManager.MAX_DRAW_BUFFERS);
+    private static final int BAD_MASK = -1;
+    private static final int COLOR_ATTACHMENT_ENUMS = 32;
+
+    private static boolean defaultSingleBuffered() {
+        return DEFAULT_DRAW_BUFFER != GL11.GL_BACK && DEFAULT_DRAW_BUFFER != GL11.GL_BACK_LEFT;
+    }
+
+    private static int backToFront(int framebuffer, int buffer) {
+        if (framebuffer != 0 || !defaultSingleBuffered()) return buffer;
+        return switch (buffer) {
+            case GL11.GL_BACK -> GL11.GL_FRONT;
+            case GL11.GL_BACK_RIGHT -> GL11.GL_FRONT_RIGHT;
+            case GL11.GL_BACK_LEFT -> GL11.GL_FRONT_LEFT;
+            default -> buffer;
+        };
+    }
+
+    private static int supportedBufferMask(int framebuffer) {
+        if (framebuffer != 0) return ((1 << GLStateManager.MAX_DRAW_BUFFERS) - 1) << COLOR0_SHIFT;
+        return defaultSingleBuffered() ? FRONT_LEFT_BIT : FRONT_LEFT_BIT | BACK_LEFT_BIT;
+    }
+
+    private static int drawBufferMask(int framebuffer, int buffer) {
+        return switch (backToFront(framebuffer, buffer)) {
+            case GL11.GL_NONE -> 0;
+            case GL11.GL_FRONT -> FRONT_LEFT_BIT | FRONT_RIGHT_BIT;
+            case GL11.GL_BACK -> BACK_LEFT_BIT | BACK_RIGHT_BIT;
+            case GL11.GL_RIGHT -> FRONT_RIGHT_BIT | BACK_RIGHT_BIT;
+            case GL11.GL_FRONT_RIGHT -> FRONT_RIGHT_BIT;
+            case GL11.GL_BACK_RIGHT -> BACK_RIGHT_BIT;
+            case GL11.GL_BACK_LEFT -> BACK_LEFT_BIT;
+            case GL11.GL_FRONT_AND_BACK -> FRONT_LEFT_BIT | BACK_LEFT_BIT | FRONT_RIGHT_BIT | BACK_RIGHT_BIT;
+            case GL11.GL_LEFT -> FRONT_LEFT_BIT | BACK_LEFT_BIT;
+            case GL11.GL_FRONT_LEFT -> FRONT_LEFT_BIT;
+            case GL11.GL_AUX0, GL11.GL_AUX1, GL11.GL_AUX2, GL11.GL_AUX3 -> UNSUPPORTED_BIT;
+            default -> {
+                final int attachment = buffer - GL30.GL_COLOR_ATTACHMENT0;
+                if (attachment >= 0 && attachment < GLStateManager.MAX_DRAW_BUFFERS) yield 1 << (COLOR0_SHIFT + attachment);
+                yield attachment >= 0 && attachment < COLOR_ATTACHMENT_ENUMS ? UNSUPPORTED_BIT : BAD_MASK;
+            }
+        };
+    }
+
+    private static int readBufferBit(int framebuffer, int buffer) {
+        return switch (backToFront(framebuffer, buffer)) {
+            case GL11.GL_FRONT, GL11.GL_LEFT, GL11.GL_FRONT_LEFT, GL11.GL_FRONT_AND_BACK -> FRONT_LEFT_BIT;
+            case GL11.GL_BACK, GL11.GL_BACK_LEFT -> BACK_LEFT_BIT;
+            case GL11.GL_RIGHT, GL11.GL_FRONT_RIGHT -> FRONT_RIGHT_BIT;
+            case GL11.GL_BACK_RIGHT -> BACK_RIGHT_BIT;
+            case GL11.GL_AUX0, GL11.GL_AUX1, GL11.GL_AUX2, GL11.GL_AUX3 -> UNSUPPORTED_BIT;
+            default -> {
+                final int attachment = buffer - GL30.GL_COLOR_ATTACHMENT0;
+                if (attachment >= 0 && attachment < GLStateManager.MAX_DRAW_BUFFERS) yield 1 << (COLOR0_SHIFT + attachment);
+                yield attachment >= 0 && attachment < COLOR_ATTACHMENT_ENUMS ? UNSUPPORTED_BIT : 0;
+            }
+        };
+    }
+
+    private static boolean validDrawBuffer(int framebuffer, int buffer) {
+        if (buffer == GL11.GL_NONE) return true;
+        final int mask = drawBufferMask(framebuffer, buffer);
+        if (mask == BAD_MASK) {
+            recordError(GL11.GL_INVALID_ENUM);
+            return false;
+        }
+        if ((mask & supportedBufferMask(framebuffer)) == 0) {
+            recordError(GL11.GL_INVALID_OPERATION);
+            return false;
+        }
+        return true;
+    }
+
+    private static boolean backIsSingleDrawBuffer() {
+        return GLStateManager.capabilities == null || GLStateManager.capabilities.OpenGL40;
+    }
+
+    private static boolean validDrawBuffers(int framebuffer, IntBuffer bufs, int single) {
+        final int count = bufs == null ? 1 : bufs.remaining();
+        if (!validDrawBufferCount(count)) return false;
+        final int pos = bufs == null ? 0 : bufs.position();
+        final boolean gles = RenderSystem.isGLES();
+        if (gles && framebuffer == 0) {
+            final int first = count == 1 ? (bufs == null ? single : bufs.get(pos)) : GL11.GL_NONE;
+            if (count != 1 || (first != GL11.GL_NONE && first != GL11.GL_BACK)) {
+                recordError(GL11.GL_INVALID_OPERATION);
+                return false;
+            }
+        }
+        final int supported = supportedBufferMask(framebuffer);
+        int used = 0;
+        for (int i = 0; i < count; i++) {
+            final int buffer = bufs == null ? single : bufs.get(pos + i);
+            if (!gles && buffer == GL11.GL_BACK && framebuffer == 0 && backIsSingleDrawBuffer()) {
+                if (count != 1) {
+                    recordError(GL11.GL_INVALID_OPERATION);
+                    return false;
+                }
+            } else if (buffer == GL11.GL_FRONT || buffer == GL11.GL_LEFT || buffer == GL11.GL_RIGHT || buffer == GL11.GL_FRONT_AND_BACK
+                || (buffer == GL11.GL_BACK && !gles)) {
+                recordError(GL11.GL_INVALID_ENUM);
+                return false;
+            }
+            int mask = drawBufferMask(framebuffer, buffer);
+            if (mask == BAD_MASK) {
+                recordError(GL11.GL_INVALID_ENUM);
+                return false;
+            }
+            if (buffer == GL11.GL_NONE) continue;
+            if (framebuffer != 0 && buffer >= GL30.GL_COLOR_ATTACHMENT0 + GLStateManager.MAX_DRAW_BUFFERS) {
+                recordError(GL11.GL_INVALID_OPERATION);
+                return false;
+            }
+            mask &= supported;
+            if (mask == 0 || (gles && framebuffer != 0 && buffer != GL30.GL_COLOR_ATTACHMENT0 + i) || (mask & used) != 0) {
+                recordError(GL11.GL_INVALID_OPERATION);
+                return false;
+            }
+            used |= mask;
+        }
+        return true;
+    }
+
+    private static boolean validReadBuffer(int framebuffer, int buffer) {
+        if (buffer == GL11.GL_NONE) return true;
+        final boolean legal = !RenderSystem.isGLES() || buffer == GL11.GL_BACK
+            || (buffer >= GL30.GL_COLOR_ATTACHMENT0 && buffer < GL30.GL_COLOR_ATTACHMENT0 + COLOR_ATTACHMENT_ENUMS);
+        final int bit = legal ? readBufferBit(framebuffer, buffer) : 0;
+        if (bit == 0) {
+            recordError(GL11.GL_INVALID_ENUM);
+            return false;
+        }
+        if ((bit & supportedBufferMask(framebuffer)) == 0) {
+            recordError(GL11.GL_INVALID_OPERATION);
+            return false;
+        }
+        return true;
+    }
+
     public static void glDrawBuffer(int mode) {
         rejectExitCapture();
         final RecordMode recordMode = DisplayListManager.getRecordMode();
@@ -51,9 +304,10 @@ public final class GLSMFramebuffer {
             }
         }
         if (DepthEcho.replaying()) return;
-        if (!isCachingEnabled() || ctx().drawBuffer.getValue() != mode) beforeUncapturedStateChange();
-        if (isCachingEnabled()) mod(ctx().drawBuffer).setValue(mode);
-        RENDER_BACKEND.drawBuffer(mode);
+        final GLContextState glCtx = ctx();
+        if (!validDrawBuffer(glCtx.drawFramebuffer, mode)) return;
+        changeDrawBuffers(glCtx, glCtx.drawFramebuffer, null, mode);
+        issueSingleDrawBuffer(mode);
     }
 
     public static void glClear(int mask) {
@@ -97,10 +351,14 @@ public final class GLSMFramebuffer {
         if (DisplayListManager.isRecording()) {
             throw new UnsupportedOperationException("glReadBuffer in display lists not yet implemented - if you see this, please report!");
         }
+        final GLContextState glCtx = ctx();
+        if (!validReadBuffer(glCtx.readFramebuffer, mode)) return;
+        storeReadBuffer(glCtx, glCtx.readFramebuffer, mode);
         RENDER_BACKEND.readBuffer(mode);
     }
 
     public static void glDrawBuffers(int buffer) {
+        rejectExitCapture();
         final RecordMode mode = DisplayListManager.getRecordMode();
         if (mode != RecordMode.NONE) {
             DisplayListManager.recordDrawBuffers(1, buffer);
@@ -108,11 +366,14 @@ public final class GLSMFramebuffer {
                 return;
             }
         }
-        beforeUncapturedStateChange();
+        final GLContextState glCtx = ctx();
+        if (!validDrawBuffers(glCtx.drawFramebuffer, null, buffer)) return;
+        changeDrawBuffers(glCtx, glCtx.drawFramebuffer, null, buffer);
         RENDER_BACKEND.drawBuffers(buffer);
     }
 
     public static void glDrawBuffers(IntBuffer bufs) {
+        rejectExitCapture();
         final RecordMode mode = DisplayListManager.getRecordMode();
         if (mode != RecordMode.NONE) {
             DisplayListManager.recordDrawBuffers(bufs.remaining(), bufs);
@@ -120,24 +381,139 @@ public final class GLSMFramebuffer {
                 return;
             }
         }
-        beforeUncapturedStateChange();
+        final GLContextState glCtx = ctx();
+        if (!validDrawBuffers(glCtx.drawFramebuffer, bufs, 0)) return;
+        changeDrawBuffers(glCtx, glCtx.drawFramebuffer, bufs, 0);
         RENDER_BACKEND.drawBuffers(bufs);
     }
 
     public static void glDrawBuffers(int[] bufs) {
+        rejectExitCapture();
+        final IntBuffer values = IntBuffer.wrap(bufs);
         final RecordMode mode = DisplayListManager.getRecordMode();
         if (mode != RecordMode.NONE) {
-            DisplayListManager.recordDrawBuffers(bufs.length, IntBuffer.wrap(bufs));
+            DisplayListManager.recordDrawBuffers(bufs.length, values);
             if (mode == RecordMode.COMPILE) {
                 return;
             }
         }
-        beforeUncapturedStateChange();
+        final GLContextState glCtx = ctx();
+        if (!validDrawBuffers(glCtx.drawFramebuffer, values, 0)) return;
+        changeDrawBuffers(glCtx, glCtx.drawFramebuffer, values, 0);
         RENDER_BACKEND.drawBuffers(bufs);
+    }
+
+    private static void storeReadBuffer(GLContextState glCtx, int framebuffer, int mode) {
+        if (!isCachingEnabled()) return;
+        final FramebufferState state = framebufferState(glCtx, framebuffer);
+        if (state.readBuffer == mode) return;
+        if (state == glCtx.readBuffer.current()) mod(glCtx.readBuffer);
+        state.readBuffer = mode;
+    }
+
+    public static void glNamedFramebufferReadBuffer(int framebuffer, int mode) {
+        namedReadBuffer(framebuffer, mode, false);
+    }
+
+    public static void glFramebufferReadBufferEXT(int framebuffer, int mode) {
+        namedReadBuffer(framebuffer, mode, true);
+    }
+
+    private static void namedReadBuffer(int framebuffer, int mode, boolean ext) {
+        rejectExitCapture();
+        final GLContextState glCtx = ctx();
+        if (!validNamedFramebuffer(glCtx, framebuffer, ext) || !validReadBuffer(framebuffer, mode)) return;
+        storeReadBuffer(glCtx, framebuffer, mode);
+        if (ext) RENDER_BACKEND.framebufferReadBufferEXT(framebuffer, mode);
+        else RENDER_BACKEND.namedFramebufferReadBuffer(framebuffer, mode);
+    }
+
+    public static void glNamedFramebufferDrawBuffer(int framebuffer, int buffer) {
+        namedDrawBuffer(framebuffer, buffer, false);
+    }
+
+    public static void glFramebufferDrawBufferEXT(int framebuffer, int buffer) {
+        namedDrawBuffer(framebuffer, buffer, true);
+    }
+
+    private static void namedDrawBuffer(int framebuffer, int buffer, boolean ext) {
+        rejectExitCapture();
+        final GLContextState glCtx = ctx();
+        if (!validNamedFramebuffer(glCtx, framebuffer, ext) || !validDrawBuffer(framebuffer, buffer)) return;
+        changeDrawBuffers(glCtx, framebuffer, null, buffer);
+        if (ext) RENDER_BACKEND.framebufferDrawBufferEXT(framebuffer, buffer);
+        else RENDER_BACKEND.namedFramebufferDrawBuffer(framebuffer, buffer);
+    }
+
+    public static void glNamedFramebufferDrawBuffers(int framebuffer, int buffer) {
+        rejectExitCapture();
+        final GLContextState glCtx = ctx();
+        if (!validNamedFramebuffer(glCtx, framebuffer, false) || !validDrawBuffers(framebuffer, null, buffer)) return;
+        changeDrawBuffers(glCtx, framebuffer, null, buffer);
+        final IntBuffer scratch = glCtx.drawBuffersScratch;
+        scratch.clear();
+        scratch.put(buffer).flip();
+        RENDER_BACKEND.namedFramebufferDrawBuffers(framebuffer, scratch);
+    }
+
+    public static void glNamedFramebufferDrawBuffers(int framebuffer, IntBuffer buffers) {
+        namedDrawBuffers(framebuffer, buffers, false);
+    }
+
+    public static void glNamedFramebufferDrawBuffers(int framebuffer, int[] buffers) {
+        namedDrawBuffers(framebuffer, IntBuffer.wrap(buffers), false);
+    }
+
+    public static void nglNamedFramebufferDrawBuffers(int framebuffer, int count, long buffers) {
+        namedDrawBuffers(framebuffer, count, buffers, false);
+    }
+
+    public static void glFramebufferDrawBuffersEXT(int framebuffer, IntBuffer buffers) {
+        namedDrawBuffers(framebuffer, buffers, true);
+    }
+
+    public static void glFramebufferDrawBuffersEXT(int framebuffer, int[] buffers) {
+        namedDrawBuffers(framebuffer, IntBuffer.wrap(buffers), true);
+    }
+
+    public static void nglFramebufferDrawBuffersEXT(int framebuffer, int count, long buffers) {
+        namedDrawBuffers(framebuffer, count, buffers, true);
+    }
+
+    private static void namedDrawBuffers(int framebuffer, int count, long buffers, boolean ext) {
+        rejectExitCapture();
+        if (!validDrawBufferCount(count)) return;
+        final IntBuffer values = count == 0 ? ctx().drawBuffersScratch.duplicate().clear().limit(0) : MemoryUtilities.memIntBuffer(buffers, count);
+        namedDrawBuffers(framebuffer, values, ext);
+    }
+
+    private static void namedDrawBuffers(int framebuffer, IntBuffer buffers, boolean ext) {
+        rejectExitCapture();
+        final GLContextState glCtx = ctx();
+        if (!validNamedFramebuffer(glCtx, framebuffer, ext) || !validDrawBuffers(framebuffer, buffers, 0)) return;
+        changeDrawBuffers(glCtx, framebuffer, buffers, 0);
+        if (!buffers.isDirect()) {
+            final IntBuffer scratch = glCtx.drawBuffersScratch;
+            scratch.clear();
+            scratch.put(buffers.duplicate()).flip();
+            buffers = scratch;
+        }
+        if (ext) RENDER_BACKEND.framebufferDrawBuffersEXT(framebuffer, buffers);
+        else RENDER_BACKEND.namedFramebufferDrawBuffers(framebuffer, buffers);
+    }
+
+    private static boolean validNamedFramebuffer(GLContextState glCtx, int framebuffer, boolean ext) {
+        if (ext || framebuffer == 0 || glCtx.framebufferStates.containsKey(framebuffer) || RENDER_BACKEND.isFramebuffer(framebuffer)) return true;
+        recordError(GL11.GL_INVALID_OPERATION);
+        return false;
     }
 
     public static void glBindFramebuffer(int target, int framebuffer) {
         rejectExitCapture();
+        if (target != GL30.GL_FRAMEBUFFER && target != GL30.GL_DRAW_FRAMEBUFFER && target != GL30.GL_READ_FRAMEBUFFER) {
+            recordError(GL11.GL_INVALID_ENUM);
+            return;
+        }
         int capture = ctx().coverageFramebuffer;
         boolean changesCoverage = capture != 0 && (target == GL30.GL_FRAMEBUFFER || target == GL30.GL_DRAW_FRAMEBUFFER)
             && (ctx().drawFramebuffer == capture) != (framebuffer == capture);
@@ -161,6 +537,7 @@ public final class GLSMFramebuffer {
             if (ctx().readFramebuffer == framebuffer) return;
             ctx().readFramebuffer = framebuffer;
         }
+        syncBoundFramebufferStates(ctx(), previousDraw != ctx().drawFramebuffer, previousRead != ctx().readFramebuffer);
         recordGpuCommand(GpuCommandType.FRAMEBUFFER_BIND, target, framebuffer);
         RENDER_BACKEND.bindFramebuffer(target, framebuffer);
         if (changesCoverage) GLSMBlend.reissueCoverageState();
@@ -172,12 +549,16 @@ public final class GLSMFramebuffer {
 
     public static void glDeleteFramebuffers(int framebuffer) {
         rejectExitCapture();
+        if (framebuffer == 0) return;
         if (framebuffer != 0 && ctx().coverageFramebuffer == framebuffer) GLSMBlend.setCoverageFramebuffer(0);
         if (ctx().drawFramebuffer == framebuffer) {
             ctx().invalidateModelDrawInputs();
             ctx().drawFramebuffer = 0;
+            ctx().drawFramebufferGeneration++;
         }
         if (ctx().readFramebuffer == framebuffer) ctx().readFramebuffer = 0;
+        ctx().framebufferStates.remove(framebuffer);
+        syncBoundFramebufferStates(ctx(), true, true);
         // Slots of a deleted framebuffer no longer keep their textures alive.
         final int[] slots = ctx().framebufferTextures.remove(framebuffer);
         if (slots != null) {
@@ -307,6 +688,7 @@ public final class GLSMFramebuffer {
         final int previous = glCtx.drawFramebuffer;
         if (previous != framebuffer) glCtx.invalidateModelDrawInputs();
         glCtx.drawFramebuffer = framebuffer;
+        syncBoundFramebufferStates(glCtx, previous != framebuffer, false);
         RENDER_BACKEND.bindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, framebuffer);
         return previous;
     }
@@ -446,7 +828,7 @@ public final class GLSMFramebuffer {
             return ctx().drawFramebufferGeneration;
         }
 
-    public static IntegerStateStack getDrawBuffer() {
+    public static DrawBuffersStack getDrawBuffer() {
             return ctx().drawBuffer;
         }
 

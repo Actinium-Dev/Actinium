@@ -64,9 +64,13 @@ public final class SampledTextureViews {
     public void prepareGraphics(ContextState state, ProgramObject program) {
         if (!active || program == null || !program.linked) return;
         for (boolean fragment : STAGES) {
-            for (int unit : SamplerLookup.resolvedUnits(program, fragment)) prepare(state, state.boundTexture(unit));
+            final int[] units = SamplerLookup.resolvedUnits(program, fragment);
+            final int[] targets = SamplerLookup.resolvedTargets(state, program, fragment);
+            for (int i = 0; i < Math.min(units.length, targets.length); i++) {
+                prepare(state, state.boundTextureAt(units[i], targets[i]));
+            }
             if (program.hasReadMovedSamplers)
-                for (int unit : SamplerLookup.movedSamplerUnits(program, fragment)) prepare(state, state.boundTexture(unit));
+                for (int unit : SamplerLookup.movedSamplerUnits(program, fragment)) prepare(state, state.boundTexture(unit, GL11.GL_TEXTURE_2D));
         }
     }
 

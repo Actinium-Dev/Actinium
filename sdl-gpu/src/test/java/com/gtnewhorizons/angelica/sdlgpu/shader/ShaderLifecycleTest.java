@@ -3,6 +3,7 @@ package com.gtnewhorizons.angelica.sdlgpu.shader;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
 import com.gtnewhorizons.angelica.sdlgpu.SDLGPURenderBackend;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
+import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -203,8 +204,8 @@ class ShaderLifecycleTest {
         shaders.deleteShader(fragment);
         assertFalse(shaders.isShader(vertex));
         assertFalse(shaders.isShader(fragment));
-        assertEquals(1, ShaderManager.reflectStage(shaders.getProgram(first).vertexSpirv, true).vsInputs().get(0).originalLocation());
-        assertEquals(2, ShaderManager.reflectStage(shaders.getProgram(second).vertexSpirv, true).vsInputs().get(0).originalLocation());
+        assertEquals(1, ShaderManager.reflectStage(shaders.getProgram(first).vertexSpirv, true).inputs().get(0).location());
+        assertEquals(2, ShaderManager.reflectStage(shaders.getProgram(second).vertexSpirv, true).inputs().get(0).location());
     }
 
     @Test
@@ -229,6 +230,41 @@ class ShaderLifecycleTest {
         assertTrue(shaders.getShaderInfoLog(fragment).isEmpty());
         link(program);
         assertTrue(shaders.getUniformLocation(program, "tint") >= 0);
+    }
+
+    @Test
+    void flatInputStateFollowsTheBoundExecutableAcrossRelinks() {
+        int program = shaders.createProgram();
+        int vertex = compile(GL20.GL_VERTEX_SHADER, """
+            #version 460 core
+            in vec4 position;
+            flat out int vertexId;
+            void main() { gl_Position = position; vertexId = gl_VertexID; }
+            """);
+        int fragment = compile(GL20.GL_FRAGMENT_SHADER, """
+            #version 460 core
+            flat in int vertexId;
+            out vec4 color;
+            void main() { color = vec4(float(vertexId)); }
+            """);
+        shaders.attachShader(program, vertex);
+        shaders.attachShader(program, fragment);
+        link(program);
+
+        var first = new ContextState();
+        var second = new ContextState();
+        assertTrue(shaders.changeCurrentProgram(first, program));
+        assertTrue(first.boundProgramObj.hasFlatFragmentInputs());
+
+        shaders.shaderSource(fragment, REPLACEMENT);
+        shaders.compileShader(fragment);
+        link(program);
+        assertTrue(shaders.changeCurrentProgram(second, program));
+        assertFalse(second.boundProgramObj.hasFlatFragmentInputs());
+        assertTrue(first.boundProgramObj.hasFlatFragmentInputs());
+
+        assertTrue(shaders.changeCurrentProgram(first, program));
+        assertSame(second.boundProgramObj, first.boundProgramObj);
     }
 
     @Test

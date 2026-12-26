@@ -1,7 +1,11 @@
 package com.gtnewhorizons.angelica.glsm.dsa;
 
+import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL13;
 
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
@@ -63,12 +67,12 @@ public class DSAARB extends DSAUnsupported {
 
     @Override
     public void readBuffer(int framebuffer, int buffer) {
-        RENDER_BACKEND.namedFramebufferReadBuffer(framebuffer, buffer);
+        GLSMFramebuffer.glNamedFramebufferReadBuffer(framebuffer, buffer);
     }
 
     @Override
     public void drawBuffers(int framebuffer, IntBuffer buffers) {
-        RENDER_BACKEND.namedFramebufferDrawBuffers(framebuffer, buffers);
+        GLSMFramebuffer.glNamedFramebufferDrawBuffers(framebuffer, buffers);
     }
 
     @Override
@@ -88,23 +92,18 @@ public class DSAARB extends DSAUnsupported {
 
     @Override
     public void bindTextureToUnit(int unit, int texture) {
-        if(GLStateManager.getBoundTextureForServerState(unit) == texture) return;
-
-        // This is the fixed-function entry point, which only ever binds GL_TEXTURE_2D.
         bindTextureToUnit(GL11.GL_TEXTURE_2D, unit, texture);
     }
 
     @Override
     public void bindTextureToUnit(int target, int unit, int texture) {
-        if (texture == 0) {
-            super.bindTextureToUnit(unit, texture);
-        } else {
-            RENDER_BACKEND.bindTextureUnit(unit, texture);
-            final var binding = GLStateManager.getTextures().getTextureUnitBindings(unit);
-            binding.beforeModify();
-            // The unit keeps one slot for every target, so the slot has to remember which target it holds; otherwise
-            // the 2D queries read a 3D or array name as the unit's 2D binding.
-            binding.setBinding(texture, target);
+        final int saved = GLSMTextures.getActiveTextureUnitForServerState();
+        try {
+            RenderSystem.bindTextureToUnit(target, unit, texture);
+        } finally {
+            if (GLSMTextures.getActiveTextureUnitForServerState() != saved) {
+                GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + saved);
+            }
         }
     }
 

@@ -32,6 +32,9 @@ public final class CowDispatch {
     public static final byte SCISSOR = 23;
     public static final byte CLIP_EQUATIONS = 24;
     public static final byte INDEXED = 25;
+    public static final byte ARRAY = 26;
+    public static final byte DRAW_BUFFERS = 27;
+    public static final byte READ_BUFFER = 28;
 
     private CowDispatch() {}
 
@@ -41,6 +44,9 @@ public final class CowDispatch {
         if (type == ClipPlaneState.class) return CLIP_EQUATIONS;
         if (type == ClipPlaneBooleanState.class) return CLIP_PLANE_BOOLEAN;
         if (type == IndexedStateStack.class) return INDEXED;
+        if (type == ArrayStateStack.class) return ARRAY;
+        if (type == DrawBuffersStack.class) return DRAW_BUFFERS;
+        if (type == ReadBufferStack.class) return READ_BUFFER;
         if (type == BooleanStateStack.class) return BOOLEAN;
         if (type == BlendStateStack.class) return BLEND;
         if (type == ColorMaskStack.class) return COLOR_MASK;
@@ -71,6 +77,9 @@ public final class CowDispatch {
             case BLEND -> ((BlendStateStack) stack).topSlotChanged();
             case BOOLEAN -> ((BooleanStateStack) stack).topSlotChanged();
             case INDEXED -> ((IndexedStateStack<?>) stack).topSlotChanged();
+            case ARRAY -> ((ArrayStateStack) stack).topSlotChanged();
+            case DRAW_BUFFERS -> ((DrawBuffersStack) stack).topSlotChanged();
+            case READ_BUFFER -> ((ReadBufferStack) stack).topSlotChanged();
             case CLIP_EQUATIONS -> ((ClipPlaneState) stack).topSlotChanged();
             case CLIP_PLANE_BOOLEAN -> ((ClipPlaneBooleanState) stack).topSlotChanged();
             case TEXTURE_UNIT_BOOLEAN -> ((TextureUnitBooleanStateStack) stack).topSlotChanged();
@@ -103,6 +112,9 @@ public final class CowDispatch {
             case BLEND -> ((BlendStateStack) stack).slotChanged(slot);
             case BOOLEAN -> ((BooleanStateStack) stack).slotChanged(slot);
             case INDEXED -> ((IndexedStateStack<?>) stack).slotChanged(slot);
+            case ARRAY -> ((ArrayStateStack) stack).slotChanged(slot);
+            case DRAW_BUFFERS -> ((DrawBuffersStack) stack).slotChanged(slot);
+            case READ_BUFFER -> ((ReadBufferStack) stack).slotChanged(slot);
             case CLIP_EQUATIONS -> ((ClipPlaneState) stack).slotChanged(slot);
             case CLIP_PLANE_BOOLEAN -> ((ClipPlaneBooleanState) stack).slotChanged(slot);
             case TEXTURE_UNIT_BOOLEAN -> ((TextureUnitBooleanStateStack) stack).slotChanged(slot);
@@ -136,6 +148,9 @@ public final class CowDispatch {
             case BLEND -> ((BlendStateStack) stack).restoreSlot(slot);
             case BOOLEAN -> ((BooleanStateStack) stack).restoreSlot(slot);
             case INDEXED -> ((IndexedStateStack<?>) stack).restoreSlot(slot);
+            case ARRAY -> ((ArrayStateStack) stack).restoreSlot(slot);
+            case DRAW_BUFFERS -> ((DrawBuffersStack) stack).restoreSlot(slot);
+            case READ_BUFFER -> ((ReadBufferStack) stack).restoreSlot(slot);
             case CLIP_EQUATIONS -> ((ClipPlaneState) stack).restoreSlot(slot);
             case CLIP_PLANE_BOOLEAN -> ((ClipPlaneBooleanState) stack).restoreSlot(slot);
             case TEXTURE_UNIT_BOOLEAN -> ((TextureUnitBooleanStateStack) stack).restoreSlot(slot);

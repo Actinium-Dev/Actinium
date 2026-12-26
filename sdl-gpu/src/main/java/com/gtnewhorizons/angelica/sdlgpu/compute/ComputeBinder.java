@@ -9,6 +9,7 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.FBOClearTracker;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.MovedSamplerCopies;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerBinder;
+import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerLookup;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeStorageAliases;
 import com.gtnewhorizons.angelica.spirv.transform.SamplerOverflow;
 import org.lwjgl.opengl.GL11;
@@ -44,7 +45,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
     private final ThreadLocal<ComputeImageBindings> activeImages = new ThreadLocal<>();
     private ShaderManager.ProgramObject lastUniformProgram;
     private long lastUniformCb;
-    private long[] samplerOverrides;
+    private long[][] samplerOverrides;
     private long[] rwBufferOverrides;
     private ByteBuffer[] uniformBlockOverrides;
 
@@ -52,8 +53,8 @@ public final class ComputeBinder implements ComputeDispatchSink {
         LOG.warn("[ComputeBinder] program " + st.boundProgram + " has nothing bound at " + kind + " " + slotOrUnit + (dropped ? "; skipping the dispatch" : "; substituting a zeroed stand-in"), new Throwable("binding site"));
     }
 
-    public void setSamplerOverrides(long[] byUnit) {
-        samplerOverrides = byUnit;
+    void setSamplerOverrides(long[][] byTargetAndUnit) {
+        samplerOverrides = byTargetAndUnit;
     }
 
     private final FrameManager frameManager;
@@ -417,31 +418,31 @@ public final class ComputeBinder implements ComputeDispatchSink {
     }
 
     private void prepareSamplers(ContextState st, ShaderManager.ProgramObject prog) {
-        var map = prog.computeBindingMap;
-        int[] slots = map.samplerGlSlots();
-        for (int i = 0; i < slots.length; i++) {
-            int unit = resolveUnit(prog.samplerTextureUnits, map.samplerNames(), i, slots[i]);
-            prepareTexture(st, st.boundTexture(unit));
+        final var map = prog.computeBindingMap;
+        for (int i = 0; i < map.samplerNames().length; i++) {
+            final int unit = SamplerLookup.computeUnit(prog, map, i);
+            prepareTexture(st, st.boundTextureAt(unit, prog.computeSamplerTargets[i]));
         }
     }
 
     private boolean bindComputeSamplers(ContextState st, ShaderManager.ProgramObject prog, long pass, ComputeImageBindings images, MemoryStack stack) {
         final var variant = images == null ? null : images.variant;
         final var map = variant == null ? prog.computeBindingMap : variant.bindingMap;
-        final int[] units = map.samplerGlSlots();
-        if (units.length == 0) return true;
         final String[] names = map.samplerNames();
-        final SDL_GPUTextureSamplerBinding.Buffer buf = SDL_GPUTextureSamplerBinding.calloc(units.length, stack);
+        if (names.length == 0) return true;
+        final int[] targets = variant == null ? prog.computeSamplerTargets : variant.computeSamplerTargets;
+        final SDL_GPUTextureSamplerBinding.Buffer buf = SDL_GPUTextureSamplerBinding.calloc(names.length, stack);
         final int integerSamplers = variant == null ? prog.computeIntegerSamplers : variant.computeIntegerSamplers;
         final int signedIntegerSamplers = variant == null ? prog.computeSignedIntegerSamplers : variant.computeSignedIntegerSamplers;
         final PointerBuffer integerTextures = integerSamplers == 0 ? null : stack.mallocPointer(Integer.bitCount(integerSamplers));
-        for (int i = 0; i < units.length; i++) {
-            final int unit = resolveUnit(prog.samplerTextureUnits, names, i, units[i]);
-            if (unit < 0 || unit >= st.boundTextures.length) {
+        for (int i = 0; i < names.length; i++) {
+            final int unit = SamplerLookup.computeUnit(prog, map, i);
+            if (unit < 0 || unit >= ContextState.MAX_TEXTURE_UNITS) {
                 LOG.error("Compute program {}: sampler {} selects invalid unit {}", st.boundProgram, names[i], unit);
                 return false;
             }
-            final int texGlId = st.boundTextures[unit];
+            final int target = targets[i];
+            final int texGlId = st.boundTextureAt(unit, target);
             long texHandle = texGlId != 0 ? samplerBinder.textureHandle(texGlId) : 0;
             if ((integerSamplers & 1 << i) != 0) {
                 try {
@@ -464,7 +465,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
                 if (texHandle == 0) { warnMissingBinding(st, "sampler texture unit", unit, true); return false; }
                 warnMissingBinding(st, "sampler texture unit", unit, false);
             }
-            final long override = samplerOverrides != null && unit >= 0 && unit < samplerOverrides.length ? samplerOverrides[unit] : 0;
+            final long override = samplerOverrides != null ? samplerOverrides[target][unit] : 0;
             long sampHandle = override != 0 ? override : samplerBinder.getSamplerForUnit(st, unit, texGlId);
             if (sampHandle == 0) {
                 sampHandle = resourceManager.getOrCreateDefaultSampler();
@@ -535,7 +536,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
             long handle = images.readHandles[i];
             if (handle == 0) {
                 final boolean moved = SamplerOverflow.isMoved(map.roStorageTextureNames()[i]);
-                final int unit = moved ? ComputeImageBindings.movedSamplerUnit(st, prog, i)
+                final int unit = moved ? ComputeImageBindings.movedSamplerUnit(prog, i)
                     : resolveUnit(prog.imageTextureUnits, map.roStorageTextureNames(), i, units[i]);
                 final String kind = moved ? "sampler texture unit" : "RO storage image unit";
                 handle = moved ? resourceManager.getOrCreateComputeStandInTexture(GL11.GL_RGBA8, GL11.GL_TEXTURE_2D, false)

@@ -20,6 +20,7 @@ class ClientArrayUploadTest {
         a.size = size;
         a.type = type;
         a.stride = stride;
+        a.bindingStride = stride != 0 ? stride : VAOManager.Attrib.DERIVED_STRIDE;
         return a;
     }
 
@@ -78,7 +79,7 @@ class ClientArrayUploadTest {
         upload.plan(attribs, 0, 4, false);
         assertIndependent(60, 100);
 
-        attribs[1].stride = 16;
+        attribs[1] = field(data, 12, 4, GL11.GL_UNSIGNED_BYTE, 16);
         attribs[1].divisor = 1;
         upload.plan(attribs, 0, 4, false);
         assertIndependent(60, 52);
@@ -86,10 +87,11 @@ class ClientArrayUploadTest {
 
     @Test
     void replanningDropsDisabledAndBufferBackedSlotsAndUploadsTheRemainingField() {
-        final ByteBuffer data = ByteBuffer.allocateDirect(64);
+        final ByteBuffer data = ByteBuffer.allocateDirect(128);
         attribs[0] = field(data, 0, 3, GL11.GL_FLOAT, 16);
         attribs[1] = field(data, 12, 4, GL11.GL_UNSIGNED_BYTE, 16);
         upload.plan(attribs, 0, 4, false);
+        assertEquals(64, upload.lengths[0]);
         assertEquals(0, upload.lengths[1]);
 
         attribs[0].enabled = false;
@@ -100,8 +102,9 @@ class ClientArrayUploadTest {
         assertEquals(-1, upload.offsets[0]);
         assertEquals(-1, upload.offsets[2]);
         assertEquals(0, upload.offsets[1]);
-        assertEquals(attribs[1].clientPointer.remaining(), upload.lengths[1]);
+        assertEquals(52, upload.lengths[1]);
         assertEquals(upload.lengths[1], upload.totalBytes);
+        assertEquals(56, upload.requiredBytes);
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader;
 
+import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
@@ -98,7 +99,7 @@ class SDLGPUUniformDedupTest {
         final StageReflection reflection = reflection(32, List.of(
             new UboMember("weights", 0, 16, 16, 1, 1, Spvc.SPVC_BASETYPE_FP32, 1),
             new UboMember("exposure", 16, 4, 0, 1, 1, Spvc.SPVC_BASETYPE_FP32, 1)));
-        ProgramLinker.applyUboMembers(arrayProgram, reflection, true);
+        ProgramLinker.applyUboMembers(arrayProgram, reflection, ShaderType.VERTEX);
         arrayProgram.buildUniformSlotArrays();
         arrayProgram.linked = true;
 
@@ -135,8 +136,8 @@ class SDLGPUUniformDedupTest {
         final StageReflection reflection = reflection(64, List.of(
             new UboMember("weights", 0, 48, 16, 1, 1, Spvc.SPVC_BASETYPE_FP32, 3),
             new UboMember("exposure", 48, 4, 0, 1, 1, Spvc.SPVC_BASETYPE_FP32, 1)));
-        ProgramLinker.applyUboMembers(arrayProgram, reflection, true);
-        ProgramLinker.applyUboMembers(arrayProgram, reflection, false);
+        ProgramLinker.applyUboMembers(arrayProgram, reflection, ShaderType.VERTEX);
+        ProgramLinker.applyUboMembers(arrayProgram, reflection, ShaderType.FRAGMENT);
         arrayProgram.buildUniformSlotArrays();
         arrayProgram.linked = true;
         final int base = manager.getUniformLocation(program, "weights");
@@ -463,7 +464,7 @@ class SDLGPUUniformDedupTest {
     private static StageReflection reflection(int size, List<UboMember> members,
         BlockReflection[] blocks) {
         return new StageReflection(ResourceCounts.EMPTY, List.of(), List.of(),
-            List.of(), List.of(), size, members, List.of(), List.of(), List.of(), -1, 0, 0, 0, 0, blocks);
+            List.of(), List.of(), size, members, List.of(), List.of(), -1, 0, 0, 0, 0, blocks, false);
     }
 
     private static void assertWeights(UniformStaging staging, float first, float second, float third, float exposure) {

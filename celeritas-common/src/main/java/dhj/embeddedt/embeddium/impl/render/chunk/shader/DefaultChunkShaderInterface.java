@@ -60,7 +60,8 @@ public class DefaultChunkShaderInterface implements ChunkShaderInterface {
     public void setupState(TerrainRenderPass pass) {
         if (pass.primitiveType() == QuadPrimitiveType.DIRECT) {
             primitiveType = GlPrimitiveType.QUADS;
-        } else if (pass.primitiveType() == QuadPrimitiveType.TRIANGULATED) {
+        } else if (pass.primitiveType() == QuadPrimitiveType.TRIANGULATED
+                || pass.primitiveType() == QuadPrimitiveType.TRIANGULATED_FIRST_VERTEX) {
             primitiveType = GlPrimitiveType.TRIANGLES;
         } else {
             throw new IllegalArgumentException("Unknown primitive type");

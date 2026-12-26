@@ -92,7 +92,7 @@ public final class DrawDispatch {
         return true;
     }
 
-    public void issueIndexedDraw(ContextState st, long rp, int ebo, int indexType, int count, int instances, int firstIndex, int baseVertex) {
+    public void issueIndexedDraw(ContextState st, long rp, int ebo, int indexType, int count, int instances, int firstIndex, int baseVertex, int firstInstance) {
         if (count <= 0 || instances <= 0) return;
         final EBOSplitScanner.EboSplit[] full;
         if (st.primitiveRestartEnabled) {
@@ -104,7 +104,7 @@ public final class DrawDispatch {
             full = null;
         }
         if (full == null) {
-            SDL_DrawGPUIndexedPrimitives(rp, count, instances, firstIndex, baseVertex, 0);
+            SDL_DrawGPUIndexedPrimitives(rp, count, instances, firstIndex, baseVertex, firstInstance);
             return;
         }
         st.ensureEboSplitScratch(full.length);
@@ -112,7 +112,7 @@ public final class DrawDispatch {
         for (int i = 0; i < n; i++) {
             final int sCount = st.eboSplitCounts[i];
             if (sCount <= 0) continue;
-            SDL_DrawGPUIndexedPrimitives(rp, sCount, instances, firstIndex + st.eboSplitFirsts[i], baseVertex, 0);
+            SDL_DrawGPUIndexedPrimitives(rp, sCount, instances, firstIndex + st.eboSplitFirsts[i], baseVertex, firstInstance);
         }
     }
 

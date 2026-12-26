@@ -62,10 +62,20 @@ public final class GLSMPrograms {
             }
         }
 
+        final boolean caching = isCachingEnabled();
+        final GLContextState context = ctx();
+        final int prev = context.activeProgram;
+        final boolean changed = program != prev || context.programRelinked;
+        final boolean bind = BYPASS_CACHE || !caching || changed;
+        if (program != 0 && bind) {
+            final int error = RENDER_BACKEND.programUseError(program);
+            if (error != GL11.GL_NO_ERROR) {
+                GLStateManager.recordError(error);
+                return;
+            }
+        }
         final ShaderManager ffp = ShaderManager.getInstance();
         if (program == 0 && ffp.isEnabled()) {
-            final int prev = ctx().activeProgram;
-            final boolean caching = isCachingEnabled();
             if (caching && prev == 0 && ffp.isActive()) {
                 return;
             }
@@ -98,11 +108,7 @@ public final class GLSMPrograms {
             ffp.deactivate();
         }
 
-        final boolean caching = isCachingEnabled();
-        final GLContextState context = ctx();
-        final int prev = context.activeProgram;
-        final boolean changed = program != prev || context.programRelinked;
-        if (BYPASS_CACHE || !caching || changed) {
+        if (bind) {
             if (changed) context.invalidateModelDrawInputs();
             if (caching) {
                 context.programGeneration++;
@@ -120,6 +126,7 @@ public final class GLSMPrograms {
             }
             recordGpuCommand(GpuCommandType.PROGRAM_USE, program, 0);
             RENDER_BACKEND.useProgram(program);
+            context.setEffectiveProgram(program);
             if (caching && changed) CompatUniformManager.onBindProgram(program);
             CaptureChanges.integer("program", prev, program);
             CompatUniformManager.onUseProgram(program);
@@ -191,6 +198,7 @@ public final class GLSMPrograms {
             if (generatedVertex != 0) RENDER_BACKEND.detachShader(program, generatedVertex);
         }
         CaptureResources.programLinked(program, "link_program");
+        ProvokingVertexEmulation.onProgramLinked();
         CompatUniformManager.onLinkProgram(program, linkEpoch);
     }
 
@@ -672,6 +680,7 @@ public final class GLSMPrograms {
     public static void glProgramBinary(int program, int binaryFormat, ByteBuffer binary) {
         rejectExitCapture();
         RENDER_BACKEND.programBinary(program, binaryFormat, binary);
+        ProvokingVertexEmulation.onProgramLinked();
         CaptureResources.programLinked(program, "program_binary");
         if (RENDER_BACKEND.getProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_TRUE) {
             CompatUniformManager.onLinkProgram(program, CompatUniformManager.beforeLinkProgram(program));

@@ -7,6 +7,7 @@ import com.dhj.actinium.texture.TextureMapExtension;
 import com.google.common.collect.ImmutableListMultimap;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLSMQueries;
+import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
@@ -32,6 +33,7 @@ import net.coderbot.iris.Iris;
 import net.coderbot.iris.shaderpack.ShaderPack;
 import org.lwjgl.opengl.EXTTextureFilterAnisotropic;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL33;
 import com.dhj.actinium.resourcepack.ctm.BetterGlass;
 import com.dhj.actinium.resourcepack.ctm.BetterGlass.Pass;
@@ -202,7 +204,9 @@ public class VintageRenderPassConfigurationBuilder {
         return TerrainRenderPass.builder()
                 .chunkFadeInDurationMs(ActiniumRuntime.options().quality.chunkFadeInDuration)
                 .extraDefines(extraDefines).pipelineState(blocksTextureState(mipped, sampling))
-                .vertexType(vertexType).primitiveType(QuadPrimitiveType.TRIANGULATED);
+                .vertexType(vertexType)
+                .primitiveType(GLSMDraws.fixedProvokingVertex() == GL32.GL_FIRST_VERTEX_CONVENTION
+                    ? QuadPrimitiveType.TRIANGULATED_FIRST_VERTEX : QuadPrimitiveType.TRIANGULATED);
     }
 
     private static TerrainRenderPass.PipelineState glassState(boolean mipped, Pass pass, BetterGlass.Settings settings,

@@ -21,6 +21,7 @@ import dhj.embeddedt.embeddium.impl.gl.device.MultiDrawBatch;
 import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
 import dhj.embeddedt.embeddium.impl.gl.shader.GlProgram;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderTask;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.BuiltRenderSectionData;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.MinecraftBuiltRenderSectionData;
@@ -42,11 +43,14 @@ import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import com.dhj.actinium.render.translucency.TranslucencyLayers;
 import com.dhj.actinium.render.translucency.TranslucentLayer;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
+import com.gtnewhorizons.angelica.glsm.GLSMDraws;
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexType;
 import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
 import dhj.embeddedt.embeddium.impl.util.position.SectionPos;
 import org.jetbrains.annotations.Nullable;
+import org.lwjgl.opengl.GL32;
 import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
 import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
@@ -413,7 +417,14 @@ public class VintageRenderSectionManager extends RenderSectionManager {
                 this.shadowVoxelizer.voxelize(matrices, renderLists, renderPass,
                     renderPass.vertexType().getVertexFormat(),
                     occlusionCamera, camera, this.useBlockFaceCulling());
-                super.render(matrices, commandList, renderLists, renderPass, occlusionCamera, camera);
+                final boolean firstVertex = renderPass.primitiveType() == QuadPrimitiveType.TRIANGULATED_FIRST_VERTEX;
+                final int previous = firstVertex ? GLSMQueries.glGetInteger(GL32.GL_PROVOKING_VERTEX) : 0;
+                if (firstVertex) GLSMDraws.glProvokingVertex(GL32.GL_FIRST_VERTEX_CONVENTION);
+                try {
+                    super.render(matrices, commandList, renderLists, renderPass, occlusionCamera, camera);
+                } finally {
+                    if (firstVertex) GLSMDraws.glProvokingVertex(previous);
+                }
             } finally {
                 if (this.culler != null) {
                     this.culler.endPass();

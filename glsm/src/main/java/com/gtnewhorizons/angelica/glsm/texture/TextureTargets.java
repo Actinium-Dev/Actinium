@@ -40,24 +40,89 @@ public final class TextureTargets {
         };
     }
 
-    /**
-     * Maps a texture {@code target} to the {@code GL_TEXTURE_BINDING_*} pname that returns the
-     * texture bound to that target on the active texture unit. Targets without a binding query of
-     * their own resolve to {@link GL11#GL_TEXTURE_BINDING_2D}, the binding every 2D-only path uses.
-     */
-    public static int bindingQuery(int target) {
-        return switch (bindingTarget(target)) {
-            case GL11.GL_TEXTURE_1D -> GL11.GL_TEXTURE_BINDING_1D;
-            case GL12.GL_TEXTURE_3D -> GL12.GL_TEXTURE_BINDING_3D;
-            case GL13.GL_TEXTURE_CUBE_MAP -> GL13.GL_TEXTURE_BINDING_CUBE_MAP;
-            case GL30.GL_TEXTURE_1D_ARRAY -> GL30.GL_TEXTURE_BINDING_1D_ARRAY;
-            case GL30.GL_TEXTURE_2D_ARRAY -> GL30.GL_TEXTURE_BINDING_2D_ARRAY;
-            case GL31.GL_TEXTURE_RECTANGLE -> GL31.GL_TEXTURE_BINDING_RECTANGLE;
-            case GL31.GL_TEXTURE_BUFFER -> GL31.GL_TEXTURE_BINDING_BUFFER;
-            case GL32.GL_TEXTURE_2D_MULTISAMPLE -> GL32.GL_TEXTURE_BINDING_2D_MULTISAMPLE;
-            case GL32.GL_TEXTURE_2D_MULTISAMPLE_ARRAY -> GL32.GL_TEXTURE_BINDING_2D_MULTISAMPLE_ARRAY;
-            case GL40.GL_TEXTURE_CUBE_MAP_ARRAY -> GL40.GL_TEXTURE_BINDING_CUBE_MAP_ARRAY;
-            default -> GL11.GL_TEXTURE_BINDING_2D;
+    public static final int TEXTURE_2D = 0;
+    private static final int TEXTURE_1D = 1;
+    private static final int TEXTURE_3D = 2;
+    private static final int TEXTURE_CUBE_MAP = 3;
+    private static final int TEXTURE_1D_ARRAY = 4;
+    private static final int TEXTURE_2D_ARRAY = 5;
+    private static final int TEXTURE_RECTANGLE = 6;
+    private static final int TEXTURE_BUFFER = 7;
+    private static final int TEXTURE_2D_MULTISAMPLE = 8;
+    private static final int TEXTURE_2D_MULTISAMPLE_ARRAY = 9;
+    private static final int TEXTURE_CUBE_MAP_ARRAY = 10;
+    public static final int TARGET_COUNT = 11;
+    private static final int[] TARGETS = {
+        GL11.GL_TEXTURE_2D,
+        GL11.GL_TEXTURE_1D,
+        GL12.GL_TEXTURE_3D,
+        GL13.GL_TEXTURE_CUBE_MAP,
+        GL30.GL_TEXTURE_1D_ARRAY,
+        GL30.GL_TEXTURE_2D_ARRAY,
+        GL31.GL_TEXTURE_RECTANGLE,
+        GL31.GL_TEXTURE_BUFFER,
+        GL32.GL_TEXTURE_2D_MULTISAMPLE,
+        GL32.GL_TEXTURE_2D_MULTISAMPLE_ARRAY,
+        GL40.GL_TEXTURE_CUBE_MAP_ARRAY
+    };
+    private static final int[] BINDING_QUERIES = {
+        GL11.GL_TEXTURE_BINDING_2D,
+        GL11.GL_TEXTURE_BINDING_1D,
+        GL12.GL_TEXTURE_BINDING_3D,
+        GL13.GL_TEXTURE_BINDING_CUBE_MAP,
+        GL30.GL_TEXTURE_BINDING_1D_ARRAY,
+        GL30.GL_TEXTURE_BINDING_2D_ARRAY,
+        GL31.GL_TEXTURE_BINDING_RECTANGLE,
+        GL31.GL_TEXTURE_BINDING_BUFFER,
+        GL32.GL_TEXTURE_BINDING_2D_MULTISAMPLE,
+        GL32.GL_TEXTURE_BINDING_2D_MULTISAMPLE_ARRAY,
+        GL40.GL_TEXTURE_BINDING_CUBE_MAP_ARRAY
+    };
+
+    public static int index(int target) {
+        return switch (target) {
+            case GL11.GL_TEXTURE_2D -> TEXTURE_2D;
+            case GL11.GL_TEXTURE_1D -> TEXTURE_1D;
+            case GL12.GL_TEXTURE_3D -> TEXTURE_3D;
+            case GL13.GL_TEXTURE_CUBE_MAP -> TEXTURE_CUBE_MAP;
+            case GL30.GL_TEXTURE_1D_ARRAY -> TEXTURE_1D_ARRAY;
+            case GL30.GL_TEXTURE_2D_ARRAY -> TEXTURE_2D_ARRAY;
+            case GL31.GL_TEXTURE_RECTANGLE -> TEXTURE_RECTANGLE;
+            case GL31.GL_TEXTURE_BUFFER -> TEXTURE_BUFFER;
+            case GL32.GL_TEXTURE_2D_MULTISAMPLE -> TEXTURE_2D_MULTISAMPLE;
+            case GL32.GL_TEXTURE_2D_MULTISAMPLE_ARRAY -> TEXTURE_2D_MULTISAMPLE_ARRAY;
+            case GL40.GL_TEXTURE_CUBE_MAP_ARRAY -> TEXTURE_CUBE_MAP_ARRAY;
+            default -> -1;
         };
+    }
+
+    public static int queryIndex(int pname) {
+        return switch (pname) {
+            case GL11.GL_TEXTURE_BINDING_2D -> TEXTURE_2D;
+            case GL11.GL_TEXTURE_BINDING_1D -> TEXTURE_1D;
+            case GL12.GL_TEXTURE_BINDING_3D -> TEXTURE_3D;
+            case GL13.GL_TEXTURE_BINDING_CUBE_MAP -> TEXTURE_CUBE_MAP;
+            case GL30.GL_TEXTURE_BINDING_1D_ARRAY -> TEXTURE_1D_ARRAY;
+            case GL30.GL_TEXTURE_BINDING_2D_ARRAY -> TEXTURE_2D_ARRAY;
+            case GL31.GL_TEXTURE_BINDING_RECTANGLE -> TEXTURE_RECTANGLE;
+            case GL31.GL_TEXTURE_BINDING_BUFFER -> TEXTURE_BUFFER;
+            case GL32.GL_TEXTURE_BINDING_2D_MULTISAMPLE -> TEXTURE_2D_MULTISAMPLE;
+            case GL32.GL_TEXTURE_BINDING_2D_MULTISAMPLE_ARRAY -> TEXTURE_2D_MULTISAMPLE_ARRAY;
+            case GL40.GL_TEXTURE_BINDING_CUBE_MAP_ARRAY -> TEXTURE_CUBE_MAP_ARRAY;
+            default -> -1;
+        };
+    }
+
+    public static int target(int slot) {
+        return TARGETS[slot];
+    }
+
+    public static boolean savedByTextureBit(int slot) {
+        return slot != TEXTURE_2D_MULTISAMPLE && slot != TEXTURE_2D_MULTISAMPLE_ARRAY;
+    }
+
+    public static int bindingQuery(int target) {
+        final int slot = index(bindingTarget(target));
+        return BINDING_QUERIES[slot >= 0 ? slot : TEXTURE_2D];
     }
 }

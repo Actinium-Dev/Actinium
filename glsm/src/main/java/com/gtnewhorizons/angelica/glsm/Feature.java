@@ -84,6 +84,8 @@ public class Feature {
             , GLStateManager.getBlendMode()  // GL_BLEND enable bit
             , GLStateManager.getBlendState() // Blending source/destination functions, equation, blend color
             , GLStateManager.ctx().bufferBlendFuncs
+            , GLStateManager.ctx().bufferBlendEquations
+            , GLStateManager.ctx().bufferColorMasks
             , GLStateManager.ctx().bufferBlendEnables
             , GLStateManager.getColorLogicOpState() // GL_COLOR_LOGIC_OP enable bit
             , GLStateManager.getDitherState() // GL_DITHER enable bit
@@ -171,6 +173,7 @@ public class Feature {
             , GLStateManager.getSampleAlphaToOneState() // GL_SAMPLE_ALPHA_TO_ONE flag
             , GLStateManager.getSampleCoverageState() // GL_SAMPLE_COVERAGE flag
             , GLStateManager.getScissorTest()  // GL_SCISSOR_TEST flag
+            , GLStateManager.ctx().scissorEnables
             , GLStateManager.getStencilTest() // GL_STENCIL_TEST flag
         ));
 
@@ -271,17 +274,11 @@ public class Feature {
             , GLStateManager.getSampleAlphaToCoverageState()
             , GLStateManager.getSampleAlphaToOneState()
             , GLStateManager.getSampleCoverageState()
+            , GLStateManager.ctx().sampleCoverage
         ));
         attribToFeatures.put(GL11.GL_PIXEL_MODE_BIT, ImmutableSet.of(
-            // GL_RED_BIAS and GL_RED_SCALE settings
-            // GL_GREEN_BIAS and GL_GREEN_SCALE values
-            // GL_BLUE_BIAS and GL_BLUE_SCALE
-            // GL_ALPHA_BIAS and GL_ALPHA_SCALE
-            // GL_DEPTH_BIAS and GL_DEPTH_SCALE
-            // GL_INDEX_OFFSET and GL_INDEX_SHIFT values
-            // GL_MAP_COLOR and GL_MAP_STENCIL flags
-            // GL_ZOOM_X and GL_ZOOM_Y factors
-            // GL_READ_BUFFER setting
+            GLStateManager.ctx().readBuffer,
+            GLStateManager.ctx().clampReadColor
         ));
         attribToFeatures.put(GL11.GL_POINT_BIT, ImmutableSet.of(
               GLStateManager.getPointSmoothState() // GL_POINT_SMOOTH flag
@@ -301,8 +298,10 @@ public class Feature {
             // Polygon stipple pattern
         ));
         attribToFeatures.put(GL11.GL_SCISSOR_BIT, ImmutableSet.of(
-              GLStateManager.getScissorTest() // GL_SCISSOR_TEST enable bit
-            , GLStateManager.getScissorState() // GL_SCISSOR_BOX
+              GLStateManager.getScissorTest()
+            , GLStateManager.ctx().scissorEnables
+            , GLStateManager.getScissorState()
+            , GLStateManager.ctx().scissorRects
         ));
         attribToFeatures.put(GL11.GL_STENCIL_BUFFER_BIT, ImmutableSet.of(
               GLStateManager.getStencilTest() // GL_STENCIL_TEST enable bit
@@ -324,9 +323,10 @@ public class Feature {
                 // Current texture bindings (for example, GL_TEXTURE_BINDING_2D) - Below
         ));
 
-        // Current Texture Bindings - GL_TEXTURE_BINDING_2D + per-unit TexEnvState
-        for(int i = 0 ; i < GLStateManager.MAX_TEXTURE_UNITS; i++) {
+        for (int i = 0; i < GLStateManager.MAX_ACTIVE_TEXTURE_UNITS; i++) {
             textureAttribs.add(GLStateManager.getTextures().getTextureUnitBindings(i));
+        }
+        for (int i = 0; i < GLStateManager.MAX_TEXTURE_UNITS; i++) {
             textureAttribs.add(GLStateManager.getTextures().getTexEnvState(i));
         }
 
@@ -340,12 +340,18 @@ public class Feature {
             , GLStateManager.getNormalizeState()
             , GLStateManager.getRescaleNormalState()
             , GLStateManager.getClipPlaneState()
+            , GLStateManager.ctx().clipControl
         ));
         for (int i = 0; i < GLStateManager.getClipPlaneStates().length; i++) {
             transformAttribs.add(GLStateManager.getClipPlaneStates()[i]);
         }
         attribToFeatures.put(GL11.GL_TRANSFORM_BIT, transformAttribs);
-        attribToFeatures.put(GL11.GL_VIEWPORT_BIT, ImmutableSet.of(GLStateManager.getViewportState()));
+        attribToFeatures.put(GL11.GL_VIEWPORT_BIT, ImmutableSet.of(
+              GLStateManager.getViewportState()
+            , GLStateManager.ctx().viewportFloats
+            , GLStateManager.ctx().viewportRects
+            , GLStateManager.ctx().depthRanges
+        ));
 
         for (var iterator = FastutilIterators.fastIterator(attribToFeatures); iterator.hasNext(); ) {
             Int2ObjectMap.Entry<Set<IStateStack<?>>> entry = iterator.next();

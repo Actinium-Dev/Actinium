@@ -7,7 +7,7 @@ import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
 import com.gtnewhorizons.angelica.glsm.shader.UniformType;
 import com.gtnewhorizons.angelica.spirv.reflect.SpirvReflector;
 import com.gtnewhorizons.angelica.spirv.reflect.StageReflection;
-import com.gtnewhorizons.angelica.spirv.reflect.VsInput;
+import com.gtnewhorizons.angelica.spirv.reflect.StageVariable;
 import com.gtnewhorizons.angelica.spirv.transform.ShaderTransform.Transformed;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -44,7 +44,7 @@ class ShaderTransformTest {
         final var pass = new PerFrameUniformBlock(List.of(new Member("projection", UniformType.MAT4)));
         final TransformOptions options = new TransformOptions(true, true, true, 1, 1, true, SpirvCompiler.Options.vulkanForced460Core());
         final StageReflection stage = assertEquivalent(options, body, GL20.GL_VERTEX_SHADER, frame, pass);
-        assertEquals(List.of("position"), stage.vsInputs().stream().filter(VsInput::explicit).map(VsInput::name).toList());
+        assertEquals(List.of("position"), stage.inputs().stream().filter(StageVariable::explicit).map(StageVariable::name).toList());
         final var frameBlock = stage.blocks()[PerFrameBlockInjector.BLOCK_PER_FRAME];
         final var passBlock = stage.blocks()[PerFrameBlockInjector.BLOCK_PER_PASS];
         assertTrue(frameBlock.readOnly());

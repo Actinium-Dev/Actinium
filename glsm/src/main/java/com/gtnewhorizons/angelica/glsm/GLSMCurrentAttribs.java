@@ -8,13 +8,21 @@ import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.recording.ImmediateModeRecorder;
 import com.gtnewhorizons.angelica.glsm.stacks.BooleanStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.Color4Stack;
+import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
+
+import java.nio.ByteBuffer;
+import java.nio.DoubleBuffer;
+import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
+import java.nio.ShortBuffer;
 
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.b2f;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.beforeUncapturedStateChange;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.changeColor;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.changeSecondaryColor;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ctx;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.recordError;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ub2f;
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
@@ -93,22 +101,96 @@ public final class GLSMCurrentAttribs {
     }
 
     public static void glVertexAttrib2f(int index, float v0, float v1) {
+        final RecordMode mode = DisplayListManager.getRecordMode();
+        if (mode != RecordMode.NONE) {
+            DisplayListManager.recordStateCommand(() -> glVertexAttrib4f(index, v0, v1, 0.0f, 1.0f));
+            if (mode == RecordMode.COMPILE) return;
+        }
+        if (!validateGenericIndex(index)) return;
         RENDER_BACKEND.vertexAttrib2f(index, v0, v1);
         cacheEntityAttrib(index, v0, v1, 0.0f, 1.0f);
     }
 
     public static void glVertexAttrib2s(int index, short v0, short v1) {
-        glVertexAttrib2f(index, v0, v1);
+        final RecordMode mode = DisplayListManager.getRecordMode();
+        if (mode != RecordMode.NONE) {
+            DisplayListManager.recordStateCommand(() -> glVertexAttrib2s(index, v0, v1));
+            if (mode == RecordMode.COMPILE) return;
+        }
+        if (!validateGenericIndex(index)) return;
+        RENDER_BACKEND.vertexAttrib2f(index, v0, v1);
+        cacheEntityAttrib(index, v0, v1, 0.0f, 1.0f);
     }
 
     public static void glVertexAttrib4f(int index, float v0, float v1, float v2, float v3) {
+        final RecordMode mode = DisplayListManager.getRecordMode();
+        if (mode != RecordMode.NONE) {
+            DisplayListManager.recordStateCommand(() -> glVertexAttrib4f(index, v0, v1, v2, v3));
+            if (mode == RecordMode.COMPILE) return;
+        }
+        if (!validateGenericIndex(index)) return;
         beforeUncapturedStateChange();
         RENDER_BACKEND.vertexAttrib4f(index, v0, v1, v2, v3);
         cacheEntityAttrib(index, v0, v1, v2, v3);
     }
 
+    static final int KIND_FLOAT = 0;
+    static final int KIND_INT = 1;
+    static final int KIND_UINT = 2;
+
+    private static boolean validateGenericIndex(int index) {
+        if (GLSMVertexInput.isValidAttrib(index)) return true;
+        recordError(GL11.GL_INVALID_VALUE);
+        return false;
+    }
+
     static void cacheEntityAttrib(int index, float x, float y, float z, float w) {
-        if (index == InstancedAttribs.LOC_ENTITY) ctx().currentEntityAttrib.set(x, y, z, w);
+        final GLContextState glCtx = ctx();
+        if (index == InstancedAttribs.LOC_ENTITY) glCtx.currentEntityAttrib.set(x, y, z, w);
+        if (!GLSMVertexInput.isValidAttrib(index)) return;
+        saveGenericCurrent(glCtx, index, KIND_FLOAT, Float.floatToRawIntBits(x), Float.floatToRawIntBits(y),
+            Float.floatToRawIntBits(z), Float.floatToRawIntBits(w));
+    }
+
+    private static void saveGenericCurrent(GLContextState glCtx, int index, int kind, int x, int y, int z, int w) {
+        final int base = index * 4;
+        glCtx.genericCurrentKind[index] = (byte) kind;
+        glCtx.genericCurrent[base] = x;
+        glCtx.genericCurrent[base + 1] = y;
+        glCtx.genericCurrent[base + 2] = z;
+        glCtx.genericCurrent[base + 3] = w;
+    }
+
+    private static void vertexAttribI(int index, int x, int y, int z, int w, int kind) {
+        final RecordMode mode = DisplayListManager.getRecordMode();
+        if (mode != RecordMode.NONE) {
+            DisplayListManager.recordStateCommand(() -> vertexAttribI(index, x, y, z, w, kind));
+            if (mode == RecordMode.COMPILE) return;
+        }
+        if (!validateGenericIndex(index)) return;
+        beforeUncapturedStateChange();
+        issueGenericCurrent(index, kind, x, y, z, w);
+        saveGenericCurrent(ctx(), index, kind, x, y, z, w);
+    }
+
+    private static void issueGenericCurrent(int index, int kind, int x, int y, int z, int w) {
+        switch (kind) {
+            case KIND_INT -> RENDER_BACKEND.vertexAttribI4i(index, x, y, z, w);
+            case KIND_UINT -> RENDER_BACKEND.vertexAttribI4ui(index, x, y, z, w);
+            default -> RENDER_BACKEND.vertexAttrib4f(index, Float.intBitsToFloat(x), Float.intBitsToFloat(y),
+                Float.intBitsToFloat(z), Float.intBitsToFloat(w));
+        }
+    }
+
+    static void replayGenericCurrent(GLContextState glCtx) {
+        glCtx.dirtyNormalAttrib = true;
+        glCtx.dirtyTexCoordAttrib = true;
+        glCtx.dirtyEntityIdsAttrib = true;
+        final int[] values = glCtx.genericCurrent;
+        for (int index = 0; index < GLSMVertexInput.maxVertexAttribs; index++) {
+            final int base = index * 4;
+            issueGenericCurrent(index, glCtx.genericCurrentKind[index], values[base], values[base + 1], values[base + 2], values[base + 3]);
+        }
     }
 
     /** Compares the four current entity attribute lanes tracked for this context. */
@@ -393,8 +475,410 @@ public final class GLSMCurrentAttribs {
         }
 
     public static void glVertexAttrib3f(int index, float v0, float v1, float v2) {
+        final RecordMode mode = DisplayListManager.getRecordMode();
+        if (mode != RecordMode.NONE) {
+            DisplayListManager.recordStateCommand(() -> glVertexAttrib4f(index, v0, v1, v2, 1.0f));
+            if (mode == RecordMode.COMPILE) return;
+        }
+        if (!validateGenericIndex(index)) return;
         RENDER_BACKEND.vertexAttrib3f(index, v0, v1, v2);
         cacheEntityAttrib(index, v0, v1, v2, 1.0f);
+    }
+
+    private static float ubyteToFloat(byte v) {
+        return (v & 0xFF) / 255.0f;
+    }
+
+    private static float byteToFloat(byte v) {
+        return (2.0f * v + 1.0f) * (1.0f / 255.0f);
+    }
+
+    private static float ushortToFloat(short v) {
+        return (v & 0xFFFF) * (1.0f / 65535.0f);
+    }
+
+    private static float shortToFloat(short v) {
+        return (2.0f * v + 1.0f) * (1.0f / 65535.0f);
+    }
+
+    private static float uintToFloat(int v) {
+        return (float) ((v & 0xFFFFFFFFL) * (1.0f / 4294967295.0));
+    }
+
+    private static float intToFloat(int v) {
+        return (float) ((2.0f * v + 1.0f) * (1.0f / 4294967295.0));
+    }
+
+    public static void glVertexAttrib1f(int index, float x) {
+        glVertexAttrib4f(index, x, 0.0f, 0.0f, 1.0f);
+    }
+
+    public static void glVertexAttrib1s(int index, short x) {
+        glVertexAttrib4f(index, (float) x, 0.0f, 0.0f, 1.0f);
+    }
+
+    public static void glVertexAttrib1d(int index, double x) {
+        glVertexAttrib4f(index, (float) x, 0.0f, 0.0f, 1.0f);
+    }
+
+    public static void glVertexAttrib2d(int index, double x, double y) {
+        glVertexAttrib4f(index, (float) x, (float) y, 0.0f, 1.0f);
+    }
+
+    public static void glVertexAttrib3s(int index, short x, short y, short z) {
+        glVertexAttrib4f(index, (float) x, (float) y, (float) z, 1.0f);
+    }
+
+    public static void glVertexAttrib3d(int index, double x, double y, double z) {
+        glVertexAttrib4f(index, (float) x, (float) y, (float) z, 1.0f);
+    }
+
+    public static void glVertexAttrib4s(int index, short x, short y, short z, short w) {
+        glVertexAttrib4f(index, (float) x, (float) y, (float) z, (float) w);
+    }
+
+    public static void glVertexAttrib4d(int index, double x, double y, double z, double w) {
+        glVertexAttrib4f(index, (float) x, (float) y, (float) z, (float) w);
+    }
+
+    public static void glVertexAttrib4Nub(int index, byte x, byte y, byte z, byte w) {
+        glVertexAttrib4f(index, ubyteToFloat(x), ubyteToFloat(y), ubyteToFloat(z), ubyteToFloat(w));
+    }
+
+    public static void glVertexAttribI1i(int index, int x) {
+        vertexAttribI(index, x, 0, 0, 1, KIND_INT);
+    }
+
+    public static void glVertexAttribI1ui(int index, int x) {
+        vertexAttribI(index, x, 0, 0, 1, KIND_UINT);
+    }
+
+    public static void glVertexAttribI2i(int index, int x, int y) {
+        vertexAttribI(index, x, y, 0, 1, KIND_INT);
+    }
+
+    public static void glVertexAttribI2ui(int index, int x, int y) {
+        vertexAttribI(index, x, y, 0, 1, KIND_UINT);
+    }
+
+    public static void glVertexAttribI3i(int index, int x, int y, int z) {
+        vertexAttribI(index, x, y, z, 1, KIND_INT);
+    }
+
+    public static void glVertexAttribI3ui(int index, int x, int y, int z) {
+        vertexAttribI(index, x, y, z, 1, KIND_UINT);
+    }
+
+    public static void glVertexAttribI4i(int index, int x, int y, int z, int w) {
+        vertexAttribI(index, x, y, z, w, KIND_INT);
+    }
+
+    public static void glVertexAttribI4ui(int index, int x, int y, int z, int w) {
+        vertexAttribI(index, x, y, z, w, KIND_UINT);
+    }
+
+    public static void glVertexAttrib1fv(int index, FloatBuffer v) {
+        glVertexAttrib4f(index, v.get(v.position() + 0), 0.0f, 0.0f, 1.0f);
+    }
+
+    public static void glVertexAttrib1fv(int index, float[] v) {
+        glVertexAttrib4f(index, v[0], 0.0f, 0.0f, 1.0f);
+    }
+
+    public static void glVertexAttrib1sv(int index, ShortBuffer v) {
+        glVertexAttrib4f(index, (float) v.get(v.position() + 0), 0.0f, 0.0f, 1.0f);
+    }
+
+    public static void glVertexAttrib1sv(int index, short[] v) {
+        glVertexAttrib4f(index, (float) v[0], 0.0f, 0.0f, 1.0f);
+    }
+
+    public static void glVertexAttrib1dv(int index, DoubleBuffer v) {
+        glVertexAttrib4f(index, (float) v.get(v.position() + 0), 0.0f, 0.0f, 1.0f);
+    }
+
+    public static void glVertexAttrib1dv(int index, double[] v) {
+        glVertexAttrib4f(index, (float) v[0], 0.0f, 0.0f, 1.0f);
+    }
+
+    public static void glVertexAttrib2fv(int index, FloatBuffer v) {
+        glVertexAttrib4f(index, v.get(v.position() + 0), v.get(v.position() + 1), 0.0f, 1.0f);
+    }
+
+    public static void glVertexAttrib2fv(int index, float[] v) {
+        glVertexAttrib4f(index, v[0], v[1], 0.0f, 1.0f);
+    }
+
+    public static void glVertexAttrib2sv(int index, ShortBuffer v) {
+        glVertexAttrib4f(index, (float) v.get(v.position() + 0), (float) v.get(v.position() + 1), 0.0f, 1.0f);
+    }
+
+    public static void glVertexAttrib2sv(int index, short[] v) {
+        glVertexAttrib4f(index, (float) v[0], (float) v[1], 0.0f, 1.0f);
+    }
+
+    public static void glVertexAttrib2dv(int index, DoubleBuffer v) {
+        glVertexAttrib4f(index, (float) v.get(v.position() + 0), (float) v.get(v.position() + 1), 0.0f, 1.0f);
+    }
+
+    public static void glVertexAttrib2dv(int index, double[] v) {
+        glVertexAttrib4f(index, (float) v[0], (float) v[1], 0.0f, 1.0f);
+    }
+
+    public static void glVertexAttrib3fv(int index, FloatBuffer v) {
+        glVertexAttrib4f(index, v.get(v.position() + 0), v.get(v.position() + 1), v.get(v.position() + 2), 1.0f);
+    }
+
+    public static void glVertexAttrib3fv(int index, float[] v) {
+        glVertexAttrib4f(index, v[0], v[1], v[2], 1.0f);
+    }
+
+    public static void glVertexAttrib3sv(int index, ShortBuffer v) {
+        glVertexAttrib4f(index, (float) v.get(v.position() + 0), (float) v.get(v.position() + 1), (float) v.get(v.position() + 2), 1.0f);
+    }
+
+    public static void glVertexAttrib3sv(int index, short[] v) {
+        glVertexAttrib4f(index, (float) v[0], (float) v[1], (float) v[2], 1.0f);
+    }
+
+    public static void glVertexAttrib3dv(int index, DoubleBuffer v) {
+        glVertexAttrib4f(index, (float) v.get(v.position() + 0), (float) v.get(v.position() + 1), (float) v.get(v.position() + 2), 1.0f);
+    }
+
+    public static void glVertexAttrib3dv(int index, double[] v) {
+        glVertexAttrib4f(index, (float) v[0], (float) v[1], (float) v[2], 1.0f);
+    }
+
+    public static void glVertexAttrib4fv(int index, FloatBuffer v) {
+        glVertexAttrib4f(index, v.get(v.position() + 0), v.get(v.position() + 1), v.get(v.position() + 2), v.get(v.position() + 3));
+    }
+
+    public static void glVertexAttrib4fv(int index, float[] v) {
+        glVertexAttrib4f(index, v[0], v[1], v[2], v[3]);
+    }
+
+    public static void glVertexAttrib4sv(int index, ShortBuffer v) {
+        glVertexAttrib4f(index, (float) v.get(v.position() + 0), (float) v.get(v.position() + 1), (float) v.get(v.position() + 2), (float) v.get(v.position() + 3));
+    }
+
+    public static void glVertexAttrib4sv(int index, short[] v) {
+        glVertexAttrib4f(index, (float) v[0], (float) v[1], (float) v[2], (float) v[3]);
+    }
+
+    public static void glVertexAttrib4dv(int index, DoubleBuffer v) {
+        glVertexAttrib4f(index, (float) v.get(v.position() + 0), (float) v.get(v.position() + 1), (float) v.get(v.position() + 2), (float) v.get(v.position() + 3));
+    }
+
+    public static void glVertexAttrib4dv(int index, double[] v) {
+        glVertexAttrib4f(index, (float) v[0], (float) v[1], (float) v[2], (float) v[3]);
+    }
+
+    public static void glVertexAttrib4iv(int index, IntBuffer v) {
+        glVertexAttrib4f(index, (float) v.get(v.position() + 0), (float) v.get(v.position() + 1), (float) v.get(v.position() + 2), (float) v.get(v.position() + 3));
+    }
+
+    public static void glVertexAttrib4iv(int index, int[] v) {
+        glVertexAttrib4f(index, (float) v[0], (float) v[1], (float) v[2], (float) v[3]);
+    }
+
+    public static void glVertexAttrib4bv(int index, ByteBuffer v) {
+        glVertexAttrib4f(index, (float) v.get(v.position() + 0), (float) v.get(v.position() + 1), (float) v.get(v.position() + 2), (float) v.get(v.position() + 3));
+    }
+
+    public static void glVertexAttrib4ubv(int index, ByteBuffer v) {
+        glVertexAttrib4f(index, (float) (v.get(v.position() + 0) & 0xFF), (float) (v.get(v.position() + 1) & 0xFF), (float) (v.get(v.position() + 2) & 0xFF), (float) (v.get(v.position() + 3) & 0xFF));
+    }
+
+    public static void glVertexAttrib4usv(int index, ShortBuffer v) {
+        glVertexAttrib4f(index, (float) (v.get(v.position() + 0) & 0xFFFF), (float) (v.get(v.position() + 1) & 0xFFFF), (float) (v.get(v.position() + 2) & 0xFFFF), (float) (v.get(v.position() + 3) & 0xFFFF));
+    }
+
+    public static void glVertexAttrib4usv(int index, short[] v) {
+        glVertexAttrib4f(index, (float) (v[0] & 0xFFFF), (float) (v[1] & 0xFFFF), (float) (v[2] & 0xFFFF), (float) (v[3] & 0xFFFF));
+    }
+
+    public static void glVertexAttrib4uiv(int index, IntBuffer v) {
+        glVertexAttrib4f(index, (float) (v.get(v.position() + 0) & 0xFFFFFFFFL), (float) (v.get(v.position() + 1) & 0xFFFFFFFFL), (float) (v.get(v.position() + 2) & 0xFFFFFFFFL), (float) (v.get(v.position() + 3) & 0xFFFFFFFFL));
+    }
+
+    public static void glVertexAttrib4uiv(int index, int[] v) {
+        glVertexAttrib4f(index, (float) (v[0] & 0xFFFFFFFFL), (float) (v[1] & 0xFFFFFFFFL), (float) (v[2] & 0xFFFFFFFFL), (float) (v[3] & 0xFFFFFFFFL));
+    }
+
+    public static void glVertexAttrib4Nbv(int index, ByteBuffer v) {
+        glVertexAttrib4f(index, byteToFloat(v.get(v.position() + 0)), byteToFloat(v.get(v.position() + 1)), byteToFloat(v.get(v.position() + 2)), byteToFloat(v.get(v.position() + 3)));
+    }
+
+    public static void glVertexAttrib4Nsv(int index, ShortBuffer v) {
+        glVertexAttrib4f(index, shortToFloat(v.get(v.position() + 0)), shortToFloat(v.get(v.position() + 1)), shortToFloat(v.get(v.position() + 2)), shortToFloat(v.get(v.position() + 3)));
+    }
+
+    public static void glVertexAttrib4Nsv(int index, short[] v) {
+        glVertexAttrib4f(index, shortToFloat(v[0]), shortToFloat(v[1]), shortToFloat(v[2]), shortToFloat(v[3]));
+    }
+
+    public static void glVertexAttrib4Niv(int index, IntBuffer v) {
+        glVertexAttrib4f(index, intToFloat(v.get(v.position() + 0)), intToFloat(v.get(v.position() + 1)), intToFloat(v.get(v.position() + 2)), intToFloat(v.get(v.position() + 3)));
+    }
+
+    public static void glVertexAttrib4Niv(int index, int[] v) {
+        glVertexAttrib4f(index, intToFloat(v[0]), intToFloat(v[1]), intToFloat(v[2]), intToFloat(v[3]));
+    }
+
+    public static void glVertexAttrib4Nubv(int index, ByteBuffer v) {
+        glVertexAttrib4f(index, ubyteToFloat(v.get(v.position() + 0)), ubyteToFloat(v.get(v.position() + 1)), ubyteToFloat(v.get(v.position() + 2)), ubyteToFloat(v.get(v.position() + 3)));
+    }
+
+    public static void glVertexAttrib4Nusv(int index, ShortBuffer v) {
+        glVertexAttrib4f(index, ushortToFloat(v.get(v.position() + 0)), ushortToFloat(v.get(v.position() + 1)), ushortToFloat(v.get(v.position() + 2)), ushortToFloat(v.get(v.position() + 3)));
+    }
+
+    public static void glVertexAttrib4Nusv(int index, short[] v) {
+        glVertexAttrib4f(index, ushortToFloat(v[0]), ushortToFloat(v[1]), ushortToFloat(v[2]), ushortToFloat(v[3]));
+    }
+
+    public static void glVertexAttrib4Nuiv(int index, IntBuffer v) {
+        glVertexAttrib4f(index, uintToFloat(v.get(v.position() + 0)), uintToFloat(v.get(v.position() + 1)), uintToFloat(v.get(v.position() + 2)), uintToFloat(v.get(v.position() + 3)));
+    }
+
+    public static void glVertexAttrib4Nuiv(int index, int[] v) {
+        glVertexAttrib4f(index, uintToFloat(v[0]), uintToFloat(v[1]), uintToFloat(v[2]), uintToFloat(v[3]));
+    }
+
+    public static void glVertexAttribI1iv(int index, IntBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0), 0, 0, 1, KIND_INT);
+    }
+
+    public static void glVertexAttribI1iv(int index, int[] v) {
+        vertexAttribI(index, v[0], 0, 0, 1, KIND_INT);
+    }
+
+    public static void glVertexAttribI1uiv(int index, IntBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0), 0, 0, 1, KIND_UINT);
+    }
+
+    public static void glVertexAttribI1uiv(int index, int[] v) {
+        vertexAttribI(index, v[0], 0, 0, 1, KIND_UINT);
+    }
+
+    public static void glVertexAttribI1(int index, IntBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0), 0, 0, 1, KIND_INT);
+    }
+
+    public static void glVertexAttribI1u(int index, IntBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0), 0, 0, 1, KIND_UINT);
+    }
+
+    public static void glVertexAttribI2iv(int index, IntBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0), v.get(v.position() + 1), 0, 1, KIND_INT);
+    }
+
+    public static void glVertexAttribI2iv(int index, int[] v) {
+        vertexAttribI(index, v[0], v[1], 0, 1, KIND_INT);
+    }
+
+    public static void glVertexAttribI2uiv(int index, IntBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0), v.get(v.position() + 1), 0, 1, KIND_UINT);
+    }
+
+    public static void glVertexAttribI2uiv(int index, int[] v) {
+        vertexAttribI(index, v[0], v[1], 0, 1, KIND_UINT);
+    }
+
+    public static void glVertexAttribI2(int index, IntBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0), v.get(v.position() + 1), 0, 1, KIND_INT);
+    }
+
+    public static void glVertexAttribI2u(int index, IntBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0), v.get(v.position() + 1), 0, 1, KIND_UINT);
+    }
+
+    public static void glVertexAttribI3iv(int index, IntBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0), v.get(v.position() + 1), v.get(v.position() + 2), 1, KIND_INT);
+    }
+
+    public static void glVertexAttribI3iv(int index, int[] v) {
+        vertexAttribI(index, v[0], v[1], v[2], 1, KIND_INT);
+    }
+
+    public static void glVertexAttribI3uiv(int index, IntBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0), v.get(v.position() + 1), v.get(v.position() + 2), 1, KIND_UINT);
+    }
+
+    public static void glVertexAttribI3uiv(int index, int[] v) {
+        vertexAttribI(index, v[0], v[1], v[2], 1, KIND_UINT);
+    }
+
+    public static void glVertexAttribI3(int index, IntBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0), v.get(v.position() + 1), v.get(v.position() + 2), 1, KIND_INT);
+    }
+
+    public static void glVertexAttribI3u(int index, IntBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0), v.get(v.position() + 1), v.get(v.position() + 2), 1, KIND_UINT);
+    }
+
+    public static void glVertexAttribI4iv(int index, IntBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0), v.get(v.position() + 1), v.get(v.position() + 2), v.get(v.position() + 3), KIND_INT);
+    }
+
+    public static void glVertexAttribI4iv(int index, int[] v) {
+        vertexAttribI(index, v[0], v[1], v[2], v[3], KIND_INT);
+    }
+
+    public static void glVertexAttribI4uiv(int index, IntBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0), v.get(v.position() + 1), v.get(v.position() + 2), v.get(v.position() + 3), KIND_UINT);
+    }
+
+    public static void glVertexAttribI4uiv(int index, int[] v) {
+        vertexAttribI(index, v[0], v[1], v[2], v[3], KIND_UINT);
+    }
+
+    public static void glVertexAttribI4(int index, IntBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0), v.get(v.position() + 1), v.get(v.position() + 2), v.get(v.position() + 3), KIND_INT);
+    }
+
+    public static void glVertexAttribI4u(int index, IntBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0), v.get(v.position() + 1), v.get(v.position() + 2), v.get(v.position() + 3), KIND_UINT);
+    }
+
+    public static void glVertexAttribI4bv(int index, ByteBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0), v.get(v.position() + 1), v.get(v.position() + 2), v.get(v.position() + 3), KIND_INT);
+    }
+
+    public static void glVertexAttribI4sv(int index, ShortBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0), v.get(v.position() + 1), v.get(v.position() + 2), v.get(v.position() + 3), KIND_INT);
+    }
+
+    public static void glVertexAttribI4sv(int index, short[] v) {
+        vertexAttribI(index, v[0], v[1], v[2], v[3], KIND_INT);
+    }
+
+    public static void glVertexAttribI4ubv(int index, ByteBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0) & 0xFF, v.get(v.position() + 1) & 0xFF, v.get(v.position() + 2) & 0xFF, v.get(v.position() + 3) & 0xFF, KIND_UINT);
+    }
+
+    public static void glVertexAttribI4usv(int index, ShortBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0) & 0xFFFF, v.get(v.position() + 1) & 0xFFFF, v.get(v.position() + 2) & 0xFFFF, v.get(v.position() + 3) & 0xFFFF, KIND_UINT);
+    }
+
+    public static void glVertexAttribI4usv(int index, short[] v) {
+        vertexAttribI(index, v[0] & 0xFFFF, v[1] & 0xFFFF, v[2] & 0xFFFF, v[3] & 0xFFFF, KIND_UINT);
+    }
+
+    public static void glVertexAttribI4(int index, ByteBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0), v.get(v.position() + 1), v.get(v.position() + 2), v.get(v.position() + 3), KIND_INT);
+    }
+
+    public static void glVertexAttribI4(int index, ShortBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0), v.get(v.position() + 1), v.get(v.position() + 2), v.get(v.position() + 3), KIND_INT);
+    }
+
+    public static void glVertexAttribI4u(int index, ByteBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0) & 0xFF, v.get(v.position() + 1) & 0xFF, v.get(v.position() + 2) & 0xFF, v.get(v.position() + 3) & 0xFF, KIND_UINT);
+    }
+
+    public static void glVertexAttribI4u(int index, ShortBuffer v) {
+        vertexAttribI(index, v.get(v.position() + 0) & 0xFFFF, v.get(v.position() + 1) & 0xFFFF, v.get(v.position() + 2) & 0xFFFF, v.get(v.position() + 3) & 0xFFFF, KIND_UINT);
     }
 
     public static void glMultiTexCoord2d(int target, double s, double t) {

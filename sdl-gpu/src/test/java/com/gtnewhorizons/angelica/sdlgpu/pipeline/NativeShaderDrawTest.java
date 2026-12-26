@@ -128,7 +128,7 @@ class NativeShaderDrawTest {
             state.clearG = 1;
             state.clearB = .25f;
             state.clearA = 1;
-            state.pipeline.colorWriteMask = SDL_GPU_COLORCOMPONENT_R | SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B | SDL_GPU_COLORCOMPONENT_A;
+            state.pipeline.setColorWriteMask(SDL_GPU_COLORCOMPONENT_R | SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B | SDL_GPU_COLORCOMPONENT_A);
             frames.beginFrame();
             frames.frame().swapchainUnavailable = true;
             try (MemoryStack stack = MemoryStack.stackPush()) {

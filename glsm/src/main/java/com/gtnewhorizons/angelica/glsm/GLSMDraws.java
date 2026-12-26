@@ -20,17 +20,24 @@ import com.gtnewhorizons.angelica.glsm.recording.commands.IndexedDrawCapture;
 import com.gtnewhorizons.angelica.glsm.streaming.LineQuads;
 import com.gtnewhorizons.angelica.glsm.streaming.TessellatorStreamingDrawer;
 import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL32;
+import org.lwjgl.opengl.GL40;
+import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.KHRDebugCallback;
 
+import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.nio.ShortBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.function.Supplier;
 
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.FFP_WARN_ON_UNSUPPORTED;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.beforeUncapturedStateChange;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.isCachingEnabled;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.recordError;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.LOGGER;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.PIXELTRANSFER_MSG;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ctx;
@@ -65,6 +72,138 @@ public final class GLSMDraws {
 
     /** Number of draw submissions issued through GLSM. */
     public static long drawCalls;
+    public static long convertReadbackBytes;
+    public static long convertRotatedBytes;
+
+    /** Returns the backend's fixed provoking convention, or zero when the convention can be changed. */
+    public static int fixedProvokingVertex() {
+        return ProvokingVertexEmulation.FIXED_PROVOKING_VERTEX;
+    }
+
+    public static void glPatchParameteri(int pname, int value) {
+        rejectExitCapture();
+        final RecordMode mode = DisplayListManager.getRecordMode();
+        if (mode != RecordMode.NONE) {
+            DisplayListManager.recordStateCommand(() -> glPatchParameteri(pname, value));
+            if (mode == RecordMode.COMPILE) return;
+        }
+        if (pname != GL40.GL_PATCH_VERTICES) {
+            recordError(GL11.GL_INVALID_ENUM);
+            return;
+        }
+        final GLContextState glCtx = ctx();
+        if (glCtx.maxPatchVertices < 0 && RENDER_BACKEND.isOpenGL()) {
+            glCtx.maxPatchVertices = RENDER_BACKEND.getInteger(GL40.GL_MAX_PATCH_VERTICES);
+        }
+        if (value < 1 || (glCtx.maxPatchVertices >= 0 && value > glCtx.maxPatchVertices)) {
+            recordError(GL11.GL_INVALID_VALUE);
+            return;
+        }
+        final boolean caching = isCachingEnabled();
+        if (caching && glCtx.patchVertices == value) return;
+        beforeUncapturedStateChange();
+        RENDER_BACKEND.patchParameteri(pname, value);
+        if (caching) glCtx.patchVertices = value;
+    }
+
+    static float[] patchLevels(GLContextState glCtx, int pname) {
+        return switch (pname) {
+            case GL40.GL_PATCH_DEFAULT_OUTER_LEVEL -> glCtx.patchDefaultOuterLevel;
+            case GL40.GL_PATCH_DEFAULT_INNER_LEVEL -> glCtx.patchDefaultInnerLevel;
+            default -> null;
+        };
+    }
+
+    public static void glPatchParameterfv(int pname, FloatBuffer values) {
+        rejectExitCapture();
+        final GLContextState glCtx = ctx();
+        final float[] levels = patchLevels(glCtx, pname);
+        if (levels == null) {
+            recordError(GL11.GL_INVALID_ENUM);
+            return;
+        }
+        if (values.remaining() < levels.length) {
+            recordError(GL11.GL_INVALID_VALUE);
+            return;
+        }
+        final RecordMode mode = DisplayListManager.getRecordMode();
+        if (mode != RecordMode.NONE) {
+            final float[] saved = new float[levels.length];
+            values.get(values.position(), saved);
+            DisplayListManager.recordStateCommand(() -> glPatchParameterfv(pname, saved));
+            if (mode == RecordMode.COMPILE) return;
+        }
+        final boolean caching = isCachingEnabled();
+        boolean same = caching;
+        for (int i = 0; i < levels.length && same; i++) same = Float.compare(levels[i], values.get(values.position() + i)) == 0;
+        if (same) return;
+        beforeUncapturedStateChange();
+        RENDER_BACKEND.patchParameterfv(pname, values);
+        if (caching) values.get(values.position(), levels);
+    }
+
+    public static void glPatchParameterfv(int pname, float[] values) {
+        final FloatBuffer scratch = ctx().patchLevelScratch;
+        scratch.clear().put(values, 0, Math.min(values.length, scratch.capacity())).flip();
+        glPatchParameterfv(pname, scratch);
+    }
+
+    public static void glPatchParameter(int pname, FloatBuffer values) {
+        glPatchParameterfv(pname, values);
+    }
+
+    static void replayPatchParameters(GLContextState glCtx) {
+        if (glCtx.patchVertices != 3) RENDER_BACKEND.patchParameteri(GL40.GL_PATCH_VERTICES, glCtx.patchVertices);
+        replayPatchLevels(glCtx, GL40.GL_PATCH_DEFAULT_OUTER_LEVEL, glCtx.patchDefaultOuterLevel);
+        replayPatchLevels(glCtx, GL40.GL_PATCH_DEFAULT_INNER_LEVEL, glCtx.patchDefaultInnerLevel);
+    }
+
+    private static void replayPatchLevels(GLContextState glCtx, int pname, float[] levels) {
+        for (float level : levels) {
+            if (level != 1) {
+                final FloatBuffer scratch = glCtx.patchLevelScratch;
+                scratch.clear().put(levels).flip();
+                RENDER_BACKEND.patchParameterfv(pname, scratch);
+                return;
+            }
+        }
+    }
+
+    private static boolean drawsConvertedClientElements(int mode, int count, int type, Buffer indices, long availableBytes) {
+        final GLContextState glCtx = ctx();
+        if (!ConvertedDraws.convertsClientElements(glCtx, mode, type)) return false;
+        if (ConvertedDraws.rejectsNegative(count)) return true;
+        if (glCtx.vaos.boundEBO != 0) {
+            recordError(GL11.GL_INVALID_OPERATION);
+        } else if (!indices.isDirect() || (long) count * GLTypes.sizeBytes(type) > availableBytes) {
+            recordError(GL11.GL_INVALID_VALUE);
+        } else {
+            ConvertedDraws.drawClientElements(glCtx, ConvertedDraws.DrawKind.PLAIN, mode, count, type, MemoryUtilities.memAddress(indices), 0, 1);
+        }
+        return true;
+    }
+
+    private static boolean drawsConvertedElements(ConvertedDraws.DrawKind kind, int mode, int count, int type, long indices, int baseVertex, int primcount) {
+        final GLContextState glCtx = ctx();
+        final ConvertedDraws.ElementPlan plan = ConvertedDraws.planElements(glCtx, mode, type, indices);
+        if (plan == ConvertedDraws.ElementPlan.FORWARD) return false;
+        if (ConvertedDraws.rejectsNegative(count) || ConvertedDraws.rejectsNegative(primcount)) return true;
+        if (plan == ConvertedDraws.ElementPlan.CLIENT) {
+            recordError(GL11.GL_INVALID_OPERATION);
+        } else {
+            ConvertedDraws.drawElements(glCtx, kind, mode, count, type, indices, baseVertex, primcount);
+        }
+        return true;
+    }
+
+    private static boolean drawsConvertedArrays(int mode, int first, int count, int primcount, boolean instanced) {
+        final GLContextState glCtx = ctx();
+        if (!ConvertedDraws.convertsMode(glCtx, mode)) return false;
+        if (!ConvertedDraws.rejectsNegative(first) && !ConvertedDraws.rejectsNegative(count) && !ConvertedDraws.rejectsNegative(primcount)) {
+            ConvertedDraws.drawArrays(glCtx, mode, first, count, primcount, instanced);
+        }
+        return true;
+    }
 
     public static void glBegin(int mode) {
         rejectExitCapture();
@@ -152,6 +291,7 @@ public final class GLSMDraws {
                 GLSMDebug.logDrawElements("byte-buffer", mode, indices.remaining(), GL11.GL_UNSIGNED_BYTE, -1L);
             }
             recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, indices.remaining());
+            if (drawsConvertedClientElements(mode, indices.remaining(), GL11.GL_UNSIGNED_BYTE, indices, indices.remaining())) return;
             RENDER_BACKEND.drawElements(mode, indices);
         } finally {
             if (savedRecorder != null) {
@@ -195,11 +335,8 @@ public final class GLSMDraws {
                 GLSMDebug.logDrawElements("int-buffer", mode, indices.remaining(), GL11.GL_UNSIGNED_INT, -1L);
             }
             recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, indices.remaining());
-            if (mode == GL11.GL_QUADS) {
-                QuadConverter.drawQuadElementsAsTriangles(indices);
-            } else {
-                RENDER_BACKEND.drawElements(mode, indices);
-            }
+            if (drawsConvertedClientElements(mode, indices.remaining(), GL11.GL_UNSIGNED_INT, indices, (long) indices.remaining() << 2)) return;
+            RENDER_BACKEND.drawElements(mode, indices);
         } finally {
             if (savedRecorder != null) {
                 DisplayListManager.resumeRecording(savedRecorder);
@@ -242,11 +379,8 @@ public final class GLSMDraws {
                 GLSMDebug.logDrawElements("short-buffer", mode, indices.remaining(), GL11.GL_UNSIGNED_SHORT, -1L);
             }
             recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, indices.remaining());
-            if (mode == GL11.GL_QUADS) {
-                QuadConverter.drawQuadElementsAsTriangles(indices);
-            } else {
-                RENDER_BACKEND.drawElements(mode, indices);
-            }
+            if (drawsConvertedClientElements(mode, indices.remaining(), GL11.GL_UNSIGNED_SHORT, indices, (long) indices.remaining() << 1)) return;
+            RENDER_BACKEND.drawElements(mode, indices);
         } finally {
             if (savedRecorder != null) {
                 DisplayListManager.resumeRecording(savedRecorder);
@@ -289,11 +423,8 @@ public final class GLSMDraws {
                 GLSMDebug.logDrawElements("typed-byte-buffer", mode, count, type, -1L);
             }
             recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, count);
-            if (mode == GL11.GL_QUADS) {
-                QuadConverter.drawQuadElementsAsTriangles(count, type, indices);
-            } else {
-                RENDER_BACKEND.drawElements(mode, count, type, indices);
-            }
+            if (drawsConvertedClientElements(mode, count, type, indices, indices.remaining())) return;
+            RENDER_BACKEND.drawElements(mode, count, type, indices);
         } finally {
             if (savedRecorder != null) {
                 DisplayListManager.resumeRecording(savedRecorder);
@@ -350,11 +481,8 @@ public final class GLSMDraws {
                     GLSMDebug.logDrawElements("ebo-offset", mode, indices_count, type, indices_buffer_offset);
                 }
                 recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, indices_count);
-                if (mode == GL11.GL_QUADS) {
-                    QuadConverter.drawQuadElementsAsTriangles(indices_count, type, indices_buffer_offset);
-                } else {
-                    RENDER_BACKEND.drawElements(mode, indices_count, type, indices_buffer_offset);
-                }
+                if (drawsConvertedElements(ConvertedDraws.DrawKind.PLAIN, mode, indices_count, type, indices_buffer_offset, 0, 1)) return;
+                RENDER_BACKEND.drawElements(mode, indices_count, type, indices_buffer_offset);
             } finally {
                 if (ffpExt) FfpExtendedAttribs.unbind();
             }
@@ -403,15 +531,7 @@ public final class GLSMDraws {
                     GLSMDebug.logDrawArrays("draw-arrays", mode, first, count);
                 }
                 recordGpuCommand(GpuCommandType.DRAW_ARRAYS, mode, count);
-                if (mode == GL11.GL_QUADS) {
-                    QuadConverter.drawQuadsAsTriangles(first, count);
-                } else if (mode == GL11.GL_QUAD_STRIP) {
-                    RENDER_BACKEND.drawArrays(GL11.GL_TRIANGLE_STRIP, first, count & ~1);
-                } else if (mode == GL11.GL_POLYGON) {
-                    RENDER_BACKEND.drawArrays(GL11.GL_TRIANGLE_FAN, first, count);
-                } else {
-                    RENDER_BACKEND.drawArrays(mode, first, count);
-                }
+                if (!drawsConvertedArrays(mode, first, count, 1, false)) RENDER_BACKEND.drawArrays(mode, first, count);
             } finally {
                 if (ffpExt) FfpExtendedAttribs.unbind();
             }
@@ -538,131 +658,199 @@ public final class GLSMDraws {
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
         drawCalls += drawcount;
-            preDrawFFP();
-            prepareClientArrays();
-            recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, drawcount);
+        prepareWideLineEmulation(mode);
+        preDrawFFP();
+        prepareClientArrays();
+        recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, drawcount);
+        final GLContextState glCtx = ctx();
+        if (ConvertedDraws.convertsElementsIndirect(glCtx, mode, type, stride, false)) {
+            ConvertedDraws.drawElementsIndirect(glCtx, mode, type, indirect, drawcount, stride);
+        } else {
             RENDER_BACKEND.multiDrawElementsIndirect(mode, type, indirect, drawcount, stride);
         }
+    }
 
     public static void glMultiDrawElementsBaseVertex(int mode, long pCount, int type, long pIndices, int drawcount, long pBaseVertex) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
         drawCalls += drawcount;
-            preDrawFFP();
-            prepareClientArrays();
-            recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, drawcount);
-            RENDER_BACKEND.multiDrawElementsBaseVertex(mode, pCount, type, pIndices, drawcount, pBaseVertex);
+        prepareWideLineEmulation(mode);
+        preDrawFFP();
+        prepareClientArrays();
+        recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, drawcount);
+        multiDrawElementsBaseVertex(mode, pCount, type, pIndices, drawcount, pBaseVertex);
+    }
+
+    private static void multiDrawElementsBaseVertex(int mode, long counts, int type, long indices, int drawcount, long baseVertices) {
+        final GLContextState glCtx = ctx();
+        if (ConvertedDraws.splitsMultiElements(glCtx, mode, type, indices, drawcount)) {
+            ConvertedDraws.multiDrawElementsBaseVertex(glCtx, mode, counts, type, indices, drawcount, baseVertices);
+        } else {
+            RENDER_BACKEND.multiDrawElementsBaseVertex(mode, counts, type, indices, drawcount, baseVertices);
         }
+    }
 
     public static void glDrawElementsBaseVertex(int mode, int count, int type, long indices, int basevertex) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
         drawCalls++;
-            preDrawFFP();
-            prepareClientArrays();
-            recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, count);
-            RENDER_BACKEND.drawElementsBaseVertex(mode, count, type, indices, basevertex);
-        }
+        prepareWideLineEmulation(mode);
+        preDrawFFP();
+        prepareClientArrays();
+        recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, count);
+        if (drawsConvertedElements(ConvertedDraws.DrawKind.BASE_VERTEX, mode, count, type, indices, basevertex, 1)) return;
+        RENDER_BACKEND.drawElementsBaseVertex(mode, count, type, indices, basevertex);
+    }
 
     public static void glDrawElementsInstanced(int mode, int count, int type, long indices, int primcount) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
         drawCalls++;
-            warnIfInstancedWideLines(mode);
-            preDrawFFP();
-            prepareClientArrays();
-            recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, count);
-            RENDER_BACKEND.drawElementsInstanced(mode, count, type, indices, primcount);
-        }
+        prepareWideLineEmulation(mode);
+        warnIfInstancedWideLines(mode);
+        preDrawFFP();
+        prepareClientArrays();
+        recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, count);
+        if (drawsConvertedElements(ConvertedDraws.DrawKind.INSTANCED, mode, count, type, indices, 0, primcount)) return;
+        RENDER_BACKEND.drawElementsInstanced(mode, count, type, indices, primcount);
+    }
 
     public static void glDrawArraysInstanced(int mode, int first, int count, int primcount) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
         drawCalls++;
-            prepareWideLineEmulation(mode);
-            warnIfInstancedWideLines(mode);
-            preDrawFFP();
-            prepareClientArrays(first, count);
-            recordGpuCommand(GpuCommandType.DRAW_ARRAYS, mode, count);
-            if (mode == GL11.GL_QUADS) {
-                QuadConverter.drawQuadsAsTrianglesInstanced(first, count, primcount);
-            } else if (mode == GL11.GL_QUAD_STRIP) {
-                RENDER_BACKEND.drawArraysInstanced(GL11.GL_TRIANGLE_STRIP, first, count & ~1, primcount);
-            } else if (mode == GL11.GL_POLYGON) {
-                RENDER_BACKEND.drawArraysInstanced(GL11.GL_TRIANGLE_FAN, first, count, primcount);
-            } else {
-                RENDER_BACKEND.drawArraysInstanced(mode, first, count, primcount);
-            }
-        }
+        prepareWideLineEmulation(mode);
+        warnIfInstancedWideLines(mode);
+        preDrawFFP();
+        prepareClientArrays(first, count);
+        recordGpuCommand(GpuCommandType.DRAW_ARRAYS, mode, count);
+        if (!drawsConvertedArrays(mode, first, count, primcount, true)) RENDER_BACKEND.drawArraysInstanced(mode, first, count, primcount);
+    }
 
     public static void glDrawRangeElements(int mode, int start, int end, int count, int type, long indices) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
-            prepareWideLineEmulation(mode);
-            if (LineQuads.segmentCount(mode, count) > 0 && tryDrawIndexedPackLines(() -> lineElementsFromBuffer(mode, count, type, indices))) {
-                return;
-            }
-            if (widensLineDraw(mode, count)) {
-                drawLinesAsQuads(ctx(), lineElementsFromBuffer(mode, count, type, indices));
-                return;
-            }
-            preDrawFFP();
-            prepareClientArrays();
-            recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, count);
-            RENDER_BACKEND.drawRangeElements(mode, start, end, count, type, indices);
+        prepareWideLineEmulation(mode);
+        if (LineQuads.segmentCount(mode, count) > 0 && tryDrawIndexedPackLines(() -> lineElementsFromBuffer(mode, count, type, indices))) {
+            return;
         }
+        if (widensLineDraw(mode, count)) {
+            drawLinesAsQuads(ctx(), lineElementsFromBuffer(mode, count, type, indices));
+            return;
+        }
+        preDrawFFP();
+        prepareClientArrays();
+        recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, count);
+        if (drawsConvertedElements(ConvertedDraws.DrawKind.PLAIN, mode, count, type, indices, 0, 1)) return;
+        RENDER_BACKEND.drawRangeElements(mode, start, end, count, type, indices);
+    }
 
     public static void glDrawRangeElementsBaseVertex(int mode, int start, int end, int count, int type, long indices, int baseVertex) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
-            preDrawFFP();
-            prepareClientArrays();
-            recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, count);
-            RENDER_BACKEND.drawRangeElementsBaseVertex(mode, start, end, count, type, indices, baseVertex);
-        }
+        preDrawFFP();
+        prepareClientArrays();
+        recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, count);
+        if (drawsConvertedElements(ConvertedDraws.DrawKind.BASE_VERTEX, mode, count, type, indices, baseVertex, 1)) return;
+        RENDER_BACKEND.drawRangeElementsBaseVertex(mode, start, end, count, type, indices, baseVertex);
+    }
 
     public static void glMultiDrawArrays(int mode, IntBuffer firsts, IntBuffer counts) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
-            prepareWideLineEmulation(mode);
-            if (LineQuads.isLineMode(mode) && tryMultiDrawPackLines(mode, firsts, counts)) return;
-            if (LineQuads.isLineMode(mode) && ffpWidensLineQuads()) {
-                // Each range is its own line primitive; widening them as one draw would join the ranges
-                for (int i = firsts.position(); i < firsts.limit(); i++) {
-                    final int count = counts.get(counts.position() + i - firsts.position());
-                    if (LineQuads.segmentCount(mode, count) == 0) continue;
-                    drawLinesAsQuads(ctx(), ImmediateModeRecorder.processDrawArraysFromAttribs(mode, firsts.get(i), count));
-                }
-                return;
+        prepareWideLineEmulation(mode);
+        if (LineQuads.isLineMode(mode) && tryMultiDrawPackLines(mode, firsts, counts)) return;
+        if (LineQuads.isLineMode(mode) && ffpWidensLineQuads()) {
+            // Each range is its own line primitive; widening them as one draw would join the ranges
+            for (int i = firsts.position(); i < firsts.limit(); i++) {
+                final int count = counts.get(counts.position() + i - firsts.position());
+                if (LineQuads.segmentCount(mode, count) == 0) continue;
+                drawLinesAsQuads(ctx(), ImmediateModeRecorder.processDrawArraysFromAttribs(mode, firsts.get(i), count));
             }
-            preDrawFFP();
-            prepareClientArrays();
-            recordGpuCommand(GpuCommandType.DRAW_ARRAYS, mode, counts.remaining());
-            RENDER_BACKEND.multiDrawArrays(mode, firsts, counts);
+            return;
         }
+        preDrawFFP();
+        prepareClientArrays();
+        recordGpuCommand(GpuCommandType.DRAW_ARRAYS, mode, counts.remaining());
+        if (!multiDrawConvertedArrays(mode, firsts, counts)) RENDER_BACKEND.multiDrawArrays(mode, firsts, counts);
+    }
 
     public static void glMultiDrawArrays(int mode, int[] firsts, int[] counts) {
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
+        prepareWideLineEmulation(mode);
         if (LineQuads.isLineMode(mode) && GLSMHooks.lineDrawHandler != null
-            && tryMultiDrawPackLines(mode, IntBuffer.wrap(firsts), IntBuffer.wrap(counts))) return;
-            preDrawFFP();
-            prepareClientArrays();
-            recordGpuCommand(GpuCommandType.DRAW_ARRAYS, mode, counts.length);
+        && tryMultiDrawPackLines(mode, IntBuffer.wrap(firsts), IntBuffer.wrap(counts))) return;
+        preDrawFFP();
+        prepareClientArrays();
+        recordGpuCommand(GpuCommandType.DRAW_ARRAYS, mode, counts.length);
+        if (!ConvertedDraws.convertsMode(ctx(), mode)) {
             RENDER_BACKEND.multiDrawArrays(mode, firsts, counts);
+        } else {
+            multiDrawConvertedArrays(mode, IntBuffer.wrap(firsts), IntBuffer.wrap(counts));
         }
+    }
+
+    private static boolean multiDrawConvertedArrays(int mode, IntBuffer firsts, IntBuffer counts) {
+        final GLContextState glCtx = ctx();
+        if (!ConvertedDraws.convertsMode(glCtx, mode)) return false;
+        ConvertedDraws.multiDrawArrays(glCtx, mode, firsts, counts);
+        return true;
+    }
 
     public static void glPrimitiveRestartIndex(int index) {
         rejectExitCapture();
+        if (isCachingEnabled()) {
+            restorePrimitiveRestartIndex(ctx(), index);
+        } else {
+            final GLContextState glCtx = ctx();
+            glCtx.primitiveRestartIndex = index;
+            glCtx.updatePrimitiveRestart();
             RENDER_BACKEND.primitiveRestartIndex(index);
         }
+    }
+
+    static void restorePrimitiveRestartIndex(GLContextState glCtx, int index) {
+        if (glCtx.primitiveRestartIndex == index) return;
+        beforeUncapturedStateChange();
+        glCtx.primitiveRestartIndex = index;
+        glCtx.updatePrimitiveRestart();
+        RENDER_BACKEND.primitiveRestartIndex(index);
+    }
+
+    public static void glProvokingVertex(int mode) {
+        rejectExitCapture();
+        final RecordMode recordMode = DisplayListManager.getRecordMode();
+        if (recordMode != RecordMode.NONE) {
+            DisplayListManager.recordStateCommand(() -> glProvokingVertex(mode));
+            if (recordMode == RecordMode.COMPILE) return;
+        }
+        if (mode != GL32.GL_FIRST_VERTEX_CONVENTION && mode != GL32.GL_LAST_VERTEX_CONVENTION) {
+            recordError(GL11.GL_INVALID_ENUM);
+            return;
+        }
+        final GLContextState glCtx = ctx();
+        if (isCachingEnabled() && glCtx.provokingVertex == mode) return;
+        beforeUncapturedStateChange();
+        glCtx.provokingVertex = mode;
+        issueProvokingVertex(glCtx);
+    }
+
+    static int issuedProvokingVertex(GLContextState glCtx) {
+        return GLStateManager.lineStippleActive ? GL32.GL_FIRST_VERTEX_CONVENTION : glCtx.provokingVertex;
+    }
+
+    static void issueProvokingVertex(GLContextState glCtx) {
+        ProvokingVertexEmulation.update(glCtx);
+        RENDER_BACKEND.provokingVertex(issuedProvokingVertex(glCtx));
+    }
 
     public static boolean glIsList(int list) {
         rejectExitCapture();
@@ -687,25 +875,54 @@ public final class GLSMDraws {
             RENDER_BACKEND.finish();
         }
 
+    public static void glMultiDrawArraysIndirect(int mode, long indirect, int drawcount, int stride) {
+        rejectExitCapture();
+        if (DepthEcho.skipsCall()) return;
+        BatchStateGuard.beforePhysicalDraw();
+        drawCalls += drawcount;
+        preDraw(mode);
+        recordGpuCommand(GpuCommandType.DRAW_ARRAYS, mode, drawcount);
+        final GLContextState glCtx = ctx();
+        if (ConvertedDraws.convertsArraysIndirect(glCtx, mode, false)) {
+            ConvertedDraws.drawArraysIndirect(glCtx, mode, indirect, drawcount, stride);
+        } else {
+            RENDER_BACKEND.multiDrawArraysIndirect(mode, indirect, drawcount, stride);
+        }
+    }
+
     public static void glMultiDrawArraysIndirectCount(int mode, long indirect, long drawcount, int maxdrawcount, int stride) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
-            preDrawFFP();
-            prepareClientArrays();
-            recordGpuCommand(GpuCommandType.DRAW_ARRAYS, mode, maxdrawcount);
+        preDrawFFP();
+        prepareClientArrays();
+        recordGpuCommand(GpuCommandType.DRAW_ARRAYS, mode, maxdrawcount);
+        final GLContextState glCtx = ctx();
+        if (ConvertedDraws.convertsArraysIndirect(glCtx, mode, true)) {
+            if (ConvertedDraws.rejectsNegative(maxdrawcount) || maxdrawcount == 0) return;
+            final int draws = ConvertedDraws.readDrawCount(glCtx, drawcount, maxdrawcount);
+            if (draws >= 0) ConvertedDraws.drawArraysIndirect(glCtx, mode, indirect, draws, stride);
+        } else {
             RENDER_BACKEND.multiDrawArraysIndirectCount(mode, indirect, drawcount, maxdrawcount, stride);
         }
+    }
 
     public static void glMultiDrawElementsIndirectCount(int mode, int type, long indirect, long drawcount, int maxdrawcount, int stride) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
-            preDrawFFP();
-            prepareClientArrays();
-            recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, maxdrawcount);
+        preDrawFFP();
+        prepareClientArrays();
+        recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, maxdrawcount);
+        final GLContextState glCtx = ctx();
+        if (ConvertedDraws.convertsElementsIndirect(glCtx, mode, type, stride, true)) {
+            if (ConvertedDraws.rejectsNegative(maxdrawcount) || maxdrawcount == 0) return;
+            final int draws = ConvertedDraws.readDrawCount(glCtx, drawcount, maxdrawcount);
+            if (draws >= 0) ConvertedDraws.drawElementsIndirect(glCtx, mode, type, indirect, draws, stride);
+        } else {
             RENDER_BACKEND.multiDrawElementsIndirectCount(mode, type, indirect, drawcount, maxdrawcount, stride);
         }
+    }
 
     public static void glCallLists(IntBuffer lists) {
             while (lists.hasRemaining()) {
@@ -736,8 +953,8 @@ public final class GLSMDraws {
     public static void nglMultiDrawElementsBaseVertex(int mode, long count, int type, long indices, int primcount, long basevertex) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
-            RENDER_BACKEND.multiDrawElementsBaseVertex(mode, count, type, indices, primcount, basevertex);
-        }
+        multiDrawElementsBaseVertex(mode, count, type, indices, primcount, basevertex);
+    }
 
     public static void glObjectLabel(int identifier, int name, CharSequence label) { RENDER_BACKEND.objectLabel(identifier, name, label); }
 
@@ -763,7 +980,7 @@ public final class GLSMDraws {
     }
 
     private static boolean tryDrawIndexedPackLines(Supplier<DirectTessellator> capture) {
-        return !GLSMEnable.glIsEnabled(GL31.GL_PRIMITIVE_RESTART) && tryDrawPackLines(capture);
+        return !ctx().restartEnabled() && tryDrawPackLines(capture);
     }
 
     private static boolean tryMultiDrawPackLines(int mode, IntBuffer firsts, IntBuffer counts) {
@@ -883,9 +1100,52 @@ public final class GLSMDraws {
         prepareClientArrays();
     }
 
-    public static void glPushDebugGroup(int source, int id, CharSequence message) { RENDER_BACKEND.pushDebugGroup(source, id, message); }
+    private static int maxDebugMessageLength = 1024;
+    private static int maxDebugGroupDepth = 64;
 
-    public static void glPopDebugGroup() { RENDER_BACKEND.popDebugGroup(); }
+    static void probeDebugGroupLimits() {
+        if (!RENDER_BACKEND.supportsDebugGroups()) return;
+        maxDebugMessageLength = RENDER_BACKEND.getInteger(GL43.GL_MAX_DEBUG_MESSAGE_LENGTH);
+        maxDebugGroupDepth = RENDER_BACKEND.getInteger(GL43.GL_MAX_DEBUG_GROUP_STACK_DEPTH);
+    }
+
+    public static void glPushDebugGroup(int source, int id, CharSequence message) {
+        pushDebugGroup(source, id, message, StandardCharsets.UTF_8.encode(message.toString()).remaining());
+    }
+
+    public static void glPushDebugGroup(int source, int id, ByteBuffer message) {
+        pushDebugGroup(source, id, StandardCharsets.UTF_8.decode(message.duplicate()), message.remaining());
+    }
+
+    private static void pushDebugGroup(int source, int id, CharSequence message, int bytes) {
+        rejectExitCapture();
+        if (source != GL43.GL_DEBUG_SOURCE_APPLICATION && source != GL43.GL_DEBUG_SOURCE_THIRD_PARTY) {
+            recordError(GL11.GL_INVALID_ENUM);
+            return;
+        }
+        if (bytes >= maxDebugMessageLength) {
+            recordError(GL11.GL_INVALID_VALUE);
+            return;
+        }
+        final GLContextState glCtx = ctx();
+        if (glCtx.debugGroupDepth + 1 >= maxDebugGroupDepth) {
+            recordError(GL11.GL_STACK_OVERFLOW);
+            return;
+        }
+        if (RENDER_BACKEND.supportsDebugGroups()) RENDER_BACKEND.pushDebugGroup(source, id, message);
+        glCtx.debugGroupDepth++;
+    }
+
+    public static void glPopDebugGroup() {
+        rejectExitCapture();
+        final GLContextState glCtx = ctx();
+        if (glCtx.debugGroupDepth == 0) {
+            recordError(GL11.GL_STACK_UNDERFLOW);
+            return;
+        }
+        if (RENDER_BACKEND.supportsDebugGroups()) RENDER_BACKEND.popDebugGroup();
+        glCtx.debugGroupDepth--;
+    }
 
     public static void glDebugMessageInsert(int source, int type, int id, int severity, CharSequence buf) { RENDER_BACKEND.debugMessageInsert(source, type, id, severity, buf); }
 

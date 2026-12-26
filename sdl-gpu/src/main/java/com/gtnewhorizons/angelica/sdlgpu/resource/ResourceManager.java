@@ -10,6 +10,7 @@ import com.gtnewhorizons.angelica.sdlgpu.device.FenceWait;
 import com.gtnewhorizons.angelica.sdlgpu.device.Submits;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
+import com.gtnewhorizons.angelica.glsm.GLTypes;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.EBOSplitScanner;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.Hashing;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerCache;
@@ -50,7 +51,7 @@ import org.lwjgl.sdl.SDL_GPUTransferBufferLocation;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -1079,7 +1080,6 @@ public final class ResourceManager {
         final PboStaging droppedPboStaging;
         final ByteBuffer droppedPlainStaging;
         final PersistentMapping droppedPm;
-        final boolean hadEboShadow;
         wLock.lock();
         try {
             final long handle = bufferHandles.remove(glId);
@@ -1093,7 +1093,7 @@ public final class ResourceManager {
             droppedPlainStaging = removePlainMappingLocked(glId);
             droppedPboStaging = pboStagingData.remove(glId);
             deleteUboShadow(glId);
-            hadEboShadow = deleteEboShadow(glId);
+            deleteEboShadow(glId);
             deleteArrayShadow(glId);
             dropIndirectShadow(glId);
             if (handle != 0) {
@@ -1104,7 +1104,6 @@ public final class ResourceManager {
         } finally {
             wLock.unlock();
         }
-        if (hadEboShadow) invalidateSplitCacheFor(glId);
         if (droppedPboStaging != null) {
             memFree(droppedPboStaging.bytes());
         }
@@ -1569,12 +1568,80 @@ public final class ResourceManager {
 
     public void dropEboShadow(int bufferGlId) {
         wLock.lock();
+        try { removeEboShadowLocked(bufferGlId); } finally { wLock.unlock(); }
+    }
+
+    public void dropShadows(int glId) {
+        wLock.lock();
         try {
-            final ByteBuffer existing = eboShadows.remove(bufferGlId);
-            if (existing != null) pendingFreeShadows.enqueue(existing);
-            eboShadowVersions.remove(bufferGlId);
+            removeArrayShadowLocked(glId);
+            removeEboShadowLocked(glId);
         } finally { wLock.unlock(); }
-        invalidateSplitCacheFor(bufferGlId);
+    }
+
+    private void removeEboShadowLocked(int glId) {
+        final ByteBuffer existing = eboShadows.remove(glId);
+        if (existing != null) pendingFreeShadows.enqueue(existing);
+        eboShadowVersions.remove(glId);
+        invalidateSplitCacheFor(glId);
+    }
+
+    /** Publishes a shadow only when the bytes cover the entire current store. */
+    public void mirrorEboShadowFull(int glId, ByteBuffer data) {
+        wLock.lock();
+        try {
+            final int size = data.remaining();
+            if (size == 0 || size != bufferSizes.get(glId) || persistentMappings.containsKey(glId)) return;
+            ByteBuffer shadow = eboShadows.get(glId);
+            if (shadow == null || shadow.capacity() != size) {
+                removeEboShadowLocked(glId);
+                shadow = memAlloc(size).order(ByteOrder.nativeOrder());
+            }
+            ByteRegionCopy.copyByteRegion(data, data.position(), shadow, 0, size);
+            eboShadows.put(glId, shadow);
+            eboShadowWanted.add(glId);
+            invalidateSplitCacheFor(glId);
+        } finally { wLock.unlock(); }
+    }
+
+    /** Updates existing shadows when any binding of the buffer receives CPU data. */
+    public boolean mirrorShadowRegions(int glId, ByteBuffer data, long offset) {
+        rLock.lock();
+        try {
+            if (!eboShadows.containsKey(glId) && !arrayShadows.containsKey(glId)) return false;
+        } finally { rLock.unlock(); }
+        wLock.lock();
+        try {
+            if (!copyIntoShadow(arrayShadows.get(glId), data, offset)) removeArrayShadowLocked(glId);
+            final ByteBuffer shadow = eboShadows.get(glId);
+            if (shadow != null) {
+                if (copyIntoShadow(shadow, data, offset)) {
+                    invalidateSplitCacheFor(glId);
+                    return true;
+                }
+                removeEboShadowLocked(glId);
+            }
+            return false;
+        } finally { wLock.unlock(); }
+    }
+
+    private static boolean copyIntoShadow(ByteBuffer shadow, ByteBuffer data, long offset) {
+        if (shadow == null) return true;
+        final int length = data.remaining();
+        if (offset < 0 || offset > shadow.capacity() - length) return false;
+        ByteRegionCopy.copyByteRegion(data, data.position(), shadow, (int) offset, length);
+        return true;
+    }
+
+    public boolean readEboShadow(int glId, long offset, ByteBuffer destination) {
+        rLock.lock();
+        try {
+            final ByteBuffer shadow = eboShadows.get(glId);
+            final int length = destination.remaining();
+            if (shadow == null || offset < 0 || offset > shadow.capacity() - length) return false;
+            destination.put(shadow.slice((int) offset, length));
+            return true;
+        } finally { rLock.unlock(); }
     }
 
     public long bumpEboShadowVersion(int bufferGlId) {
@@ -1591,12 +1658,9 @@ public final class ResourceManager {
         try { return eboShadowVersions.get(bufferGlId); } finally { rLock.unlock(); }
     }
 
-    private boolean deleteEboShadow(int bufferGlId) {
-        final ByteBuffer existing = eboShadows.remove(bufferGlId);
-        if (existing != null) memFree(existing);
-        eboShadowVersions.remove(bufferGlId);
+    private void deleteEboShadow(int bufferGlId) {
+        removeEboShadowLocked(bufferGlId);
         eboShadowWanted.remove(bufferGlId);
-        return existing != null;
     }
 
     /** Retains CPU-authored draw commands for geometry emulation. */
@@ -1727,15 +1791,14 @@ public final class ResourceManager {
     }
 
     public EBOSplitScanner.EboSplit[] getOrScanSplits(int glId, int indexType, int sentinel) {
-        if (!hasEboShadow(glId)) return null;
-        final long version = getEboShadowVersion(glId);
-        final EboSplitKey key = new EboSplitKey(glId, version, indexType, sentinel);
-        return splitCache.computeIfAbsent(key, k -> {
-            final ByteBuffer shadow = getEboShadow(glId);
+        rLock.lock();
+        try {
+            final ByteBuffer shadow = eboShadows.get(glId);
             if (shadow == null) return null;
-            final int indexBytes = (indexType == GL11.GL_UNSIGNED_SHORT) ? 2 : 4;
-            return EBOSplitScanner.scanIndices(shadow, shadow.capacity() / indexBytes, indexType, sentinel);
-        });
+            final EboSplitKey key = new EboSplitKey(glId, eboShadowVersions.get(glId), indexType, sentinel);
+            return splitCache.computeIfAbsent(key, k ->
+                EBOSplitScanner.scanIndices(shadow, shadow.capacity() / GLTypes.sizeBytes(indexType), indexType, sentinel));
+        } finally { rLock.unlock(); }
     }
 
     public void invalidateSplitCacheFor(int glId) {
@@ -2918,7 +2981,7 @@ public final class ResourceManager {
         return handle;
     }
 
-    private static final int DUMMY_VBO_SIZE = 16 * 16;
+    private static final int DUMMY_VBO_SIZE = ContextState.MAX_VERTEX_ATTRIBS * ContextState.ATTRIB_DEFAULT_BYTES;
     public static final int ATTRIB_RING_BLOCKS = 2048 * RenderBackend.MAX_FRAMES_IN_FLIGHT;
     public static final int ATTRIB_RING_CHUNK_BLOCKS = 64;
     private static final int ATTRIB_RING_CHUNKS = ATTRIB_RING_BLOCKS / ATTRIB_RING_CHUNK_BLOCKS;
@@ -2956,14 +3019,7 @@ public final class ResourceManager {
             if (xfer != 0) {
                 final ByteBuffer mapped = SDL_MapGPUTransferBuffer(device.getDevice(), xfer, false, DUMMY_VBO_SIZE);
                 if (mapped != null) {
-                    final FloatBuffer fb = mapped.asFloatBuffer();
-                    for (int i = 0; i < 16; i++) {
-                        if (i == 1) {
-                            fb.put(1.0f).put(1.0f).put(1.0f).put(1.0f); // color: white
-                        } else {
-                            fb.put(0.0f).put(0.0f).put(0.0f).put(1.0f); // default: (0,0,0,1)
-                        }
-                    }
+                    mapped.asIntBuffer().put(ContextState.initialAttribDefaults());
                 }
                 SDL_UnmapGPUTransferBuffer(device.getDevice(), xfer);
 
@@ -2982,11 +3038,9 @@ public final class ResourceManager {
         return dummyVertexBuffer;
     }
 
-    private static final int ATTRIB_SLOT_SIZE = 16;
-
     private long attribDefaultXfer;
 
-    public void uploadAttribDefaults(long copyPass, float[] defaults, int dirtyMask) {
+    public void uploadAttribDefaults(long copyPass, int[] defaults, int dirtyMask) {
         if (dummyVertexBuffer == 0 || dirtyMask == 0) return;
 
         if (attribDefaultXfer == 0) {
@@ -2996,13 +3050,13 @@ public final class ResourceManager {
 
         final ByteBuffer mapped = SDL_MapGPUTransferBuffer(device.getDevice(), attribDefaultXfer, true, DUMMY_VBO_SIZE);
         if (mapped == null) return;
-        final FloatBuffer fb = mapped.asFloatBuffer();
+        final IntBuffer words = mapped.asIntBuffer();
         int wmask = dirtyMask;
         while (wmask != 0) {
             final int slot = Integer.numberOfTrailingZeros(wmask);
-            final int base = slot * 4;
-            fb.position(base);
-            fb.put(defaults[base]).put(defaults[base + 1]).put(defaults[base + 2]).put(defaults[base + 3]);
+            final int base = slot * ContextState.ATTRIB_DEFAULT_WORDS;
+            words.position(base);
+            words.put(defaults, base, ContextState.ATTRIB_DEFAULT_WORDS);
             wmask &= wmask - 1;
         }
         SDL_UnmapGPUTransferBuffer(device.getDevice(), attribDefaultXfer);
@@ -3011,9 +3065,9 @@ public final class ResourceManager {
             int mask = dirtyMask;
             while (mask != 0) {
                 final int slot = Integer.numberOfTrailingZeros(mask);
-                final int offset = slot * ATTRIB_SLOT_SIZE;
+                final int offset = slot * ContextState.ATTRIB_DEFAULT_BYTES;
                 final var src = SDL_GPUTransferBufferLocation.calloc(stack).transfer_buffer(attribDefaultXfer).offset(offset);
-                final var dst = SDL_GPUBufferRegion.calloc(stack).buffer(dummyVertexBuffer).offset(offset).size(ATTRIB_SLOT_SIZE);
+                final var dst = SDL_GPUBufferRegion.calloc(stack).buffer(dummyVertexBuffer).offset(offset).size(ContextState.ATTRIB_DEFAULT_BYTES);
                 SDL_UploadToGPUBuffer(copyPass, src, dst, false);
                 mask &= mask - 1;
             }

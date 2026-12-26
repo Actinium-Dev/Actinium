@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.compute;
 
+import com.gtnewhorizons.angelica.glsm.texture.TextureTargets;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FBOClearTracker;
@@ -7,6 +8,7 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.PixelOps;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.TextureTransfers;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.MovedSamplerCopies;
+import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerLookup;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeImageAccess;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeImageAccess.Alias;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
@@ -60,7 +62,7 @@ final class ComputeImageBindings {
     }
 
     void prepare(ContextState st, ProgramObject prog, boolean oneGroup, FBOClearTracker clears,
-                 long[] samplerOverrides, MovedSamplerCopies movedSamplerCopies) {
+                 long[][] samplerOverrides, MovedSamplerCopies movedSamplerCopies) {
         final var map = prog.computeBindingMap;
         for (int i = 0; i < readers.length; i++) {
             if (SamplerOverflow.isMoved(map.roStorageTextureNames()[i])) continue;
@@ -80,13 +82,13 @@ final class ComputeImageBindings {
             require(view, flags);
         }
         for (int i = 0; i < map.samplerNames().length; i++) {
-            final int unit = unit(prog.samplerTextureUnits, map.samplerNames(), map.samplerGlSlots(), i, st.boundTextures.length);
-            trackSampledWriters(st, prog.computeImageAccess, unit, i, oneGroup, false, samplerOverrides);
+            final int unit = SamplerLookup.computeUnit(prog, map, i);
+            trackSampledWriters(st, prog.computeImageAccess, unit, prog.computeSamplerTargets[i], i, oneGroup, false, samplerOverrides);
         }
         for (int i = 0; i < readers.length; i++) {
             if (SamplerOverflow.isMoved(map.roStorageTextureNames()[i])) {
                 if (prog.computeImageAccess.supportsLiveImageRead()) {
-                    trackSampledWriters(st, prog.computeImageAccess, movedSamplerUnit(st, prog, i),
+                    trackSampledWriters(st, prog.computeImageAccess, movedSamplerUnit(prog, i), TextureTargets.TEXTURE_2D,
                         map.samplerNames().length + i, oneGroup, true, null);
                 }
             }
@@ -116,7 +118,8 @@ final class ComputeImageBindings {
         for (int i = 0; i < readers.length; i++) {
             if (SamplerOverflow.isMoved(map.roStorageTextureNames()[i])) {
                 if (movedSamplerCopies == null) throw new IllegalArgumentException("Compute sampler copies are unavailable");
-                readHandles[i] = movedSamplerCopies.prepareComputeTexture(st, st.boundTextures[movedSamplerUnit(st, prog, i)], clears);
+                final int texture = st.boundTexture(movedSamplerUnit(prog, i), GL11.GL_TEXTURE_2D);
+                readHandles[i] = movedSamplerCopies.prepareComputeTexture(st, texture, clears);
                 continue;
             }
             final View view = readers[i];
@@ -184,9 +187,10 @@ final class ComputeImageBindings {
         throw new IllegalArgumentException("Compute alias variant has no binding for image " + names[slot]);
     }
 
-    private void trackSampledWriters(ContextState st, ComputeImageAccess access, int unit, int binding,
-                                     boolean oneGroup, boolean moved, long[] samplerOverrides) {
-        final int texture = st.boundTextures[unit];
+    private void trackSampledWriters(ContextState st, ComputeImageAccess access, int unit, int target, int binding,
+                                     boolean oneGroup, boolean moved, long[][] samplerOverrides) {
+        final int texture = st.boundTextureAt(unit, target);
+        if (texture == 0) return;
         for (int j = 0; j < writers.length; j++) {
             final View writer = writers[j];
             if (writer == null || texture != writer.texture) continue;
@@ -202,7 +206,7 @@ final class ComputeImageBindings {
             if (writer.mip < base || writer.mip > last || access.samplesDispatchInput(oneGroup)) continue;
             final int relativeMip = writer.mip - base;
             final int sampler = st.boundSamplerObjects[unit];
-            final boolean overridden = samplerOverrides != null && unit < samplerOverrides.length && samplerOverrides[unit] != 0;
+            final boolean overridden = samplerOverrides != null && samplerOverrides[target][unit] != 0;
             final var samplerState = sampler == 0 ? params : resources.getSamplerObject(sampler);
             if (!access.maySampleMip(relativeMip, last - base, moved || overridden ? null : samplerState)) continue;
             if (writer.target != meta.glTarget())
@@ -212,10 +216,10 @@ final class ComputeImageBindings {
         }
     }
 
-    static int movedSamplerUnit(ContextState st, ProgramObject prog, int slot) {
+    static int movedSamplerUnit(ProgramObject prog, int slot) {
         final var map = prog.computeBindingMap;
         final String name = SamplerOverflow.originalName(map.roStorageTextureNames()[slot]);
-        return unit(prog.samplerTextureUnits, name, map.roStorageTextureGlSlots()[slot], st.boundTextures.length);
+        return unit(prog.samplerTextureUnits, name, map.roStorageTextureGlSlots()[slot], ContextState.MAX_TEXTURE_UNITS);
     }
 
     private static void checkSampledOverlap(View writer, View other) {
