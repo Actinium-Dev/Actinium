@@ -24,7 +24,16 @@ final class ColorUpload {
 
     private ColorUpload() {}
 
-    static boolean supports(int storage) {
+    static boolean supports(int storage, int format, int type, ContextState.PixelStoreState store) {
+        if (PixelPack.isUnorm8x4(storage)) {
+            // Keep the byte copy, swizzle and legacy expansion kernels for byte-aligned components.
+            if (type == GL11.GL_UNSIGNED_BYTE) {
+                return format != GL11.GL_RGBA && format != GL12.GL_BGRA && format != GL11.GL_ALPHA
+                    && format != GL11.GL_LUMINANCE && format != GL11.GL_LUMINANCE_ALPHA;
+            }
+            return type != GL12.GL_UNSIGNED_INT_8_8_8_8_REV || NATIVE != ByteOrder.LITTLE_ENDIAN
+                || store != null && store.unpackSwapBytes;
+        }
         return storage == SDL_GPU_TEXTUREFORMAT_R16G16_UNORM || storage == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
             || storage == SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT || storage == SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
     }
@@ -46,6 +55,8 @@ final class ColorUpload {
             case GL12.GL_BGRA -> BGRA;
             default -> throw new IllegalArgumentException("Invalid color upload format 0x" + Integer.toHexString(format));
         };
+        final boolean unorm8 = PixelPack.isUnorm8x4(storage);
+        final boolean bgra = PixelOps.isBgraSdlFormat(storage);
         final boolean half = storage == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
         final boolean r11 = storage == SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT;
         final boolean float32 = storage == SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
@@ -53,7 +64,7 @@ final class ColorUpload {
         final boolean opaque = rgb9 || internalFormat == GL30.GL_RGB16F || internalFormat == GL30.GL_RGB32F;
         final int outputTexelBytes = PixelOps.sdlFormatTexelBytes(storage);
         final int pixelBytes = PixelOps.glPixelSize(format, type);
-        final int alignment = store == null ? 4 : store.unpackAlignment;
+        final int alignment = store != null ? store.unpackAlignment : unorm8 ? 1 : 4;
         final int rowLength = store != null && store.unpackRowLength > 0 ? store.unpackRowLength : width;
         final int stride = PixelOps.alignedRowStride(rowLength, pixelBytes, alignment);
         final int imageHeight = volume && store != null && store.unpackImageHeight > 0 ? store.unpackImageHeight : height;
@@ -70,7 +81,8 @@ final class ColorUpload {
             case SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT -> !opaque && format == GL11.GL_RGBA && type == GL30.GL_HALF_FLOAT;
             case SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT -> format == GL11.GL_RGB && type == GL30.GL_UNSIGNED_INT_10F_11F_11F_REV;
             case SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT -> !opaque && format == GL11.GL_RGBA && type == GL11.GL_FLOAT;
-            default -> format == GL30.GL_RG && type == GL11.GL_UNSIGNED_SHORT;
+            case SDL_GPU_TEXTUREFORMAT_R16G16_UNORM -> format == GL30.GL_RG && type == GL11.GL_UNSIGNED_SHORT;
+            default -> false;
         };
         if (sameComponents && !swapped && base == source.position() && bytes == source.remaining()
             && stride == width * pixelBytes && (depth == 1 || imageHeight == height)) return source;
@@ -82,7 +94,13 @@ final class ColorUpload {
             for (int y = 0; y < height; y++) {
                 int pixel = Math.toIntExact(base + z * sliceBytes + (long) y * stride);
                 for (int x = 0; x < width; x++, pixel += pixelBytes, destination += outputTexelBytes) {
-                    if (r11) {
+                    if (unorm8) {
+                        for (int c = 0; c < 4; c++) {
+                            final int index = channels[bgra ? BGRA[c] : c];
+                            final double value = component(input, pixel, type, index);
+                            output.put(destination + c, (byte) Math.round(Math.max(0.0, Math.min(value, 1.0)) * 255.0));
+                        }
+                    } else if (r11) {
                         int texel = type == GL30.GL_UNSIGNED_INT_10F_11F_11F_REV ? input.getInt(pixel) : PixelPack.floatToR11G11B10(
                             (float) component(input, pixel, type, channels[0]),
                             (float) component(input, pixel, type, channels[1]),

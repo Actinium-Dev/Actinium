@@ -710,7 +710,7 @@ public final class PixelPack {
         return ch == CH_R ? 2 : (ch == CH_B ? 0 : ch);
     }
 
-    private static boolean isUnorm8x4(int fmt) {
+    static boolean isUnorm8x4(int fmt) {
         return fmt == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM || fmt == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB
             || fmt == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM || fmt == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
     }

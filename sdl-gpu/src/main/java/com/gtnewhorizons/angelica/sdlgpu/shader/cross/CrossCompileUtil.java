@@ -121,6 +121,20 @@ public final class CrossCompileUtil {
         return false;
     }
 
+    // SPIRV-Cross truncates names at '(', which can make pack functions hide Metal's bias and level options.
+    public static void keepFunctionSignatures(ByteBuffer spirv) {
+        final IntBuffer words = spirv.asIntBuffer();
+        for (int i = SPIRV_HEADER_WORDS; i < words.limit(); i = nextInstruction(words, i)) {
+            final int opcode = words.get(i) & 0xFFFF;
+            if (opcode == Spv.SpvOpFunction) break;
+            if (opcode != Spv.SpvOpName) continue;
+            final int end = spirv.position() + nextInstruction(words, i) * Integer.BYTES;
+            for (int offset = spirv.position() + (i + 2) * Integer.BYTES; offset < end; offset++) {
+                if (spirv.get(offset) == '(') spirv.put(offset, (byte) '_');
+            }
+        }
+    }
+
     public static boolean usesImageAtomics(ByteBuffer spirv) {
         final IntBuffer w = spirv.asIntBuffer();
         for (int i = SPIRV_HEADER_WORDS; i < w.limit(); i = nextInstruction(w, i)) {

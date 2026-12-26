@@ -31,13 +31,21 @@ final class GlesPixelTransfer {
 
     static void texImage2D(int target, int level, int internalFormat, int width, int height, int border,
                            int format, int type, long pixelBufferOffset) {
-        boolean allocate = pixelBufferOffset == 0 && GL11C.glGetInteger(GL21C.GL_PIXEL_UNPACK_BUFFER_BINDING) == 0;
-        image(target, level, internalFormat, width, height, 1, border, format, type, null, pixelBufferOffset, allocate);
+        image(target, level, internalFormat, width, height, 1, border, format, type, null, pixelBufferOffset, isAllocation(pixelBufferOffset));
     }
 
     static void texImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border,
                            int format, int type, Buffer pixels) {
         image(target, level, internalFormat, width, height, depth, border, format, type, pixels, 0, pixels == null);
+    }
+
+    static void texImage3D(int target, int level, int internalFormat, int width, int height, int depth, int border,
+                           int format, int type, long pixelBufferOffset) {
+        image(target, level, internalFormat, width, height, depth, border, format, type, null, pixelBufferOffset, isAllocation(pixelBufferOffset));
+    }
+
+    private static boolean isAllocation(long offset) {
+        return offset == 0 && GL11C.glGetInteger(GL21C.GL_PIXEL_UNPACK_BUFFER_BINDING) == 0;
     }
 
     private static boolean layered(int target) {
@@ -89,8 +97,18 @@ final class GlesPixelTransfer {
 
     static void texSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height,
                               int depth, int format, int type, Buffer pixels) {
+        texSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, Objects.requireNonNull(pixels), 0);
+    }
+
+    static void texSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height,
+                              int depth, int format, int type, long pixelBufferOffset) {
+        texSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, null, pixelBufferOffset);
+    }
+
+    private static void texSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height,
+                                      int depth, int format, int type, Buffer pixels, long offset) {
         int storage = GL11C.glGetTexLevelParameteri(target, level, GL11C.GL_TEXTURE_INTERNAL_FORMAT);
-        upload(target, width, height, depth, format, type, Objects.requireNonNull(pixels), 0, storage,
+        upload(target, width, height, depth, format, type, pixels, offset, storage,
             (external, dataType, pointer) -> GL12C.nglTexSubImage3D(target, level, xoffset, yoffset, zoffset, width,
                 height, depth, external, dataType, pointer));
     }

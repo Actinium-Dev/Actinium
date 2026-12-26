@@ -17,7 +17,7 @@ public class ExternallyManagedUniforms {
 		addMat4(uniformHolder, "u_ModelViewProjectionMatrix");
 		addMat3(uniformHolder, "iris_NormalMatrix");
 		uniformHolder.externallyManagedUniform("iris_CurrentColor", UniformType.VEC4);
-		uniformHolder.externallyManagedUniform("actinium_ClipPlanesEnabled", UniformType.BOOL);
+		uniformHolder.externallyManagedUniform("actinium_ClipPlanesEnabled", UniformType.INT);
 		uniformHolder.externallyManagedUniform("actinium_ClipPlaneMask", UniformType.INT);
 		uniformHolder.externallyManagedUniform("actinium_ClipPlane[0]", UniformType.VEC4);
 	}

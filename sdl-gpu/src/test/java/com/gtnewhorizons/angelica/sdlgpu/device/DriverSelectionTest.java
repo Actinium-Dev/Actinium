@@ -1,12 +1,17 @@
 package com.gtnewhorizons.angelica.sdlgpu.device;
 
+import com.gtnewhorizons.angelica.sdlgpu.device.Device.Attempt;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.system.Platform;
 
+import java.util.List;
+
+import static com.gtnewhorizons.angelica.sdlgpu.device.Device.attempts;
 import static com.gtnewhorizons.angelica.sdlgpu.device.Device.driverCandidates;
 import static com.gtnewhorizons.angelica.sdlgpu.device.Device.metalNeedsNewerSdl;
 import static com.gtnewhorizons.angelica.sdlgpu.device.Device.metalNeedsPresentFenceWorkaround;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.lwjgl.sdl.SDLVersion.SDL_VERSIONNUM;
@@ -32,6 +37,27 @@ class DriverSelectionTest {
     void unsupportedDriverStillFallsBack() {
         assertArrayEquals(new String[] { "metal", "vulkan", "direct3d12" }, driverCandidates("metal", Platform.WINDOWS));
         assertArrayEquals(new String[] { "bogus", "vulkan" }, driverCandidates("bogus", Platform.LINUX));
+    }
+
+    @Test
+    void vulkanRetriesWithoutClippingBeforeDroppingStorageWrites() {
+        assertEquals(List.of(new Attempt(true, true), new Attempt(true, false),
+                new Attempt(false, true), new Attempt(false, false)), attempts("Vulkan", true));
+        assertEquals(List.of(new Attempt(true, false), new Attempt(false, false)), attempts("vulkan", false));
+    }
+
+    @Test
+    void nonVulkanDriversOnlyTryTheRequestedClipMode() {
+        assertEquals(List.of(new Attempt(false, true)), attempts("metal", true));
+        assertEquals(List.of(new Attempt(false, false)), attempts("direct3d12", false));
+    }
+
+    @Test
+    void explicitVulkanLoaderManifestsTakePrecedenceOverTheSelectedIcd() {
+        assertTrue(Device.canSetIcd(null, ""));
+        assertTrue(Device.canSetIcd("", null));
+        assertFalse(Device.canSetIcd("/custom/driver.json", null));
+        assertFalse(Device.canSetIcd(null, "/legacy/driver.json"));
     }
 
     @Test

@@ -29,8 +29,15 @@ import net.coderbot.iris.shaderpack.option.RealtimeSettings;
 import net.coderbot.iris.uniforms.custom.cached.CachedUniform;
 import net.coderbot.iris.uniforms.custom.cached.Float2VectorCachedUniform;
 import org.joml.Vector2fc;
+import org.joml.Vector2ic;
+import org.joml.Vector3fc;
+import org.joml.Vector3ic;
+import org.joml.Vector4fc;
+import org.joml.Vector4ic;
 
+import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -186,6 +193,11 @@ public class CustomUniforms implements FunctionContext {
         }
 
         if (!brokenUniforms.isEmpty()) {
+            for (CachedUniform broken : brokenUniforms) {
+                this.variables.remove(broken.getName());
+                this.variablesExpressions.remove(broken.getName());
+                this.dependsOn.remove(broken);
+            }
             Iris.logger.warn(
                 "The following uniforms won't work, either because they are broken, or reference a broken uniform: \n" +
                     brokenUniforms.stream().map(CachedUniform::getName).collect(Collectors.joining(", ")));
@@ -371,6 +383,57 @@ public class CustomUniforms implements FunctionContext {
         } finally {
             invalidateProgramUploads();
         }
+    }
+
+    public Set<String> names() {
+        Set<String> names = new ObjectOpenHashSet<>(variables.keySet());
+        for (CachedUniform input : inputHolder.getAll()) names.add(input.getName());
+        return names;
+    }
+
+    /** Reads active inputs from the current frame and evaluates unused expressions once per query. */
+    public Map<String, String> readValues(Collection<String> names) {
+        Map<String, String> values = new LinkedHashMap<>();
+        Set<CachedUniform> refreshed = new ObjectOpenHashSet<>();
+        for (String name : names) {
+            CachedUniform uniform = inputHolder.getUniform(name);
+            if (uniform == null) uniform = variables.get(name);
+            if (uniform == null) {
+                values.put(name, null);
+                continue;
+            }
+            refreshForReadout(uniform, refreshed);
+            FunctionReturn value = new FunctionReturn();
+            uniform.writeTo(value);
+            values.put(name, format(uniform.getType(), value));
+        }
+        return values;
+    }
+
+    private void refreshForReadout(CachedUniform uniform, Set<CachedUniform> refreshed) {
+        // Re-evaluating a live expression would advance smooth() twice in the same frame.
+        if (!refreshed.add(uniform) || uniformOrder.contains(uniform)) return;
+        var dependencies = dependsOn.get(uniform);
+        if (dependencies != null) {
+            for (CachedUniform dependency : dependencies) refreshForReadout(dependency, refreshed);
+        }
+        uniform.update();
+    }
+
+    private static String format(Type type, FunctionReturn value) {
+        if (type == Type.Boolean) return Boolean.toString(value.booleanReturn);
+        if (type == Type.Int) return Integer.toString(value.intReturn);
+        if (type == Type.Float) return Float.toString(value.floatReturn);
+        return switch (value.objectReturn) {
+            case Vector2fc v -> "(" + v.x() + ", " + v.y() + ")";
+            case Vector3fc v -> "(" + v.x() + ", " + v.y() + ", " + v.z() + ")";
+            case Vector4fc v -> "(" + v.x() + ", " + v.y() + ", " + v.z() + ", " + v.w() + ")";
+            case Vector2ic v -> "(" + v.x() + ", " + v.y() + ")";
+            case Vector3ic v -> "(" + v.x() + ", " + v.y() + ", " + v.z() + ")";
+            case Vector4ic v -> "(" + v.x() + ", " + v.y() + ", " + v.z() + ", " + v.w() + ")";
+            case null -> "null";
+            default -> value.objectReturn.toString();
+        };
     }
 
 	@Override

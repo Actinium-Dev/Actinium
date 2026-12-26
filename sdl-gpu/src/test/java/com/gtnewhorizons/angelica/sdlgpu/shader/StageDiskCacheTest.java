@@ -1,0 +1,288 @@
+package com.gtnewhorizons.angelica.sdlgpu.shader;
+
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
+import com.gtnewhorizons.angelica.glsm.hooks.PerFrameUniformBlock;
+import com.gtnewhorizons.angelica.glsm.hooks.PerFrameUniformBlock.Member;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
+import com.gtnewhorizons.angelica.glsm.shader.UniformType;
+import com.gtnewhorizons.angelica.sdlgpu.device.Device;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL43;
+
+import java.nio.file.Path;
+import java.util.List;
+
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class StageDiskCacheTest {
+    private static final int VERTEX = GL20.GL_VERTEX_SHADER;
+    private static final String SOURCE = """
+        #version 460 core
+        #define USE_POSITION
+        #ifdef USE_POSITION
+        layout(location = 3) in vec3 position;
+        void main() {
+            gl_ClipDistance[2] = position.x;
+            gl_Position = vec4(position, 1.0);
+        }
+        #else
+        void main() { gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex; }
+        #endif
+        """;
+    private static final String FRAGMENT = """
+        #version 460 core
+        uniform float frameTimeCounter;
+        layout(location = 0) out vec4 color;
+        void main() { color = vec4(frameTimeCounter); }
+        """;
+    private static final Member TIME = new Member("frameTimeCounter", UniformType.FLOAT);
+    private static final PerFrameUniformBlock FRAME = new PerFrameUniformBlock(List.of(TIME));
+    private static final PerFrameUniformBlock EXTENDED = new PerFrameUniformBlock(List.of(TIME, new Member("rainStrength", UniformType.FLOAT)));
+
+    private final ShaderManager manager = new ShaderManager(new Device());
+    private final PerFrameUniformBlock previousFrame = GLSMHooks.perFrameUniformBlock;
+    private final PerFrameUniformBlock previousPass = GLSMHooks.perPassUniformBlock;
+
+    @BeforeEach
+    void configure(@TempDir Path directory) {
+        GLSMHooks.perFrameUniformBlock = null;
+        GLSMHooks.perPassUniformBlock = null;
+        ShaderManager.clearPrewarmCache();
+        ShaderDiskCache.configure(directory, "stage-test");
+    }
+
+    @AfterEach
+    void reset() {
+        manager.shutdown();
+        ShaderManager.clearPrewarmCache();
+        ShaderDiskCache.resetForTesting();
+        GLSMHooks.perFrameUniformBlock = previousFrame;
+        GLSMHooks.perPassUniformBlock = previousPass;
+    }
+
+    @Test
+    void positionChainSeparatesCompiledStagesPrewarmAndVertexVariants() {
+        assertNotEquals(ShaderManager.stageKey(SOURCE, VERTEX, false).hex(), ShaderManager.stageKey(SOURCE, VERTEX, true).hex());
+        assertNotEquals(ShaderManager.prewarmKey(SOURCE, VERTEX, FRAME, null, false).hex(),
+            ShaderManager.prewarmKey(SOURCE, VERTEX, FRAME, null, true).hex());
+        assertNotEquals(ShaderManager.variantKey(SOURCE, List.of(), false).hex(),
+            ShaderManager.variantKey(SOURCE, List.of(), true).hex());
+    }
+
+    @Test
+    void transformAndPrewarmKeysDistinguishBlockLayoutsAndSlots() {
+        for (boolean prewarm : new boolean[]{true, false}) {
+            final String base = key(prewarm, FRAME, null);
+            assertEquals(base, key(prewarm, new PerFrameUniformBlock(List.of(TIME)), null));
+            assertNotEquals(base, key(prewarm, EXTENDED, null));
+            assertNotEquals(base, key(prewarm, new PerFrameUniformBlock(List.of(new Member(TIME.name(), UniformType.INT))), null));
+            assertNotEquals(base, key(prewarm, new PerFrameUniformBlock(List.of(new Member("rainStrength", TIME.type()))), null));
+            assertNotEquals(base, key(prewarm, null, FRAME));
+            assertNotEquals(base, key(prewarm, FRAME, EXTENDED));
+        }
+    }
+
+    private static String key(boolean prewarm, PerFrameUniformBlock frame, PerFrameUniformBlock pass) {
+        return (prewarm ? ShaderManager.prewarmKey(SOURCE, VERTEX, frame, pass, false)
+            : ShaderManager.transformDiskKey(SOURCE, VERTEX, frame, pass)).hex();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void runtimeAndPrewarmLinkTheTransformedSourceWithIndependentModules(boolean prewarm) {
+        final var transformed = ShaderManager.applyPrewarmTransformsFull(SOURCE, VERTEX, null, null);
+        final var transformKey = ShaderManager.transformDiskKey(SOURCE, VERTEX, null, null);
+        final var prewarmKey = ShaderManager.prewarmKey(SOURCE, VERTEX, null, null, false);
+        final var stageKey = ShaderManager.stageKey(transformed.source(), VERTEX, false);
+        if (prewarm) ShaderManager.prewarmSpirv(SOURCE, VERTEX);
+        final var first = link(SOURCE, FRAGMENT);
+        final var second = link(SOURCE, FRAGMENT);
+        assertEquals(transformed.source(), first.vertexSource);
+        assertSame(first.vertexSource, second.vertexSource);
+        assertTrue(first.vertexReflection.vsInputs().getFirst().explicit());
+        assertEquals("position", first.vertexInputName[3]);
+        assertNotSame(first.vertexSpirv, second.vertexSpirv);
+        assertEquals(-1, first.vertexSpirv.mismatch(second.vertexSpirv));
+        final var stored = ShaderStageSerializer.decode(ShaderDiskCache.get(prewarm ? prewarmKey : stageKey));
+        assertNotNull(stored);
+        assertArrayEquals(stored.spirv(), ShaderCacheIO.toHeap(first.vertexSpirv));
+        if (prewarm) {
+            assertEquals(first.vertexSource, stored.source());
+            assertNull(ShaderDiskCache.get(transformKey));
+        } else {
+            assertEquals(transformed, ShaderStageSerializer.decodeTransform(ShaderDiskCache.get(transformKey)));
+        }
+        ShaderManager.clearPrewarmCache();
+        if (prewarm) ShaderManager.prewarmSpirv(SOURCE, VERTEX);
+        final var warm = link(SOURCE, FRAGMENT);
+        assertEquals(first.vertexSource, warm.vertexSource);
+        assertEquals(first.vertexReflection.vsInputs(), warm.vertexReflection.vsInputs());
+        assertEquals(-1, first.vertexSpirv.mismatch(warm.vertexSpirv));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void diskHitUsesTheStoredModuleAndItsInputOffsets(boolean prewarm) {
+        final String replacement = SOURCE.replace("position", "alternate");
+        if (prewarm) ShaderManager.prewarmSpirv(replacement, VERTEX);
+        final var other = link(replacement, FRAGMENT);
+        final var sourceKey = prewarm ? ShaderManager.prewarmKey(replacement, VERTEX, null, null, false)
+            : ShaderManager.stageKey(other.vertexSource, VERTEX, false);
+        final var targetKey = prewarm ? ShaderManager.prewarmKey(SOURCE, VERTEX, null, null, false)
+            : ShaderManager.stageKey(ShaderManager.applyPrewarmTransformsFull(SOURCE, VERTEX, null, null).source(), VERTEX, false);
+        final byte[] entry = ShaderDiskCache.get(sourceKey);
+        assertNotNull(entry);
+        assertTrue(ShaderDiskCache.put(targetKey, entry));
+        ShaderManager.clearPrewarmCache();
+        if (prewarm) ShaderManager.prewarmSpirv(SOURCE, VERTEX);
+        final var linked = link(SOURCE, FRAGMENT);
+        assertEquals("alternate", linked.vertexInputName[3]);
+        assertEquals(-1, other.vertexSpirv.mismatch(linked.vertexSpirv));
+        if (prewarm) assertEquals(other.vertexSource, linked.vertexSource);
+    }
+
+    @Test
+    void transformDiskHitRestoresExplicitInputMetadata() {
+        final var alternate = ShaderManager.applyPrewarmTransformsFull(SOURCE.replace("position", "alternate"), VERTEX, null, null);
+        final var key = ShaderManager.transformDiskKey(SOURCE, VERTEX, null, null);
+        assertTrue(ShaderDiskCache.put(key, ShaderStageSerializer.encodeTransform(alternate)));
+        final var linked = link(SOURCE, FRAGMENT);
+        assertEquals(alternate.source(), linked.vertexSource);
+        assertTrue(linked.vertexReflection.vsInputs().getFirst().explicit());
+        assertEquals("alternate", linked.vertexInputName[3]);
+    }
+
+    @Test
+    void corruptEntriesAreReplacedByValidTransformsAndStages() {
+        final var transform = ShaderManager.transformDiskKey(SOURCE, VERTEX, null, null);
+        final var prewarm = ShaderManager.prewarmKey(SOURCE, VERTEX, null, null, false);
+        assertTrue(ShaderDiskCache.put(transform, new byte[]{1}));
+        assertTrue(ShaderDiskCache.put(prewarm, new byte[]{1}));
+        final var linked = link(SOURCE, FRAGMENT);
+        ShaderManager.prewarmSpirv(SOURCE, VERTEX);
+        assertEquals(linked.vertexSource, ShaderStageSerializer.decodeTransform(ShaderDiskCache.get(transform)).source());
+        assertEquals(linked.vertexSource, ShaderStageSerializer.decode(ShaderDiskCache.get(prewarm)).source());
+    }
+
+    @Test
+    void prewarmAndTransformTrackUniformBlockChanges() {
+        GLSMHooks.perFrameUniformBlock = FRAME;
+        ShaderManager.prewarmSpirv(FRAGMENT, GL20.GL_FRAGMENT_SHADER);
+        final var initial = link(SOURCE, FRAGMENT);
+        GLSMHooks.perFrameUniformBlock = EXTENDED;
+        final var extended = link(SOURCE, FRAGMENT);
+        ShaderManager.prewarmSpirv(FRAGMENT, GL20.GL_FRAGMENT_SHADER);
+        final var warmed = link(SOURCE, FRAGMENT);
+        assertEquals(1, initial.blockMemberInfo[ShaderManager.BLOCK_PER_FRAME].size());
+        assertEquals(2, extended.blockMemberInfo[ShaderManager.BLOCK_PER_FRAME].size());
+        assertEquals(extended.fragmentSource, warmed.fragmentSource);
+        GLSMHooks.perFrameUniformBlock = null;
+        final var plain = link(SOURCE, FRAGMENT);
+        assertTrue(plain.blockMemberInfo[ShaderManager.BLOCK_PER_FRAME].isEmpty());
+        assertFalse(plain.fragmentMemberInfo.isEmpty());
+        GLSMHooks.perFrameUniformBlock = FRAME;
+        assertSame(initial.fragmentSource, link(SOURCE, FRAGMENT).fragmentSource);
+    }
+
+    @Test
+    void failedStagesRemainUncachedAndReportTheFailingLinkInput() {
+        final String broken = "#version 460 core\nvoid main() { undeclared_var = 1.0; }";
+        final int program = manager.createProgram();
+        manager.linkProgram(program);
+        assertEquals("Vertex shader missing; Fragment shader missing", manager.getProgramInfoLog(program));
+
+        ShaderManager.prewarmSpirv(broken, VERTEX);
+        final int shader = manager.createShader(VERTEX);
+        manager.shaderSource(shader, broken);
+        manager.compileShader(shader);
+        assertFalse(manager.isCompiled(shader));
+        assertFalse(manager.getShaderInfoLog(shader).isEmpty());
+        manager.attachShader(program, shader);
+        manager.linkProgram(program);
+        assertEquals("Vertex shader not compiled; Fragment shader missing", manager.getProgramInfoLog(program));
+        final String transformed = ShaderManager.applyPrewarmTransformsFull(broken, VERTEX, null, null).source();
+        assertNull(ShaderDiskCache.get(ShaderManager.prewarmKey(broken, VERTEX, null, null, false)));
+        assertNull(ShaderDiskCache.get(ShaderManager.stageKey(transformed, VERTEX, false)));
+    }
+
+    @Test
+    void redefinedBuiltinCompilesAndIsCachedOnBothPaths() {
+        final int type = GL20.GL_FRAGMENT_SHADER;
+        final String fragment = """
+            #version 330 core
+            in vec4 uv;
+            layout(location = 0) out vec4 color;
+            float clamp(float min, float f, float max) {
+                if (f > max) f = max;
+                if (f < min) f = min;
+                return f;
+            }
+            void main() { color = vec4(clamp(0.0, uv.x, 1.0), clamp(0.0, uv.y, 1.0), 0.0, 1.0); }
+            """;
+        ShaderManager.prewarmSpirv(fragment, type);
+        final var prewarm = ShaderStageSerializer.decode(ShaderDiskCache.get(ShaderManager.prewarmKey(fragment, type, null, null, false)));
+        assertNotNull(prewarm);
+        ShaderManager.clearPrewarmCache();
+        compile(type, fragment);
+        final var stage = ShaderStageSerializer.decode(ShaderDiskCache.get(ShaderManager.stageKey(prewarm.source(), type, false)));
+        assertNotNull(stage);
+        assertArrayEquals(prewarm.spirv(), stage.spirv());
+    }
+
+    @Test
+    void computePrewarmPreservesUnmappedStorageBindingsForLink() {
+        final String source = """
+            #version 460 core
+            layout(local_size_x = 1) in;
+            layout(std430, binding = 3) buffer B { uint data[]; } b;
+            void main() { b.data[0] = 1u; }
+            """;
+        ShaderManager.prewarmSpirv(source, GL43.GL_COMPUTE_SHADER);
+        final var key = ShaderManager.prewarmKey(source, GL43.GL_COMPUTE_SHADER, null, null, false);
+        final var stored = ShaderStageSerializer.decode(ShaderDiskCache.get(key));
+        final var module = ShaderCacheIO.toNative(stored.spirv());
+        try {
+            assertArrayEquals(new int[]{3}, ShaderManager.remapSpirvForComputeSDLGPU(module).rwSsboGlSlots());
+        } finally {
+            memFree(module);
+        }
+        ShaderManager.clearPrewarmCache();
+        ShaderManager.prewarmSpirv(source, GL43.GL_COMPUTE_SHADER);
+        compile(GL43.GL_COMPUTE_SHADER, source);
+        assertNull(ShaderDiskCache.get(ShaderManager.transformDiskKey(source, GL43.GL_COMPUTE_SHADER, null, null)));
+    }
+
+    private ShaderManager.ProgramObject link(String vertex, String fragment) {
+        final int program = manager.createProgram();
+        manager.attachShader(program, compile(VERTEX, vertex));
+        manager.attachShader(program, compile(GL20.GL_FRAGMENT_SHADER, fragment));
+        manager.linkProgram(program);
+        assertTrue(manager.isLinked(program), () -> manager.getProgramInfoLog(program));
+        return manager.getProgram(program);
+    }
+
+    private int compile(int type, String source) {
+        final int shader = manager.createShader(type);
+        manager.shaderSource(shader, source);
+        assertEquals(source, manager.getShaderSource(shader));
+        manager.compileShader(shader);
+        assertTrue(manager.isCompiled(shader), () -> manager.getShaderInfoLog(shader));
+        return shader;
+    }
+}

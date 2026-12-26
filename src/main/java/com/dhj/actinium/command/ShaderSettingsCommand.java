@@ -2,6 +2,7 @@ package com.dhj.actinium.command;
 
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.config.IrisConfig;
+import net.coderbot.iris.gui.ShaderLoadFailure;
 import net.coderbot.iris.screenshot.ShaderSettingsScreenshots;
 import net.coderbot.iris.shaderpack.ShaderPack;
 import net.coderbot.iris.shaderpack.option.OptionSet;
@@ -21,6 +22,7 @@ import java.io.IOException;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,7 +32,7 @@ import java.util.TreeSet;
 
 public final class ShaderSettingsCommand extends CommandBase implements IClientCommand {
     private static final List<String> ACTIONS = List.of("set", "get", "reset", "profile", "import", "pack",
-            "debug", "cache", "screenshots", "reload");
+            "debug", "cache", "screenshots", "reload", "error", "uniform");
     private static final String PREFIX = "/actinium shaders ";
 
     @Override
@@ -83,6 +85,11 @@ public final class ShaderSettingsCommand extends CommandBase implements IClientC
                     selectPack(sender, buildString(args, 2));
                 }
                 case "debug", "cache", "screenshots" -> toggle(sender, action, args);
+                case "error" -> {
+                    if (args.length != 2) throw new WrongUsageException(PREFIX + "error");
+                    if (!ShaderLoadFailure.requestScreen()) sender.sendMessage(new TextComponentTranslation("iris.command.noError"));
+                }
+                case "uniform" -> uniform(sender, args);
                 case "reload" -> {
                     if (args.length != 2) throw new WrongUsageException(PREFIX + "reload");
                     reload();
@@ -93,6 +100,27 @@ public final class ShaderSettingsCommand extends CommandBase implements IClientC
         } catch (IOException e) {
             Iris.logger.error("Failed to execute shader command " + action, e);
             throw new CommandException("options.iris.shaderPackSelection.applyFailed");
+        }
+    }
+
+    private static void uniform(ICommandSender sender, String[] args) throws CommandException {
+        boolean watch = args.length > 2 && "watch".equalsIgnoreCase(args[2]);
+        int first = watch ? 3 : 2;
+        if (args.length <= first) throw new WrongUsageException(PREFIX + "uniform [watch] <name>... | uniform watch off");
+        if (watch && args.length == 4 && "off".equalsIgnoreCase(args[3])) {
+            UniformReadout.watch(List.of());
+            sender.sendMessage(new TextComponentTranslation("iris.command.watchOff"));
+            return;
+        }
+        var uniforms = UniformReadout.current();
+        if (uniforms == null) throw new CommandException("iris.command.noPack");
+        var names = Arrays.asList(args).subList(first, args.length);
+        if (watch) {
+            UniformReadout.watch(names);
+            sender.sendMessage(new TextComponentTranslation("iris.command.watching", String.join(", ", names)));
+        } else {
+            var values = UniformReadout.read(sender, uniforms, names);
+            if (values != null) values.forEach((name, value) -> UniformReadout.report(sender, name, value));
         }
     }
 
@@ -220,6 +248,14 @@ public final class ShaderSettingsCommand extends CommandBase implements IClientC
         if (args.length == 0 || !"shaders".equalsIgnoreCase(args[0])) return List.of();
         if (args.length == 2) return getListOfStringsMatchingLastWord(args, ACTIONS);
         String action = args[1].toLowerCase(Locale.ROOT);
+        if ("uniform".equals(action)) {
+            var uniforms = UniformReadout.current();
+            var names = new TreeSet<String>();
+            if (uniforms != null) names.addAll(uniforms.names());
+            if (args.length == 3) names.add("watch");
+            if (args.length == 4 && "watch".equalsIgnoreCase(args[2])) names.add("off");
+            return getListOfStringsMatchingLastWord(args, names);
+        }
         if ("pack".equals(action)) {
             try {
                 return completePacks(args, Iris.getShaderpacksDirectoryManager().enumerate());

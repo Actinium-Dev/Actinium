@@ -68,7 +68,10 @@ public final class StorageTextureBinder {
             final int glTexId = SamplerLookup.imageSlotTexture(st, prog, fragment, i);
             long texHandle = (glTexId != 0) ? resourceManager.getTextureHandle(glTexId) : 0;
             final boolean hasSource = texHandle != 0;
-            if (hasSource) texHandle = movedSamplerCopies.textureFor(texHandle, glTexId, movedSampler);
+            if (hasSource) {
+                resourceManager.markTextureUsed(texHandle);
+                texHandle = movedSamplerCopies.textureFor(texHandle, glTexId, movedSampler);
+            }
             if (texHandle == 0) {
                 final int glUnit = SamplerLookup.imageSlotUnit(prog, fragment, i);
                 final boolean unreadMovedSampler = movedSampler && glUnit < 0;
