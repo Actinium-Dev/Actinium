@@ -115,6 +115,17 @@ public final class GraphicsOptionPage {
                         .build())
                 .addConditionally(macVulkan != null, () -> macVulkanChoice(options, missingRequirement,
                         macVulkan.source() == MacVulkanDriver.Source.ENV, MacVulkanDriver.kosmicKrispSupported()))
+                .addConditionally(platform == Util.EnumOS.OSX, () -> OptionImpl.createBuilder(int.class, options)
+                        .setId(OptionIdentifier.create("actinium", "sdl_metal_version", int.class))
+                        .setName(TextComponent.translatable("options.actinium.sdl_metal_version"))
+                        .setTooltip(tooltip("options.actinium.sdl_metal_version.tooltip", missingRequirement, null, null))
+                        .setControl(option -> new CyclingControl<>(option, new Integer[]{23, 22},
+                                new TextComponent[]{TextComponent.literal("2.3"), TextComponent.literal("2.2")}))
+                        .setBinding((opts, value) -> opts.advanced.sdlGpuMetalVersion = value, opts -> opts.advanced.sdlGpuMetalVersion)
+                        .setEnabled(sdlAvailable)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .setDefaultValue(sdlAvailable ? BackendOptions.DEFAULT_METAL_VERSION : null)
+                        .build())
                 .add(OptionImpl.createBuilder(int.class, options)
                         .setId(OptionIdentifier.create("actinium", "sdl_frames_in_flight", int.class))
                         .setName(TextComponent.translatable("options.actinium.sdl_frames_in_flight"))

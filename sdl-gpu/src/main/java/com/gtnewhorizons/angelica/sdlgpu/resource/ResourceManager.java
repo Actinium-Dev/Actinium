@@ -13,6 +13,7 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.glsm.GLTypes;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.EBOSplitScanner;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.Hashing;
+import com.gtnewhorizons.angelica.sdlgpu.pipeline.IntegerMipmapPass;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerCache;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
@@ -68,6 +69,7 @@ import java.util.function.Supplier;
 import static org.lwjgl.sdl.SDLGPU.SDL_AcquireGPUCommandBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_BeginGPUCopyPass;
 import static org.lwjgl.sdl.SDLGPU.SDL_BlitGPUTexture;
+import static org.lwjgl.sdl.SDLGPU.SDL_CancelGPUCommandBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_CopyGPUTextureToTexture;
 import static org.lwjgl.sdl.SDLGPU.SDL_CreateGPUBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_CreateGPUSampler;
@@ -877,10 +879,13 @@ public final class ResourceManager {
             TextureTransfers.mipDepth(meta, 0), meta.levels, meta.usage);
     }
 
-    public boolean generateColorMips(long texture, TextureMeta meta, int base, int last) {
-        final int usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+    public boolean generateColorMips(long texture, TextureMeta meta, int base, int last, IntegerMipmapPass integerPass) {
+        final boolean integer2D = meta.glTarget == GL11.GL_TEXTURE_2D && isIntegerFormat(meta.sdlFormat);
+        final int usage = integer2D
+            ? SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE
+            : SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
         // SDL D3D12 divides by the unclamped source mip dimensions when blitting rectangular tails.
-        final boolean singleLevels = needsSingleLevelWrites(meta.glTarget, meta.depth, meta.levels)
+        final boolean singleLevels = integer2D || needsSingleLevelWrites(meta.glTarget, meta.depth, meta.levels)
             || ("direct3d12".equals(device.getDriverName()) && Math.min(meta.width, TextureTransfers.mipHeight(meta, 0)) >> (last - 1) == 0);
         if (!singleLevels && base == 0 && last == meta.levels - 1 && (meta.usage & usage) == usage) {
             generateColorMipChain(texture, meta.glTarget, meta.width, TextureTransfers.mipHeight(meta, 0),
@@ -889,11 +894,11 @@ public final class ResourceManager {
         }
         final int type = singleLevels && meta.glTarget == GL12.GL_TEXTURE_3D ? SDL_GPU_TEXTURETYPE_2D_ARRAY : mapTextureType(meta.glTarget);
         if (!SDL_GPUTextureSupportsFormat(device.getDevice(), meta.sdlFormat, type, usage)) {
-            LOG.error("Cannot generate color mipmaps for GL format 0x{} with SDL sampler and color target usage", Integer.toHexString(meta.glFormat));
+            LOG.error("Cannot generate color mipmaps for GL format 0x{} with SDL usage 0x{}", Integer.toHexString(meta.glFormat), Integer.toHexString(usage));
             return false;
         }
         if (singleLevels) {
-            generateSingleLevelMips(texture, meta, base, last, type, usage);
+            generateSingleLevelMips(texture, meta, base, last, type, usage, integerPass);
             return true;
         }
         final int width = PixelOps.mipLevelSize(meta.width, base);
@@ -917,7 +922,9 @@ public final class ResourceManager {
         return true;
     }
 
-    private void generateSingleLevelMips(long texture, TextureMeta meta, int base, int last, int type, int usage) {
+    private void generateSingleLevelMips(long texture, TextureMeta meta, int base, int last, int type, int usage,
+                                         IntegerMipmapPass integerPass) {
+        final int readUsage = usage & (SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ);
         final boolean volume = meta.glTarget == GL12.GL_TEXTURE_3D;
         final boolean array1D = meta.glTarget == GL30.GL_TEXTURE_1D_ARRAY;
         int width = PixelOps.mipLevelSize(meta.width, base);
@@ -930,8 +937,8 @@ public final class ResourceManager {
                 final int planes = Math.max(1, layers / 2);
                 source = createMipScratch(type, meta.sdlFormat, width, height, planes, 1, SDL_GPU_TEXTUREUSAGE_SAMPLER);
                 copyVolumePlanes(texture, base, source, width, height, planes, false);
-            } else if (base != 0 || (meta.usage & SDL_GPU_TEXTUREUSAGE_SAMPLER) == 0) {
-                source = createMipScratch(type, meta.sdlFormat, width, height, layers, 1, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+            } else if (base != 0 || (meta.usage & readUsage) == 0) {
+                source = createMipScratch(type, meta.sdlFormat, width, height, layers, 1, readUsage);
                 copyMipRange(frameManager.ensureCopyPass(), texture, base, source, 0, meta.glTarget, width, array1D ? layers : height, layers, 1);
                 frameManager.endCopyPassIfActive();
             }
@@ -943,13 +950,17 @@ public final class ResourceManager {
                 if (volume) layers = Math.max(1, layers / 2);
                 final long target = createMipScratch(type, meta.sdlFormat, width, height, layers, 1, usage);
                 try {
-                    final var dst = blit.destination().texture(target).w(width).h(height);
-                    final long cb = frameManager.getCommandBuffer();
-                    for (int slice = 0; slice < layers; slice++) {
-                        src.layer_or_depth_plane(volume && level > base + 1 ? 2 * slice : slice);
-                        dst.layer_or_depth_plane(slice);
-                        frameManager.noteBlit();
-                        SDL_BlitGPUTexture(cb, blit);
+                    if (readUsage == SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ) {
+                        integerPass.generate(frameManager.getCommandBuffer(), meta.sdlFormat, source, target, width, height);
+                    } else {
+                        final var dst = blit.destination().texture(target).w(width).h(height);
+                        final long cb = frameManager.getCommandBuffer();
+                        for (int slice = 0; slice < layers; slice++) {
+                            src.layer_or_depth_plane(volume && level > base + 1 ? 2 * slice : slice);
+                            dst.layer_or_depth_plane(slice);
+                            frameManager.noteBlit();
+                            SDL_BlitGPUTexture(cb, blit);
+                        }
                     }
                     if (volume) {
                         copyVolumePlanes(texture, level, target, width, height, layers, true);
@@ -3100,34 +3111,55 @@ public final class ResourceManager {
         if (dummyVertexBuffer != 0) return dummyVertexBuffer;
 
         try (var stack = stackPush()) {
-            dummyVertexBuffer = SDL_CreateGPUBuffer(device.getDevice(), SDL_GPUBufferCreateInfo.calloc(stack).usage(SDL_GPU_BUFFERUSAGE_VERTEX).size(ATTRIB_RING_BLOCKS * DUMMY_VBO_SIZE));
-            if (dummyVertexBuffer == 0) {
-                LOG.error("Failed to create dummy vertex buffer: {}", SDLError.SDL_GetError());
+            final long buffer = SDL_CreateGPUBuffer(device.getDevice(), SDL_GPUBufferCreateInfo.calloc(stack)
+                .usage(SDL_GPU_BUFFERUSAGE_VERTEX).size(ATTRIB_RING_BLOCKS * DUMMY_VBO_SIZE));
+            if (buffer == 0) {
+                device.reportGpuFailure("create default vertex buffer");
                 return 0;
             }
-            trackBufferHandle(dummyVertexBuffer);
-
-            final long xfer = createTransferBuffer(DUMMY_VBO_SIZE);
-            if (xfer != 0) {
+            trackBufferHandle(buffer);
+            long xfer = 0, cb = 0;
+            try {
+                xfer = createTransferBuffer(DUMMY_VBO_SIZE);
+                if (xfer == 0) return 0;
                 final ByteBuffer mapped = SDL_MapGPUTransferBuffer(device.getDevice(), xfer, false, DUMMY_VBO_SIZE);
-                if (mapped != null) {
+                if (mapped == null) {
+                    device.reportGpuFailure("map default vertex attributes");
+                    return 0;
+                }
+                try {
                     mapped.asIntBuffer().put(ContextState.initialAttribDefaults());
+                } finally {
+                    SDL_UnmapGPUTransferBuffer(device.getDevice(), xfer);
                 }
-                SDL_UnmapGPUTransferBuffer(device.getDevice(), xfer);
-
-                final long cb = SDL_AcquireGPUCommandBuffer(device.getDevice());
-                if (cb != 0) {
-                    final long copyPass = SDL_BeginGPUCopyPass(cb);
-                    final var src = SDL_GPUTransferBufferLocation.calloc(stack).transfer_buffer(xfer).offset(0);
-                    final var dst = SDL_GPUBufferRegion.calloc(stack).buffer(dummyVertexBuffer).offset(0).size(DUMMY_VBO_SIZE);
-                    SDL_UploadToGPUBuffer(copyPass, src, dst, false);
-                    SDL_EndGPUCopyPass(copyPass);
-                    Submits.submit(cb);
+                final var src = SDL_GPUTransferBufferLocation.calloc(stack).transfer_buffer(xfer);
+                final var dst = SDL_GPUBufferRegion.calloc(stack).buffer(buffer).size(DUMMY_VBO_SIZE);
+                cb = SDL_AcquireGPUCommandBuffer(device.getDevice());
+                if (cb == 0) {
+                    device.reportGpuFailure("acquire default vertex upload command buffer");
+                    return 0;
                 }
+                final long copyPass = SDL_BeginGPUCopyPass(cb);
+                if (copyPass == 0) {
+                    device.reportGpuFailure("begin default vertex upload");
+                    return 0;
+                }
+                SDL_UploadToGPUBuffer(copyPass, src, dst, false);
+                SDL_EndGPUCopyPass(copyPass);
+                boolean submitted = Submits.submit(cb);
+                cb = 0;
+                if (!submitted) {
+                    device.reportGpuFailure("submit default vertex upload");
+                    return 0;
+                }
+                dummyVertexBuffer = buffer;
+                return buffer;
+            } finally {
+                if (cb != 0) SDL_CancelGPUCommandBuffer(cb);
                 releaseTransferBufferHandle(xfer);
+                if (dummyVertexBuffer != buffer) releaseBufferHandle(buffer);
             }
         }
-        return dummyVertexBuffer;
     }
 
     private long attribDefaultXfer;

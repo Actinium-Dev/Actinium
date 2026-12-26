@@ -18,6 +18,7 @@ class SdlGpuBootstrapTest {
             options -> options.renderBackendSdlGpu = true,
             options -> options.renderBackendDriver = "vulkan",
             options -> options.macVulkanDriver = MacVulkanDriverChoice.MOLTENVK,
+            options -> options.sdlGpuMetalVersion = 22,
             options -> options.glVersion = 45,
             options -> options.sdlGpuFramesInFlight = 1,
             options -> options.sdlGpuPresenterThread = false,

@@ -341,6 +341,7 @@ public class CompositeRenderer {
 	}
 
 	public void renderAll() {
+        renderTargets.markAllDirty();
         IrisGlDebug.check("composite:start");
         GLStateManager.disableBlend();
         GLStateManager.disableAlphaTest();
@@ -360,7 +361,9 @@ public class CompositeRenderer {
                     }
 
                     if (ranCompute) {
-                        RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+                        RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT
+                            | GL42.GL_TEXTURE_UPDATE_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+                        renderTargets.markAllDirty();
                         IrisGlDebug.check("composite:compute-barrier");
                     }
 
@@ -375,7 +378,7 @@ public class CompositeRenderer {
                         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
 
                         for (int index : renderPass.mipmappedBuffers) {
-                            setupMipmapping(CompositeRenderer.this.renderTargets.get(index), renderPass.stageReadsFromAlt.contains(index));
+                            renderTargets.get(index).setupMipmapping(renderPass.stageReadsFromAlt.contains(index));
                         }
                     }
 
@@ -409,6 +412,14 @@ public class CompositeRenderer {
                     IrisGlDebug.check("composite:matrices");
 
                     quad.renderQuad();
+                    if (renderPass.program.getActiveImages() > 0 || renderPass.preRasterCompute != null) {
+                        RenderSystem.imageMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL42.GL_TEXTURE_UPDATE_BARRIER_BIT);
+                        renderTargets.markAllDirty();
+                    } else {
+                        for (int buffer : renderPass.drawBuffers) {
+                            renderTargets.get(buffer).markDirty(!renderPass.stageReadsFromAlt.contains(buffer));
+                        }
+                    }
                     IrisGlDebug.check("composite:render-quad");
                     IrisGlDebug.logCurrentFramebufferSamples("composite:" + renderPass.sourceName, renderPass.drawBuffers.length);
                     restoreBlendOverrides(renderPass);
@@ -433,27 +444,6 @@ public class CompositeRenderer {
 		}
 
 		GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
-	}
-
-	private static void setupMipmapping(RenderTarget target, boolean readFromAlt) {
-		int texture = readFromAlt ? target.getAltTexture() : target.getMainTexture();
-
-		// TODO: Only generate the mipmap if a valid mipmap hasn't been generated or if we've written to the buffer
-		// (since the last mipmap was generated)
-		//
-		// NB: We leave mipmapping enabled even if the buffer is written to again, this appears to match the
-		// behavior of ShadersMod/OptiFine, however I'm not sure if it's desired behavior. It's possible that a
-		// program could use mipmapped sampling with a stale mipmap, which probably isn't great. However, the
-		// sampling mode is always reset between frames, so this only persists after the first program to use
-		// mipmapping on this buffer.
-		//
-		// Also note that this only applies to one of the two buffers in a render target buffer pair - making it
-		// unlikely that this issue occurs in practice with most shader packs.
-		RenderSystem.generateMipmaps(texture, GL11.GL_TEXTURE_2D);
-
-		int filter = target.getInternalFormat().allowsLinearFiltering() ? GL11.GL_LINEAR_MIPMAP_LINEAR : GL11.GL_NEAREST_MIPMAP_NEAREST;
-
-		RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
 	}
 
     private ComputeProgram buildPreRasterCompute(String name, String computeSource, IntSet flipped, IntSet flippedAtLeastOnceSnapshot, Supplier<ShadowRenderTargets> shadowTargetsSupplier) {

@@ -43,6 +43,7 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.OffscreenTarget;
 import com.gtnewhorizons.angelica.sdlgpu.frame.Presenter;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.AttachmentClear;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.DepthMipmapPass;
+import com.gtnewhorizons.angelica.sdlgpu.pipeline.IntegerMipmapPass;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.DepthStencilReadback;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.DrawDispatch;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.SdlDrawCapture;
@@ -240,6 +241,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     private final PipelineApplier pipelineApplier = new PipelineApplier(frameManager, resourceManager, shaderManager, pipelineStore, fboClearTracker, persistentSync, samplerBinder, storageTextureBinder, storageBufferBinder, movedSamplerCopies);
     private final VertexWriteReplayer vertexWriteReplayer = new VertexWriteReplayer(shaderManager, resourceManager, pipelineApplier, computeBinder, SDLGPURenderBackend::s);
     private final AttachmentClear attachmentClear = new AttachmentClear(frameManager, pipelineStore, fullscreenPass);
+    private final IntegerMipmapPass integerMipmaps = new IntegerMipmapPass(shaderManager);
     private final DepthMipmapPass depthMipmaps = new DepthMipmapPass(resourceManager, pipelineStore, fullscreenPass, depthStencilReadback);
     private final DrawDispatch drawDispatch = new DrawDispatch(device, frameManager, resourceManager, pipelineApplier, this::enqueuePreCopied);
     private final GeometryDispatcher geometryDispatcher = new GeometryDispatcher(frameManager, resourceManager, shaderManager, pipelineApplier, computeBinder);
@@ -364,6 +366,11 @@ public class SDLGPURenderBackend extends RenderBackend {
         geometryDispatcher.setBufferReadback(this::downloadBufferBlocking);
         textureOps.setMipmapGenerator(this::generateTextureMipmap);
         device.setLossDiagnostics(resourceManager::describeGpuState);
+        resourceManager.cachePreferredDepthFormats();
+        // Upload the default attributes before any render pass records attachment writes.
+        if (resourceManager.getOrCreateDummyVertexBuffer() == 0) {
+            throw new IllegalStateException("Failed to initialize the default vertex attributes");
+        }
         frameManager.setBeforeEndCopyPassCallback(() -> resourceManager.flushBatchedUploads(frameManager.getCopyPass()));
         frameManager.setBeforeSubmitCallback(() -> {
             endComputeDispatchBatch();
@@ -421,7 +428,6 @@ public class SDLGPURenderBackend extends RenderBackend {
             }
         });
         if (hasWindow()) SDLHostHooks.beforeSwapchainChange(() -> onPreSwapchainInvalidatingChange(null));
-        resourceManager.cachePreferredDepthFormats();
         cachedSwapchainFormatArray = new int[]{
             hasWindow() ? device.getSwapchainTextureFormat() : resourceManager.mapTextureFormat(GL11.GL_RGBA8)
         };
@@ -684,6 +690,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
         attachmentClear.shutdown();
         depthStencilReadback.shutdown();
+        integerMipmaps.shutdown();
         depthMipmaps.shutdown();
         fullscreenPass.shutdown();
         textureOps.shutdown();
@@ -748,7 +755,6 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override public boolean isOpenGL() { return false; }
     @Override public boolean requiresSpirvShaders() { return true; }
     @Override public boolean requiresSamplerAliasDedup() { return true; }
-    @Override public boolean requiresLocalZeroInit() { return true; }
     @Override public boolean requiresClipDistanceMask() { return true; }
     @Override public boolean supportsGraphicsStageStorageWrites() { return false; }
     @Override public boolean supportsSeparateVertexFormat() { return true; }
@@ -5094,7 +5100,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final long handle = resourceManager.getTextureHandle(texture);
         if (PixelOps.isDepthFormat(meta.sdlFormat())) {
             depthMipmaps.generate(st, frameManager.getCommandBuffer(), handle, meta, base, levels - 1);
-        } else if (!resourceManager.generateColorMips(handle, meta, base, levels - 1)) {
+        } else if (!resourceManager.generateColorMips(handle, meta, base, levels - 1, integerMipmaps)) {
             return;
         }
         resourceManager.markTextureWritten(handle);

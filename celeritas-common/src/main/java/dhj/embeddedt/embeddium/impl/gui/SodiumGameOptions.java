@@ -6,6 +6,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.annotations.SerializedName;
+import com.gtnewhorizons.angelica.glsm.backend.BackendOptions;
 import com.gtnewhorizons.angelica.glsm.backend.MacVulkanDriver;
 import com.gtnewhorizons.angelica.glsm.streaming.StreamingUploader;
 import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
@@ -111,6 +112,11 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
             LOGGER.warn("Invalid advanced.mac_vulkan_driver value, using AUTO");
             config.advanced.macVulkanDriver = MacVulkanDriverChoice.AUTO;
         }
+        if (!BackendOptions.supportsMetalVersion(config.advanced.sdlGpuMetalVersion)) {
+            LOGGER.warn("Invalid advanced.sdl_gpu_metal_version {}, using {}", config.advanced.sdlGpuMetalVersion,
+                BackendOptions.DEFAULT_METAL_VERSION);
+            config.advanced.sdlGpuMetalVersion = BackendOptions.DEFAULT_METAL_VERSION;
+        }
         if (config.quality.mipmapGeneration == null) {
             LOGGER.warn("Invalid quality.mipmap_generation value, using CELERITAS");
             config.quality.mipmapGeneration = MipmapGeneration.CELERITAS;
@@ -194,6 +200,8 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         public String renderBackendDriver = "";
         /** Selects the Vulkan implementation independently of SDL's graphics API. */
         public MacVulkanDriverChoice macVulkanDriver = MacVulkanDriverChoice.AUTO;
+        /** Metal language version as major * 10 + minor, captured before shader prewarming. */
+        public int sdlGpuMetalVersion = BackendOptions.DEFAULT_METAL_VERSION;
         /** OpenGL core profile ceiling as major * 10 + minor. Zero probes from the platform maximum. */
         public int glVersion = 0;
         /** Limits queued GPU frames and their associated resource lifetime. */

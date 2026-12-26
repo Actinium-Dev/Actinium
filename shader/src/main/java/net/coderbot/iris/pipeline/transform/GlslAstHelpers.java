@@ -3,6 +3,7 @@ package net.coderbot.iris.pipeline.transform;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.antlr.v4.runtime.ParserRuleContext;
 import org.antlr.v4.runtime.tree.ParseTree;
+import org.antlr.v4.runtime.tree.TerminalNode;
 import org.taumc.glsl.ShaderParser;
 import org.taumc.glsl.grammar.GLSLParser;
 
@@ -11,6 +12,13 @@ import java.util.List;
 final class GlslAstHelpers {
 
     private GlslAstHelpers() {}
+
+    static TerminalNode declaredVariable(ParseTree node) {
+        if (node instanceof GLSLParser.Typeless_declarationContext variable) return variable.IDENTIFIER();
+        if (node instanceof GLSLParser.Parameter_declaratorContext parameter) return parameter.IDENTIFIER();
+        if (node instanceof GLSLParser.ConditionContext condition) return condition.IDENTIFIER();
+        return null;
+    }
 
     static void removeGlobalDeclarator(GLSLParser.External_declarationContext external,
                                        GLSLParser.Init_declarator_listContext list,

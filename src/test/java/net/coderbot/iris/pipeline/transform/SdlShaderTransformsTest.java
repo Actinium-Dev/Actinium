@@ -95,6 +95,49 @@ class SdlShaderTransformsTest {
     }
 
     @Test
+    void legacyCompositeInitializesNestedGlobalsBeforeSamplingWithShadowedNames() {
+        String vertex = """
+            #version 120
+            varying vec2 uv;
+            void main() {
+                uv = gl_MultiTexCoord0.xy;
+                gl_Position = ftransform();
+            }
+            """;
+        String fragment = """
+            #version 120
+            varying vec2 uv;
+            uniform sampler2D texture, gtexture, customSampler;
+            struct Sky { vec3 sunglow; vec3 light[2]; };
+            struct Surface { Sky sky; bool water; float depth; };
+            Surface surface;
+            void main() {
+                vec4 gtexture = texture2D(gtexture, uv);
+                vec4 tex = texture2D(texture, uv);
+                surface.sky.light[0] = gtexture.rgb + tex.rgb;
+                gl_FragColor = vec4(surface.sky.sunglow + surface.sky.light[0] + surface.sky.light[1], surface.depth)
+                    + texture2D(customSampler, uv);
+            }
+            """;
+        try (var capabilities = mockStatic(RenderSystem.class, CALLS_REAL_METHODS)) {
+            capabilities.when(RenderSystem::getMaxShaderSourceVersion).thenReturn(460);
+            capabilities.when(RenderSystem::requiresSamplerAliasDedup).thenReturn(true);
+            var stages = TransformPatcher.patchComposite(vertex, null, fragment);
+            String result = stages.get(PatchShaderType.FRAGMENT);
+            var tree = ShaderParser.parseShader(result).full();
+            assertEquals("Surface(Sky(vec3(0),vec3[2](vec3(0),vec3(0))),bool(0),float(0))",
+                declarator(tree, "surface").initializer().getText());
+            assertEquals(List.of("tex", "tex", "customSampler"),
+                GlslAstHelpers.collectAll(tree, GLSLParser.Postfix_expressionContext.class).stream()
+                    .filter(call -> "texture".equals(GlslAstHelpers.extractCallName(call)))
+                    .map(GlslAstHelpers::firstArgIdentifier).toList());
+            assertCompiles(result, GL20.GL_FRAGMENT_SHADER);
+        } finally {
+            TransformPatcher.clearCache();
+        }
+    }
+
+    @Test
     void cachedGraphicsTransformsFollowIndependentBackendRequirements() {
         String vertex = "#version 460 core\nvoid main() { gl_Position = vec4(0.0); }";
         String fragment = """
@@ -113,19 +156,17 @@ class SdlShaderTransformsTest {
         try (var capabilities = mockStatic(RenderSystem.class, CALLS_REAL_METHODS)) {
             capabilities.when(RenderSystem::getMaxShaderSourceVersion).thenReturn(460);
             capabilities.when(RenderSystem::supportsImageLoadStore).thenReturn(true);
-            for (int flags = 0; flags < 8; flags++) {
+            for (int flags = 0; flags < 4; flags++) {
                 boolean deduplicate = (flags & 1) != 0;
-                boolean initialize = (flags & 2) != 0;
-                boolean graphicsWrites = (flags & 4) != 0;
+                boolean graphicsWrites = (flags & 2) != 0;
                 capabilities.when(RenderSystem::requiresSamplerAliasDedup).thenReturn(deduplicate);
-                capabilities.when(RenderSystem::requiresLocalZeroInit).thenReturn(initialize);
                 capabilities.when(RenderSystem::supportsGraphicsStageStorageWrites).thenReturn(graphicsWrites);
 
                 var stages = TransformPatcher.patchComposite(vertex, null, fragment);
                 assertSame(stages, TransformPatcher.patchComposite(vertex, null, fragment));
                 var tree = ShaderParser.parseShader(stages.get(PatchShaderType.FRAGMENT)).full();
                 assertEquals(!deduplicate, new Transformer(tree).hasVariable("gdepthtex"));
-                assertEquals(initialize, declarator(tree, "sum").initializer() != null);
+                assertEquals("vec4(0)", declarator(tree, "sum").initializer().getText());
                 assertEquals(graphicsWrites, calls(stages.get(PatchShaderType.FRAGMENT)).stream().anyMatch("imageStore"::equals));
                 assertEquals(graphicsWrites ? null : RwImageStoreExtractor.RwExtractMode.COMPOSITE_FSH,
                     RwImageStoreExtractor.parseSentinel(stages.get(PatchShaderType.COMPUTE)));
@@ -136,23 +177,21 @@ class SdlShaderTransformsTest {
     }
 
     @Test
-    void computeLocalsFollowTheBackendAcrossCacheHits() {
+    void computeGlobalsAndLocalsAreInitializedAcrossCacheHits() {
         String source = """
             #version 430 core
             layout(local_size_x = 1) in;
             layout(rgba32f) uniform image2D target;
-            void main() { vec4 sum; imageStore(target, ivec2(0), sum); }
+            float scale;
+            void main() { vec4 sum; imageStore(target, ivec2(0), sum * scale); }
             """;
         try (var capabilities = mockStatic(RenderSystem.class, CALLS_REAL_METHODS)) {
             capabilities.when(RenderSystem::getMaxShaderSourceVersion).thenReturn(460);
-            capabilities.when(RenderSystem::requiresLocalZeroInit).thenReturn(false);
-            var plain = TransformPatcher.patchCompute("sum", source, TextureStage.SETUP, null);
-            assertNull(declarator(ShaderParser.parseShader(plain).full(), "sum").initializer());
-            capabilities.when(RenderSystem::requiresLocalZeroInit).thenReturn(true);
             var initialized = TransformPatcher.patchCompute("sum", source, TextureStage.SETUP, null);
-            assertEquals("vec4(0)", declarator(ShaderParser.parseShader(initialized).full(), "sum").initializer().getText());
-            capabilities.when(RenderSystem::requiresLocalZeroInit).thenReturn(false);
-            assertSame(plain, TransformPatcher.patchCompute("sum", source, TextureStage.SETUP, null));
+            var tree = ShaderParser.parseShader(initialized).full();
+            assertEquals("vec4(0)", declarator(tree, "sum").initializer().getText());
+            assertEquals("float(0)", declarator(tree, "scale").initializer().getText());
+            assertSame(initialized, TransformPatcher.patchCompute("sum", source, TextureStage.SETUP, null));
         } finally {
             TransformPatcher.clearCache();
         }
@@ -368,7 +407,7 @@ class SdlShaderTransformsTest {
                 imageStore(target, ivec2(0), sum);
             }
             """);
-        LocalZeroInitTransformer.transform(transformer);
+        ZeroInitTransformer.transform(transformer);
         String source = format(transformer);
         GLSLParser.Translation_unitContext tree = ShaderParser.parseShader(source).full();
 

@@ -144,6 +144,12 @@ public class RenderTargets {
 		return targets.length;
 	}
 
+	public void markAllDirty() {
+		for (RenderTarget target : targets) {
+			target.markBothDirty();
+		}
+	}
+
 	public RenderTarget get(int index) {
 		return targets[index];
 	}

@@ -59,13 +59,13 @@ public class TransformPatcher {
     /** Shader targets can share a GL version while requiring different rewrites. */
     private record TransformCapabilities(boolean gles, boolean spirv, int maxSourceVersion, boolean ssbo,
                                          boolean imageLoadStore, boolean emulatedClipDistance, boolean clipDistanceMask,
-                                         boolean deduplicateSamplers, boolean zeroInit, boolean graphicsWrites,
+                                         boolean deduplicateSamplers, boolean graphicsWrites,
                                          boolean computeAtomics) {
         static TransformCapabilities current() {
             return new TransformCapabilities(RenderSystem.isGLES(), RenderSystem.requiresSpirvShaders(),
                 RenderSystem.getMaxShaderSourceVersion(), RenderSystem.supportsSSBO(), RenderSystem.supportsImageLoadStore(),
                 RenderSystem.isClipDistanceEmulated(), RenderSystem.requiresClipDistanceMask(),
-                RenderSystem.requiresSamplerAliasDedup(), RenderSystem.requiresLocalZeroInit(),
+                RenderSystem.requiresSamplerAliasDedup(),
                 RenderSystem.supportsGraphicsStageStorageWrites(), BackendManager.RENDER_BACKEND.supportsComputeImageAtomics());
         }
     }

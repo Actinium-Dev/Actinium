@@ -297,6 +297,7 @@ public class FinalPassRenderer {
             FullScreenQuadRenderer.INSTANCE.renderPass(quad -> renderRasterPass(quad, width, height));
             if (finalPass.program.getActiveImages() > 0 || finalPass.preRasterCompute != null) {
                 RenderSystem.imageMemoryBarrier(GL42.GL_FRAMEBUFFER_BARRIER_BIT | GL42.GL_TEXTURE_UPDATE_BARRIER_BIT);
+                renderTargets.markAllDirty();
             }
             IrisGlDebug.check("final:quad-end");
         } else {
@@ -313,6 +314,7 @@ public class FinalPassRenderer {
             IrisGlDebug.check("final:swap-bind");
             GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, swapPass.targetTexture);
             GLSMTextures.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 0, 0, swapPass.width, swapPass.height);
+            renderTargets.get(swapPass.target).markDirty(false);
             IrisGlDebug.check("final:swap-copy");
         }
     }
@@ -364,7 +366,7 @@ public class FinalPassRenderer {
             RenderSystem.bindImageTexture(i, 0, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
         }
         for (int i = 0; i < renderTargets.getRenderTargetCount(); i++) {
-            resetRenderTarget(renderTargets.get(i));
+            renderTargets.get(i).resetMinFilter();
         }
         for (int i = 0; i < SamplerLimits.get().getMaxTextureUnits(); i++) {
             GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + i);
@@ -388,6 +390,7 @@ public class FinalPassRenderer {
         if (finalComputes.length != 0) {
             RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT
                 | GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_TEXTURE_UPDATE_BARRIER_BIT | GL42.GL_FRAMEBUFFER_BARRIER_BIT);
+            renderTargets.markAllDirty();
             IrisGlDebug.check("final:memory-barrier");
         }
     }
@@ -477,15 +480,6 @@ public class FinalPassRenderer {
             ownedPrograms.add(program);
             return program;
         }
-    }
-
-    private static void resetRenderTarget(RenderTarget target) {
-        int filter = target.getInternalFormat().allowsLinearFiltering() ? GL11.GL_LINEAR : GL11.GL_NEAREST;
-
-        RenderSystem.texParameteri(target.getMainTexture(), GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
-        RenderSystem.texParameteri(target.getAltTexture(), GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
-
-        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
     }
 
     public void recalculateSwapPassSize() {

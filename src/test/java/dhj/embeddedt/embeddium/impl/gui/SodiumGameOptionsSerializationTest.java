@@ -347,6 +347,7 @@ class SodiumGameOptionsSerializationTest {
         SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
         assertEquals(0, options.advanced.glVersion, "legacy options should keep probing OpenGL automatically");
         assertEquals(MacVulkanDriverChoice.AUTO, options.advanced.macVulkanDriver);
+        assertEquals(23, options.advanced.sdlGpuMetalVersion);
         options.advanced.glVersion = 45;
         options.save();
 
@@ -363,6 +364,7 @@ class SodiumGameOptionsSerializationTest {
                 [advanced]
                 render_backend_driver = "vulkan"
                 mac_vulkan_driver = "KOSMICKRISP"
+                sdl_gpu_metal_version = 22
                 """);
         SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
         assertEquals(MacVulkanDriver.Driver.KOSMICKRISP, options.advanced.macVulkanDriver.driver());
@@ -372,16 +374,18 @@ class SodiumGameOptionsSerializationTest {
         SodiumGameOptions restored = SodiumGameOptions.load(testConfigName);
         assertEquals(MacVulkanDriver.Driver.MOLTENVK, restored.advanced.macVulkanDriver.driver());
         assertEquals("vulkan", restored.advanced.renderBackendDriver);
+        assertEquals(22, restored.advanced.sdlGpuMetalVersion);
     }
 
     @Test
     void unknownMacVulkanChoiceUsesAutomaticSelectionAndPreservesOtherSettings() throws IOException {
         Files.writeString(testConfigPath, """
-                {"advanced":{"mac_vulkan_driver":"UNKNOWN","render_backend_driver":"metal"}}
+                {"advanced":{"mac_vulkan_driver":"UNKNOWN","sdl_gpu_metal_version":99,"render_backend_driver":"metal"}}
                 """);
         SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
         assertEquals(MacVulkanDriverChoice.AUTO, options.advanced.macVulkanDriver);
         assertNull(options.advanced.macVulkanDriver.driver());
+        assertEquals(new SodiumGameOptions().advanced.sdlGpuMetalVersion, options.advanced.sdlGpuMetalVersion);
         assertEquals("metal", options.advanced.renderBackendDriver);
     }
 

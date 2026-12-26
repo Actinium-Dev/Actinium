@@ -2,6 +2,7 @@ package net.coderbot.iris.shadows;
 
 import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import com.gtnewhorizons.angelica.glsm.DeferredTextureBinding;
+import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
@@ -20,6 +21,9 @@ import net.coderbot.iris.rendertarget.DepthTexture;
 import net.coderbot.iris.rendertarget.RenderTarget;
 import net.coderbot.iris.shaderpack.PackShadowDirectives;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL30;
+
+import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
 
 public class ShadowRenderTargets {
@@ -29,13 +33,22 @@ public class ShadowRenderTargets {
 	private final DepthTexture noTranslucents;
 	private final GlFramebuffer depthSourceFb;
 	private final GlFramebuffer noTranslucentsDestFb;
+	private final DepthCopyStrategy copyStrategy = DepthCopyStrategy.fastest(false);
+	private final boolean snapshotCopiesImages = RenderSystem.isGLES() || RENDER_BACKEND.isSDLGPU();
 	private final boolean[] flipped;
 
     private final ObjectArrayList<GlFramebuffer> ownedFramebuffers;
 	private final int resolution;
 
 	private boolean fullClearRequired;
+	private boolean persistentColors;
 	private boolean translucentDepthDirty;
+	private boolean terrainSnapshotValid;
+	private DepthTexture terrainDepthCache;
+	private GlFramebuffer terrainDepthCacheFb;
+	private int[] terrainColorCache;
+	private GlFramebuffer[] terrainColorSrcFb;
+	private GlFramebuffer[] terrainColorCacheFb;
 	private final InternalTextureFormat[] formats;
 	private final IntList buffersToBeCleared;
 
@@ -92,9 +105,12 @@ public class ShadowRenderTargets {
 
 		if (settings.getClear()) {
 			buffersToBeCleared.add(index);
+		} else {
+			persistentColors = true;
 		}
 
 		fullClearRequired = true;
+		invalidateTerrainSnapshot();
 	}
 
 	public void createIfEmpty(int index) {
@@ -118,25 +134,21 @@ public class ShadowRenderTargets {
 
 	void generateColorMipmaps(int index, boolean readFromAlt) {
 		RenderTarget target = targets[index];
-		// GLES requires a filterable format even when mip levels are sampled with nearest filtering.
-		if (target == null || !target.getInternalFormat().allowsLinearFiltering()) {
-			return;
-		}
-
-		int texture = readFromAlt ? target.getAltTexture() : target.getMainTexture();
-		int minFilter = shadowDirectives.getColorSamplingSettings().get(index).getNearest()
-			? GL11.GL_NEAREST_MIPMAP_NEAREST : GL11.GL_LINEAR_MIPMAP_LINEAR;
-		DeferredTextureBinding.consume();
-		int previousTexture = GLSMTextures.getBoundTextureForServerState();
-		try {
-			RenderSystem.generateMipmaps(texture, GL11.GL_TEXTURE_2D);
-			RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, minFilter);
-		} finally {
-			GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, previousTexture);
+		if (target != null) {
+			target.setupMipmapping(readFromAlt);
 		}
 	}
 
-	// TODO: Actually flip. This is required for shadow composites!
+	public void markAllDirty() {
+		for (RenderTarget target : targets) {
+			if (target != null) target.markBothDirty();
+		}
+	}
+
+	public boolean hasPersistentColors() {
+		return persistentColors;
+	}
+
 	public void flip(int target) {
 		flipped[target] = !flipped[target];
 	}
@@ -161,6 +173,13 @@ public class ShadowRenderTargets {
 
 		mainDepth.destroy();
 		noTranslucents.destroy();
+		invalidateTerrainSnapshot();
+		if (terrainDepthCache != null) terrainDepthCache.destroy();
+		if (terrainColorCache != null) {
+			for (int texture : terrainColorCache) {
+				if (texture != 0) GLSMTextures.glDeleteTextures(texture);
+			}
+		}
 	}
 
 	public int getRenderTargetCount() {
@@ -193,8 +212,101 @@ public class ShadowRenderTargets {
 			RenderSystem.blitFramebuffer(depthSourceFb.getId(), noTranslucentsDestFb.getId(), 0, 0, resolution, resolution,
 				0, 0, resolution, resolution, GL11.GL_DEPTH_BUFFER_BIT, GL11.GL_NEAREST);
 		} else {
-			DepthCopyStrategy.fastest(false).copy(depthSourceFb, mainDepth.getTextureId(), noTranslucentsDestFb, noTranslucents.getTextureId(),
+			copyStrategy.copy(depthSourceFb, mainDepth.getTextureId(), noTranslucentsDestFb, noTranslucents.getTextureId(),
 				resolution, resolution);
+		}
+	}
+
+	public boolean isTerrainSnapshotValid() {
+		return terrainSnapshotValid;
+	}
+
+	public void invalidateTerrainSnapshot() {
+		terrainSnapshotValid = false;
+	}
+
+	public void captureTerrainSnapshot() {
+		invalidateTerrainSnapshot();
+		copyTerrainSnapshot(true);
+		terrainSnapshotValid = true;
+	}
+
+	public void restoreTerrainSnapshot() {
+		if (!terrainSnapshotValid) throw new IllegalStateException("No shadow terrain snapshot to restore");
+		copyTerrainSnapshot(false);
+	}
+
+	private void copyTerrainSnapshot(boolean capture) {
+		DeferredTextureBinding.consume();
+		int previousTexture = GLSMTextures.getBoundTextureForServerState();
+		int previousRead = GLSMFramebuffer.getReadFramebuffer();
+		int previousDraw = GLSMFramebuffer.getDrawFramebuffer();
+		try {
+			if (capture) ensureTerrainCaches();
+			copyTerrainTexture(capture, depthSourceFb, mainDepth.getTextureId(), terrainDepthCacheFb, terrainDepthCache.getTextureId());
+			for (int i = 0; i < targets.length; i++) {
+				RenderTarget target = targets[i];
+				if (target == null) continue;
+				copyTerrainTexture(capture, terrainColorSrcFb[i], target.getMainTexture(), terrainColorCacheFb[i], terrainColorCache[i]);
+				if (!capture) target.markDirty(false);
+			}
+		} finally {
+			GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousRead);
+			GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDraw);
+			GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, previousTexture);
+		}
+	}
+
+	private void copyTerrainTexture(boolean capture, GlFramebuffer liveFramebuffer, int liveTexture,
+									GlFramebuffer cacheFramebuffer, int cacheTexture) {
+		GlFramebuffer source = capture ? liveFramebuffer : cacheFramebuffer;
+		int from = capture ? liveTexture : cacheTexture;
+		int to = capture ? cacheTexture : liveTexture;
+		if (snapshotCopiesImages) {
+			GLSMTextures.glCopyImageSubData(from, GL11.GL_TEXTURE_2D, 0, 0, 0, 0,
+				to, GL11.GL_TEXTURE_2D, 0, 0, 0, 0, resolution, resolution, 1);
+		} else {
+			// Bind the source before copying so it sees storage changed by mipmap generation.
+			copyStrategy.copy(source, from, null, to, resolution, resolution);
+		}
+	}
+
+	private void ensureTerrainCaches() {
+		if (terrainDepthCache == null) {
+			terrainDepthCache = new DepthTexture(resolution, resolution, DepthBufferFormat.DEPTH);
+			terrainColorCache = new int[targets.length];
+			terrainColorSrcFb = new GlFramebuffer[targets.length];
+			terrainColorCacheFb = new GlFramebuffer[targets.length];
+		}
+		if (!snapshotCopiesImages && terrainDepthCacheFb == null) {
+			terrainDepthCacheFb = createSnapshotFramebuffer(terrainDepthCache.getTextureId(), true);
+		}
+		for (int i = 0; i < targets.length; i++) {
+			if (targets[i] == null) continue;
+			if (terrainColorCache[i] == 0) terrainColorCache[i] = targets[i].createSnapshotTexture();
+			if (snapshotCopiesImages) continue;
+			if (terrainColorSrcFb[i] == null) terrainColorSrcFb[i] = createSnapshotFramebuffer(targets[i].getMainTexture(), false);
+			if (terrainColorCacheFb[i] == null) terrainColorCacheFb[i] = createSnapshotFramebuffer(terrainColorCache[i], false);
+		}
+	}
+
+	private GlFramebuffer createSnapshotFramebuffer(int texture, boolean depth) {
+		GlFramebuffer framebuffer = new GlFramebuffer();
+		try {
+			if (depth) {
+				framebuffer.addDepthAttachment(texture);
+				framebuffer.noDrawBuffers();
+				framebuffer.noReadBuffer();
+			} else {
+				framebuffer.addColorAttachment(0, texture);
+				framebuffer.readBuffer(0);
+			}
+			if (!framebuffer.isComplete()) throw new IllegalStateException("Incomplete shadow snapshot framebuffer for texture " + texture);
+			ownedFramebuffers.add(framebuffer);
+			return framebuffer;
+		} catch (RuntimeException | Error failure) {
+			framebuffer.destroy();
+			throw failure;
 		}
 	}
 
