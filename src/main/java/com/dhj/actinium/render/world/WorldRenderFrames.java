@@ -1,6 +1,7 @@
 package com.dhj.actinium.render.world;
 
 import com.dhj.actinium.api.render.framegeneration.FrameGenerationProvider;
+import com.dhj.actinium.api.render.upscaling.CloseReason;
 import com.dhj.actinium.api.render.upscaling.Registration;
 import com.dhj.actinium.api.render.upscaling.WorldRenderProvider;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
@@ -19,8 +20,22 @@ public final class WorldRenderFrames {
     private static final FrameGenerationDispatch GENERATION = new FrameGenerationDispatch(GENERATORS, SUPPORT);
     private static final WorldFrameDispatch DISPATCH = new WorldFrameDispatch(REGISTRATIONS,
         SUPPORT, WorldFramebuffer::new, new WorldFrameHistoryAccessImpl(), GENERATION);
+    private static WorldFrameDispatch current = DISPATCH;
 
     private WorldRenderFrames() {
+    }
+
+    public static void compare(Runnable draw) {
+        WorldComparison.render(REGISTRATIONS.selection(), DISPATCH, SUPPORT, draw);
+    }
+
+    static void drawComparison(WorldFrameDispatch comparison, Runnable draw) {
+        current = comparison;
+        try {
+            draw.run();
+        } finally {
+            current = DISPATCH;
+        }
     }
 
     public static Registration register(String id, WorldRenderProvider provider) {
@@ -49,6 +64,7 @@ public final class WorldRenderFrames {
 
     /** Discards incomplete presentation data before Minecraft starts another display frame. */
     public static void beginDisplayFrame() {
+        WorldComparison.beginDisplayFrame();
         DISPATCH.beginDisplayFrame();
         GENERATION.beginDisplayFrame();
     }
@@ -62,7 +78,7 @@ public final class WorldRenderFrames {
 
     /** Vanilla clears depth after RenderWorldLast, then draws first-person geometry at native size. */
     public static void beginNativeHand(Framebuffer main) {
-        if (GENERATION.active() && RenderWorldRecursionGuard.outerPassId() != 0
+        if (current == DISPATCH && GENERATION.active() && RenderWorldRecursionGuard.outerPassId() != 0
             && (!Iris.enabled || !IrisApiV0Impl.INSTANCE.isShaderPackInUse())) {
             GENERATION.beginNativeHand(main);
         }
@@ -70,7 +86,7 @@ public final class WorldRenderFrames {
 
     /** Water and block overlays can write fullscreen depth after the hand matrix is popped. */
     public static void endNativeHand(Framebuffer main) {
-        if (RenderWorldRecursionGuard.outerPassId() != 0) GENERATION.endNativeHand(main);
+        if (current == DISPATCH && RenderWorldRecursionGuard.outerPassId() != 0) GENERATION.endNativeHand(main);
     }
 
     public static boolean acceptsUi() {
@@ -97,8 +113,10 @@ public final class WorldRenderFrames {
     public static void displayed() {
         if (DISPATCH.displayed()) {
             GENERATION.displayed();
+            WorldComparison.displayed();
         } else {
             GENERATION.skip();
+            WorldComparison.interrupted();
         }
     }
 
@@ -114,16 +132,16 @@ public final class WorldRenderFrames {
 
     /** Captures opaque color and depth before particles and translucent geometry. */
     public static void captureOpaque() {
-        if (active() && (!Iris.enabled || !IrisApiV0Impl.INSTANCE.isShaderPackInUse())) DISPATCH.captureOpaque();
+        if (active() && (!Iris.enabled || !IrisApiV0Impl.INSTANCE.isShaderPackInUse())) current.captureOpaque();
     }
 
     /** Supplies an additional coverage attachment when translucent layers are being resolved. */
     public static int layeredFramebuffer(int targetFramebuffer) {
-        return active() ? DISPATCH.layeredFramebuffer(targetFramebuffer) : targetFramebuffer;
+        return active() ? current.layeredFramebuffer(targetFramebuffer) : targetFramebuffer;
     }
 
     static boolean acceptsShaderInputs() {
-        return active() && DISPATCH.acceptsShaderInputs();
+        return current == DISPATCH && active() && DISPATCH.acceptsShaderInputs();
     }
 
     static int processShaderFrame(ShaderFrame frame) {
@@ -133,31 +151,32 @@ public final class WorldRenderFrames {
     /** Selects and starts the candidate before the first world clear and camera setup. */
     public static void begin(float partialTicks) {
         if (!RenderWorldRecursionGuard.isNested()) {
-            GENERATION.begin();
-            DISPATCH.begin(partialTicks);
+            if (current == DISPATCH) GENERATION.begin();
+            current.begin(partialTicks);
         }
     }
 
     /** Presents the completed scene before native overlays. Repeated calls have no effect. */
     public static void finish() {
-        if (!RenderWorldRecursionGuard.isNested() && DISPATCH.pending() && !DISPATCH.finish()) {
-            GENERATION.skip();
-        }
+        if (RenderWorldRecursionGuard.isNested() || !current.pending()) return;
+        boolean finished = current.finish();
+        if (!finished && current == DISPATCH) GENERATION.skip();
     }
 
     /** Aborts a candidate that did not reach presentation. Call from the outer pass's finally block. */
     public static void end() {
         if (!RenderWorldRecursionGuard.isNested()) {
-            if (DISPATCH.pending()) {
+            if (current == DISPATCH && DISPATCH.pending()) {
                 GENERATION.skip();
             }
-            DISPATCH.end();
+            current.end();
         }
     }
 
     /** Retires a deselected session or invalidates temporal history when an outer frame is skipped. */
     public static void skip() {
         if (!RenderWorldRecursionGuard.isNested()) {
+            WorldComparison.interrupted();
             GENERATION.skip();
             DISPATCH.skip();
         }
@@ -165,12 +184,14 @@ public final class WorldRenderFrames {
 
     /** Releases the old world's session and targets on the render thread while keeping the provider selected. */
     public static void worldChanged() {
+        WorldComparison.cancel(CloseReason.WORLD_CHANGE);
         GENERATION.worldChanged();
         DISPATCH.worldChanged();
     }
 
     /** Closes the session and releases its world target before the graphics context is destroyed. */
     public static void shutdown() {
+        WorldComparison.cancel(CloseReason.SHUTDOWN);
         GENERATION.shutdown();
         DISPATCH.shutdown();
         TemporalInputSources.shutdown();
@@ -178,11 +199,11 @@ public final class WorldRenderFrames {
 
     /** Reports whether this outer pass is currently drawing into the independent world target. */
     public static boolean active() {
-        return !RenderWorldRecursionGuard.isNested() && DISPATCH.active();
+        return !RenderWorldRecursionGuard.isNested() && current.active();
     }
 
     /** Returns the effective target, or Minecraft's native target outside the active outer pass. */
     public static Framebuffer target() {
-        return active() ? DISPATCH.target() : Minecraft.getMinecraft().getFramebuffer();
+        return active() ? current.target() : Minecraft.getMinecraft().getFramebuffer();
     }
 }

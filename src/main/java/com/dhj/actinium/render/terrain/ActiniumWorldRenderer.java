@@ -11,6 +11,7 @@ import com.dhj.actinium.render.entity.EntityVisibility;
 import com.dhj.actinium.render.terrain.fog.GLStateManagerFogService;
 import com.dhj.actinium.render.translucency.TranslucencyLayers;
 import com.dhj.actinium.render.translucency.TranslucentLayer;
+import com.dhj.actinium.render.world.WorldComparison;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.api.world.WorldDrawStage;
@@ -361,12 +362,22 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
     }
 
     @Override
+    protected boolean deferChunkUpdates() {
+        return WorldComparison.deferChunkUpdates();
+    }
+
+    @Override
+    protected boolean isAuxiliaryTerrainView() {
+        return WorldComparison.isAuxiliaryView();
+    }
+
+    @Override
     public void setupTerrain(Viewport viewport, CameraState cameraState, int frame, boolean spectator, boolean updateChunksImmediately) {
         this.shadowPassPlayerViewport = null;
         if (!this.height.matches(this.world, this.heightProbe)) {
             this.reload();
         }
-        if (!this.portalCamera && !RenderWorldRecursionGuard.isNested()) {
+        if (!this.portalCamera && !RenderWorldRecursionGuard.isNested() && !WorldComparison.isAuxiliaryView()) {
             Minecraft client = Minecraft.getMinecraft();
             if (this.terrainViewChanges.update(client.gameSettings.thirdPersonView,
                     RenderingState.INSTANCE.getProjectionMatrix().m11(), Camera.INSTANCE.getOffset())) {
@@ -664,7 +675,7 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
 
     private ChunkVertexType chooseVertexType() {
         ShaderProvider provider = ShaderProviderHolder.getProvider();
-        if (provider != null && provider.isShadersEnabled()) {
+        if (provider != null) {
             ChunkVertexType shaderVertexType = provider.getVertexType(ChunkMeshFormats.VANILLA_LIKE);
             if (shaderVertexType != null && shaderVertexType != ChunkMeshFormats.VANILLA_LIKE) {
                 return shaderVertexType;

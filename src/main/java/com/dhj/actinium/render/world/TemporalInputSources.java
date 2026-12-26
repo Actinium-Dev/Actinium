@@ -34,7 +34,7 @@ public final class TemporalInputSources {
 
     static TemporalInputs resolve(WorldRenderFrame frame) {
         var entry = current;
-        if (entry == null) return TemporalInputs.EMPTY;
+        if (entry == null || WorldComparison.isAuxiliaryView()) return TemporalInputs.EMPTY;
         try (WorldFramebufferState ignored = new WorldFramebufferState()) {
             var inputs = Objects.requireNonNull(entry.source.provide(frame), "temporal inputs");
             RenderSize size = frame.source().size();

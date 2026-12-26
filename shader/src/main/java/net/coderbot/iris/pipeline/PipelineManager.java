@@ -1,8 +1,9 @@
 package net.coderbot.iris.pipeline;
 
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
-
+import com.gtnewhorizons.angelica.glsm.DisplayListManager;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.PendingProgramSelection;
 import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
@@ -17,13 +18,18 @@ import net.coderbot.iris.block_rendering.BlockRenderingSettings;
 import net.coderbot.iris.celeritas.CeleritasTerrainPipeline;
 import net.coderbot.iris.celeritas.IrisCeleritasShaderProvider;
 import net.coderbot.iris.debug.flight.GlFlightRecording;
+import net.coderbot.iris.gl.blending.AlphaTestStorage;
+import net.coderbot.iris.gl.blending.BlendModeStorage;
+import net.coderbot.iris.gl.blending.DepthColorStorage;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
+import net.coderbot.iris.shadows.ShadowRenderingState;
 import net.coderbot.iris.texture.pbr.PBRTextureManager;
 import net.coderbot.iris.uniforms.SystemTimeUniforms;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 
@@ -36,7 +42,10 @@ public class PipelineManager {
     private final Object2ObjectMap<String, WorldRenderingPipeline> pipelinesPerDimension = new Object2ObjectOpenHashMap<>();
     private final Object2LongMap<String> pipelineLastUsedNs = new Object2LongOpenHashMap<>();
 	private long lastEvictionScanNs;
-	private WorldRenderingPipeline pipeline = new FixedFunctionWorldRenderingPipeline();
+	// Constructing a new fixed-function pipeline would reset the loaded pack's block rendering settings.
+	private final WorldRenderingPipeline shaderlessPipeline = new FixedFunctionWorldRenderingPipeline();
+	private WorldRenderingPipeline pipeline = shaderlessPipeline;
+	private Thread shaderlessDrawThread;
 	private String lastPreparedDimension = null;
     @Getter
 	private int versionCounterForSodiumShaderReload = 0;
@@ -66,7 +75,45 @@ public class PipelineManager {
 		}
 	}
 
+	/**
+	 * Uses the original fixed-function pipeline between shaded world passes without reloading the pack.
+	 * The caller binds the draw target and program, and restores GL state before hooks resume.
+	 */
+	public void runWithoutShaders(Runnable draw) {
+		Objects.requireNonNull(draw, "draw");
+		if (!GLStateManager.isMainThread() || DisplayListManager.isRecording()) {
+			throw new IllegalStateException("Shaderless drawing requires the render thread outside display-list recording");
+		}
+		if (ShadowRenderingState.areShadowsCurrentlyBeingRendered() || BlendModeStorage.isOverrideHeld()
+			|| AlphaTestStorage.isOverrideHeld() || DepthColorStorage.isOverrideHeld()) {
+			throw new IllegalStateException("Release shader pass overrides before drawing without shaders");
+		}
+
+		final Thread previousDrawThread = shaderlessDrawThread;
+		final boolean consumersActive = GLSMHooks.consumersActive;
+		final PendingProgramSelection pending = GLSMHooks.pendingProgramSelection;
+		shaderlessDrawThread = Thread.currentThread();
+		GLSMHooks.consumersActive = false;
+		GLSMHooks.pendingProgramSelection = null;
+		try {
+			draw.run();
+		} finally {
+			GLSMHooks.pendingProgramSelection = pending;
+			GLSMHooks.consumersActive = consumersActive;
+			shaderlessDrawThread = previousDrawThread;
+		}
+	}
+
+	/** Returns whether render-time queries on this thread use the temporary fixed-function pipeline. */
+	public boolean isRenderingWithoutShaders() {
+		return shaderlessDrawThread == Thread.currentThread();
+	}
+
 	public WorldRenderingPipeline preparePipeline(String currentDimension) {
+		if (isRenderingWithoutShaders()) {
+			return shaderlessPipeline;
+		}
+
 		// Portal-style mods (e.g. BetterPortals) legitimately render another dimension within the
 		// same frame, so a dimension flip is not necessarily a world-load event: keep every
 		// dimension's pipeline cached and just switch to it. Pipelines of dimensions that stop
@@ -149,11 +196,11 @@ public class PipelineManager {
 
 	@Nullable
 	public WorldRenderingPipeline getPipelineNullable() {
-		return pipeline;
+		return isRenderingWithoutShaders() ? shaderlessPipeline : pipeline;
 	}
 
 	public Optional<WorldRenderingPipeline> getPipeline() {
-		return Optional.ofNullable(pipeline);
+		return Optional.ofNullable(getPipelineNullable());
 	}
 
 

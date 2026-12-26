@@ -66,6 +66,11 @@ public final class RenderWorldRecursionGuard {
         return depth == 1 && portalSubviewDepth == 0 && !PortalRenderState.isRenderingPortal();
     }
 
+    /** Identifies the display call before the first world pass enters the guard. */
+    public static boolean canStartMainView() {
+        return depth == 0 && portalSubviewDepth == 0 && !PortalRenderState.isRenderingPortal();
+    }
+
     /** Applies the main view's shader pack setting to the camera supplied by this pass. */
     public static void bypassFrustumFor(ICamera camera) {
         unculledCamera = camera;

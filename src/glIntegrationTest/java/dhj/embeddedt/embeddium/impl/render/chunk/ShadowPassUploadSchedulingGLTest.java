@@ -38,6 +38,8 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -55,6 +57,8 @@ class ShadowPassUploadSchedulingGLTest extends GLStateManagerIntegrationFixture 
 
     private static final Viewport PLAYER_VIEWPORT = viewport();
     private static final Viewport SHADOW_VIEWPORT = viewport();
+    private static final Viewport CAMERA_SECTION_VIEWPORT = new Viewport(
+            (minX, minY, minZ, maxX, maxY, maxZ) -> minX < 0, new Vector3d(0.5, 70.0, 0.5));
 
     private static final RenderPassConfiguration<Object> CONFIGURATION = configuration();
     private static final FogService FOG_SERVICE = new TestFogService();
@@ -153,6 +157,100 @@ class ShadowPassUploadSchedulingGLTest extends GLStateManagerIntegrationFixture 
     }
 
     @Test
+    void aCompletedMeshWaitsUntilAllComparisonViewsAndShadowsHaveDrawn() {
+        RecordingRenderSectionManager manager = this.renderer.getRenderSectionManager();
+        manager.onSectionAdded(0, 4, 0);
+        this.renderer.setupTerrain(PLAYER_VIEWPORT, cameraState(64.0f), 1, false, false);
+        manager.updateChunks(true);
+        assertTrue(manager.hasBlockingResultsPending());
+
+        this.renderer.deferUpdates = true;
+        this.renderer.auxiliaryView = true;
+        this.renderer.setupTerrain(PLAYER_VIEWPORT, cameraState(64.0f), 2, false, true);
+        this.renderer.setupTerrain(PLAYER_VIEWPORT, cameraState(64.0f), 3, false, false);
+        this.renderer.auxiliaryView = false;
+        this.renderer.setupShadowTerrain(PLAYER_VIEWPORT, SHADOW_VIEWPORT, cameraState(64.0f), 4, false);
+        assertTrue(manager.shadowLists().getLastUpdatedFrame() > 0);
+        assertFalse(manager.isSectionBuilt(0, 4, 0));
+        assertTrue(manager.hasBlockingResultsPending());
+
+        this.renderer.deferUpdates = false;
+        this.renderer.setupTerrain(PLAYER_VIEWPORT, cameraState(64.0f), 5, false, false);
+        assertTrue(manager.isSectionBuilt(0, 4, 0));
+        assertFalse(manager.hasBlockingResultsPending());
+    }
+
+    @Test
+    void comparisonPublishesEachViewsTerrainAndRestoresShadowVisibility() {
+        var manager = this.prepareOccludedSections();
+        var camera = cameraState(64.0f);
+        this.renderer.setupShadowTerrain(PLAYER_VIEWPORT, CAMERA_SECTION_VIEWPORT, camera, 2, false);
+        manager.finishAllGraphUpdates();
+        assertFalse(manager.shadowLists().isSectionVisible(2, 4, 0));
+
+        this.renderer.deferUpdates = true;
+        this.renderer.auxiliaryView = true;
+        manager.occlusionCulling = true;
+        this.renderer.setupTerrain(PLAYER_VIEWPORT, camera, 3, false, false);
+        assertEquals(2, manager.getVisibleChunkCount(), "the opaque section hides the terrain behind it");
+        this.renderer.setupTerrain(CAMERA_SECTION_VIEWPORT, camera, 4, false, false);
+        assertEquals(1, manager.getVisibleChunkCount(), "the second auxiliary view uses its own frustum");
+
+        this.renderer.auxiliaryView = false;
+        manager.occlusionCulling = false;
+        this.renderer.setupTerrain(PLAYER_VIEWPORT, camera, 5, false, false);
+        assertEquals(3, manager.getVisibleChunkCount(), "the display view sees the section behind the opaque one");
+        this.renderer.setupShadowTerrain(PLAYER_VIEWPORT, SHADOW_VIEWPORT, cameraState(8.0f), 5, false);
+        assertTrue(manager.shadowLists().isSectionVisible(2, 4, 0), "the first display shadow search is published");
+
+        this.renderer.deferUpdates = false;
+        this.renderer.setupShadowTerrain(PLAYER_VIEWPORT, CAMERA_SECTION_VIEWPORT, cameraState(8.0f), 6, false);
+        assertTrue(manager.shadowLists().isSectionVisible(2, 4, 0), "ordinary shadow searches stay asynchronous");
+        manager.finishAllGraphUpdates();
+        assertFalse(manager.shadowLists().isSectionVisible(2, 4, 0), "the queued search uses the new shadow frustum");
+    }
+
+    @Test
+    void warmupDisplayPublishesItsOwnVisibilityWithChunkUpdatesEnabled() {
+        var manager = this.prepareOccludedSections();
+        var camera = cameraState(64.0f);
+        this.renderer.deferUpdates = true;
+        this.renderer.auxiliaryView = true;
+        manager.occlusionCulling = true;
+        this.renderer.setupTerrain(PLAYER_VIEWPORT, camera, 2, false, false);
+        assertFalse(manager.isSectionVisible(2, 4, 0));
+
+        this.renderer.deferUpdates = false;
+        this.renderer.auxiliaryView = false;
+        manager.occlusionCulling = false;
+        this.renderer.setupTerrain(PLAYER_VIEWPORT, camera, 3, false, false);
+        assertTrue(manager.isSectionVisible(2, 4, 0), "warmup must publish the normal list before drawing");
+    }
+
+    @Test
+    void shadowSetupRestoresBothListsAfterAnInterruptedAuxiliarySearch() {
+        var manager = this.prepareOccludedSections();
+        var camera = cameraState(64.0f);
+        this.renderer.deferUpdates = true;
+        this.renderer.auxiliaryView = true;
+        manager.occlusionCulling = true;
+        var failure = new IllegalStateException("Interrupted auxiliary terrain setup");
+        manager.failureAfterTerrainSearch = failure;
+        assertSame(failure, assertThrows(IllegalStateException.class,
+                () -> this.renderer.setupTerrain(PLAYER_VIEWPORT, camera, 2, false, false)));
+
+        manager.failureAfterTerrainSearch = null;
+        this.renderer.deferUpdates = false;
+        this.renderer.auxiliaryView = false;
+        manager.occlusionCulling = false;
+        this.renderer.setupShadowTerrain(PLAYER_VIEWPORT, SHADOW_VIEWPORT, camera, 3, false);
+        assertTrue(manager.terrainLists().isSectionVisible(2, 4, 0));
+        assertTrue(manager.shadowLists().isSectionVisible(2, 4, 0));
+        this.renderer.setupTerrain(PLAYER_VIEWPORT, camera, 3, false, false);
+        assertTrue(manager.isSectionVisible(2, 4, 0));
+    }
+
+    @Test
     void immediateTerrainBuildsSectionsDiscoveredByTheCurrentView() {
         RecordingRenderSectionManager manager = this.renderer.getRenderSectionManager();
         manager.onSectionAdded(0, 4, 0);
@@ -238,26 +336,13 @@ class ShadowPassUploadSchedulingGLTest extends GLStateManagerIntegrationFixture 
 
     @Test
     void sharedRendererPublishesFrustumModeChangesBeforeDrawing() {
-        this.renderer.setWorld(null);
-        this.renderer = new TestWorldRenderer() {
-            @Override
-            protected RecordingRenderSectionManager createRenderSectionManager(CommandList commandList) {
-                return new RecordingRenderSectionManager(commandList) {
-                    @Override
-                    protected AsyncOcclusionMode getAsyncOcclusionMode() {
-                        return AsyncOcclusionMode.EVERYTHING;
-                    }
-                };
-            }
-        };
-        this.renderer.setWorld(this.world);
+        this.useAsyncSearches();
         RecordingRenderSectionManager manager = this.renderer.getRenderSectionManager();
         manager.buildTestGeometry = true;
         manager.onSectionAdded(0, 4, 0);
         manager.onSectionAdded(1, 4, 0);
 
-        Viewport bounded = new Viewport((minX, minY, minZ, maxX, maxY, maxZ) -> minX < 0,
-                new Vector3d(0.5, 70.0, 0.5));
+        Viewport bounded = CAMERA_SECTION_VIEWPORT;
         Viewport unbounded = bounded.withTerrainFrustumCullingDisabled();
         this.renderer.setupTerrain(unbounded, cameraState(64), 1, false, true);
         assertEquals(2, manager.getVisibleChunkCount());
@@ -275,6 +360,33 @@ class ShadowPassUploadSchedulingGLTest extends GLStateManagerIntegrationFixture 
         manager.markGraphDirty();
         this.renderer.setupTerrain(unbounded, cameraState(64), 4, false, false);
         assertEquals(publishedFrame, manager.terrainLists().getLastUpdatedFrame(), "the same mode stays asynchronous");
+    }
+
+    private RecordingRenderSectionManager prepareOccludedSections() {
+        this.useAsyncSearches();
+        var manager = this.renderer.getRenderSectionManager();
+        manager.buildTestGeometry = true;
+        manager.occludingSectionX = 1;
+        for (int x = 0; x <= 2; x++) manager.onSectionAdded(x, 4, 0);
+        this.renderer.setupTerrain(PLAYER_VIEWPORT, cameraState(64.0f), 1, false, true);
+        assertEquals(3, manager.getVisibleChunkCount());
+        return manager;
+    }
+
+    private void useAsyncSearches() {
+        this.renderer.setWorld(null);
+        this.renderer = new TestWorldRenderer() {
+            @Override
+            protected RecordingRenderSectionManager createRenderSectionManager(CommandList commandList) {
+                return new RecordingRenderSectionManager(commandList) {
+                    @Override
+                    protected AsyncOcclusionMode getAsyncOcclusionMode() {
+                        return AsyncOcclusionMode.EVERYTHING;
+                    }
+                };
+            }
+        };
+        this.renderer.setWorld(this.world);
     }
 
     private static Viewport viewport() {
@@ -312,6 +424,19 @@ class ShadowPassUploadSchedulingGLTest extends GLStateManagerIntegrationFixture 
 
     private static class TestWorldRenderer
             extends SimpleWorldRenderer<TestWorld, RecordingRenderSectionManager, Object, Object, Object> {
+        private boolean deferUpdates;
+        private boolean auxiliaryView;
+
+        @Override
+        protected boolean deferChunkUpdates() {
+            return deferUpdates;
+        }
+
+        @Override
+        protected boolean isAuxiliaryTerrainView() {
+            return this.auxiliaryView;
+        }
+
         @Override
         public int getEffectiveRenderDistance() {
             return RENDER_DISTANCE;
@@ -367,6 +492,9 @@ class ShadowPassUploadSchedulingGLTest extends GLStateManagerIntegrationFixture 
 
         private boolean shadowPass;
         private boolean buildTestGeometry;
+        private int occludingSectionX = Integer.MIN_VALUE;
+        private boolean occlusionCulling;
+        private @Nullable RuntimeException failureAfterTerrainSearch;
 
         RecordingRenderSectionManager(CommandList commandList) {
             super(CONFIGURATION, () -> new ChunkBuildContext(CONFIGURATION), NoopChunkRenderer::new,
@@ -404,6 +532,7 @@ class ShadowPassUploadSchedulingGLTest extends GLStateManagerIntegrationFixture 
         public void update(Viewport positionedViewport, int frame, boolean spectator) {
             this.events.add("update");
             super.update(positionedViewport, frame, spectator);
+            if (this.failureAfterTerrainSearch != null) throw this.failureAfterTerrainSearch;
         }
 
         RenderListManager terrainLists() {
@@ -431,7 +560,7 @@ class ShadowPassUploadSchedulingGLTest extends GLStateManagerIntegrationFixture 
 
         @Override
         protected boolean shouldUseOcclusionCulling(Viewport viewport, boolean spectator) {
-            return false;
+            return this.occlusionCulling;
         }
 
         @Override
@@ -453,7 +582,8 @@ class ShadowPassUploadSchedulingGLTest extends GLStateManagerIntegrationFixture 
                     if (buildTestGeometry) {
                         data = new BuiltRenderSectionData();
                         data.hasBlockGeometry = true;
-                        data.visibilityData = VisibilityEncoding.EVERYTHING;
+                        data.visibilityData = render.getChunkX() == occludingSectionX
+                                ? VisibilityEncoding.NULL : VisibilityEncoding.EVERYTHING;
                     }
                     return new ChunkBuildOutput(render, data, Reference2ReferenceMaps.emptyMap(), frame);
                 }

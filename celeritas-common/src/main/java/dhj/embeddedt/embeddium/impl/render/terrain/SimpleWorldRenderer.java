@@ -47,6 +47,10 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
 
     private ChunkTracker.Subscription chunkTrackerSubscription;
 
+    // The first normal terrain and shadow lists may be published by different setups.
+    private boolean restoreTerrainVisibility;
+    private boolean restoreShadowVisibility;
+
     /**
      * Returns whether this renderer is currently attached to the supplied world instance.
      */
@@ -132,6 +136,16 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
 
     public abstract int getEffectiveRenderDistance();
 
+    /** Keeps the uploaded meshes fixed while multiple views of one frame calculate their own visibility. */
+    protected boolean deferChunkUpdates() {
+        return false;
+    }
+
+    /** Whether this comparison view can use different visibility rules from the display view. */
+    protected boolean isAuxiliaryTerrainView() {
+        return false;
+    }
+
     /**
      * Called prior to any chunk rendering in order to update necessary state.
      */
@@ -141,6 +155,9 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
                              boolean spectator,
                              boolean updateChunksImmediately) {
         NativeBuffer.reclaim(false);
+        boolean defer = this.deferChunkUpdates();
+        boolean auxiliary = defer && this.isAuxiliaryTerrainView();
+        boolean refreshVisibility = this.prepareComparisonVisibility(auxiliary);
         this.renderSectionManager.prepareTerrainFrustumMode(viewport);
 
         // The last shadow pass submitted its searches after the previous terrain setup. The next shadow pass joins
@@ -148,10 +165,10 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
         // applied while no search is in flight.
         if (!this.renderSectionManager.didShadowPassRunThisFrame()) {
             this.renderSectionManager.finishAllGraphUpdates();
-            this.processChunkEvents();
+            if (!defer) this.processChunkEvents();
         }
 
-        if (getEffectiveRenderDistance() != this.renderDistance) {
+        if (!defer && getEffectiveRenderDistance() != this.renderDistance) {
             this.renderSectionManager.runAsyncTasks();
             this.reload();
             this.renderSectionManager.prepareTerrainFrustumMode(viewport);
@@ -165,23 +182,28 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
                         ? this.lastCameraState
                         : cameraState;
 
-        this.prepareFrame(viewport, effectiveCameraState, updateChunksImmediately);
+        this.prepareView(viewport, effectiveCameraState);
 
-        // After a shadow pass the uploads already happened there; uploading here would join the searches it submitted,
-        // which is only worth it for rebuilds the render thread just waited on.
-        if (!this.renderSectionManager.didShadowPassRunThisFrame() || this.renderSectionManager.hasBlockingResultsPending()) {
-            this.renderSectionManager.uploadChunks();
+        if (!defer) {
+            this.scheduleChunks(updateChunksImmediately);
+            // Only blocking rebuilds justify waiting for searches started by the shadow pass.
+            if (!this.renderSectionManager.didShadowPassRunThisFrame() || this.renderSectionManager.hasBlockingResultsPending()) {
+                this.renderSectionManager.uploadChunks();
+            }
         }
 
         if (this.renderSectionManager.needsUpdate()) {
             this.renderSectionManager.update(viewport, frame, spectator);
         }
 
-        if (updateChunksImmediately) {
+        if (!defer && updateChunksImmediately) {
             this.renderSectionManager.finishImmediateUpdates(viewport, frame, spectator);
+        } else if (defer || refreshVisibility) {
+            this.renderSectionManager.finishAllGraphUpdates();
         } else {
             this.renderSectionManager.finishTerrainFrustumTransition(viewport);
         }
+        if (refreshVisibility && !auxiliary) this.restoreTerrainVisibility = false;
 
         this.renderSectionManager.tickVisibleRenders();
     }
@@ -217,14 +239,28 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
 
         try {
             this.renderSectionManager.finishAllGraphUpdates();
-
-            this.processChunkEvents();
-
-            this.prepareFrame(shadowViewport, cameraState, false);
-
-            this.renderSectionManager.uploadChunks();
+            boolean defer = this.deferChunkUpdates();
+            boolean auxiliary = defer && this.isAuxiliaryTerrainView();
+            boolean refreshTerrainVisibility = this.prepareComparisonVisibility(auxiliary);
+            if (!defer) this.processChunkEvents();
+            this.prepareView(shadowViewport, cameraState);
+            if (!defer) {
+                this.scheduleChunks(false);
+                this.renderSectionManager.uploadChunks();
+            }
 
             this.renderSectionManager.updateForShadowPass(playerViewport, shadowViewport, frame, spectator);
+            if (this.restoreShadowVisibility) {
+                if (refreshTerrainVisibility) {
+                    this.renderSectionManager.finishAllGraphUpdates();
+                } else {
+                    this.renderSectionManager.finishShadowGraphUpdate();
+                }
+                if (!auxiliary) {
+                    this.restoreTerrainVisibility = false;
+                    this.restoreShadowVisibility = false;
+                }
+            }
 
             this.renderSectionManager.tickVisibleRenders();
         } finally {
@@ -238,8 +274,17 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
         return this.getEffectiveRenderDistance();
     }
 
-    // Steps common to both passes: camera-change detection, async task draining and chunk build scheduling.
-    private void prepareFrame(Viewport viewport, CameraState cameraState, boolean updateChunksImmediately) {
+    private boolean prepareComparisonVisibility(boolean auxiliary) {
+        if (auxiliary) {
+            this.restoreTerrainVisibility = true;
+            this.restoreShadowVisibility = true;
+        }
+        if (!this.restoreTerrainVisibility) return false;
+        this.renderSectionManager.invalidateVisibilitySearches();
+        return true;
+    }
+
+    private void prepareView(Viewport viewport, CameraState cameraState) {
         boolean dirty = this.lastCameraState == null || !this.lastCameraState.equals(cameraState);
 
         if (dirty) {
@@ -248,9 +293,10 @@ public abstract class SimpleWorldRenderer<WORLD, SECTIONMANAGER extends RenderSe
         }
 
         this.currentViewport = viewport;
+    }
 
+    private void scheduleChunks(boolean updateChunksImmediately) {
         this.renderSectionManager.runAsyncTasks();
-
         this.renderSectionManager.updateChunks(updateChunksImmediately);
     }
 

@@ -26,6 +26,10 @@ public interface WorldRenderProvider {
         return false;
     }
 
-    /** Creates a session after the render thread validates all required capabilities. */
+    /**
+     * Creates a session after the render thread validates all required capabilities. Comparison captures
+     * open a second session while the display session is live. Keep mutable resources and history separate
+     * so closing the comparison session does not interrupt the display.
+     */
     UpscalingSession open();
 }

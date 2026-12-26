@@ -272,9 +272,14 @@ public abstract class RenderSectionManager {
     /** Invalidates a reused terrain search when the same renderer changes view frustum mode. */
     public void prepareTerrainFrustumMode(Viewport viewport) {
         if (!this.renderListManager.hasSubmittedTerrainMode(viewport)) {
-            this.markGraphDirty();
-            this.shadowPassRanThisFrame = false;
+            this.invalidateVisibilitySearches();
         }
+    }
+
+    /** Forces a fresh search when a view changes rules and invalidates any search shared by the shadow pass. */
+    public final void invalidateVisibilitySearches() {
+        this.markGraphDirty();
+        this.shadowPassRanThisFrame = false;
     }
 
     /** Waits only for the terrain lists when the published lists use another frustum mode. */
@@ -1100,6 +1105,11 @@ public abstract class RenderSectionManager {
 
     public void finishAllGraphUpdates() {
         this.renderListManager.finishPreviousGraphUpdate();
+        this.finishShadowGraphUpdate();
+    }
+
+    /** Publishes shadow lists without replacing the lists the player view has already prepared. */
+    public final void finishShadowGraphUpdate() {
         if (this.shadowRenderListManager != null) {
             this.shadowRenderListManager.finishPreviousGraphUpdate();
         }

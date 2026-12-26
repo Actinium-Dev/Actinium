@@ -21,7 +21,7 @@ public class ShadowFastTesrIntegrationTest {
     @Test
     void runsTransformedDispatcherWithoutAClient(@TempDir Path directory) throws Exception {
         List<String> scenarios = List.of("dispatch-scope", "main-batch", "interrupted-main-batch", "ordinary-shadow", "already-building",
-            "mixed-model", "empty-batch", "callback-failure", "upload-failure", "nested-fast", "nested-ordinary",
+            "auxiliary-world-batch", "mixed-model", "empty-batch", "callback-failure", "upload-failure", "nested-fast", "nested-ordinary",
             "nested-callback-failure", "nested-upload-failure", "existing-batch", "nbt-ids", "provider",
             "buffer-reuse", "pending-id");
         Path mixin = Path.of(IClassMetadataProvider.class.getProtectionDomain().getCodeSource().getLocation().toURI());

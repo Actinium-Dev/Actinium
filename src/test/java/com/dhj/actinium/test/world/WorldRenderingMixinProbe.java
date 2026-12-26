@@ -67,6 +67,15 @@ public final class WorldRenderingMixinProbe {
     }
 
     private static void checkEntityRenderer(ClassNode target) {
+        MethodNode world = method(target, "renderWorld", "(FJ)V");
+        // The two stereo calls and the normal view share one lightmap and one mouse-over update.
+        String compare = "actinium$compareWorldViews";
+        assertCallOrder(world, "updateLightmap", "getMouseOver", compare, compare, compare);
+        assertFrameCallback(target, world, compare, "compare");
+        for (MethodInsnNode call : calls(world)) {
+            if (matches(call, compare)) assertCallOrder(operationBridge(target, call), "renderWorldPass");
+        }
+
         MethodNode entry = method(target, "renderWorldPass", "(IFJ)V");
         MethodNode iris = wrappedBody(target, entry, "actinium$projectionScope");
         MethodNode worldPass = wrappedBody(target, iris, "actinium$renderWorldPass");
