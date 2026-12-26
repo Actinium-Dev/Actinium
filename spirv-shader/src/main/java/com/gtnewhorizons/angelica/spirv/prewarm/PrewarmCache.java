@@ -29,19 +29,6 @@ public final class PrewarmCache<M> {
     public record Stage<M>(byte[] spirv, StageReflection reflection, M bindingMap, Set<String> boolUniforms,
                            Map<String, int[]> uniformDefaults, String source) {}
 
-    /** Keeps the disk format and binding map specific to the backend. */
-    public interface Store<M> {
-        /** Identifies the source, uniform layouts, toolchain and position mode used to compile a stage. */
-        ShaderDiskCache.Key prewarmKey(String source, int glShaderType, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass,
-                                      boolean positionChain);
-
-        /** Returns a decoded stage or null when the backend needs to compile it. */
-        Stage<M> load(ShaderDiskCache.Key key, int glShaderType);
-
-        /** Persists the compiled module together with its source and binding metadata. */
-        void save(ShaderDiskCache.Key key, Stage<M> stage);
-    }
-
     public record SourceKey(String source, int glShaderType, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass,
                             boolean precisePosition, boolean positionChain) {
         public SourceKey(String source, int glShaderType, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass,
@@ -56,9 +43,9 @@ public final class PrewarmCache<M> {
     private final BindingPolicy<M> policy;
     private final TransformOptions options;
     private final int defaultUboBinding;
-    private final Store<M> store;
+    private final StageStore<M> store;
 
-    public PrewarmCache(BindingPolicy<M> policy, TransformOptions options, int defaultUboBinding, Store<M> store) {
+    public PrewarmCache(BindingPolicy<M> policy, TransformOptions options, int defaultUboBinding, StageStore<M> store) {
         this.policy = policy;
         this.options = options;
         this.defaultUboBinding = defaultUboBinding;
@@ -76,14 +63,14 @@ public final class PrewarmCache<M> {
         }
     }
 
-    public void prewarm(String source, GLSLParser.Translation_unitContext bodyTree, int headerLen, int glShaderType,
-                        boolean positionChain) {
+    public void prewarm(String source, GLSLParser.Translation_unitContext bodyTree, int headerLen, int glShaderType) {
         final ShaderType shaderType = ShaderTransform.shaderTypeFor(glShaderType);
         if (!options.prewarmedStages().contains(shaderType)) return;
         final boolean reflected = options.reflectedStages().contains(shaderType);
 
         final PerFrameUniformBlock perFrame = GLSMHooks.perFrameUniformBlock;
         final PerFrameUniformBlock perPass = GLSMHooks.perPassUniformBlock;
+        final boolean positionChain = store.positionChain(glShaderType);
         final SourceKey key = new SourceKey(source, glShaderType, perFrame, perPass,
             shaderType == options.clipZStage() && options.clipZRemap() && BackendOptions.precisePosition(), positionChain);
         synchronized (cache) {

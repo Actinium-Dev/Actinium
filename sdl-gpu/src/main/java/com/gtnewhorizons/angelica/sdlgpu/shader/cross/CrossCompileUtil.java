@@ -1,7 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader.cross;
 
 import com.gtnewhorizons.angelica.glsm.debug.capture.ShaderCapture;
-import com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL43;
@@ -17,15 +16,7 @@ public final class CrossCompileUtil {
 
     public static final AtomicInteger SHADER_DUMP_COUNTER = new AtomicInteger();
 
-    private static final class SpvcId {
-        static final String VALUE = ShaderCacheIO.libraryId(Spvc.getLibrary());
-    }
-
     private CrossCompileUtil() {}
-
-    public static String spvcId() {
-        return SpvcId.VALUE;
-    }
 
     public static String stageSuffix(int glShaderType) {
         if (glShaderType == GL20.GL_VERTEX_SHADER) return "vert";

@@ -21,6 +21,15 @@ import java.util.List;
 import java.util.Map;
 
 public class ClearPassCreator {
+    public static Vector4f getClearColor(int buffer, PackRenderTargetDirectives.RenderTargetSettings settings) {
+        // A null color selects the current fog color.
+        return settings.getClearColor().orElseGet(() -> switch (buffer) {
+            case 0 -> null;
+            case 1 -> new Vector4f(1.0f);
+            default -> new Vector4f(0.0f);
+        });
+    }
+
 	public static ImmutableList<ClearPass> createClearPasses(RenderTargets renderTargets, boolean fullClear,
 															 PackRenderTargetDirectives renderTargetDirectives) {
 		final int maxDrawBuffers = GLSMQueries.glGetInteger(GL20.GL_MAX_DRAW_BUFFERS);
@@ -34,21 +43,9 @@ public class ClearPassCreator {
             PackRenderTargetDirectives.RenderTargetSettings settings = entry.getValue();
 
 			if (fullClear || settings.shouldClear()) {
-				Vector4f defaultClearColor;
-
-				if (buffer == 0) {
-					// colortex0 is cleared to the fog color (with 1.0 alpha) by default.
-					defaultClearColor = null;
-				} else if (buffer == 1) {
-					// colortex1 is cleared to solid white (with 1.0 alpha) by default.
-					defaultClearColor = new Vector4f(1.0f, 1.0f, 1.0f, 1.0f);
-				} else {
-					// all other buffers are cleared to solid black (with 0.0 alpha) by default.
-					defaultClearColor = new Vector4f(0.0f, 0.0f, 0.0f, 0.0f);
-				}
-
 				RenderTarget target = renderTargets.get(buffer);
-				Vector4f clearColor = settings.getClearColor().orElse(defaultClearColor);
+				if (target == null) continue;
+				Vector4f clearColor = getClearColor(buffer, settings);
                 clearByColor.computeIfAbsent(new Vector2i(target.getWidth(), target.getHeight()), size -> new Object2ObjectOpenHashMap<>()).computeIfAbsent(new ClearPassInformation(clearColor, target.getWidth(), target.getHeight()), color -> new IntArrayList()).add(buffer);
 			}
         }

@@ -6,6 +6,8 @@ repositories {
     mavenCentral()
 }
 
+sourceSets.test.java.srcDir rootProject.file('glsm/src/sharedTest/java')
+
 tasks.named('processResources') {
     // Early host checks register this backend explicitly; legacy CRL must never instantiate it through ServiceLoader.
     exclude 'META-INF/services/com.gtnewhorizons.angelica.glsm.backend.RenderBackend'

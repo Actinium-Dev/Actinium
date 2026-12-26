@@ -38,6 +38,7 @@ import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.STAGE_STORE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -157,8 +158,8 @@ class NativeCloudFacesTest {
             BackendOptions.latch(BackendOptions.configSdlGpu(), BackendOptions.configDriver(), BackendOptions.configGlVersion(), precise);
             ShaderDiskCache.configure(cache, "cloud-faces");
             final boolean positionChain = precise && SDLGPUGate.device().isVulkan();
-            final var key = prewarm ? ShaderManager.prewarmKey(vertex, GL20.GL_VERTEX_SHADER, null, null, positionChain)
-                : ShaderManager.transformDiskKey(vertex, GL20.GL_VERTEX_SHADER, null, null);
+            final var key = prewarm ? STAGE_STORE.prewarmKey(vertex, GL20.GL_VERTEX_SHADER, null, null, positionChain)
+                : STAGE_STORE.transformKey(vertex, GL20.GL_VERTEX_SHADER, null, null);
             assertNull(ShaderDiskCache.get(key));
             final ByteBuffer cold = draw(vertex, fragment, textured, prewarm, false);
             checkBounds(cold, label + "_cold");
@@ -176,15 +177,12 @@ class NativeCloudFacesTest {
     }
 
     private static void checkVertexCache(ShaderDiskCache.Key key, boolean prewarm, boolean positionChain) {
-        byte[] stage = ShaderDiskCache.get(key);
-        assertNotNull(stage, "Missing vertex cache entry");
         if (!prewarm) {
-            final var transform = ShaderStageSerializer.decodeTransform(stage);
-            assertNotNull(transform, "Invalid vertex transform");
-            stage = ShaderDiskCache.get(ShaderManager.stageKey(transform, GL20.GL_VERTEX_SHADER, positionChain));
-            assertNotNull(stage, "Missing compiled vertex stage");
+            final var transform = STAGE_STORE.loadTransform(key);
+            assertNotNull(transform, "Missing or invalid vertex transform");
+            key = STAGE_STORE.stageKey(transform, GL20.GL_VERTEX_SHADER, positionChain);
         }
-        assertNotNull(ShaderStageSerializer.decode(stage), "Invalid compiled vertex stage");
+        assertNotNull(STAGE_STORE.load(key, GL20.GL_VERTEX_SHADER), "Missing or invalid compiled vertex stage");
     }
 
     private static String source(String file, ShaderConstants constants) {

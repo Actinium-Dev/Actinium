@@ -178,6 +178,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 	private ImmutableList<ClearPass> clearPassesFull;
 	private ImmutableList<ClearPass> clearPasses;
+    private int clearPassTargetCount;
 	private ImmutableList<ClearPass> shadowClearPasses;
 	private ImmutableList<ClearPass> shadowClearPassesFull;
 
@@ -617,8 +618,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         }
 
 
-        this.clearPassesFull = ClearPassCreator.createClearPasses(renderTargets, true, programs.getPackDirectives().getRenderTargetDirectives());
-        this.clearPasses = ClearPassCreator.createClearPasses(renderTargets, false, programs.getPackDirectives().getRenderTargetDirectives());
+        createClearPasses();
 
         if (setup.length != 0) {
             clearRenderTargets(renderTargets, clearPassesFull, clearPasses, new Vector4f(1.0F),
@@ -2062,6 +2062,12 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         }
 	}
 
+    private void createClearPasses() {
+        clearPassesFull = ClearPassCreator.createClearPasses(renderTargets, true, packDirectives.getRenderTargetDirectives());
+        clearPasses = ClearPassCreator.createClearPasses(renderTargets, false, packDirectives.getRenderTargetDirectives());
+        clearPassTargetCount = renderTargets.getCreatedTargetCount();
+    }
+
     private void runSetupPrograms(RealtimeSettings settings) {
         if (setup.length == 0) return;
         try {
@@ -2107,12 +2113,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 			compositeRenderer.recalculateSizes();
 			finalPassRenderer.recalculateSwapPassSize();
 
-			this.clearPassesFull.forEach(clearPass -> renderTargets.destroyFramebuffer(clearPass.getFramebuffer()));
-			this.clearPasses.forEach(clearPass -> renderTargets.destroyFramebuffer(clearPass.getFramebuffer()));
-
-			this.clearPassesFull = ClearPassCreator.createClearPasses(renderTargets, true, packDirectives.getRenderTargetDirectives());
-			this.clearPasses = ClearPassCreator.createClearPasses(renderTargets, false, packDirectives.getRenderTargetDirectives());
-
 			for (GlImage image : customImages) {
 				image.updateNewSize(main.framebufferWidth, main.framebufferHeight);
 			}
@@ -2121,6 +2121,12 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 				ssboHolder.hasResizedScreen(main.framebufferWidth, main.framebufferHeight);
 			}
 		}
+
+        if (changed || renderTargets.getCreatedTargetCount() != clearPassTargetCount) {
+            clearPassesFull.forEach(pass -> renderTargets.destroyFramebuffer(pass.getFramebuffer()));
+            clearPasses.forEach(pass -> renderTargets.destroyFramebuffer(pass.getFramebuffer()));
+            createClearPasses();
+        }
 
         final Vector3d fogColor3 = GLStateManager.getFogColor();
         // Sildur's Vibrant Shaders needs opaque fog to avoid pink reflections.

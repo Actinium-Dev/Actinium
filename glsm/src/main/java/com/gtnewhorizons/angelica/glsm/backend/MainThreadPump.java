@@ -5,6 +5,7 @@ import org.apache.logging.log4j.Logger;
 
 import java.util.concurrent.Executor;
 import java.util.function.BooleanSupplier;
+import java.util.function.LongSupplier;
 
 /** Coordinates window event processing with an asynchronous presentation task on the window thread. */
 public final class MainThreadPump {
@@ -12,18 +13,21 @@ public final class MainThreadPump {
     private static final Logger LOGGER = LogManager.getLogger("MainThreadPump");
 
     private static final long PARK_MILLIS = 20L;
+    private static final long PUMP_INTERVAL_NANOS = 1_000_000L;
     private static final long STALL_WARN_NANOS = 5_000_000_000L;
 
     private final Executor mainExecutor;
     private final BooleanSupplier isMainThread;
     private final Runnable pumpBody;
     private final Runnable pollBody;
+    private final LongSupplier nanoTime;
     private final Runnable task = this::runPump;
     private final Object lock = new Object();
 
     private boolean done;
     private Throwable failure;
     private ClassLoader callerLoader;
+    private long nextPump;
 
     private boolean presentPumpPending;
     private boolean presentInFlight;
@@ -32,10 +36,17 @@ public final class MainThreadPump {
 
     /** Accepts the host window executor, its thread check, event pump, and calling-thread input poll. */
     public MainThreadPump(Executor mainExecutor, BooleanSupplier isMainThread, Runnable pumpBody, Runnable pollBody) {
+        this(mainExecutor, isMainThread, pumpBody, pollBody, System::nanoTime);
+    }
+
+    MainThreadPump(Executor mainExecutor, BooleanSupplier isMainThread, Runnable pumpBody, Runnable pollBody,
+                   LongSupplier nanoTime) {
         this.mainExecutor = mainExecutor;
         this.isMainThread = isMainThread;
         this.pumpBody = pumpBody;
         this.pollBody = pollBody;
+        this.nanoTime = nanoTime;
+        this.nextPump = nanoTime.getAsLong();
     }
 
     /** Waits for window event processing, then refreshes input on the calling thread. */
@@ -48,7 +59,7 @@ public final class MainThreadPump {
                 final Throwable t = presentFailure;
                 presentFailure = null;
                 if (t != null) throw asUnchecked(t);
-                if (!presentInFlight) runPumpOnMainThread();
+                if (!presentInFlight && nanoTime.getAsLong() - nextPump >= 0L) runPumpOnMainThread();
             }
         }
         pollBody.run();
@@ -64,6 +75,7 @@ public final class MainThreadPump {
         if (t != null) {
             throw asUnchecked(t);
         }
+        nextPump = nanoTime.getAsLong() + PUMP_INTERVAL_NANOS;
     }
 
     private boolean waiting(boolean presentPump) {

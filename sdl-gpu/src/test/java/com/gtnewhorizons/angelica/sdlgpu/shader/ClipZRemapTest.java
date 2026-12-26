@@ -4,8 +4,8 @@ import com.gtnewhorizons.angelica.glsm.backend.BackendOptions;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
 import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
-import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileUtil;
 import com.gtnewhorizons.angelica.sdlgpu.shader.msl.MslCrossCompile;
+import com.gtnewhorizons.angelica.spirv.prewarm.StorePayloads;
 import com.gtnewhorizons.angelica.spirv.reflect.StageVariable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -23,6 +23,7 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import static com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.STAGE_STORE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -99,11 +100,11 @@ class ClipZRemapTest {
             ShaderDiskCache.configure(directory, "clip-z");
             final var oldTransform = ShaderDiskCache.key("sdl-transform-v2").str(vertex).i(type).i(-1).i(-1);
             final var oldPrewarm = ShaderDiskCache.key("sdl-prewarm-v2").str(SpirvCompiler.toolchainId())
-                .str(CrossCompileUtil.spvcId()).str(vertex).i(type).i(-1).i(-1);
+                .str(StorePayloads.spvcId()).str(vertex).i(type).i(-1).i(-1);
             for (boolean precise : new boolean[]{true, false}) {
                 setPrecision(precise);
-                final var transform = ShaderManager.transformDiskKey(vertex, type, null, null);
-                final var prewarm = ShaderManager.prewarmKey(vertex, type, null, null, false);
+                final var transform = STAGE_STORE.transformKey(vertex, type, null, null);
+                final var prewarm = STAGE_STORE.prewarmKey(vertex, type, null, null, false);
                 assertNull(ShaderDiskCache.get(transform));
                 assertNull(ShaderDiskCache.get(prewarm));
 
@@ -117,12 +118,8 @@ class ClipZRemapTest {
                     shaders.deleteShader(shader);
                 }
                 ShaderManager.prewarmSpirv(vertex, type);
-                final byte[] runtimeBytes = ShaderDiskCache.get(transform);
-                final byte[] prewarmBytes = ShaderDiskCache.get(prewarm);
-                assertNotNull(runtimeBytes);
-                assertNotNull(prewarmBytes);
-                final var runtime = ShaderStageSerializer.decodeTransform(runtimeBytes);
-                final var stage = ShaderStageSerializer.decode(prewarmBytes);
+                final var runtime = STAGE_STORE.loadTransform(transform);
+                final var stage = STAGE_STORE.load(prewarm, type);
                 assertNotNull(runtime);
                 assertNotNull(stage);
                 assertEquals(runtime.source(), stage.source());

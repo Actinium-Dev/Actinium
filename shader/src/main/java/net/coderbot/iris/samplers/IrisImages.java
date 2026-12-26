@@ -27,7 +27,7 @@ public class IrisImages {
 
             final IntSupplier textureID = () -> renderTargets.getColorTexture(index, flipped.get());
 
-			final InternalTextureFormat internalFormat = renderTargets.get(i).getInternalFormat();
+			final InternalTextureFormat internalFormat = renderTargets.getOrCreate(index).getInternalFormat();
 
 			images.addTextureImage(textureID, internalFormat, name);
 		}

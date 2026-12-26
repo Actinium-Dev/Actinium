@@ -1,5 +1,6 @@
 package net.coderbot.iris.shadows;
 
+import com.gtnewhorizons.angelica.glsm.DeferredTextureBinding;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
@@ -13,8 +14,11 @@ import net.coderbot.iris.shaderpack.DispatchingDirectiveHolder;
 import net.coderbot.iris.shaderpack.PackDirectivesFixtures;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
 import org.mockito.MockMakers;
 
@@ -31,6 +35,41 @@ class ShadowTerrainSnapshotGLTest extends GLStateManagerIntegrationFixture {
     @BeforeAll
     static void initializeGlsm() {
         installDefaultGlsmConfig();
+    }
+
+    @ParameterizedTest(name = "forced redraw={0}, pending search={1}, dirty graph={2}")
+    @CsvSource({"true,false,false", "false,true,false", "false,false,true"})
+    void skipsCopiesUntilTerrainCanBeReused(boolean alwaysRelay, boolean searchPending, boolean graphDirty) {
+        var pipeline = mock(WorldRenderingPipeline.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        var targets = new ShadowRenderTargets(pipeline, SIZE, PackDirectivesFixtures.colortex0().getShadowDirectives());
+        int previousUnit = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+        try {
+            GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+            var live = targets.getDepthSourceFb();
+            fill(live, 0, 0.25);
+            for (int frame = 0; frame < 2; frame++) {
+                // A snapshot copy would consume the deferred material even if it restored the FBOs.
+                GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+                DeferredTextureBinding.defer(targets.get(0).getAltTexture());
+                assertFalse(targets.updateTerrainSnapshot(alwaysRelay, searchPending, graphDirty));
+                assertFalse(targets.isTerrainSnapshotValid());
+                assertThrows(IllegalStateException.class, targets::restoreTerrainSnapshot);
+                assertBindings(live, live, 0);
+
+                assertTrue(targets.updateTerrainSnapshot(false, false, false));
+                assertBindings(live, live, targets.get(0).getAltTexture());
+                fill(live, 1, 0.75);
+            }
+            fill(live, 0, 0.5);
+            targets.restoreTerrainSnapshot();
+            assertEquals(1, read(live, GL11.GL_RED));
+            assertEquals(0.75, read(live, GL11.GL_DEPTH_COMPONENT), 1.0E-4);
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        } finally {
+            DeferredTextureBinding.consumeNow();
+            destroy(targets);
+            GLSMTextures.glActiveTexture(previousUnit);
+        }
     }
 
     @Test
@@ -104,12 +143,16 @@ class ShadowTerrainSnapshotGLTest extends GLStateManagerIntegrationFixture {
                 assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
             }
         } finally {
-            GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
-            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
-            GLSMDepthStencilAlpha.glClearDepth(1.0);
-            GLSMBlend.glClearColor(0, 0, 0, 0);
-            targets.destroy();
+            destroy(targets);
         }
+    }
+
+    private static void destroy(ShadowRenderTargets targets) {
+        GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+        GLSMDepthStencilAlpha.glClearDepth(1.0);
+        GLSMBlend.glClearColor(0, 0, 0, 0);
+        targets.destroy();
     }
 
     private static void fill(GlFramebuffer framebuffer, float red, double depth) {

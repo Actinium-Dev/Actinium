@@ -252,7 +252,7 @@ public class FinalPassRenderer {
         int targetTexture;
 
         void refresh(RenderTargets targets) {
-            RenderTarget attachment = targets.get(target);
+            RenderTarget attachment = targets.getOrCreate(target);
             GlFramebuffer next = targets.createColorFramebuffer(IntSets.EMPTY_SET, new int[]{target});
             if (from != null) targets.destroyFramebuffer(from);
             from = next;
@@ -366,7 +366,8 @@ public class FinalPassRenderer {
             RenderSystem.bindImageTexture(i, 0, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
         }
         for (int i = 0; i < renderTargets.getRenderTargetCount(); i++) {
-            renderTargets.get(i).resetMinFilter();
+            RenderTarget target = renderTargets.get(i);
+            if (target != null) target.resetMinFilter();
         }
         for (int i = 0; i < SamplerLimits.get().getMaxTextureUnits(); i++) {
             GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + i);

@@ -69,18 +69,20 @@ public class IrisSamplers {
             final IntSupplier texture = () -> renderTargets.getColorTexture(index, flipped.get());
 
 			final String name = "colortex" + i;
+            final boolean used;
 
 			if (i < PackRenderTargetDirectives.LEGACY_RENDER_TARGETS.size()) {
 				final String legacyName = PackRenderTargetDirectives.LEGACY_RENDER_TARGETS.get(i);
 
 				if (i == 0 && isFullscreenPass) {
-					samplers.addDefaultSampler(texture, name, legacyName);
+					used = samplers.addDefaultSampler(texture, name, legacyName);
 				} else {
-					samplers.addDynamicSampler(texture, name, legacyName);
+					used = samplers.addDynamicSampler(texture, name, legacyName);
 				}
 			} else {
-				samplers.addDynamicSampler(texture, name);
+				used = samplers.addDynamicSampler(texture, name);
 			}
+            if (used) renderTargets.getOrCreate(index);
 		}
 
 		if (pipeline != null && DHCompat.isDistantHorizonsLoaded()) {

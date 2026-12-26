@@ -378,6 +378,7 @@ public class VintageRenderSectionManager extends RenderSectionManager {
             if (provider != null) {
                 provider.setRenderPassConfiguration(renderPassConfiguration);
             }
+            this.precompileDefaultPrograms();
         }
 
         private static @Nullable GpuTerrainCuller createCuller() {

@@ -3,6 +3,9 @@ package dhj.embeddedt.embeddium.impl.render.chunk;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.states.PixelStoreState;
+import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
+import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
+import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
 import dhj.embeddedt.embeddium.impl.gl.shader.GlProgram;
 import dhj.embeddedt.embeddium.impl.gl.shader.GlShader;
 import dhj.embeddedt.embeddium.impl.gl.shader.ShaderConstants;
@@ -13,9 +16,12 @@ import dhj.embeddedt.embeddium.impl.render.chunk.fog.FogService;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkFogMode;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderComponent;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderEnvironment;
+import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderInterface;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderOptions;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.DefaultChunkShaderInterface;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.parameters.AlphaCutoffParameter;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.sampling.AtlasEdgeMask;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.sampling.TerrainSampling;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkMeshFormats;
@@ -25,6 +31,7 @@ import dhj.embeddedt.embeddium.impl.texture.TexelSampling;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -33,15 +40,91 @@ import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class TerrainSamplingGLTest extends GLStateManagerIntegrationFixture {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void precompilesAndReusesDefaultTerrainProgramsOnlyWithoutAnActivePack(boolean packActive) {
+        installDefaultGlsmConfig();
+        GLStateManager.bindDisplayContext(new Object(), context);
+        var solid = TerrainRenderPass.builder().name("solid").vertexType(ChunkMeshFormats.VANILLA_LIKE)
+                .primitiveType(QuadPrimitiveType.TRIANGULATED).build();
+        var cutout = TerrainRenderPass.builder().name("cutout").vertexType(ChunkMeshFormats.VANILLA_LIKE)
+                .primitiveType(QuadPrimitiveType.TRIANGULATED).fragmentDiscard(true).build();
+        var solidMaterial = new Material(solid, AlphaCutoffParameter.ZERO, false);
+        var cutoutMaterial = new Material(cutout, AlphaCutoffParameter.ZERO, false);
+        var config = new RenderPassConfiguration<>(Map.of("solid", solidMaterial), Map.of("solid", List.of(solid)),
+                solidMaterial, cutoutMaterial, solidMaterial, solidMaterial, Map.of("cutout", cutoutMaterial));
+        var fog = new TestFog();
+        var previousProvider = ShaderProviderHolder.getProvider();
+        var provider = mock(ShaderProvider.class);
+        when(provider.isShadersEnabled()).thenReturn(packActive);
+        ShaderProviderHolder.setProvider(provider);
+
+        RenderDevice.enterManagedCode();
+        try (var commands = RenderDevice.INSTANCE.createCommandList()) {
+            var renderer = new PrecompileTestRenderer(config, fog);
+            try {
+                renderer.precompileDefaultPrograms();
+                if (packActive) {
+                    assertTrue(renderer.compiled.isEmpty());
+                    return;
+                }
+
+                assertEquals(2, renderer.compiled.size());
+                fog.mode = ChunkFogMode.SMOOTH;
+                for (var pass : List.of(solid, cutout)) {
+                    var warmed = renderer.compiled.get(new ChunkShaderOptions(List.of(ChunkFogMode.SMOOTH), pass));
+                    assertNotNull(warmed);
+                    renderer.begin(pass);
+                    try {
+                        assertSame(warmed, renderer.activeProgram);
+                    } finally {
+                        renderer.end(pass);
+                    }
+                }
+                assertEquals(2, renderer.compiled.size());
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            } finally {
+                renderer.delete(commands);
+            }
+        } finally {
+            RenderDevice.exitManagedCode();
+            ShaderProviderHolder.setProvider(previousProvider);
+        }
+    }
+
+    private static final class PrecompileTestRenderer extends DefaultChunkRenderer {
+        private final Map<ChunkShaderOptions, GlProgram<ChunkShaderInterface>> compiled = new HashMap<>();
+
+        private PrecompileTestRenderer(RenderPassConfiguration<?> configuration, FogService fog) {
+            super(RenderDevice.INSTANCE, configuration, fog);
+        }
+
+        @Override
+        protected GlProgram<ChunkShaderInterface> createShader(String path, ChunkShaderOptions options) {
+            var program = super.createShader(path, options);
+            this.compiled.put(options, program);
+            return program;
+        }
+
+        @Override
+        protected void configureShaderInterface(ChunkShaderInterface shader) {
+        }
+    }
+
     @ParameterizedTest
     @CsvSource({
             "NEAREST, true, false, 4", "NEAREST, true, true, 4",
@@ -499,6 +582,8 @@ class TerrainSamplingGLTest extends GLStateManagerIntegrationFixture {
     }
 
     private static final class TestFog implements FogService {
+        private ChunkFogMode mode = ChunkFogMode.NONE;
+
         @Override public float getFogEnd() { return 32.0f; }
         @Override public float getFogStart() { return 16.0f; }
         @Override public float getFogDensity() { return 0.0f; }
@@ -506,7 +591,7 @@ class TerrainSamplingGLTest extends GLStateManagerIntegrationFixture {
         @Override public float getFogCutoff() { return getFogEnd(); }
         @Override public float[] getFogColor() { return new float[] { 0, 0, 1, 1 }; }
         @Override public ChunkShaderComponent.Factory<?> getFogMode() {
-            return ChunkFogMode.NONE;
+            return this.mode;
         }
     }
 

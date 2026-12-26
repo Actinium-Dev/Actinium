@@ -8,6 +8,7 @@ import dhj.embeddedt.embeddium.impl.gl.shader.GlShader;
 import dhj.embeddedt.embeddium.impl.gl.shader.ShaderConstants;
 import dhj.embeddedt.embeddium.impl.gl.shader.ShaderType;
 import dhj.embeddedt.embeddium.impl.render.chunk.fog.FogService;
+import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkFogMode;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderBindingPoints;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderComponent;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderEnvironment;
@@ -110,6 +111,14 @@ public abstract class ShaderChunkRenderer implements ChunkRenderer {
         var componentFactories = new ObjectArrayList<ChunkShaderComponent.Factory<?>>(4);
         componentFactories.add(this.environment.fogService().getFogMode());
         return componentFactories;
+    }
+
+    protected final void precompileDefaultPrograms() {
+        if (!ShaderProviderHolder.isActive()) {
+            this.renderPassConfiguration.getAllKnownRenderPasses().forEach(pass ->
+                    this.compileProgram(new ChunkShaderOptions(List.of(ChunkFogMode.SMOOTH), pass,
+                            this.renderPassConfiguration.terrainSampling())));
+        }
     }
 
     protected void begin(TerrainRenderPass pass) {
