@@ -174,6 +174,8 @@ CPU 测试使用 Gradle 用户目录下的 `actinium-test-runs/<checkout SHA-256
 
 Outlands 管理窗口和输入，并提供与 lwjgl3ify 对应的创建、销毁、能力覆盖及共享 drawable 入口。Actinium 通过回调认领无 GL 窗口，显式 transformer 负责 SDL 专用的呈现与共享 drawable 生命周期。GLSM 继续持有每个 drawable 的逻辑状态，SDL 后端将其应用到自己的 frame/context。退出前必须等待执行中的 GPU 提交并释放窗口认领，再销毁宿主窗口。
 
+`ShaderManager` 链接顶点和片元程序时，会检查片元输入是否有对应的顶点输出。需要为缺失输入提供零值时，链接器为当前程序单独编译片元阶段，其他程序仍可使用原着色器。嵌套 uniform 的名称、类型和偏移来自 SPIR-V 反射。D3D12 交叉编译时，`HlslUniformLayout` 为嵌套结构体补齐 std140 与 HLSL 常量缓冲之间的对齐空隙，并同步调整成员索引。
+
 GLSM 在初始化时查询设备可用的原生裁剪平面数。少于八个时，固定管线与 Iris 的顶点、片元两阶段属性程序通过插值距离和片元舍弃实现裁剪。SDL Vulkan 在创建设备时协商原生裁剪能力。[裁剪状态与程序变体](mobileglues-clip-cull-distance.md)
 
 SDL 的同次 clear 复用一份 transfer 数据，同次顶点输入 rebind 共用已解析的 VBO native handle。像素上传将 unpack 与 swizzle 合并到一次转换。资源继续由 `ResourceManager` 持有，上传、copy pass 和 fence 回收沿现有 `FrameManager` 生命周期执行。

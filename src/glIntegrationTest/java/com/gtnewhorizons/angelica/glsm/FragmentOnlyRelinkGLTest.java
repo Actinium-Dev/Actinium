@@ -10,6 +10,36 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FragmentOnlyRelinkGLTest extends GLStateManagerIntegrationFixture {
     @Test
+    void generatedVertexStageMatchesStructArrayMembersAndInterfaceBlocks() {
+        installDefaultGlsmConfig();
+        GLStateManager.bindDisplayContext(new Object(), context);
+        GLStateManager.markSplashComplete("FragmentOnlyRelinkGLTest");
+        ShaderManager.enable();
+        int program = GLSMPrograms.glCreateProgram();
+        int fragment = GLSMPrograms.glCreateShader(GL20.GL_FRAGMENT_SHADER);
+        try {
+            GLSMPrograms.glShaderSource(fragment, """
+                #version 330 core
+                struct Pair { vec2 a; float b[2]; };
+                in Pair pair;
+                in Block { vec3 tint; flat int id; } block;
+                out vec4 color;
+                void main() { color = vec4(pair.a, pair.b[1], 0.0) + vec4(block.tint, float(block.id)); }
+                """);
+            GLSMPrograms.glCompileShader(fragment);
+            assertEquals(GL11.GL_TRUE, GLSMPrograms.glGetShaderi(fragment, GL20.GL_COMPILE_STATUS),
+                () -> GLSMPrograms.glGetShaderInfoLog(fragment));
+            GLSMPrograms.glAttachShader(program, fragment);
+            GLSMPrograms.glLinkProgram(program);
+            assertLinked(program);
+        } finally {
+            GLSMPrograms.glDeleteProgram(program);
+            GLSMPrograms.glDeleteShader(fragment);
+            ShaderManager.disable();
+        }
+    }
+
+    @Test
     void fragmentInputsChangeOnlyAfterRecompilation() {
         installDefaultGlsmConfig();
         GLStateManager.bindDisplayContext(new Object(), context);

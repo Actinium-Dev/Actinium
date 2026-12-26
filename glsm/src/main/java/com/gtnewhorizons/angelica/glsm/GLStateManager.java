@@ -4154,7 +4154,13 @@ public class GLStateManager {
 
         if (hasVertex || fragmentShader == 0) return 0;
 
-        final String vertSource = GLSMPrograms.passthroughVertexSource(fragmentShader);
+        final String vertSource;
+        try {
+            vertSource = GLSMPrograms.passthroughVertexSource(fragmentShader);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Could not generate a vertex shader for fragment-only program {}", program, e);
+            return 0;
+        }
 
         final int vertShader = RENDER_BACKEND.createShader(GL20.GL_VERTEX_SHADER);
         try {

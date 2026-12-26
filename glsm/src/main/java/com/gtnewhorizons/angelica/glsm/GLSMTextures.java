@@ -1099,11 +1099,11 @@ public final class GLSMTextures {
     public static void glClearTexImage(int texture, int level, int format, int type, ByteBuffer data) {
         DeferredTextureBinding.consume();
         rejectExitCapture();
-            recordGpuCommand(GpuCommandType.CLEAR_TEX_IMAGE, GpuCommandPhase.BEGIN, texture, level);
-            RENDER_BACKEND.clearTexImage(texture, level, format, type);
-            recordGpuCommand(GpuCommandType.CLEAR_TEX_IMAGE, GpuCommandPhase.END, texture, level);
-            gpuCheckpoint(GpuCommandType.CLEAR_TEX_IMAGE);
-        }
+        recordGpuCommand(GpuCommandType.CLEAR_TEX_IMAGE, GpuCommandPhase.BEGIN, texture, level);
+        RENDER_BACKEND.clearTexImage(texture, level, format, type, data);
+        recordGpuCommand(GpuCommandType.CLEAR_TEX_IMAGE, GpuCommandPhase.END, texture, level);
+        gpuCheckpoint(GpuCommandType.CLEAR_TEX_IMAGE);
+    }
 
     public static int glGenSamplers() { return RENDER_BACKEND.genSamplers(); }
 

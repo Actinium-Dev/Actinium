@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.sdlgpu.shader;
 
 import com.gtnewhorizons.angelica.sdlgpu.resource.TextureSamplerState;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import org.lwjgl.opengl.GL11;
@@ -9,6 +10,7 @@ import org.lwjgl.util.spvc.Spv;
 
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
+import java.util.ArrayList;
 import java.util.List;
 
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
@@ -22,8 +24,14 @@ public final class ComputeImageAccess {
     private static final int IMAGE_STORE = 16;
     private static final int NON_FINAL_STORE = 32;
 
-    /** A texel fetch and a storage descriptor currently refer to the same GL texture. */
-    public record Alias(int readBinding, int writeBinding, int writeMip) {}
+    /** Image bindings that must use one storage descriptor for this dispatch. */
+    public sealed interface Alias permits ReadAlias, SliceWrite {}
+
+    /** A texel fetch and a storage descriptor refer to the same GL texture. */
+    public record ReadAlias(int readBinding, int writeBinding, int writeMip) implements Alias {}
+
+    /** A 2D store addresses one plane of an image3D bound to the same mip. */
+    public record SliceWrite(int sliceBinding, int volumeBinding, int layer) implements Alias {}
 
     private final int[] access;
     private final int[] writeVariables;
@@ -260,8 +268,17 @@ public final class ComputeImageAccess {
         return access[writeBinding];
     }
 
-    /** Reads of the writable mip go through its live storage view, including reads after a shader barrier. */
+    /** Route aliased reads and stores through the live writable image. */
     ByteBuffer specialize(ByteBuffer module, List<Alias> aliases) {
+        final List<ReadAlias> reads = new ArrayList<>();
+        final var slices = new Int2ObjectOpenHashMap<SliceWrite>();
+        for (Alias alias : aliases) {
+            if (alias instanceof ReadAlias read) reads.add(read);
+            if (alias instanceof SliceWrite slice) slices.put(writeVariables[slice.sliceBinding()], slice);
+        }
+        final Int2IntOpenHashMap layerIds = new Int2IntOpenHashMap();
+        int intType = 0;
+        int coordType = 0;
         final IntBuffer w = module.asIntBuffer();
         final IntArrayList out = new IntArrayList(w.limit());
         for (int i = 0; i < 5; i++) out.add(w.get(i));
@@ -269,19 +286,57 @@ public final class ComputeImageAccess {
         for (int o = 5; o < w.limit(); o += w.get(o) >>> 16) {
             final int op = w.get(o) & 0xffff;
             final int n = w.get(o) >>> 16;
+            if (!slices.isEmpty()) {
+                if (op == Spv.SpvOpTypeInt && w.get(o + 2) == 32 && w.get(o + 3) == 1) intType = w.get(o + 1);
+                if (op == Spv.SpvOpTypeVector && w.get(o + 2) == intType && w.get(o + 3) == 3) coordType = w.get(o + 1);
+                if (op == Spv.SpvOpFunction && layerIds.isEmpty()) {
+                    if (coordType == 0) throw new IllegalArgumentException("Shared volume stores require ivec3 coordinates");
+                    for (SliceWrite slice : slices.values()) {
+                        if (layerIds.containsKey(slice.layer())) continue;
+                        layerIds.put(slice.layer(), next);
+                        out.add(4 << 16 | Spv.SpvOpConstant);
+                        out.add(intType);
+                        out.add(next++);
+                        out.add(slice.layer());
+                    }
+                }
+                if (op == Spv.SpvOpImageWrite) {
+                    final SliceWrite slice = slices.get(root[w.get(o + 1)]);
+                    if (slice != null) {
+                        final int volume = next++;
+                        final int coord = next++;
+                        out.add(4 << 16 | Spv.SpvOpLoad);
+                        out.add(imageTypes[slice.volumeBinding()]);
+                        out.add(volume);
+                        out.add(writeVariables[slice.volumeBinding()]);
+                        out.add(5 << 16 | Spv.SpvOpCompositeConstruct);
+                        out.add(coordType);
+                        out.add(coord);
+                        out.add(w.get(o + 2));
+                        out.add(layerIds.get(slice.layer()));
+                        out.add(w.get(o));
+                        out.add(volume);
+                        out.add(coord);
+                        for (int i = 3; i < n; i++) out.add(w.get(o + i));
+                        continue;
+                    }
+                }
+            }
             if (op == Spv.SpvOpDecorate && w.get(o + 2) == Spv.SpvDecorationNonReadable) {
                 final int id = w.get(o + 1);
-                if (aliases.stream().anyMatch(a -> writeVariables[a.writeBinding()] == id)) continue;
+                if (reads.stream().anyMatch(a -> writeVariables[a.writeBinding()] == id)) continue;
             }
             if (op == Spv.SpvOpFunctionCall) {
                 for (int i = 4; i < n; i++) {
-                    if (hasAlias(aliases, w.get(o + i))) throw new IllegalArgumentException(
+                    if (slices.containsKey(root[w.get(o + i)])) throw new IllegalArgumentException(
+                        "Cannot redirect overlapping slice stores through an image function argument");
+                    if (hasAlias(reads, w.get(o + i))) throw new IllegalArgumentException(
                         "Aliased sampler function argument may observe image writes during this dispatch; a live sampled view is required");
                 }
             }
             if (readsTexels(op)) {
                 final int source = w.get(o + 3);
-                if (hasAlias(aliases, source)) {
+                if (hasAlias(reads, source)) {
                     if (op != Spv.SpvOpImageFetch || n != 7 || w.get(o + 5) != Spv.SpvImageOperandsLodMask
                         || !constants.containsKey(w.get(o + 6))) {
                         throw new IllegalArgumentException("Aliased texture access (SPIR-V opcode " + op
@@ -290,7 +345,7 @@ public final class ComputeImageAccess {
                     final int binding = readBindings.get(root[source]);
                     final int mip = constants.get(w.get(o + 6));
                     boolean replaced = false;
-                    for (var a : aliases) {
+                    for (var a : reads) {
                         if (a.readBinding() != binding || a.writeMip() != mip) continue;
                         out.add(4 << 16 | Spv.SpvOpLoad);
                         out.add(imageTypes[a.writeBinding()]);
@@ -315,7 +370,7 @@ public final class ComputeImageAccess {
         return result;
     }
 
-    private boolean hasAlias(List<Alias> aliases, int value) {
+    private boolean hasAlias(List<ReadAlias> aliases, int value) {
         final int binding = readBindings.get(root[value]);
         for (var a : aliases) if (a.readBinding() == binding) return true;
         return false;

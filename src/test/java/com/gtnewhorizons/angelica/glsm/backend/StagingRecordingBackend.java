@@ -314,7 +314,7 @@ final class StagingRecordingBackend extends RenderBackend {
     @Override public void deleteSync(long sync) { throw new UnsupportedOperationException(); }
     @Override public void clearBufferSubData(int target, int internalFormat, long offset, long size, int format, int type, ByteBuffer data) { throw new UnsupportedOperationException(); }
     @Override public void clearBufferData(int target, int internalformat, int format, int type, ByteBuffer data) { throw new UnsupportedOperationException(); }
-    @Override public void clearTexImage(int texture, int level, int format, int type) { throw new UnsupportedOperationException(); }
+    @Override public void clearTexImage(int texture, int level, int format, int type, ByteBuffer data) { throw new UnsupportedOperationException(); }
     @Override public void bindImageTexture(int unit, int texture, int level, boolean layered, int layer, int access, int format) { throw new UnsupportedOperationException(); }
     @Override public void memoryBarrier(int barriers) { throw new UnsupportedOperationException(); }
     @Override public void copyImageSubData(int srcName, int srcTarget, int srcLevel, int srcX, int srcY, int srcZ, int dstName, int dstTarget, int dstLevel, int dstX, int dstY, int dstZ, int srcWidth, int srcHeight, int srcDepth) { throw new UnsupportedOperationException(); }

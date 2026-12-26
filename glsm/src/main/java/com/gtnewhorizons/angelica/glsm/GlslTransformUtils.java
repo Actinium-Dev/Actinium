@@ -225,6 +225,25 @@ public class GlslTransformUtils {
         }
     }
 
+    public static int declaredVersion(String source) {
+        final GLSLLexer lexer = quietLexer(source);
+        for (Token token = lexer.nextToken(); token.getType() != Token.EOF && token.getChannel() != Token.DEFAULT_CHANNEL; token = lexer.nextToken()) {
+            if (token.getType() == GLSLLexer.NUMBER) return Integer.parseInt(token.getText());
+        }
+        return 110;
+    }
+
+    /** Keeps the text of every conditional branch: the grammar never sees it, so do not rebuild this from parse trees. */
+    static String withoutDirectives(String source) {
+        final StringBuilder out = new StringBuilder(source);
+        final GLSLLexer lexer = quietLexer(source);
+        for (Token token = lexer.nextToken(); token.getType() != Token.EOF; token = lexer.nextToken()) {
+            if (token.getChannel() != GLSLLexer.DIRECTIVES || token.getType() == GLSLLexer.PROGRAM_TEXT) continue;
+            for (int i = token.getStartIndex(); i <= token.getStopIndex(); i++) out.setCharAt(i, ' ');
+        }
+        return out.toString();
+    }
+
     public static GLSLLexer quietLexer(String source) {
         final GLSLLexer lexer = new GLSLLexer(CharStreams.fromString(source));
         lexer.removeErrorListeners();

@@ -68,11 +68,13 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.LWJGLException;
 import org.lwjgl.opengl.Display;
 import org.lwjgl.opengl.DisplayEvents;
 import org.lwjgl.opengl.DisplayMode;
 import org.lwjgl.opengl.GL;
+import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL12C;
 import org.lwjgl.opengl.GL13C;
@@ -593,6 +595,137 @@ class GlesIntegrationTest {
         int location = GLSMPrograms.glGetUniformLocation(program, name);
         assertNotEquals(-1, location, name);
         return location;
+    }
+
+    @Test
+    void framebufferClearDecodesPackedFloatingPointRgbAtTheCurrentBufferPosition() {
+        clearTarget();
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            ByteBuffer pixel = stack.calloc(8).position(4);
+            pixel.putInt(4, (15 << 6) | (15 << 27));
+            GlesTextureClearFixture.clearRgbThroughFramebuffer(colorAttachment, GL30C.GL_UNSIGNED_INT_10F_11F_11F_REV, pixel);
+            assertEquals(0xff00ffff, readPixel(0, 0));
+            pixel.putInt(4, (16 << 27) | (256 << 9));
+            GlesTextureClearFixture.clearRgbThroughFramebuffer(colorAttachment, GL30C.GL_UNSIGNED_INT_5_9_9_9_REV, pixel);
+            assertEquals(0x00ff00ff, readPixel(0, 0));
+            assertEquals(4, pixel.position());
+        }
+    }
+
+    @Test
+    void clientIndicesRespectBufferPositionsAndRestoreTheElementBinding() {
+        final int program = linkedProgram("""
+            #version 330 core
+            out vec4 color;
+            void main() { color = vec4(0.0, 1.0, 0.0, 1.0); }
+            """);
+        final int vao = GLSMVertexInput.glGenVertexArrays();
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            GLSMVertexInput.glBindVertexArray(vao);
+            GLSMPrograms.glUseProgram(program);
+            for (int type : new int[] {GL11C.GL_UNSIGNED_BYTE, GL11C.GL_UNSIGNED_SHORT, GL11C.GL_UNSIGNED_INT}) {
+                clearTarget();
+                switch (type) {
+                    case GL11C.GL_UNSIGNED_BYTE -> GLSMDraws.glDrawElements(GL11C.GL_TRIANGLES,
+                        stack.bytes((byte) 1, (byte) 0, (byte) 1, (byte) 2).position(1));
+                    case GL11C.GL_UNSIGNED_SHORT -> GLSMDraws.glDrawElements(GL11C.GL_TRIANGLES,
+                        stack.shorts((short) 1, (short) 0, (short) 1, (short) 2).position(1));
+                    case GL11C.GL_UNSIGNED_INT -> GLSMDraws.glDrawElements(GL11C.GL_TRIANGLES, stack.ints(1, 0, 1, 2).position(1));
+                }
+                assertEquals(0x00ff00ff, readPixel(SIZE / 2, SIZE / 2));
+                assertEquals(0, GL11C.glGetInteger(GL15C.GL_ELEMENT_ARRAY_BUFFER_BINDING));
+                assertEquals(0, GLStateManager.getBoundEBO());
+            }
+        } finally {
+            GLSMVertexInput.glBindVertexArray(0);
+            GLSMVertexInput.glDeleteVertexArrays(vao);
+            GLSMPrograms.glUseProgram(0);
+            GLSMPrograms.glDeleteProgram(program);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void legacyProgramsUseThePrimaryTextureMatrix(boolean explicitVertex) {
+        clearTarget();
+        int fragment = GLSMPrograms.glCreateShader(GL20C.GL_FRAGMENT_SHADER);
+        int vertex = explicitVertex ? GLSMPrograms.glCreateShader(GL20C.GL_VERTEX_SHADER) : 0;
+        int program = GLSMPrograms.glCreateProgram();
+        GLSMMatrices.glMatrixMode(GL11.GL_TEXTURE);
+        GLSMMatrices.glPushMatrix();
+        try {
+            GLSMMatrices.glLoadIdentity();
+            GLSMMatrices.glTranslatef(1.0f, 0.0f, 0.0f);
+            GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
+            if (explicitVertex) {
+                GLSMPrograms.glShaderSource(vertex, """
+                    #version 120
+                    void main() {
+                        gl_Position = ftransform();
+                        gl_TexCoord[0] = gl_TextureMatrix[0] * gl_MultiTexCoord0;
+                    }
+                    """);
+                GLSMPrograms.glCompileShader(vertex);
+                assertEquals(GL11C.GL_TRUE, GLSMPrograms.glGetShaderi(vertex, GL20C.GL_COMPILE_STATUS),
+                    () -> GLSMPrograms.glGetShaderInfoLog(vertex));
+                GLSMPrograms.glAttachShader(program, vertex);
+            }
+            GLSMPrograms.glShaderSource(fragment, """
+                #version 120
+                void main() { gl_FragColor = vec4(step(1.5, gl_TexCoord[0].x), 0.0, 0.0, 1.0); }
+                """);
+            GLSMPrograms.glCompileShader(fragment);
+            GLSMPrograms.glAttachShader(program, fragment);
+            GLSMPrograms.glLinkProgram(program);
+            assertLinked(program);
+            GLSMPrograms.glUseProgram(program);
+            drawQuad(1, 1, 1);
+            assertEquals(BLACK, readPixel(SIZE / 4, SIZE / 2));
+            assertEquals(0xff0000ff, readPixel(3 * SIZE / 4, SIZE / 2));
+        } finally {
+            GLSMMatrices.glMatrixMode(GL11.GL_TEXTURE);
+            GLSMMatrices.glPopMatrix();
+            GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
+            GLSMPrograms.glUseProgram(0);
+            GLSMPrograms.glDeleteProgram(program);
+            GLSMPrograms.glDeleteShader(fragment);
+            if (explicitVertex) GLSMPrograms.glDeleteShader(vertex);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 70_000})
+    void fragmentOnlyProgramInitializesCustomInputs(int padding) {
+        clearTarget();
+        int fragment = GLSMPrograms.glCreateShader(GL20C.GL_FRAGMENT_SHADER);
+        int program = GLSMPrograms.glCreateProgram();
+        try {
+            GLSMPrograms.glShaderSource(fragment, "#version 330 core\n//" + "x".repeat(padding) + "\n" + """
+                struct Pair { vec2 a; float b; };
+                in vec4 own;
+                in Pair pair;
+                in float weights[2];
+                in Block { vec3 tint; flat int id; } block;
+                out vec4 color;
+                void main() {
+                    color = own + vec4(pair.a, pair.b, weights[1]) + vec4(block.tint, float(block.id))
+                        + vec4(0.2, 0.4, 0.6, 1.0);
+                }
+                """);
+            GLSMPrograms.glCompileShader(fragment);
+            assertEquals(GL11C.GL_TRUE, GLSMPrograms.glGetShaderi(fragment, GL20C.GL_COMPILE_STATUS),
+                () -> GLSMPrograms.glGetShaderInfoLog(fragment));
+            GLSMPrograms.glAttachShader(program, fragment);
+            GLSMPrograms.glLinkProgram(program);
+            assertLinked(program);
+            GLSMPrograms.glUseProgram(program);
+            drawQuad(1, 1, 1);
+            assertEquals(0x336699ff, readPixel(SIZE / 2, SIZE / 2));
+        } finally {
+            GLSMPrograms.glUseProgram(0);
+            GLSMPrograms.glDeleteProgram(program);
+            GLSMPrograms.glDeleteShader(fragment);
+        }
     }
 
     @Test

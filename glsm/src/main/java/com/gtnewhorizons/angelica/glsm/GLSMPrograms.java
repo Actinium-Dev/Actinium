@@ -42,7 +42,7 @@ import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACK
 public final class GLSMPrograms {
 
     // glShaderSource replaces the queryable text before it replaces the compiled fragment inputs.
-    private static final ConcurrentHashMap<Integer, String> compiledPassthroughVertices = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Integer, String> compiledFragmentSources = new ConcurrentHashMap<>();
 
     private GLSMPrograms() {}
 
@@ -142,8 +142,7 @@ public final class GLSMPrograms {
     public static void glShaderSource(int shader, CharSequence source) {
         rejectExitCapture();
         if (RENDER_BACKEND.getShaderi(shader, GL20.GL_COMPILE_STATUS) == GL11.GL_TRUE && isFragmentShader(shader)) {
-            compiledPassthroughVertices.computeIfAbsent(shader,
-                id -> CompatShaderTransformer.generatePassthroughVertexShader(glGetShaderSource(id)));
+            compiledFragmentSources.computeIfAbsent(shader, GLSMPrograms::glGetShaderSource);
         }
         String src = source.toString();
         if (RenderSystem.isGLES() && SpirvShaderTranslator.isGlslEs(src)) {
@@ -158,13 +157,13 @@ public final class GLSMPrograms {
     }
 
     static String passthroughVertexSource(int fragmentShader) {
-        String compiled = compiledPassthroughVertices.get(fragmentShader);
-        return compiled != null ? compiled : CompatShaderTransformer.generatePassthroughVertexShader(glGetShaderSource(fragmentShader));
+        String compiled = compiledFragmentSources.get(fragmentShader);
+        return CompatShaderTransformer.generatePassthroughVertexShader(compiled != null ? compiled : glGetShaderSource(fragmentShader));
     }
 
     private static void discardDeletedFragments() {
-        if (!compiledPassthroughVertices.isEmpty()) {
-            compiledPassthroughVertices.keySet().removeIf(shader -> !RENDER_BACKEND.isShader(shader));
+        if (!compiledFragmentSources.isEmpty()) {
+            compiledFragmentSources.keySet().removeIf(shader -> !RENDER_BACKEND.isShader(shader));
         }
     }
 
@@ -222,15 +221,15 @@ public final class GLSMPrograms {
     public static int glCreateShader(int type) {
         int shader = RENDER_BACKEND.createShader(type);
         // The last unbind of a deleted program can free an attached shader name.
-        compiledPassthroughVertices.remove(shader);
+        compiledFragmentSources.remove(shader);
         return shader;
     }
 
     public static void glCompileShader(int shader) {
         rejectExitCapture();
         RENDER_BACKEND.compileShader(shader);
-        if (compiledPassthroughVertices.containsKey(shader) && RENDER_BACKEND.getShaderi(shader, GL20.GL_COMPILE_STATUS) == GL11.GL_TRUE) {
-            compiledPassthroughVertices.remove(shader);
+        if (compiledFragmentSources.containsKey(shader) && RENDER_BACKEND.getShaderi(shader, GL20.GL_COMPILE_STATUS) == GL11.GL_TRUE) {
+            compiledFragmentSources.remove(shader);
         }
     }
 

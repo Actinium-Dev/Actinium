@@ -105,8 +105,13 @@ public final class DxbcCrossCompile {
             try {
                 final IntBuffer spirvWords = spirv.asIntBuffer();
                 final PointerBuffer pParsedIR = stack.pointers(0);
-                if (Spvc.spvc_context_parse_spirv(ctx, spirvWords, spirvWords.remaining(), pParsedIR) != Spvc.SPVC_SUCCESS) {
-                    throw CrossCompileUtil.spvcError(ctx, BACKEND, "parse_spirv");
+                final IntBuffer padded = HlslUniformLayout.pad(spirvWords);
+                try {
+                    if (Spvc.spvc_context_parse_spirv(ctx, padded, padded.remaining(), pParsedIR) != Spvc.SPVC_SUCCESS) {
+                        throw CrossCompileUtil.spvcError(ctx, BACKEND, "parse_spirv");
+                    }
+                } finally {
+                    if (padded != spirvWords) MemoryUtilities.memFree(padded);
                 }
 
                 final PointerBuffer pCompiler = stack.pointers(0);

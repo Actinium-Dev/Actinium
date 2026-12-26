@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.sdlgpu;
 
 import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackendCandidates;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
@@ -24,10 +25,12 @@ import org.lwjgl.sdl.SDLHints;
 import org.lwjgl.sdl.SDLInit;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @Tag("sdl-gpu-device")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -54,6 +57,194 @@ class NativeDepthMipmapTest {
         backend.shutdown();
         ClientRenderThread.bind(null);
         SDLInit.SDL_QuitSubSystem(SDLInit.SDL_INIT_VIDEO);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {GL14.GL_DEPTH_COMPONENT16, GL14.GL_DEPTH_COMPONENT24, GL30.GL_DEPTH_COMPONENT32F})
+    void clearsDepthFromFloatAndUnsignedShortWithoutConsumingThePixel(int internalFormat) {
+        backend.onFrameBegin();
+        int texture = backend.createTextures(TARGET);
+        try {
+            backend.textureStorage2D(texture, 1, internalFormat, 3, 1);
+            var data = BufferUtils.createByteBuffer(12).putFloat(4, 1f / 3f).putShort(8, (short) 0xc000);
+            var value = data.asReadOnlyBuffer().position(4).limit(8);
+            GLSMTextures.glClearTexImage(texture, 0, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, value);
+            assertEquals(4, value.position());
+            assertEquals(8, value.limit());
+            assertEquals(ByteOrder.BIG_ENDIAN, value.order());
+            assertDepth(texture, 1f / 3f, 1f / 3f, 1f / 3f);
+
+            value.limit(10).position(8);
+            backend.clearTexSubImage(texture, 0, 1, 0, 0, 1, 1, 1, GL11.GL_DEPTH_COMPONENT, GL11.GL_UNSIGNED_SHORT, value);
+            assertEquals(8, value.position());
+            assertEquals(10, value.limit());
+            assertDepth(texture, 1f / 3f, 49152f / 65535f, 1f / 3f);
+            backend.clearTexImage(texture, 0, GL11.GL_DEPTH_COMPONENT, GL11.GL_UNSIGNED_SHORT, value);
+            backend.clearTexSubImage(texture, 0, 1, 0, 0, 1, 1, 1, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, null);
+            assertDepth(texture, 49152f / 65535f, 0, 49152f / 65535f);
+            backend.clearTexImage(texture, 0, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, data.clear().putFloat(0, 1f));
+            assertDepth(texture, 1, 1, 1);
+            backend.clearTexImage(texture, 0, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, null);
+            assertDepth(texture, 0, 0, 0);
+        } finally {
+            backend.deleteTextures(texture);
+            backend.onFrameEnd();
+        }
+    }
+
+    private void assertDepth(int texture, float... expected) {
+        var result = BufferUtils.createByteBuffer(expected.length * Float.BYTES);
+        backend.getTextureImage(texture, 0, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, result);
+        assertEquals(GL11.GL_NO_ERROR, backend.getError());
+        for (int i = 0; i < expected.length; i++) assertEquals(expected[i], result.getFloat(i * Float.BYTES), 1e-7f, "pixel " + i);
+    }
+
+    @Test
+    void clearsDepthAfterAnUploadBeforeTheFirstFrame() {
+        int texture = backend.createTextures(TARGET);
+        try {
+            backend.textureStorage2D(texture, 1, GL30.GL_DEPTH_COMPONENT32F, 3, 1);
+            var pixels = BufferUtils.createByteBuffer(12).putFloat(.125f).putFloat(.125f).putFloat(.125f).flip();
+            backend.textureSubImage2D(texture, 0, 0, 0, 3, 1, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, pixels);
+            backend.clearTexImage(texture, 0, GL11.GL_DEPTH_COMPONENT, GL11.GL_UNSIGNED_SHORT, pixels.putShort(0, (short) 0xffff));
+            backend.clearTexSubImage(texture, 0, 1, 0, 0, 1, 1, 1, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, pixels.putFloat(0, .375f));
+            backend.onFrameBegin();
+            assertDepth(texture, 1, .375f, 1);
+        } finally {
+            backend.deleteTextures(texture);
+            backend.onFrameEnd();
+        }
+    }
+
+    @Test
+    void clearsOnlyTheSelectedDepthArrayLayersAndClampsToTheDepthRange() {
+        backend.onFrameBegin();
+        int texture = backend.createTextures(GL30.GL_TEXTURE_2D_ARRAY);
+        try {
+            backend.textureStorage3D(texture, 1, GL30.GL_DEPTH_COMPONENT32F, 2, 1, 3);
+            var pixel = BufferUtils.createByteBuffer(4);
+            backend.clearTexImage(texture, 0, GL11.GL_DEPTH_COMPONENT, GL11.GL_UNSIGNED_INT, pixel.putInt(0, 0xc0000000));
+            backend.clearTexSubImage(texture, 0, 0, 0, 1, 2, 1, 1, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, pixel.putFloat(0, 2f));
+            backend.clearTexSubImage(texture, 0, 0, 0, 1, 1, 1, 2, GL11.GL_DEPTH_COMPONENT, GL11.GL_SHORT, pixel.putShort(0, (short) -1));
+            assertDepth(texture, .75f, .75f, 0, 1, 0, .75f);
+            backend.clearTexImage(texture, 0, GL11.GL_DEPTH_COMPONENT, GL30.GL_HALF_FLOAT, pixel.putShort(0, Float.floatToFloat16(.625f)));
+            assertDepth(texture, .625f, .625f, .625f, .625f, .625f, .625f);
+        } finally {
+            backend.deleteTextures(texture);
+            backend.onFrameEnd();
+        }
+    }
+
+    @Test
+    void validatesDepthPixelsBeforeChangingThePendingFramebufferClear() {
+        backend.onFrameBegin();
+        int texture = backend.createTextures(TARGET);
+        int framebuffer = backend.genFramebuffers();
+        try {
+            backend.textureStorage2D(texture, 1, GL30.GL_DEPTH_COMPONENT32F, 3, 1);
+            backend.bindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
+            backend.drawBuffers(GL11.GL_NONE);
+            backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, TARGET, texture, 0);
+            backend.clearDepth(.5);
+            backend.clear(GL11.GL_DEPTH_BUFFER_BIT);
+            var pixel = BufferUtils.createByteBuffer(4).put(0, (byte) 128).position(1);
+            backend.clearTexImage(texture, 0, GL30.GL_DEPTH_STENCIL, GL11.GL_FLOAT, pixel);
+            backend.clearTexImage(texture, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixel);
+            assertEquals(GL11.GL_INVALID_ENUM, backend.getError());
+            assertEquals(GL11.GL_NO_ERROR, backend.getError());
+            backend.clearTexImage(texture, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixel);
+            assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+            assertThrows(IllegalArgumentException.class,
+                () -> backend.clearTexImage(texture, 0, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, pixel));
+            backend.clearTexSubImage(texture, 0, 1, 0, 0, 1, 1, 1, GL11.GL_DEPTH_COMPONENT, GL11.GL_UNSIGNED_BYTE,
+                pixel.position(0));
+            assertDepth(texture, .5f, 128f / 255f, .5f);
+        } finally {
+            backend.clearDepth(1);
+            backend.deleteFramebuffers(framebuffer);
+            backend.deleteTextures(texture);
+            backend.onFrameEnd();
+        }
+    }
+
+    @Test
+    void stencilOnlyClearsUseIndicesWithoutDepthNormalization() {
+        backend.onFrameBegin();
+        int texture = backend.createTextures(TARGET);
+        try {
+            backend.textureStorage2D(texture, 1, GL30.GL_STENCIL_INDEX8, 3, 1);
+            var value = BufferUtils.createByteBuffer(4);
+            backend.clearTexImage(texture, 0, GL11.GL_STENCIL_INDEX, GL11.GL_FLOAT, value.putFloat(0, 201f));
+            backend.clearTexSubImage(texture, 0, 1, 0, 0, 1, 1, 1, GL11.GL_STENCIL_INDEX, GL11.GL_UNSIGNED_SHORT,
+                value.putShort(0, (short) 0x12ab));
+            var result = BufferUtils.createByteBuffer(4);
+            backend.getTextureImage(texture, 0, GL11.GL_STENCIL_INDEX, GL11.GL_UNSIGNED_BYTE, result);
+            assertEquals(201, Byte.toUnsignedInt(result.get(0)));
+            assertEquals(0xab, Byte.toUnsignedInt(result.get(1)));
+            assertEquals(201, Byte.toUnsignedInt(result.get(2)));
+            assertEquals(GL11.GL_NO_ERROR, backend.getError());
+        } finally {
+            backend.deleteTextures(texture);
+            backend.onFrameEnd();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void partialPackedClearIgnoresFramebufferMasksAndRestoresScissor(int levels) {
+        backend.onFrameBegin();
+        int texture = backend.createTextures(TARGET);
+        try {
+            backend.textureStorage2D(texture, levels, GL30.GL_DEPTH24_STENCIL8, 3, 1);
+            var pixel = BufferUtils.createByteBuffer(4);
+            backend.clearTexImage(texture, 0, GL30.GL_DEPTH_STENCIL, GL30.GL_UNSIGNED_INT_24_8, pixel.putInt(0, 0xffffff27));
+            backend.enable(GL11.GL_SCISSOR_TEST);
+            backend.scissor(2, 0, 1, 1);
+            backend.stencilMask(0);
+            backend.depthMask(false);
+            backend.clearTexSubImage(texture, 0, 1, 0, 0, 1, 1, 1, GL30.GL_DEPTH_STENCIL, GL30.GL_UNSIGNED_INT_24_8,
+                pixel.putInt(0, 0x000000d9));
+            assertEquals(2, backend.getIntegerIndexed(GL11.GL_SCISSOR_BOX, 0));
+            var result = BufferUtils.createByteBuffer(3 * Integer.BYTES);
+            backend.getTextureImage(texture, 0, GL30.GL_DEPTH_STENCIL, GL30.GL_UNSIGNED_INT_24_8, result);
+            assertEquals(0xffffff27, result.getInt(0));
+            assertEquals(0x000000d9, result.getInt(4));
+            assertEquals(0xffffff27, result.getInt(8));
+        } finally {
+            backend.depthMask(true);
+            backend.stencilMask(0xff);
+            backend.disable(GL11.GL_SCISSOR_TEST);
+            backend.deleteTextures(texture);
+            backend.onFrameEnd();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {GL30.GL_DEPTH24_STENCIL8, GL30.GL_DEPTH32F_STENCIL8})
+    void clearsBothPackedAspectsAtTheSelectedMip(int internalFormat) {
+        backend.onFrameBegin();
+        int texture = backend.createTextures(TARGET);
+        int framebuffer = backend.genFramebuffers();
+        try {
+            backend.textureStorage2D(texture, 2, internalFormat, 16, 16);
+            backend.bindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
+            backend.drawBuffers(GL11.GL_NONE);
+            clear(texture, 0, .125f, 0x35);
+            var data = BufferUtils.createByteBuffer(16).putInt(4, 0xc00000e5).putFloat(8, .375f).putInt(12, 0xffffff92);
+            backend.clearTexImage(texture, 1, GL30.GL_DEPTH_STENCIL, GL30.GL_UNSIGNED_INT_24_8, data.position(4).limit(8));
+            assertLevel(texture, 1, 0xc00000 / 16777215f, 0xe5);
+            backend.clearTexImage(texture, 1, GL30.GL_DEPTH_STENCIL, GL30.GL_FLOAT_32_UNSIGNED_INT_24_8_REV,
+                data.limit(16).position(8));
+            assertEquals(8, data.position());
+            assertLevel(texture, 1, .375f, 0x92);
+            backend.clearTexImage(texture, 1, GL30.GL_DEPTH_STENCIL, GL30.GL_UNSIGNED_INT_24_8, null);
+            assertLevel(texture, 1, 0, 0);
+            assertLevel(texture, 0, .125f, 0x35);
+        } finally {
+            backend.deleteFramebuffers(framebuffer);
+            backend.deleteTextures(texture);
+            backend.onFrameEnd();
+        }
     }
 
     @ParameterizedTest

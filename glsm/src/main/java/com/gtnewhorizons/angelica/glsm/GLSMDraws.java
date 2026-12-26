@@ -169,18 +169,22 @@ public final class GLSMDraws {
         }
     }
 
-    private static boolean drawsConvertedClientElements(int mode, int count, int type, Buffer indices, long availableBytes) {
-        final GLContextState glCtx = ctx();
-        if (!ConvertedDraws.convertsClientElements(glCtx, mode, type)) return false;
-        if (ConvertedDraws.rejectsNegative(count)) return true;
-        if (glCtx.vaos.boundEBO != 0) {
+    private static boolean validateClientElements(int count, int type, Buffer indices, long availableBytes) {
+        if (ConvertedDraws.rejectsNegative(count)) return false;
+        if (!ConvertedDraws.isIndexType(type)) {
+            recordError(GL11.GL_INVALID_ENUM);
+        } else if (ctx().vaos.boundEBO != 0) {
             recordError(GL11.GL_INVALID_OPERATION);
         } else if (!indices.isDirect() || (long) count * GLTypes.sizeBytes(type) > availableBytes) {
             recordError(GL11.GL_INVALID_VALUE);
         } else {
-            ConvertedDraws.drawClientElements(glCtx, ConvertedDraws.DrawKind.PLAIN, mode, count, type, MemoryUtilities.memAddress(indices), 0, 1);
+            return true;
         }
-        return true;
+        return false;
+    }
+
+    private static void drawClientElements(int mode, int count, int type, Buffer indices) {
+        ConvertedDraws.drawClientElements(ctx(), ConvertedDraws.DrawKind.PLAIN, mode, count, type, MemoryUtilities.memAddress(indices), 0, 1);
     }
 
     private static boolean drawsConvertedElements(ConvertedDraws.DrawKind kind, int mode, int count, int type, long indices, int baseVertex, int primcount) {
@@ -259,6 +263,7 @@ public final class GLSMDraws {
     public static void glDrawElements(int mode, ByteBuffer indices) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
+        if (!validateClientElements(indices.remaining(), GL11.GL_UNSIGNED_BYTE, indices, indices.remaining())) return;
         BatchStateGuard.beforePhysicalDraw();
         drawCalls++;
         CommandRecorder savedRecorder = null;
@@ -291,8 +296,7 @@ public final class GLSMDraws {
                 GLSMDebug.logDrawElements("byte-buffer", mode, indices.remaining(), GL11.GL_UNSIGNED_BYTE, -1L);
             }
             recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, indices.remaining());
-            if (drawsConvertedClientElements(mode, indices.remaining(), GL11.GL_UNSIGNED_BYTE, indices, indices.remaining())) return;
-            RENDER_BACKEND.drawElements(mode, indices);
+            drawClientElements(mode, indices.remaining(), GL11.GL_UNSIGNED_BYTE, indices);
         } finally {
             if (savedRecorder != null) {
                 DisplayListManager.resumeRecording(savedRecorder);
@@ -303,6 +307,7 @@ public final class GLSMDraws {
     public static void glDrawElements(int mode, IntBuffer indices) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
+        if (!validateClientElements(indices.remaining(), GL11.GL_UNSIGNED_INT, indices, (long) indices.remaining() << 2)) return;
         BatchStateGuard.beforePhysicalDraw();
         drawCalls++;
         CommandRecorder savedRecorder = null;
@@ -335,8 +340,7 @@ public final class GLSMDraws {
                 GLSMDebug.logDrawElements("int-buffer", mode, indices.remaining(), GL11.GL_UNSIGNED_INT, -1L);
             }
             recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, indices.remaining());
-            if (drawsConvertedClientElements(mode, indices.remaining(), GL11.GL_UNSIGNED_INT, indices, (long) indices.remaining() << 2)) return;
-            RENDER_BACKEND.drawElements(mode, indices);
+            drawClientElements(mode, indices.remaining(), GL11.GL_UNSIGNED_INT, indices);
         } finally {
             if (savedRecorder != null) {
                 DisplayListManager.resumeRecording(savedRecorder);
@@ -347,6 +351,7 @@ public final class GLSMDraws {
     public static void glDrawElements(int mode, ShortBuffer indices) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
+        if (!validateClientElements(indices.remaining(), GL11.GL_UNSIGNED_SHORT, indices, (long) indices.remaining() << 1)) return;
         BatchStateGuard.beforePhysicalDraw();
         drawCalls++;
         CommandRecorder savedRecorder = null;
@@ -379,8 +384,7 @@ public final class GLSMDraws {
                 GLSMDebug.logDrawElements("short-buffer", mode, indices.remaining(), GL11.GL_UNSIGNED_SHORT, -1L);
             }
             recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, indices.remaining());
-            if (drawsConvertedClientElements(mode, indices.remaining(), GL11.GL_UNSIGNED_SHORT, indices, (long) indices.remaining() << 1)) return;
-            RENDER_BACKEND.drawElements(mode, indices);
+            drawClientElements(mode, indices.remaining(), GL11.GL_UNSIGNED_SHORT, indices);
         } finally {
             if (savedRecorder != null) {
                 DisplayListManager.resumeRecording(savedRecorder);
@@ -391,6 +395,7 @@ public final class GLSMDraws {
     public static void glDrawElements(int mode, int count, int type, ByteBuffer indices) {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
+        if (!validateClientElements(count, type, indices, indices.remaining())) return;
         BatchStateGuard.beforePhysicalDraw();
         drawCalls++;
         CommandRecorder savedRecorder = null;
@@ -423,8 +428,7 @@ public final class GLSMDraws {
                 GLSMDebug.logDrawElements("typed-byte-buffer", mode, count, type, -1L);
             }
             recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, count);
-            if (drawsConvertedClientElements(mode, count, type, indices, indices.remaining())) return;
-            RENDER_BACKEND.drawElements(mode, count, type, indices);
+            drawClientElements(mode, count, type, indices);
         } finally {
             if (savedRecorder != null) {
                 DisplayListManager.resumeRecording(savedRecorder);

@@ -50,6 +50,42 @@ class NativeColorMipChainTest extends MipSamplingFixture {
     }
 
     @Test
+    void oddDepthMipsSelectDistinctSourcePlanes() {
+        int volume = texture(GL12.GL_TEXTURE_3D);
+        int red = 0xff0000ff;
+        int green = 0xff00ff00;
+        int blue = 0xffff0000;
+        int white = 0xffffffff;
+        int black = 0xff000000;
+        backend.texImage3D(GL12.GL_TEXTURE_3D, 0, GL11.GL_RGBA8, 4, 4, 5, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE,
+            pixels(4, 4, red, green, blue, white, black));
+        backend.generateMipmap(GL12.GL_TEXTURE_3D);
+        assertSlices(volume, 1, 2, red, blue);
+        assertSlices(volume, 2, 1, red);
+        assertSlices(volume, 0, 4, red, green, blue, white, black);
+    }
+
+    @Test
+    void oddDepthMipsFilterWithinEachPlaneFromNonzeroBase() {
+        int volume = texture(GL12.GL_TEXTURE_3D);
+        backend.texStorage3D(GL12.GL_TEXTURE_3D, 5, GL11.GL_RGBA8, 8, 8, 18);
+        backend.texParameteri(GL12.GL_TEXTURE_3D, GL12.GL_TEXTURE_BASE_LEVEL, 1);
+        ByteBuffer source = BufferUtils.createByteBuffer(4 * 4 * 9 * Integer.BYTES);
+        for (int z = 0; z < 9; z++) {
+            for (int y = 0; y < 4; y++) {
+                for (int x = 0; x < 4; x++) {
+                    source.putInt(0xff000000 | z | (x % 2) * 0x8000 | (y % 2) * 0xc00000);
+                }
+            }
+        }
+        backend.texSubImage3D(GL12.GL_TEXTURE_3D, 1, 0, 0, 0, 4, 4, 9, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, source.flip());
+        backend.generateMipmap(GL12.GL_TEXTURE_3D);
+        assertSlices(volume, 2, 2, 0xff604000, 0xff604002, 0xff604004, 0xff604006);
+        assertSlices(volume, 3, 1, 0xff604000, 0xff604004);
+        assertSlices(volume, 4, 1, 0xff604000);
+    }
+
+    @Test
     void volumeMipsHalveDepthWhileArraysKeepEveryLayer() {
         int volume = texture(GL12.GL_TEXTURE_3D);
         backend.texParameteri(GL12.GL_TEXTURE_3D, GL14.GL_GENERATE_MIPMAP, GL11.GL_TRUE);

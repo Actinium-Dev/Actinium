@@ -197,7 +197,7 @@ public final class SpirvReflector {
                 if (Spvc.spvc_compiler_get_declared_struct_size(compiler, baseTypeHandle, pSize) == Spvc.SPVC_SUCCESS) {
                     uboSize = (int) pSize.get(0);
                 }
-                collectBlockMembers(compiler, ubo, baseTypeHandle, pOffset, pStride, pSize, uboMembers);
+                collectUniforms(compiler, ubo.base_type_id(), "", 0, pOffset, pStride, pSize, uboMembers);
             }
         }
 
@@ -311,6 +311,47 @@ public final class SpirvReflector {
             if (name != null && SamplerOverflow.isMoved(name)) unused.add(name);
         });
         return unused;
+    }
+
+    private static void collectUniforms(long compiler, int structId, String prefix, int offset,
+                                        IntBuffer pOffset, IntBuffer pStride, PointerBuffer pSize, List<UboMember> out) {
+        final long struct = Spvc.spvc_compiler_get_type_handle(compiler, structId);
+        final int members = Spvc.spvc_type_get_num_member_types(struct);
+        for (int i = 0; i < members; i++) {
+            final UboMember member = reflectMember(compiler, structId, struct, i, pOffset, pStride, pSize);
+            if (member == null) continue;
+            final long type = Spvc.spvc_compiler_get_type_handle(compiler, Spvc.spvc_type_get_member_type(struct, i));
+            final int dimensions = Spvc.spvc_type_get_num_array_dimensions(type);
+            final boolean nested = member.baseType() == Spvc.SPVC_BASETYPE_STRUCT;
+            if (!nested && dimensions < 2 && prefix.isEmpty()) {
+                out.add(member);
+                continue;
+            }
+
+            // SPIRV-Cross lists dimensions inside out. GL gives the innermost basic array consecutive locations.
+            final int first = nested ? 0 : 1;
+            int elements = 1;
+            for (int d = first; d < dimensions; d++) elements = Math.multiplyExact(elements, Spvc.spvc_type_get_array_dimension(type, d));
+            final int size = member.size() / elements;
+            for (int element = 0; element < elements; element++) {
+                final StringBuilder name = new StringBuilder(prefix).append(member.name());
+                int stride = elements;
+                for (int d = dimensions - 1; d >= first; d--) {
+                    final int length = Spvc.spvc_type_get_array_dimension(type, d);
+                    stride /= length;
+                    name.append('[').append(element / stride % length).append(']');
+                }
+                final int start = offset + member.offset() + element * size;
+                if (nested) {
+                    collectUniforms(compiler, Spvc.spvc_type_get_base_type_id(type), name.append('.').toString(), start,
+                        pOffset, pStride, pSize, out);
+                } else {
+                    final int length = dimensions == 0 ? 1 : Spvc.spvc_type_get_array_dimension(type, 0);
+                    out.add(new UboMember(name.toString(), start, size, dimensions == 0 ? 0 : size / length,
+                        member.vectorSize(), member.columns(), member.baseType(), length));
+                }
+            }
+        }
     }
 
     private static void collectBlockMembers(long compiler, SpvcReflectedResource block, long baseTypeHandle, IntBuffer pOffset, IntBuffer pStride, PointerBuffer pSize, List<UboMember> out) {

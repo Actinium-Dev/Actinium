@@ -37,6 +37,7 @@ import com.gtnewhorizons.angelica.spirv.link.ProgramLinker.UniformDeclarationCon
 import com.gtnewhorizons.angelica.spirv.link.StageProgram;
 import com.gtnewhorizons.angelica.spirv.link.UniformMemberInfo;
 import com.gtnewhorizons.angelica.spirv.link.UniformNames;
+import com.gtnewhorizons.angelica.spirv.link.UnwrittenInputs;
 import com.gtnewhorizons.angelica.spirv.patch.SpirvPatcher;
 import com.gtnewhorizons.angelica.spirv.prewarm.PrewarmCache;
 import com.gtnewhorizons.angelica.spirv.prewarm.PrewarmCache.SourceKey;
@@ -1630,24 +1631,23 @@ public final class ShaderManager {
             linkGeometryProgram(program, prog, vs, gs, fs);
             return;
         }
+        if (!prepareFragment(program, prog, vs, fs, stages.size() == 2)) return;
+        final StageReflection fragment = prog.fragment.reflection;
         try {
             ProgramLinker.applyUboMembers(prog, vs.reflection, ShaderType.VERTEX);
-            ProgramLinker.applyUboMembers(prog, fs.reflection, ShaderType.FRAGMENT);
+            ProgramLinker.applyUboMembers(prog, fragment, ShaderType.FRAGMENT);
             ProgramLinker.applyBlockMembers(prog, vs.reflection);
-            ProgramLinker.applyBlockMembers(prog, fs.reflection);
+            ProgramLinker.applyBlockMembers(prog, fragment);
         } catch (UniformDeclarationConflict conflict) {
             failUniformLink(program, prog, conflict);
             return;
         }
 
         prog.vertexSpirv = prog.vertex.spirv = copyBuffer(vs.spirv);
-        prog.fragmentSpirv = prog.fragment.spirv = copyBuffer(fs.spirv);
         prog.vertex.applyReflection(vs.reflection);
-        prog.fragment.applyReflection(fs.reflection);
         prog.vertexSource = vs.compiledSource.source();
-        prog.fragmentSource = fs.compiledSource.source();
         prog.vertexReflection = vs.reflection;
-        prog.maxFragOutputLocation = fs.reflection.maxOutputLocation();
+        prog.maxFragOutputLocation = fragment.maxOutputLocation();
         dumpLinkedSource(program, prog.vertexSource, prog.fragmentSource);
 
         ProgramLinker.linkVaryings(prog);
@@ -1665,7 +1665,6 @@ public final class ShaderManager {
         prog.vertexIntegerSamplers = IntegerSampledImages.bindings(prog.vertexSpirv);
         prog.fragmentIntegerSamplers = IntegerSampledImages.bindings(prog.fragmentSpirv);
         prog.vertexGraphicsBindingMap = vs.graphicsBindingMap;
-        prog.fragmentGraphicsBindingMap = fs.graphicsBindingMap;
         prog.vertexSamplerNames = prog.vertex.samplerNames;
         prog.fragmentSamplerNames = prog.fragment.samplerNames;
         prog.allSamplerNames.addAll(prog.vertexSamplerNames);
@@ -1673,7 +1672,7 @@ public final class ShaderManager {
         prog.allImageNames.clear();
         prog.hasReadMovedSamplers = false;
         ProgramLinker.applyStageImages(prog, vs.reflection, ShaderType.VERTEX);
-        ProgramLinker.applyStageImages(prog, fs.reflection, ShaderType.FRAGMENT);
+        ProgramLinker.applyStageImages(prog, fragment, ShaderType.FRAGMENT);
         prog.imageTextureUnits.clear();
         prog.boolUniforms.clear();
         prog.boolUniforms.addAll(vs.compiledSource.boolUniforms());
@@ -1698,9 +1697,9 @@ public final class ShaderManager {
         }
 
         ProgramLinker.registerExtraNames(prog, vs.reflection);
-        ProgramLinker.registerExtraNames(prog, fs.reflection);
+        ProgramLinker.registerExtraNames(prog, fragment);
 
-        ProgramLinker.registerSamplerLocations(prog, vs.reflection, fs.reflection);
+        ProgramLinker.registerSamplerLocations(prog, vs.reflection, fragment);
         for (final String name : prog.allImageNames) ProgramLinker.ensureLocation(prog, name);
         ProgramLinker.registerMovedSamplerLocations(prog, prog.vertexImageNames, prog.vertexMovedSamplerRead);
         ProgramLinker.registerMovedSamplerLocations(prog, prog.fragmentImageNames, prog.fragmentMovedSamplerRead);
@@ -1710,6 +1709,47 @@ public final class ShaderManager {
             || DxbcCrossCompile.requiresAdvancedTextures(prog.fragmentSpirv));
         prog.linked = true;
         prog.infoLog = "";
+    }
+
+    private static boolean prepareFragment(int program, ProgramObject prog, ShaderObject vs, ShaderObject fs, boolean vertexFeedsFragment) {
+        final Transformed fragment = fs.compiledSource;
+        try {
+            UnwrittenInputs.Resolution resolution = null;
+            if (vertexFeedsFragment && !UnwrittenInputs.everyNameMatches(vs.reflection, fs.reflection)) {
+                final int version = Math.max(GlslTransformUtils.declaredVersion(vs.compiledOriginalSource),
+                    GlslTransformUtils.declaredVersion(fs.compiledOriginalSource));
+                resolution = UnwrittenInputs.resolve(
+                    new UnwrittenInputs.Stage(vs.stage, vs.reflection, vs.compiledSource.source()),
+                    new UnwrittenInputs.Stage(fs.stage, fs.reflection, fragment.source()), version);
+            }
+            if (resolution == null) {
+                prog.fragmentSpirv = prog.fragment.spirv = copyBuffer(fs.spirv);
+                prog.fragment.applyReflection(fs.reflection);
+                prog.fragmentGraphicsBindingMap = fs.graphicsBindingMap;
+                prog.fragmentSource = fragment.source();
+                return true;
+            }
+            if (resolution.error() != null) {
+                prog.infoLog = resolution.error();
+                LOG.error("Program {}: {}", program, prog.infoLog);
+                return false;
+            }
+            LOG.warn("Program {}: fragment inputs {} have no matching output and read zero", program, resolution.zeroed());
+            final Transformed edited = new Transformed(resolution.source(), fragment.boolUniforms(),
+                fragment.uniformDefaults(), fragment.explicitVsInputs());
+            final CompiledStage stage = compileStage(edited, fs.stage.id, program, false);
+            if (stage.result().spirv() == null) throw new IllegalStateException(stage.result().error());
+            // The executable owns this binary. Other programs can still link the original shader.
+            prog.fragmentSpirv = prog.fragment.spirv = stage.result().spirv();
+            prog.fragment.applyReflection(stage.reflection());
+            prog.fragmentGraphicsBindingMap = stage.graphicsBindingMap();
+            prog.fragmentSource = edited.source();
+            return true;
+        } catch (UnsupportedOperationException | IllegalStateException failure) {
+            prog.infoLog = "Cannot set unwritten fragment inputs to zero: " + failure.getMessage();
+            LOG.error("Program {}: {}", program, prog.infoLog, failure);
+            return false;
+        }
     }
 
     private void linkGeometryProgram(int program, ProgramObject prog, ShaderObject vs, ShaderObject gs, ShaderObject fs) {

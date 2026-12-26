@@ -5,16 +5,76 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL30;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UINT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_B5G6R5_UNORM;
 
 class PixelUploadTest {
+    @Test
+    void packedIntegerUploadSwizzlesAndClampsWithoutNormalizing() {
+        try (PixelUploadWorkspace uploads = new PixelUploadWorkspace()) {
+            ByteBuffer source = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder());
+            source.putInt(0, 1 | (300 << 10) | (3 << 20) | (1 << 30));
+            ByteBuffer actual = uploads.prepare(GL30.GL_BGRA_INTEGER, GL12.GL_UNSIGNED_INT_2_10_10_10_REV,
+                SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UINT, source, 1, 1, null);
+            assertEquals(ByteBuffer.wrap(new byte[]{3, (byte) 255, 1, 1}), actual);
+        }
+    }
+
+    @Test
+    void packedNormalizedUploadUsesSourceFieldWidthsAndDestinationLayout() {
+        try (PixelUploadWorkspace uploads = new PixelUploadWorkspace()) {
+            ByteBuffer source = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder());
+            source.put(0, (byte) 0xe0).limit(1);
+            ByteBuffer actual = uploads.prepare(GL11.GL_RGB, GL12.GL_UNSIGNED_BYTE_3_3_2,
+                SDL_GPU_TEXTUREFORMAT_B5G6R5_UNORM, source, 1, 1, null);
+            assertEquals(0xf800, Short.toUnsignedInt(actual.getShort(0)));
+
+            source.clear().putShort(0, (short) 0xf05a).limit(2);
+            actual = uploads.prepare(GL11.GL_RGBA, GL12.GL_UNSIGNED_SHORT_4_4_4_4,
+                SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM, source, 1, 1, null);
+            assertEquals(1023 | (341 << 20) | (2 << 30), actual.getInt(0));
+        }
+    }
+
+    @Test
+    void matchingPackedUploadSwapsBytesAfterApplyingUnpackOffsets() {
+        try (PixelUploadWorkspace uploads = new PixelUploadWorkspace()) {
+            ByteOrder swapped = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN ? ByteOrder.BIG_ENDIAN : ByteOrder.LITTLE_ENDIAN;
+            ByteBuffer source = ByteBuffer.allocateDirect(25).order(swapped).position(5);
+            source.putInt(17, 0x40100203).putInt(21, 0x80503402);
+            ContextState.PixelStoreState store = new ContextState.PixelStoreState();
+            store.unpackRowLength = 2;
+            store.unpackSkipRows = 1;
+            store.unpackSkipPixels = 1;
+            store.unpackSwapBytes = true;
+            ByteBuffer actual = uploads.prepare(GL11.GL_RGBA, GL12.GL_UNSIGNED_INT_2_10_10_10_REV,
+                SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM, source, 1, 1, store);
+            assertEquals(0x40100203, actual.getInt(0));
+            assertEquals(5, source.position());
+            assertEquals(25, source.limit());
+        }
+    }
+
+    @Test
+    void floatAlphaUploadFillsRgbWithOne() {
+        try (PixelUploadWorkspace uploads = new PixelUploadWorkspace()) {
+            ByteBuffer source = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()).putFloat(0, 0.2f);
+            ByteBuffer actual = uploads.prepare(GL11.GL_ALPHA, GL11.GL_FLOAT,
+                SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, source, 1, 1, null);
+            assertEquals(ByteBuffer.wrap(new byte[]{-1, -1, -1, 51}), actual);
+        }
+    }
+
     @Test
     void fusedUnpackMatchesSeparateUnpackAndConversionAcrossRowsAndSlices() {
         final int[] formats = {GL11.GL_RGBA, GL12.GL_BGRA, GL11.GL_ALPHA, GL11.GL_LUMINANCE, GL11.GL_LUMINANCE_ALPHA};
