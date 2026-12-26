@@ -343,12 +343,13 @@ public class Iris {
                     idleCheckScheduled = false;
 
                     TransformPatcher.clearCache();
-                    final ShaderTransformPostProcessor processor = GLSMHooks.postTransformProcessor;
-                    if (processor != null || RenderSystem.isGLES()) {
+                    final boolean spirv = RenderSystem.requiresSpirvShaders();
+                    if (spirv || RenderSystem.isGLES()) {
                         GlslVulkanPreprocess.clearCache();
                         SpirvCompiler.clearCache();
                     }
-                    if (processor != null) processor.clearCache();
+                    final ShaderTransformPostProcessor processor = GLSMHooks.postTransformProcessor;
+                    if (spirv && processor != null) processor.clearCache();
                 } else {
                     final long remainingSeconds = Math.max(1, IDLE_TIMEOUT_SECONDS - idleSeconds + 1);
                     scheduleIdleCheck(remainingSeconds);

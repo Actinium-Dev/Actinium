@@ -6,6 +6,8 @@ import com.gtnewhorizons.angelica.spirv.util.MemoryAccess;
 import java.nio.ByteBuffer;
 
 public final class Hashing {
+    private static final long ARRAY_HASH_SEED = 0x9E3779B97F4A7C15L;
+
     private Hashing() {}
 
     public static long fmix64(long h, long k) {
@@ -41,6 +43,22 @@ public final class Hashing {
         h *= 0xFF51AFD7ED558CCDL;
         h ^= h >>> 33;
         return h;
+    }
+
+    public static long uniformValue(float[] data) {
+        return switch (data.length) {
+            case 1 -> Float.floatToRawIntBits(data[0]) & 0xFFFFFFFFL;
+            case 2 -> packHiLo(Float.floatToRawIntBits(data[1]), Float.floatToRawIntBits(data[0]));
+            default -> hashFloats(data);
+        };
+    }
+
+    public static long emptyUniformArray(int length) {
+        return fmix64(ARRAY_HASH_SEED, length);
+    }
+
+    public static long arrayHashTerm(int index, int bits) {
+        return bits == 0 ? 0L : fmix64(ARRAY_HASH_SEED, packHiLo(index, bits));
     }
 
     public static long hashFloats(float[] data) {

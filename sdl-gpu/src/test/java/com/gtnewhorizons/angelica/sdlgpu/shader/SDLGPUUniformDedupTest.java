@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineApplier;
@@ -14,15 +15,20 @@ import com.gtnewhorizons.angelica.spirv.transform.PerFrameBlockInjector;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL32;
 import org.lwjgl.util.spvc.Spvc;
 
 import java.nio.FloatBuffer;
+import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -205,6 +211,149 @@ class SDLGPUUniformDedupTest {
         } finally {
             st.releaseUniformStaging(array);
             st.releaseUniformStaging(scalar);
+            block.free();
+        }
+    }
+
+    @Test
+    void defaultsReachBothLayoutsAndRelinkingUsesTheLastCompilation(@TempDir Path directory) {
+        final var manager = new ShaderManager(new Device());
+        manager.setUniformReleaseListener(st::releaseUniformStaging);
+        final int program = manager.createProgram();
+        final int vertex = manager.createShader(GL20.GL_VERTEX_SHADER);
+        final int fragment = manager.createShader(GL20.GL_FRAGMENT_SHADER);
+        final String vertexSource = """
+            #version 460 core
+            layout(location=3) in vec4 position;
+            uniform float gain = %s;
+            void main() { gl_Position = position * gain; }
+            """;
+        final String first = vertexSource.formatted("2.0");
+        final String second = vertexSource.formatted("3.0");
+        final String fragmentSource = """
+            #version 460 core
+            uniform vec4 offset;
+            uniform float gain;
+            out vec4 color;
+            void main() { color = offset + vec4(gain); }
+            """;
+        manager.attachShader(program, vertex);
+        manager.attachShader(program, fragment);
+        ShaderManager.clearPrewarmCache();
+        try {
+            ShaderDiskCache.configure(directory, "uniform-defaults");
+            compile(manager, vertex, first);
+            compile(manager, fragment, fragmentSource);
+            assertGain(manager, program, 2f);
+            final var transform = ShaderStageSerializer.decodeTransform(ShaderDiskCache.get(
+                ShaderManager.transformDiskKey(first, GL20.GL_VERTEX_SHADER, null, null)));
+            assertNotNull(transform);
+            assertArrayEquals(new int[]{Float.floatToRawIntBits(2f)}, transform.uniformDefaults().get("gain"));
+            assertTrue(transform.explicitVsInputs().contains("position"));
+
+            manager.shaderSource(vertex, second);
+            assertGain(manager, program, 2f);
+            manager.compileShader(vertex);
+            assertGain(manager, program, 3f);
+            ShaderManager.clearPrewarmCache();
+            compile(manager, vertex, first);
+            assertGain(manager, program, 2f);
+
+            ShaderManager.prewarmSpirv(second, GL20.GL_VERTEX_SHADER);
+            final var cached = ShaderStageSerializer.decode(ShaderDiskCache.get(
+                ShaderManager.prewarmKey(second, GL20.GL_VERTEX_SHADER, null, null)));
+            assertNotNull(cached);
+            assertArrayEquals(new int[]{Float.floatToRawIntBits(3f)}, cached.uniformDefaults().get("gain"));
+            ShaderManager.clearPrewarmCache();
+            ShaderManager.prewarmSpirv(second, GL20.GL_VERTEX_SHADER);
+            manager.shaderSource(vertex, second);
+            assertGain(manager, program, 2f);
+            manager.compileShader(vertex);
+            assertGain(manager, program, 3f);
+        } finally {
+            manager.shutdown();
+            ShaderManager.clearPrewarmCache();
+            ShaderDiskCache.resetForTesting();
+        }
+    }
+
+    private void assertGain(ShaderManager manager, int id, float expected) {
+        manager.linkProgram(id);
+        assertTrue(manager.isLinked(id), manager.getProgramInfoLog(id));
+        final var program = manager.getProgram(id);
+        st.boundProgramObj = program;
+        final int slot = manager.getUniformLocation(id, "gain");
+        assertTrue(slot >= 0);
+        final var staging = st.uniformStaging(program);
+        assertEquals(expected, staging.vsUniformFb.get(program.vsInfoBySlot[slot].offset() / Float.BYTES));
+        assertEquals(expected, staging.fsUniformFb.get(program.fsInfoBySlot[slot].offset() / Float.BYTES));
+        final long hash = staging.uniformValueHashBySlot[slot];
+        final float[] value = applier.reuseOrAlloc(st, slot, 1);
+        value[0] = 0f;
+        applier.putUniform(st, slot, value);
+        assertEquals(0f, staging.vsUniformFb.get(program.vsInfoBySlot[slot].offset() / Float.BYTES));
+        applier.putUniform(st, slot, new float[]{expected});
+        assertEquals(hash, staging.uniformValueHashBySlot[slot]);
+    }
+
+    @Test
+    void differentInitializersRejectFragmentAndGeometryStages() {
+        final var manager = new ShaderManager(new Device());
+        final int program = manager.createProgram();
+        final int vertex = manager.createShader(GL20.GL_VERTEX_SHADER);
+        final int fragment = manager.createShader(GL20.GL_FRAGMENT_SHADER);
+        final int geometry = manager.createShader(GL32.GL_GEOMETRY_SHADER);
+        final String fragmentSource = """
+            #version 460 core
+            uniform float gain = %s;
+            out vec4 color;
+            void main() { color = vec4(gain); }
+            """;
+        final String error = "Initializers for uniform 'gain' have differing values";
+        try {
+            compile(manager, vertex, """
+                #version 460 core
+                uniform float gain = 1.0;
+                void main() { gl_Position = vec4(gain); }
+                """);
+            compile(manager, fragment, fragmentSource.formatted("2.0"));
+            manager.attachShader(program, vertex);
+            manager.attachShader(program, fragment);
+            manager.linkProgram(program);
+            assertFalse(manager.isLinked(program));
+            assertEquals(error, manager.getProgramInfoLog(program));
+            compile(manager, fragment, fragmentSource.formatted("1.0"));
+            manager.linkProgram(program);
+            assertTrue(manager.isLinked(program), manager.getProgramInfoLog(program));
+            compile(manager, geometry, """
+                #version 460 core
+                layout(points) in;
+                layout(points, max_vertices=1) out;
+                uniform float gain = 3.0;
+                void main() { gl_Position = gl_in[0].gl_Position * gain; EmitVertex(); }
+                """);
+            manager.attachShader(program, geometry);
+            manager.linkProgram(program);
+            assertFalse(manager.isLinked(program));
+            assertEquals(error, manager.getProgramInfoLog(program));
+        } finally {
+            manager.shutdown();
+        }
+    }
+
+    @Test
+    void initializerDoesNotSuppressTheFirstWriteToASharedBlock() {
+        var shared = programWithSharedMember(new UboMember(
+            "gain", 0, 4, 0, 1, 1, Spvc.SPVC_BASETYPE_FP32, 1));
+        shared.uniformDefaults = Map.of("gain", new int[]{Float.floatToRawIntBits(2f)});
+        st.boundProgramObj = shared;
+        final var block = st.uniformBlocks[PerFrameBlockInjector.BLOCK_PER_PASS];
+        try {
+            assertNull(st.uniformStaging(shared).uniformDataBySlot[0]);
+            applier.putUniform(st, 0, new float[]{2f});
+            assertEquals(2f, block.fb.get(0));
+        } finally {
+            st.releaseUniformStaging(shared);
             block.free();
         }
     }

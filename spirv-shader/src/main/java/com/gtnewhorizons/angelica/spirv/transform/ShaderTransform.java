@@ -16,6 +16,7 @@ import org.lwjgl.util.shaderc.Shaderc;
 import org.taumc.glsl.grammar.GLSLParser;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 public final class ShaderTransform {
@@ -35,12 +36,17 @@ public final class ShaderTransform {
         return glShaderType == GL20.GL_VERTEX_SHADER || glShaderType == GL20.GL_FRAGMENT_SHADER;
     }
 
-    public record Transformed(String source, Set<String> boolUniforms, Set<String> explicitVsInputs) {}
+    public record Transformed(String source, Set<String> boolUniforms, Map<String, int[]> uniformDefaults,
+                              Set<String> explicitVsInputs) {
+        private Transformed(String source, GlslVulkanPreprocess.Metadata metadata) {
+            this(source, metadata.boolUniforms(), metadata.uniformDefaults(), metadata.explicitVsInputs());
+        }
+    }
 
     public static Transformed applyPrewarmTransformsFull(TransformOptions options, String source, int glShaderType,
                                                         PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass) {
         final Transformed result = transformOrNull(options, source, glShaderType, "prewarm", perFrame, perPass);
-        return result != null ? result : new Transformed(source, Set.of(), Set.of());
+        return result != null ? result : new Transformed(source, Set.of(), Map.of(), Set.of());
     }
 
     public static Transformed applyPrewarmTransformsFull(TransformOptions options, String source,
@@ -92,17 +98,17 @@ public final class ShaderTransform {
         }
         if (headerLen == 0) {
             if (movedSamplers && !meta.needsSamplerless()) GlslVulkanPreprocess.addSamplerlessExtension(index, edits);
-            return new Transformed(GlslVulkanPreprocess.applyEdits(source, edits), meta.boolUniforms(), meta.explicitVsInputs());
+            return new Transformed(GlslVulkanPreprocess.applyEdits(source, edits), meta);
         }
         final boolean needsSamplerless = meta.needsSamplerless() || movedSamplers;
         if (edits.isEmpty() && !needsSamplerless) {
-            return new Transformed(source, meta.boolUniforms(), meta.explicitVsInputs());
+            return new Transformed(source, meta);
         }
         String header = source.substring(0, headerLen);
         if (needsSamplerless) {
             final int nl = header.indexOf('\n');
             header = header.substring(0, nl) + "\n" + GlslVulkanPreprocess.SAMPLERLESS_EXTENSION + header.substring(nl);
         }
-        return new Transformed(header + GlslVulkanPreprocess.applyEdits(body, edits), meta.boolUniforms(), meta.explicitVsInputs());
+        return new Transformed(header + GlslVulkanPreprocess.applyEdits(body, edits), meta);
     }
 }

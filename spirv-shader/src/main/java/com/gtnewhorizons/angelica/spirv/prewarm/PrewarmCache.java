@@ -19,15 +19,18 @@ import org.lwjgl.opengl.GL43;
 import org.taumc.glsl.grammar.GLSLParser;
 
 import java.nio.ByteBuffer;
+import java.util.Map;
 import java.util.Set;
 
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 
 public final class PrewarmCache<M> {
 
-    public record Stage<M>(byte[] spirv, StageReflection reflection, M bindingMap, Set<String> boolUniforms, String source) {}
+    public record Stage<M>(byte[] spirv, StageReflection reflection, M bindingMap, Set<String> boolUniforms,
+                           Map<String, int[]> uniformDefaults, String source) {}
 
-    public record Hit<M>(ByteBuffer spirv, StageReflection reflection, M bindingMap, Set<String> boolUniforms, String transformedSource) {}
+    public record Hit<M>(ByteBuffer spirv, StageReflection reflection, M bindingMap, Set<String> boolUniforms,
+                         Map<String, int[]> uniformDefaults, String transformedSource) {}
 
     /** Keeps the disk format and binding map specific to the backend. */
     public interface Store<M> {
@@ -67,15 +70,15 @@ public final class PrewarmCache<M> {
         synchronized (cache) { cache.clear(); }
     }
 
-    public Hit<M> lookup(String source, int glShaderType) {
-        final SourceKey key = new SourceKey(source, glShaderType, GLSMHooks.perFrameUniformBlock, GLSMHooks.perPassUniformBlock);
+    public Hit<M> lookup(SourceKey key) {
         final Stage<M> stage;
         synchronized (cache) {
             stage = cache.getAndMoveToFirst(key);
         }
         if (stage == null) return null;
         // Each link patches its own SPIR-V locations in place.
-        return new Hit<>(ShaderCacheIO.toNative(stage.spirv()), stage.reflection(), stage.bindingMap(), stage.boolUniforms(), stage.source());
+        return new Hit<>(ShaderCacheIO.toNative(stage.spirv()), stage.reflection(), stage.bindingMap(),
+            stage.boolUniforms(), stage.uniformDefaults(), stage.source());
     }
 
     public void prewarm(String source, GLSLParser.Translation_unitContext bodyTree, int headerLen, int glShaderType) {
@@ -94,7 +97,7 @@ public final class PrewarmCache<M> {
             final Stage<M> cached = store.load(diskKey, glShaderType);
             if (cached != null) {
                 final Stage<M> stage = graphics ? cached : new Stage<>(cached.spirv(), StageReflection.EMPTY, policy.emptyMap(),
-                    cached.boolUniforms(), cached.source());
+                    cached.boolUniforms(), cached.uniformDefaults(), cached.source());
                 ShaderCacheIO.lruPut(cache, key, stage, PREWARM_CACHE_MAX);
                 return;
             }
@@ -114,7 +117,7 @@ public final class PrewarmCache<M> {
                 ? SpirvReflector.reflect(spirv, glShaderType == GL20.GL_VERTEX_SHADER, defaultUboBinding, transformed.explicitVsInputs())
                 : StageReflection.EMPTY;
             final Stage<M> stage = new Stage<>(ShaderCacheIO.toHeap(spirv), reflection, bindingMap,
-                transformed.boolUniforms(), transformed.source());
+                transformed.boolUniforms(), transformed.uniformDefaults(), transformed.source());
             ShaderCacheIO.lruPut(cache, key, stage, PREWARM_CACHE_MAX);
             if (diskKey != null && (!graphics || reflection != StageReflection.EMPTY)) store.save(diskKey, stage);
         } finally {

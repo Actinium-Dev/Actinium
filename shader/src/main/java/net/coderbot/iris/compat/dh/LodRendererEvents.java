@@ -48,6 +48,10 @@ public final class LodRendererEvents {
     private static int textureHeight;
     private static long textureGeneration;
 
+    static long textureGeneration() {
+        return textureGeneration;
+    }
+
     public static void setupEventHandlers() {
         if (eventHandlersBound) return;
         DhApi.events.bind(DhApiAfterDhInitEvent.class, new DhApiAfterDhInitEvent() {

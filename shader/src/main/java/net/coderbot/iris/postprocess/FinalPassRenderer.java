@@ -106,7 +106,7 @@ public class FinalPassRenderer {
 							 Object2ObjectMap<String, TextureAccess> customTextureIds,
                              IntSet flippedAtLeastOnce, CustomUniforms customUniforms,
 							 CompletableFuture<Map<PatchShaderType, String>> precomputedTransformFuture) {
-		this(pack, new ProgramBuildContext(renderTargets, noiseTexture, updateNotifier, centerDepthSampler, shadowTargetsSupplier, customTextureIds, customUniforms, null, null, null), flippedBuffers, flippedAtLeastOnce, precomputedTransformFuture, "final");
+		this(pack, new ProgramBuildContext(renderTargets, noiseTexture, updateNotifier, centerDepthSampler, shadowTargetsSupplier, customTextureIds, customUniforms, null, null, null, null), flippedBuffers, flippedAtLeastOnce, precomputedTransformFuture, "final");
 	}
 
     public FinalPassRenderer(ProgramSet pack, ProgramBuildContext context, IntSet flippedBuffers, IntSet flippedAtLeastOnce, CompletableFuture<Map<PatchShaderType, String>> precomputedTransformFuture, String stageName) {
@@ -135,7 +135,7 @@ public class FinalPassRenderer {
             this.finalPass = source == null ? null : createRasterPass(source,
                 getTransformed(source, precomputedTransformFuture, stageName), flippedBuffersSnapshot, flippedAtLeastOnce, shadows);
             this.finalComputes = finalPass != null || temporal.hasInputs()
-                ? createComputes(pack.getFinalCompute(), flippedBuffersSnapshot, flippedAtLeastOnce, shadows)
+                ? createComputes(pack.getFinalCompute(), flippedBuffersSnapshot, flippedAtLeastOnce, context)
                 : new ComputeProgram[0];
             // GLES uses sparse image bindings and cannot borrow a reconstructed scene.
             this.temporalImageUnits = temporal.hasInputs() && !RenderSystem.isGLES() ? countImageUnits() : 0;
@@ -528,7 +528,7 @@ public class FinalPassRenderer {
     }
 
     private ComputeProgram[] createComputes(ComputeSource[] sources, IntSet flipped, IntSet flippedAtLeastOnce,
-                                            Supplier<ShadowRenderTargets> shadows) {
+                                            ProgramBuildContext context) {
         var programs = new ObjectArrayList<ComputeProgram>();
         for (ComputeSource source : sources) {
             if (source == null || source.getSource().isEmpty()) continue;
@@ -541,8 +541,8 @@ public class FinalPassRenderer {
             } catch (RuntimeException e) {
                 throw new IllegalStateException("Final compute compilation failed for " + source.getName(), e);
             }
-            var program = buildProgram(builder, ProgramBuilder::buildCompute, flipped, flippedAtLeastOnce, shadows);
-            program.setWorkGroupInfo(source.getWorkGroupRelative(), source.getWorkGroups(), null);
+            var program = buildProgram(builder, b -> b.buildCompute(source, context.ssboHolder()),
+                flipped, flippedAtLeastOnce, context.shadowTargetsSupplier());
             programs.add(program);
         }
         return programs.toArray(new ComputeProgram[0]);

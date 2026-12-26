@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.glsm.shader;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import org.lwjgl.Version;
 import org.lwjgl.system.SharedLibrary;
 
@@ -12,7 +13,9 @@ import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
 public final class ShaderCacheIO {
@@ -80,9 +83,32 @@ public final class ShaderCacheIO {
 
     public static int[] readInts(ByteBuffer in) {
         final int n = readCount(in);
+        if (n > in.remaining() / Integer.BYTES) throw new BufferUnderflowException();
         final int[] out = new int[n];
         for (int i = 0; i < n; i++) out[i] = in.getInt();
         return out;
+    }
+
+    public static void writeIntsByName(DataOutputStream out, Map<String, int[]> values) throws IOException {
+        final Map<String, int[]> sorted = values == null ? Map.of() : new TreeMap<>(values);
+        out.writeInt(sorted.size());
+        for (var entry : sorted.entrySet()) {
+            writeStr(out, entry.getKey());
+            writeInts(out, entry.getValue());
+        }
+    }
+
+    public static Map<String, int[]> readIntsByName(ByteBuffer in) {
+        final int count = readCount(in);
+        if (count == 0) return Map.of();
+        final Map<String, int[]> values = new Object2ObjectOpenHashMap<>();
+        for (int i = 0; i < count; i++) {
+            final String name = readStr(in);
+            if (name == null || values.put(name, readInts(in)) != null) {
+                throw new IllegalArgumentException("Invalid or duplicate cached uniform name: " + name);
+            }
+        }
+        return values;
     }
 
     public static void writeSortedStrs(DataOutputStream out, Set<String> values) throws IOException {

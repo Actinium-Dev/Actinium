@@ -54,11 +54,23 @@ public class TransformPatcher {
         }
     }
 
+    /** Shader targets can share a GL version while requiring different rewrites. */
+    private record TransformCapabilities(boolean gles, boolean spirv, int maxSourceVersion, boolean ssbo,
+                                         boolean imageLoadStore, boolean emulatedClipDistance, boolean clipDistanceMask,
+                                         boolean deduplicateSamplers, boolean zeroInit, boolean graphicsWrites,
+                                         boolean computeAtomics) {
+        static TransformCapabilities current() {
+            return new TransformCapabilities(RenderSystem.isGLES(), RenderSystem.requiresSpirvShaders(),
+                RenderSystem.getMaxShaderSourceVersion(), RenderSystem.supportsSSBO(), RenderSystem.supportsImageLoadStore(),
+                RenderSystem.isClipDistanceEmulated(), RenderSystem.requiresClipDistanceMask(),
+                RenderSystem.requiresSamplerAliasDedup(), RenderSystem.requiresLocalZeroInit(),
+                RenderSystem.supportsGraphicsStageStorageWrites(), BackendManager.RENDER_BACKEND.supportsComputeImageAtomics());
+        }
+    }
+
     private static final class CacheKey {
         final Parameters parameters;
-        final boolean emulatedClipDistance = RenderSystem.isClipDistanceEmulated();
-        final boolean sdlGpu = BackendManager.RENDER_BACKEND.isSDLGPU();
-        final boolean gles = RenderSystem.isGLES();
+        final TransformCapabilities capabilities = TransformCapabilities.current();
         final Set<SamplerToStorageImageRewriter.Candidate> imageSamplers = SamplerToStorageImageRewriter.activeCandidates();
         final Map<String, ImageInformation> customImages = RwImageStoreExtractor.activeCustomImages();
         final String imageAtomics = RwImageStoreExtractor.atomicCustomImagesKey();
@@ -114,9 +126,7 @@ public class TransformPatcher {
             result = prime * result + ((compute == null) ? 0 : compute.hashCode());
             result = prime * result + (adaptiveShadowBoundsInstrumentation ? 1 : 0);
             result = prime * result + adaptiveShadowBoundsBinding;
-            result = prime * result + Boolean.hashCode(emulatedClipDistance);
-            result = prime * result + Boolean.hashCode(sdlGpu);
-            result = prime * result + Boolean.hashCode(gles);
+            result = prime * result + capabilities.hashCode();
             result = prime * result + imageSamplers.hashCode();
             result = prime * result + customImages.hashCode();
             result = prime * result + glesImageFormats.hashCode();
@@ -138,9 +148,7 @@ public class TransformPatcher {
                 && Objects.equals(compute, other.compute)
                 && adaptiveShadowBoundsInstrumentation == other.adaptiveShadowBoundsInstrumentation
                 && adaptiveShadowBoundsBinding == other.adaptiveShadowBoundsBinding
-                && emulatedClipDistance == other.emulatedClipDistance
-                && sdlGpu == other.sdlGpu
-                && gles == other.gles
+                && capabilities.equals(other.capabilities)
                 && imageSamplers.equals(other.imageSamplers)
                 && customImages.equals(other.customImages)
                 && glesImageFormats.equals(other.glesImageFormats)
@@ -241,7 +249,7 @@ public class TransformPatcher {
             }
             size = cache.size();
         }
-        if (!reused) prewarm(result);
+        if (!reused && key.capabilities.spirv()) prewarm(result);
         if (logCacheEvents) {
             final long transformNanos = System.nanoTime() - transformStart;
             Iris.logger.info("[ShaderTransformCache] {} {} transformMs={} cacheSize={}",
@@ -253,7 +261,7 @@ public class TransformPatcher {
     private static Map<PatchShaderType, String> finishWithoutCache(Map<PatchShaderType, String> transformed,
                                                                      CacheDomain domain, long transformStart, boolean logCacheEvents) {
         final Map<PatchShaderType, String> immutable = immutableResult(transformed);
-        prewarm(immutable);
+        if (RenderSystem.requiresSpirvShaders()) prewarm(immutable);
         if (logCacheEvents) {
             final long transformNanos = System.nanoTime() - transformStart;
             Iris.logger.info("[ShaderTransformCache] {} uncached transformMs={}", domain.logLabel,
@@ -310,6 +318,13 @@ public class TransformPatcher {
 
     public static Map<PatchShaderType, String> patchAttributesInstanced(String vertex, String geometry, String tessControl, String tessEval, String fragment, InputAvailability inputs, Instancing instancing, boolean clipDiscard) {
         return transform(vertex, geometry, tessControl, tessEval, fragment, new AttributeParameters(Patch.ATTRIBUTES, geometry != null, hasTesselation(tessControl, tessEval), inputs, instancing, clipDiscard));
+    }
+
+    public static Map<PatchShaderType, String> patchLine(ProgramSource source, InputAvailability inputs,
+                                                        boolean clipDiscard, AttributeParameters.LineMode mode) {
+        return transform(source, new AttributeParameters(Patch.ATTRIBUTES, source.getGeometrySource().isPresent(),
+            source.getTessControlSource().isPresent() || source.getTessEvalSource().isPresent(), inputs,
+            Instancing.NONE, clipDiscard, mode));
     }
 
     private static boolean hasTesselation(String tessControl, String tessEval) {
@@ -395,7 +410,7 @@ public class TransformPatcher {
     public static String patchCompute(String name, String compute, TextureStage stage,
                                       Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap,
                                       RenderTargets renderTargets) {
-        if (!BackendManager.RENDER_BACKEND.isSDLGPU() && !RenderSystem.isGLES()) {
+        if (!RenderSystem.requiresSpirvShaders() && !RenderSystem.isGLES()) {
             return patchCompute(name, compute, stage, textureMap);
         }
 

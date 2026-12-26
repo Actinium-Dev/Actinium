@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.util.shaderc.Shaderc;
 
+import java.util.Map;
 import java.util.Set;
 
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
@@ -35,7 +36,8 @@ class ShaderStageSerializerTest {
         try {
             final var bindings = ShaderManager.remapSpirvForSDLGPU(spirv, GL20.GL_VERTEX_SHADER);
             final var reflection = SpirvReflector.reflect(spirv, true, 0, Set.of("basis"));
-            final var bytes = ShaderStageSerializer.encode(ShaderCacheIO.toHeap(spirv), reflection, bindings, Set.of(), source);
+            final var bytes = ShaderStageSerializer.encode(new ShaderStageSerializer.Stage(
+                ShaderCacheIO.toHeap(spirv), reflection, bindings, Set.of(), Map.of(), source));
             final var stage = ShaderStageSerializer.decode(bytes);
             assertNotNull(stage);
             assertArrayEquals(ShaderCacheIO.toHeap(spirv), stage.spirv());

@@ -1,6 +1,6 @@
 package net.coderbot.iris.pipeline.transform;
 
-import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.coderbot.iris.gl.image.ImageInformation;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
@@ -30,9 +30,8 @@ public final class SamplerToStorageImageRewriter {
         return activeCandidates;
     }
 
-    /** SDL_GPU forbids sampler usage on integer formats */
     public static Set<Candidate> buildCandidates(Iterable<ImageInformation> infos) {
-        if (!BackendManager.RENDER_BACKEND.isSDLGPU()) return Set.of();
+        if (RenderSystem.supportsIntegerTextureSampling()) return Set.of();
         final ObjectOpenHashSet<Candidate> out = new ObjectOpenHashSet<>();
         for (ImageInformation info : infos) {
             if (info.samplerName() == null || info.samplerName().isEmpty()) continue;
@@ -75,11 +74,11 @@ public final class SamplerToStorageImageRewriter {
                     final int lodIndex = switch (function) {
                         case "texelFetch" -> 2;
                         case "textureSize" -> 1;
-                        default -> throw new IllegalArgumentException("SDL_GPU integer image " + candidate.imageName
+                        default -> throw new IllegalArgumentException("Integer storage image " + candidate.imageName
                             + " cannot use sampler operation " + function);
                     };
                     if (args.size() != lodIndex + 1 || !isZeroLod(args.get(lodIndex))) {
-                        throw new IllegalArgumentException("SDL_GPU integer image " + candidate.imageName
+                        throw new IllegalArgumentException("Integer storage image " + candidate.imageName
                             + " requires LOD 0 for " + function);
                     }
                 }
@@ -103,7 +102,7 @@ public final class SamplerToStorageImageRewriter {
             } else {
                 final int expected = ShaderParser.parseSnippet(imageType, GLSLParser::type_specifier_nonarray).getStart().getType();
                 if (existing != expected) {
-                    throw new IllegalArgumentException("SDL_GPU integer image " + candidate.imageName + " has an incompatible declaration");
+                    throw new IllegalArgumentException("Integer storage image " + candidate.imageName + " has an incompatible declaration");
                 }
                 transformer.mutateTree(tree -> {
                     for (var declaration : GlslAstHelpers.collectAll(tree, GLSLParser.Single_declarationContext.class)) {

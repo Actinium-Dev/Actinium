@@ -1,7 +1,7 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.vertex.format;
 
 import com.gtnewhorizons.angelica.glsm.GLSMQueries;
-import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
 import org.lwjgl.opengl.GL43;
@@ -48,11 +48,11 @@ public enum VertexFetchMode {
     public long maxGeometryBufferBytes() {
         return switch (this) {
             case ATTRIBUTES -> Long.MAX_VALUE;
-            case PULLED -> LWJGL.isOpenGLVersionSupported(3, 3)
+            case PULLED -> RenderSystem.supportsIntegerTextureSampling() && LWJGL.isOpenGLVersionSupported(3, 3)
                     ? Math.min(Integer.MAX_VALUE, (long) RenderDevice.INSTANCE.getDeviceFunctions()
                             .textureBufferFunctions().queryMaxTexels() * Integer.BYTES)
                     : 0;
-            case PULLED_STORAGE -> LWJGL.isOpenGLVersionSupported(4, 3)
+            case PULLED_STORAGE -> RenderSystem.isOpenGL() && LWJGL.isOpenGLVersionSupported(4, 3)
                     && GLSMQueries.glGetInteger(GL43.GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS) > 0
                     && GLSMQueries.glGetInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS) > VertexFetchGenerator.VERTEX_DATA_STORAGE_BINDING
                     ? GLSMQueries.glGetInteger(GL43.GL_MAX_SHADER_STORAGE_BLOCK_SIZE)
@@ -61,9 +61,6 @@ public enum VertexFetchMode {
     }
 
     private static VertexFetchMode supportedPullingMode() {
-        if (BackendManager.RENDER_BACKEND.isSDLGPU()) {
-            return ATTRIBUTES;
-        }
         if (PULLED_STORAGE.maxGeometryBufferBytes() >= MINIMUM_PULLING_BUFFER_BYTES) {
             return PULLED_STORAGE;
         }

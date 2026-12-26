@@ -20,22 +20,27 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO.readBytes;
 import static com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO.readCount;
 import static com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO.readInts;
+import static com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO.readIntsByName;
 import static com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO.readStr;
 import static com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO.readStrSet;
 import static com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO.writeBytes;
 import static com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO.writeInts;
+import static com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO.writeIntsByName;
 import static com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO.writeSortedStrs;
 import static com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO.writeStr;
 
 final class ShaderStageSerializer {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
+    private static final int FORMAT_VERSION = 3;
 
-    record Stage(byte[] spirv, StageReflection reflection, GraphicsBindingMap bindingMap, Set<String> boolUniforms, String source) {}
+    record Stage(byte[] spirv, StageReflection reflection, GraphicsBindingMap bindingMap, Set<String> boolUniforms,
+                 Map<String, int[]> uniformDefaults, String source) {}
 
     private interface Reader<T> {
         T read(ByteBuffer in);
@@ -47,15 +52,19 @@ final class ShaderStageSerializer {
 
     private ShaderStageSerializer() {}
 
-    static byte[] encode(byte[] spirv, StageReflection reflection, GraphicsBindingMap bindingMap, Set<String> boolUniforms, String source) {
-        final ByteArrayOutputStream bytes = new ByteArrayOutputStream(spirv.length + (source == null ? 0 : source.length()) + 4096);
+    static byte[] encode(Stage stage) {
+        final String source = stage.source();
+        final ByteArrayOutputStream bytes = new ByteArrayOutputStream(stage.spirv().length + (source == null ? 0 : source.length()) + 4096);
         try (DataOutputStream out = new DataOutputStream(bytes)) {
-            writeBytes(out, spirv);
-            writeReflection(out, reflection);
+            out.writeInt(FORMAT_VERSION);
+            writeBytes(out, stage.spirv());
+            writeReflection(out, stage.reflection());
+            final GraphicsBindingMap bindingMap = stage.bindingMap();
             writeInts(out, bindingMap.roStorageTextureGlSlots());
             writeInts(out, bindingMap.rwStorageTextureGlSlots());
             writeInts(out, bindingMap.roSsboGlSlots());
-            writeSortedStrs(out, boolUniforms);
+            writeSortedStrs(out, stage.boolUniforms());
+            writeIntsByName(out, stage.uniformDefaults());
             writeStr(out, source);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
@@ -66,12 +75,12 @@ final class ShaderStageSerializer {
     static Stage decode(byte[] data) {
         try {
             final ByteBuffer in = ByteBuffer.wrap(data);
+            if (in.getInt() != FORMAT_VERSION) return null;
             final byte[] spirv = readBytes(in);
             final StageReflection reflection = readReflection(in);
             final GraphicsBindingMap bindingMap = new GraphicsBindingMap(readInts(in), readInts(in), readInts(in));
             final Set<String> bools = readStrSet(in);
-            final String source = readStr(in);
-            return new Stage(spirv, reflection, bindingMap, bools, source);
+            return new Stage(spirv, reflection, bindingMap, bools, readIntsByName(in), readStr(in));
         } catch (RuntimeException e) {
             LOG.warn("Invalid cached SDL GPU shader stage; recompiling the source", e);
             return null;
@@ -81,8 +90,10 @@ final class ShaderStageSerializer {
     static byte[] encodeTransform(Transformed transform) {
         final ByteArrayOutputStream bytes = new ByteArrayOutputStream(transform.source().length() + 256);
         try (DataOutputStream out = new DataOutputStream(bytes)) {
+            out.writeInt(FORMAT_VERSION);
             writeStr(out, transform.source());
             writeSortedStrs(out, transform.boolUniforms());
+            writeIntsByName(out, transform.uniformDefaults());
             writeSortedStrs(out, transform.explicitVsInputs());
         } catch (IOException e) {
             throw new UncheckedIOException(e);
@@ -93,9 +104,10 @@ final class ShaderStageSerializer {
     static Transformed decodeTransform(byte[] data) {
         try {
             final ByteBuffer in = ByteBuffer.wrap(data);
+            if (in.getInt() != FORMAT_VERSION) return null;
             final String source = readStr(in);
             final Set<String> bools = readStrSet(in);
-            return new Transformed(source, bools, readStrSet(in));
+            return new Transformed(source, bools, readIntsByName(in), readStrSet(in));
         } catch (RuntimeException e) {
             LOG.warn("Invalid cached SDL GPU shader transformation; transforming the source again", e);
             return null;

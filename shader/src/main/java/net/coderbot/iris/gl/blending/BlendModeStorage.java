@@ -345,8 +345,6 @@ public class BlendModeStorage {
 			RenderSystem.blendFuncSeparatei(
 				index, state.getSrcRgb(), state.getDstRgb(), state.getSrcAlpha(), state.getDstAlpha()
 			);
-			// An unchanged global function must still reset the indexed driver state.
-			GLStateManager.getBlendState().setFuncUnknownState();
 		}
 	}
 }

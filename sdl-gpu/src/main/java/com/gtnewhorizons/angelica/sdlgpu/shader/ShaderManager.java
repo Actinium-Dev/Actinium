@@ -13,6 +13,7 @@ import com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
+import com.gtnewhorizons.angelica.glsm.shader.UniformDefaults;
 import com.gtnewhorizons.angelica.glsm.threading.AngelicaWorkers;
 import com.gtnewhorizons.angelica.sdlgpu.compute.VertexWriteReplayer;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
@@ -210,13 +211,14 @@ public final class ShaderManager {
             final ShaderStageSerializer.Stage stage = loadStage(key);
             if (stage == null) return null;
             if (ShaderTransform.isGraphics(glShaderType)) warnSeparateSamplerOnHit(stage.reflection(), glShaderType);
-            return new PrewarmCache.Stage<>(stage.spirv(), stage.reflection(), stage.bindingMap(), stage.boolUniforms(), stage.source());
+            return new PrewarmCache.Stage<>(stage.spirv(), stage.reflection(), stage.bindingMap(), stage.boolUniforms(),
+                stage.uniformDefaults(), stage.source());
         }
 
         @Override
         public void save(ShaderDiskCache.Key key, PrewarmCache.Stage<GraphicsBindingMap> stage) {
-            ShaderDiskCache.put(key, ShaderStageSerializer.encode(stage.spirv(), stage.reflection(), stage.bindingMap(),
-                stage.boolUniforms(), stage.source()));
+            ShaderDiskCache.put(key, ShaderStageSerializer.encode(new ShaderStageSerializer.Stage(
+                stage.spirv(), stage.reflection(), stage.bindingMap(), stage.boolUniforms(), stage.uniformDefaults(), stage.source())));
         }
     }
 
@@ -243,25 +245,20 @@ public final class ShaderManager {
         }
         obj.originalSource = raw;
 
-        final PrewarmCache.Hit<GraphicsBindingMap> hit = PREWARM_CACHE.lookup(raw, obj.type);
+        final PerFrameUniformBlock perFrame = GLSMHooks.perFrameUniformBlock;
+        final PerFrameUniformBlock perPass = GLSMHooks.perPassUniformBlock;
+        final SourceKey transformKey = new SourceKey(raw, obj.type, perFrame, perPass);
+        final PrewarmCache.Hit<GraphicsBindingMap> hit = PREWARM_CACHE.lookup(transformKey);
         if (hit != null) {
-            obj.source = hit.transformedSource();
-            obj.reflection = hit.reflection();
-            if (obj.isVertex()) {
-                final Set<String> explicit = new ObjectOpenHashSet<>();
-                for (VsInput input : obj.reflection.vsInputs()) if (input.explicit()) explicit.add(input.name());
-                obj.explicitVsInputs = explicit;
-            }
-            obj.graphicsBindingMap = hit.bindingMap();
-            obj.boolUniforms = hit.boolUniforms();
+            final Set<String> explicit = new ObjectOpenHashSet<>();
+            for (VsInput input : hit.reflection().vsInputs()) if (input.explicit()) explicit.add(input.name());
+            obj.pending = new Transformed(hit.transformedSource(), hit.boolUniforms(), hit.uniformDefaults(), explicit);
+            UniformDefaults.warnNotEvaluated(LOG, shader, hit.uniformDefaults());
             obj.spirvFuture = CompletableFuture.completedFuture(new AsyncCompile(
                 new SpirvCompiler.Result(hit.spirv(), null, null), hit.bindingMap(), hit.reflection()));
             return;
         }
 
-        final PerFrameUniformBlock perFrame = GLSMHooks.perFrameUniformBlock;
-        final PerFrameUniformBlock perPass = GLSMHooks.perPassUniformBlock;
-        final SourceKey transformKey = new SourceKey(raw, obj.type, perFrame, perPass);
         Transformed transformed;
         synchronized (TRANSFORM_CACHE) {
             transformed = TRANSFORM_CACHE.getAndMoveToFirst(transformKey);
@@ -271,19 +268,18 @@ public final class ShaderManager {
             if (diskKey != null) transformed = loadTransform(diskKey);
             if (transformed == null) {
                 transformed = ShaderTransform.transformOrNull(TRANSFORM_OPTIONS, raw, obj.type, "shader" + shader, perFrame, perPass);
-                if (transformed == null) transformed = new Transformed(raw, Set.of(), Set.of());
+                if (transformed == null) transformed = new Transformed(raw, Set.of(), Map.of(), Set.of());
                 else if (diskKey != null) ShaderDiskCache.put(diskKey, ShaderStageSerializer.encodeTransform(transformed));
             }
             ShaderCacheIO.lruPut(TRANSFORM_CACHE, transformKey, transformed, TRANSFORM_CACHE_MAX);
         }
-        obj.boolUniforms = transformed.boolUniforms();
-        obj.explicitVsInputs = transformed.explicitVsInputs();
-        obj.source = transformed.source();
+        obj.pending = transformed;
+        UniformDefaults.warnNotEvaluated(LOG, shader, transformed.uniformDefaults());
 
         final int shaderKind = ShaderTransform.shaderKindFor(obj.type);
         final int glType = obj.type;
-        final String finalSrc = obj.source;
-        final Set<String> explicitInputs = obj.explicitVsInputs;
+        final String finalSrc = transformed.source();
+        final Set<String> explicitInputs = transformed.explicitVsInputs();
         final QueuedCompile compile = new QueuedCompile(() -> compileStageAsync(finalSrc, shaderKind, glType, shader, explicitInputs));
         AngelicaWorkers.run(compile);
         obj.queuedCompile = compile;
@@ -330,7 +326,9 @@ public final class ShaderManager {
             final GraphicsBindingMap map = remapSpirvForSDLGPU(r.spirv(), glType);
             final StageReflection reflection = reflectStage(r.spirv(), glType == GL20.GL_VERTEX_SHADER, explicitInputs);
             if (diskKey != null && reflection != StageReflection.EMPTY) {
-                ShaderDiskCache.put(diskKey, ShaderStageSerializer.encode(ShaderCacheIO.toHeap(r.spirv()), reflection, map, null, null));
+                // Different initializers can produce identical transformed GLSL and share this binary.
+                final var stage = new ShaderStageSerializer.Stage(ShaderCacheIO.toHeap(r.spirv()), reflection, map, Set.of(), Map.of(), null);
+                ShaderDiskCache.put(diskKey, ShaderStageSerializer.encode(stage));
             }
             return new AsyncCompile(r, map, reflection);
         }
@@ -559,6 +557,7 @@ public final class ShaderManager {
         prog.computeResources = refl.counts();
 
         prog.samplerUnitsDirty = true;
+        prog.uniformDefaults = cs.uniformDefaults;
         try {
             ProgramLinker.linkCompute(prog, refl, cs.boolUniforms);
         } catch (UniformDeclarationConflict conflict) {
@@ -749,11 +748,12 @@ public final class ShaderManager {
         try {
             remapSpirvForSDLGPU(r.spirv(), GL20.GL_VERTEX_SHADER);
             final StageReflection refl = reflectStage(r.spirv(), true);
-            final byte[] heap = ShaderCacheIO.toHeap(r.spirv());
+            final var stage = new ShaderStageSerializer.Stage(ShaderCacheIO.toHeap(r.spirv()), refl, GraphicsBindingMap.EMPTY,
+                Set.of(), Map.of(), src);
             if (diskKey != null && refl != StageReflection.EMPTY) {
-                ShaderDiskCache.put(diskKey, ShaderStageSerializer.encode(heap, refl, GraphicsBindingMap.EMPTY, null, src));
+                ShaderDiskCache.put(diskKey, ShaderStageSerializer.encode(stage));
             }
-            return new ShaderStageSerializer.Stage(heap, refl, GraphicsBindingMap.EMPTY, Set.of(), src);
+            return stage;
         } finally {
             memFree(r.spirv());
         }
@@ -1147,7 +1147,7 @@ public final class ShaderManager {
             if (compiled.reflection() != null) obj.reflection = compiled.reflection();
             alreadyRemapped = true;
         } else {
-            r = SpirvCompiler.compile(obj.source, ShaderTransform.shaderKindFor(obj.type), "shader" + shader, TRANSFORM_OPTIONS.compileOptions());
+            r = SpirvCompiler.compile(obj.pending.source(), ShaderTransform.shaderKindFor(obj.type), "shader" + shader, TRANSFORM_OPTIONS.compileOptions());
             alreadyRemapped = false;
         }
         if (r.spirv() == null) {
@@ -1160,8 +1160,11 @@ public final class ShaderManager {
         obj.spirv = r.spirv();
         if (!alreadyRemapped && ShaderTransform.isGraphics(obj.type)) {
             obj.graphicsBindingMap = remapSpirvForSDLGPU(obj.spirv, obj.type);
-            obj.reflection = reflectStage(obj.spirv, obj.isVertex(), obj.explicitVsInputs);
+            obj.reflection = reflectStage(obj.spirv, obj.isVertex(), obj.pending.explicitVsInputs());
         }
+        obj.source = obj.pending.source();
+        obj.boolUniforms = obj.pending.boolUniforms();
+        obj.uniformDefaults = obj.pending.uniformDefaults();
         obj.compiled = true;
         obj.compiledOriginalSource = obj.originalSource;
         obj.infoLog = "";
@@ -1210,6 +1213,13 @@ public final class ShaderManager {
 
     private static void applyInitialTextureUnits(String source, ComputeBindingMap map) {
         if (map.samplerNames().length + map.roStorageTextureNames().length + map.rwStorageTextureNames().length == 0) return;
+        final Set<String> explicit = explicitTextureBindings(source);
+        resetImplicitUnits(map.samplerGlSlots(), map.samplerNames(), explicit);
+        resetImplicitUnits(map.roStorageTextureGlSlots(), map.roStorageTextureNames(), explicit);
+        resetImplicitUnits(map.rwStorageTextureGlSlots(), map.rwStorageTextureNames(), explicit);
+    }
+
+    private static Set<String> explicitTextureBindings(String source) {
         final Set<String> explicit = new ObjectOpenHashSet<>();
         for (var external : GlslTransformUtils.parseFullQuiet(source).external_declaration()) {
             if (external.declaration() == null) continue;
@@ -1227,9 +1237,17 @@ public final class ShaderManager {
                 }
             }
         }
-        resetImplicitUnits(map.samplerGlSlots(), map.samplerNames(), explicit);
-        resetImplicitUnits(map.roStorageTextureGlSlots(), map.roStorageTextureNames(), explicit);
-        resetImplicitUnits(map.rwStorageTextureGlSlots(), map.rwStorageTextureNames(), explicit);
+        return explicit;
+    }
+
+    private static void applyGraphicsImageUnits(ProgramObject prog, String source, List<String> names, int[] bindings) {
+        if (names.isEmpty()) return;
+        // shaderc assigns descriptor slots even to images that start on GL unit zero.
+        final Set<String> explicit = explicitTextureBindings(source);
+        for (int i = 0; i < names.size(); i++) {
+            final String name = names.get(i);
+            if (explicit.contains(name) && prog.allImageNames.contains(name)) prog.imageTextureUnits.put(name, bindings[i]);
+        }
     }
 
     private static void resetImplicitUnits(int[] slots, String[] names, Set<String> explicit) {
@@ -1325,7 +1343,7 @@ public final class ShaderManager {
     public static final class ShaderObject {
         private String originalSource = "";
         private String compiledOriginalSource = "";
-        public final int type; // GL_VERTEX_SHADER or GL_FRAGMENT_SHADER
+        public final int type;
         public String source = "";
         public ByteBuffer spirv;
         public boolean compiled;
@@ -1337,7 +1355,9 @@ public final class ShaderManager {
         public StageReflection reflection = StageReflection.EMPTY;
         public GraphicsBindingMap graphicsBindingMap = GraphicsBindingMap.EMPTY;
         public Set<String> boolUniforms = Set.of();
-        private Set<String> explicitVsInputs = Set.of();
+        private Map<String, int[]> uniformDefaults = Map.of();
+        // glShaderSource can replace the source while links still use the last successful compilation.
+        private Transformed pending = new Transformed("", Set.of(), Map.of(), Set.of());
 
         public ShaderObject(int type) {
             this.type = type;
@@ -1461,8 +1481,21 @@ public final class ShaderManager {
             return;
         }
 
+        final Map<String, int[]> defaults = new LinkedHashMap<>();
+        for (ShaderObject stage : new ShaderObject[]{vs, gs, fs}) {
+            if (stage == null) continue;
+            final String conflict = UniformDefaults.mergeOrConflict(defaults, stage.uniformDefaults);
+            if (conflict != null) {
+                prog.linked = false;
+                prog.infoLog = conflict;
+                LOG.error("Program {}: {}. Rejecting link.", program, conflict);
+                return;
+            }
+        }
+
         releaseProgramGpuResources(prog);
         prog.resetUniformLayout();
+        prog.uniformDefaults = defaults;
         if (gs != null) {
             linkGeometryProgram(program, prog, vs, gs, fs);
             return;
@@ -1525,6 +1558,8 @@ public final class ShaderManager {
             prog.infoLog = "graphics-stage RW storage image present";
             return;
         }
+        applyGraphicsImageUnits(prog, prog.vertexSource, prog.vertexImageNames, prog.vertexGraphicsBindingMap.roStorageTextureGlSlots());
+        applyGraphicsImageUnits(prog, prog.fragmentSource, prog.fragmentImageNames, prog.fragmentGraphicsBindingMap.roStorageTextureGlSlots());
         String overBudget = slotBudgetError("vertex", prog.vertexResources, prog.vertexImageIsMovedSampler, prog.vertexIntegerSamplers);
         if (overBudget == null)
             overBudget = slotBudgetError("fragment", prog.fragmentResources, prog.fragmentImageIsMovedSampler, prog.fragmentIntegerSamplers);
@@ -1718,6 +1753,8 @@ public final class ShaderManager {
         public boolean samplerUnitsDirty = true;
         public int samplerUnitsGeneration;
 
+        Map<String, int[]> uniformDefaults = Map.of();
+
         public int computeShader;
         public int fragmentShader;
         public int geometryShader;
@@ -1737,6 +1774,14 @@ public final class ShaderManager {
 
         public ProgramObject() {
             super(ContextState.MAX_VERTEX_ATTRIBS);
+        }
+
+        @Override
+        public void resetUniformLayout() {
+            super.resetUniformLayout();
+            uniformDefaults = Map.of();
+            externalUboBinding = -1;
+            lastComputeCb = 0;
         }
     }
 }

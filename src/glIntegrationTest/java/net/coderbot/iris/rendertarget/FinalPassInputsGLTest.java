@@ -9,12 +9,15 @@ import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.ints.IntSets;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import net.coderbot.iris.gl.blending.DepthColorStorage;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
+import net.coderbot.iris.gl.image.ImageHolder;
 import net.coderbot.iris.gl.image.ImageLimits;
 import net.coderbot.iris.gl.program.RetainedPrograms;
+import net.coderbot.iris.gl.sampler.SamplerHolder;
 import net.coderbot.iris.gl.texture.DepthBufferFormat;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.gl.texture.TextureAccess;
@@ -25,6 +28,8 @@ import net.coderbot.iris.postprocess.FinalPassRenderer;
 import net.coderbot.iris.postprocess.ProgramBuildContext;
 import net.coderbot.iris.rendertarget.ShaderFrame.ColorSpace;
 import net.coderbot.iris.rendertarget.ShaderFrame.Coverage;
+import net.coderbot.iris.samplers.IrisImages;
+import net.coderbot.iris.samplers.IrisSamplers;
 import net.coderbot.iris.shaderpack.PackDirectives;
 import net.coderbot.iris.shaderpack.PackDirectivesFixtures;
 import net.coderbot.iris.shaderpack.ProgramSet;
@@ -53,6 +58,7 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockMakers;
 
 import java.io.IOException;
@@ -64,6 +70,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.IntSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -72,8 +80,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
@@ -194,6 +204,43 @@ class FinalPassInputsGLTest extends GLStateManagerIntegrationFixture {
             assertEquals(ColorSpace.UNKNOWN, scene.received.getLast().colorSpace());
             assertEquals(0.25f, sample(scene.original.getMainTexture(), 2, 1).get(0));
             assertEquals(2.5f, sample(scene.output.getMainTexture(), 6, 4).get(0));
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        }
+    }
+
+    @Test
+    void cachedBindingsReadSetupThenTheLatestCompositeAcrossWorldSizeChanges(@TempDir Path root) throws IOException {
+        try (var scene = new FinalScene()) {
+            scene.initialize(root, FinalStage.COPY, true);
+            var stage = new AtomicReference<IntSet>(IntSets.EMPTY_SET);
+            var samplers = mock(SamplerHolder.class, withSettings().mockMaker(MockMakers.PROXY));
+            var images = mock(ImageHolder.class, withSettings().mockMaker(MockMakers.PROXY));
+            when(images.hasImage("colorimg0")).thenReturn(true);
+            IrisSamplers.addRenderTargetSamplers(samplers, stage::get, scene.targets, true, null);
+            IrisImages.addRenderTargetImages(images, stage::get, scene.targets);
+            var binding = ArgumentCaptor.forClass(IntSupplier.class);
+            verify(samplers).addDefaultSampler(binding.capture(), any(String[].class));
+            IntSupplier sampler = binding.getValue();
+            verify(images).addTextureImage(binding.capture(), any(), eq("colorimg0"));
+            IntSupplier image = binding.getValue();
+
+            RenderTarget color = scene.targets.get(0);
+            writeColor(color, image.getAsInt(), 0.5f);
+            assertEquals(0.5f, sample(sampler.getAsInt(), 0, 0).get(0));
+            stage.set(scene.flipped);
+            assertEquals(0.25f, sample(sampler.getAsInt(), 0, 0).get(0));
+            assertEquals(sampler.getAsInt(), image.getAsInt());
+            scene.render(true);
+            stage.set(IntSets.EMPTY_SET);
+            writeColor(color, color.getAltTexture(), 0.125f);
+            assertEquals(0.25f, sample(sampler.getAsInt(), 0, 0).get(0));
+            assertEquals(sampler.getAsInt(), image.getAsInt());
+            scene.render(false);
+            assertEquals(0.125f, sample(image.getAsInt(), 0, 0).get(0));
+
+            scene.resize(5, 3);
+            scene.render(true);
+            assertEquals(0.75f, sample(sampler.getAsInt(), 4, 2).get(0));
             assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
         }
     }
@@ -343,7 +390,7 @@ class FinalPassInputsGLTest extends GLStateManagerIntegrationFixture {
             var context = new ProgramBuildContext(targets, noise, new FrameUpdateNotifier(),
                 mock(CenterDepthSampler.class, withSettings().mockMaker(MockMakers.SUBCLASS)),
                 () -> { throw new AssertionError("This pack does not use a shadow map"); },
-                Object2ObjectMaps.emptyMap(), uniforms, Set.of(), Object2ObjectMaps.emptyMap(), null);
+                Object2ObjectMaps.emptyMap(), uniforms, Set.of(), Object2ObjectMaps.emptyMap(), null, null);
             var stages = failure == Failure.COMPUTE_COMPILE
                 ? Map.of(PatchShaderType.VERTEX, VERTEX, PatchShaderType.FRAGMENT, FINAL,
                     PatchShaderType.COMPUTE, "// _vg_mode: composite-fsh\n" + COMPUTE)
