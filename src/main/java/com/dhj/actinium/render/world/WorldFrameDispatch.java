@@ -6,6 +6,7 @@ import com.dhj.actinium.api.render.upscaling.FramePlan;
 import com.dhj.actinium.api.render.upscaling.HistoryResetReason;
 import com.dhj.actinium.api.render.upscaling.ProjectionJitter;
 import com.dhj.actinium.api.render.upscaling.RenderCapability;
+import com.dhj.actinium.api.render.upscaling.SolidTerrainSession;
 import com.dhj.actinium.api.render.upscaling.TemporalSession;
 import com.dhj.actinium.api.render.upscaling.UpscalingSession;
 import com.dhj.actinium.api.render.upscaling.WorldRenderProvider;
@@ -278,6 +279,11 @@ final class WorldFrameDispatch {
 
     int layeredFramebuffer(int target) {
         return tracking ? inputs.layeredFramebuffer(target) : target;
+    }
+
+    SolidTerrainSession solidTerrainSession() {
+        return processing && acceptsShaderInputs() && active.algorithm() instanceof SolidTerrainSession session
+            ? session : null;
     }
 
     boolean acceptsShaderInputs() {

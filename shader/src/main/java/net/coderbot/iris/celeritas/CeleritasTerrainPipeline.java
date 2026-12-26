@@ -6,6 +6,7 @@ import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.parameters.AlphaCutoffParameter;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.experimental.Accessors;
 import net.coderbot.iris.celeritas.vertices.TerrainVertexFormatRequirements;
@@ -42,7 +43,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.IntFunction;
 
 public class CeleritasTerrainPipeline {
-    // Matches the shared shadow framebuffer created by DeferredWorldRenderingPipeline.
+    private static final int[] DEFAULT_DRAW_BUFFERS = {0};
     private static final int[] SHADOW_DRAW_BUFFERS = {0, 1};
 
     private final EnumMap<IrisTerrainPass, PassInfo> passInfoMap = new EnumMap<>(IrisTerrainPass.class);
@@ -65,6 +66,8 @@ public class CeleritasTerrainPipeline {
     public static final class PassInfo {
         private final IrisTerrainPass pass;
         private final String sourceName;
+        @Getter(AccessLevel.NONE)
+        private final int[] colorTargets;
         private final EnumMap<PatchShaderType, Optional<String>> sources = new EnumMap<>(PatchShaderType.class);
         private GlFramebuffer framebuffer;
         private AlphaTestOverride alphaTestOverride;
@@ -72,12 +75,22 @@ public class CeleritasTerrainPipeline {
         private List<BufferBlendOverride> bufferBlendOverrides;
         private float alphaReference;
 
-        private PassInfo(IrisTerrainPass pass, String sourceName) {
+        private PassInfo(IrisTerrainPass pass, String sourceName, int[] drawBuffers) {
             this.pass = pass;
             this.sourceName = sourceName;
+            this.colorTargets = drawBuffers.clone();
             for (PatchShaderType type : PatchShaderType.VALUES) {
                 sources.put(type, Optional.empty());
             }
+        }
+
+        public int colorAttachmentCount() {
+            return colorTargets.length;
+        }
+
+        /** RenderTargets attaches colortexN textures to consecutive slots in draw buffer order. */
+        public int colorTargetIndex(int slot) {
+            return colorTargets[slot];
         }
 
         private void setSource(PatchShaderType type, @Nullable String source) {
@@ -132,10 +145,12 @@ public class CeleritasTerrainPipeline {
 
         for (IrisTerrainPass pass : IrisTerrainPass.VALUES) {
             Optional<ProgramSource> source = gbufferProgramSource.get(pass);
-            PassInfo passInfo = new PassInfo(pass, source.map(ProgramSource::getName).orElse(pass.getName()));
+            final Optional<ProgramDirectives> directives = source.map(ProgramSource::getDirectives);
+            final int[] drawBuffers = pass.isShadow() ? SHADOW_DRAW_BUFFERS
+                    : directives.map(ProgramDirectives::getDrawBuffers).orElse(DEFAULT_DRAW_BUFFERS);
+            PassInfo passInfo = new PassInfo(pass, source.map(ProgramSource::getName).orElse(pass.getName()), drawBuffers);
             passInfoMap.put(pass, passInfo);
 
-            final Optional<ProgramDirectives> directives = source.map(ProgramSource::getDirectives);
             passInfo.bufferBlendOverrides = Collections.emptyList();
 
             if (pass.isShadow()) {
@@ -150,14 +165,11 @@ public class CeleritasTerrainPipeline {
 
                 if (renderTargets != null) {
                     final IntSet flipped = pass == IrisTerrainPass.GBUFFER_TRANSLUCENT ? flippedAfterTranslucent : flippedAfterPrepare;
+                    passInfo.framebuffer = renderTargets.createGbufferFramebuffer(flipped, drawBuffers);
                     if (directives.isPresent()) {
                         final ProgramDirectives programDirectives = directives.get();
-                        final int[] drawBuffers = programDirectives.getDrawBuffers();
-                        passInfo.framebuffer = renderTargets.createGbufferFramebuffer(flipped, drawBuffers);
                         passInfo.blendModeOverride = programDirectives.getBlendModeOverride().orElse(passInfo.blendModeOverride);
                         passInfo.bufferBlendOverrides = resolveBufferBlendOverrides(programDirectives, drawBuffers);
-                    } else {
-                        passInfo.framebuffer = renderTargets.createGbufferFramebuffer(flipped, new int[] {0});
                     }
                 }
             }

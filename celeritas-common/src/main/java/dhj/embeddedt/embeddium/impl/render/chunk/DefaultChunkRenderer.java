@@ -147,10 +147,9 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
         return new TerrainVertexBufferBinding(mode, this.device, samplerUnit);
     }
 
-    private void drawPass(ChunkRenderMatrices matrices, CommandList commandList, ChunkRenderListIterable renderLists,
-                          TerrainRenderPass renderPass, CameraTransform occlusionCamera, CameraTransform camera,
-                          TerrainVertexBufferBinding vertexBinding) {
-        // If there is no active program, shader compilation probably failed, and we can't render anything.
+    protected void drawPass(ChunkRenderMatrices matrices, CommandList commandList, ChunkRenderListIterable renderLists,
+                            TerrainRenderPass renderPass, CameraTransform occlusionCamera, CameraTransform camera,
+                            TerrainVertexBufferBinding vertexBinding) {
         if (this.activeProgram != null) {
             boolean checkDrawErrors = RenderDebugHooksHolder.shouldCaptureGlState();
             long totalStartNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();

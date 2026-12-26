@@ -8,6 +8,7 @@ import com.dhj.actinium.api.render.upscaling.FramePlan;
 import com.dhj.actinium.api.render.upscaling.HistoryResetReason;
 import com.dhj.actinium.api.render.upscaling.ProjectionJitter;
 import com.dhj.actinium.api.render.upscaling.RenderCapability;
+import com.dhj.actinium.api.render.upscaling.SolidTerrainSession;
 import com.dhj.actinium.api.render.upscaling.TemporalSession;
 import com.dhj.actinium.api.render.upscaling.UpscalingSession;
 import com.dhj.actinium.api.render.upscaling.WorldRenderProvider;
@@ -45,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anySet;
@@ -136,7 +138,7 @@ class WorldFrameDispatchGLTest extends GLStateManagerIntegrationFixture {
     void generatorReceivesTheWorldBeforeReconstructionAndNativeHandsBeforeHud(Mode mode) {
         boolean temporal = mode == Mode.TEMPORAL || mode == Mode.NATIVE_TEMPORAL;
         RenderSize input = mode == Mode.SPATIAL || mode == Mode.TEMPORAL ? LOW : NATIVE;
-        UpscalingSession algorithm = temporal ? stub(TemporalSession.class) : stub(UpscalingSession.class);
+        UpscalingSession algorithm = temporal ? stub(TemporalSession.class) : stub(SolidTerrainSession.class);
         if (mode != Mode.NATIVE) {
             register(algorithm, mode == Mode.BYPASS ? FramePlan.bypass() : FramePlan.process(input));
         }
@@ -149,6 +151,7 @@ class WorldFrameDispatchGLTest extends GLStateManagerIntegrationFixture {
             return null;
         }).when(algorithm).upscale(any());
         begin();
+        assertSame(mode == Mode.SPATIAL ? algorithm : null, world.solidTerrainSession());
         color(0.25f);
         world.captureOpaque();
         color(0.75f);
