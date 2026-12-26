@@ -74,6 +74,9 @@ import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.renderer.texture.ITextureObject;
 import net.minecraft.client.renderer.texture.SimpleTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
+import net.minecraft.client.renderer.texture.TextureMap;
+import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.entity.Entity;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.MinecraftForgeClient;
@@ -87,6 +90,7 @@ import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.IntConsumer;
 import java.util.function.ToLongFunction;
 
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
@@ -159,6 +163,8 @@ public final class ModelPartBatcher {
     private int modelSubmissionDepth;
     private final BoundTexture entityEffectCallerTexture = new BoundTexture();
     private RenderLayer pendingEntityEffect;
+    private RenderLayer pendingEntityStream;
+    private int pendingEntityStreamId;
     private long shadowQuads;
     private long shadowReceivers;
     private long shadowBatches;
@@ -178,10 +184,13 @@ public final class ModelPartBatcher {
     private final long[] bails = new long[BailReason.VALUES.length];
     private long lastParts, lastLiveFallbacks;
 
+    private static final Runnable ENTITY_STREAM_FLUSH = INSTANCE::finishEntityStream;
+    private static final IntConsumer ENTITY_DRAW_COUNT = count -> BatchEligibility.onDrawSubmitted(GLSMDraws.drawCalls, count);
     private static final Runnable ENTITY_DRAW_FLUSH = () -> {
-        if (INSTANCE.mode == Mode.ENTITIES && BatchEligibility.insideRenderer() && INSTANCE.hasQueuedGeometry()) {
-            BatchStateFallback.flush();
-        }
+        if (!INSTANCE.entitiesActive()) return;
+        if (!BatchEligibility.insideRenderer() && INSTANCE.pendingEntityStream == null) return;
+        if (INSTANCE.hasQueuedGeometry()) INSTANCE.flushEntityEffects();
+        if (BatchEligibility.insideRenderer()) BatchEligibility.onOrderedImmediateDraw(GLSMDraws.drawCalls);
     };
 
     public long statParts() { return parts; }
@@ -486,12 +495,7 @@ public final class ModelPartBatcher {
         return shadow && mode == Mode.BLOCK_ENTITIES && hasQueuedGeometry();
     }
 
-    private static void releaseEntityDrawFlush() {
-        if (BatchStateGuard.drawFlush == ENTITY_DRAW_FLUSH) BatchStateGuard.drawFlush = null;
-    }
-
     void discardInterruptedPass() {
-        releaseEntityDrawFlush();
         active = false;
         pendingEntityEffect = null;
         entityTranslucentsHeld = false;
@@ -499,6 +503,7 @@ public final class ModelPartBatcher {
         invalidateModelSubmission();
         entitySource.discard();
         bufferSource.discard();
+        clearEntityHooks();
     }
 
     void discardShadowSegment() {
@@ -522,6 +527,10 @@ public final class ModelPartBatcher {
         if (!active) return;
         active = false;
         pendingEntityEffect = null;
+        if (pendingEntityStream != null) {
+            allowHold = false;
+            clearEntityStream();
+        }
         final boolean hold = allowHold && mode == Mode.ENTITIES && !shadow && MinecraftForgeClient.getRenderPass() == 0
             && shaderPipeline != null && shaderPipeline.shouldSeparateEntityDraws();
         if (shadow || mode != Mode.ENTITIES || !Iris.enabled) {
@@ -644,6 +653,45 @@ public final class ModelPartBatcher {
         return GLSMPrograms.getActiveProgram() == (shaderPipeline != null ? shaderPipeline.getActivePassProgramId() : 0);
     }
 
+    /** Entity and item geometry must replay with the same program, render target and lights. */
+    public boolean matchesEntityPass(TesrMaterial material) {
+        if (!entitiesActive() || GLStateManager.isForeignDraw() || !passProgramBound()) return false;
+        if (shaderPipeline == null ? !BatchDrawDefaults.drawsToPassFramebuffer() : !shaderPipeline.isActivePassFramebufferBound()) {
+            return false;
+        }
+        final GLContextState ctx = GLStateManager.ctx();
+        return !DrawState.liveLit(ctx, material) || activeSource.matchesPassLighting(ctx);
+    }
+
+    /** A lit model with non-unit vertex normals requires the original path unless GL normalizes them. */
+    public boolean canBatchWorldEntityItem(ITessellatorData tess) {
+        if (!worldEntityItemState(true)) return false;
+        final GLContextState ctx = GLStateManager.ctx();
+        return !ctx.lightingState.isEnabled() || ctx.normalizeState.isEnabled() || EntityMaterials.hasUnitNormals(tess);
+    }
+
+    /** Forge perspective callbacks can change the atlas binding or install a custom transform. */
+    public boolean canBatchWorldEntityItem() {
+        return worldEntityItemState(false);
+    }
+
+    private boolean worldEntityItemState(boolean completedDraw) {
+        if (!entityPassActive() || !EntityRenderCalls.insideWorldEntityModel() || !GLStateManager.isMainThread()
+            || BatchStateGuard.isSuspended() || DeferredDrawBatcher.isActive() || activeGroups.glintCapture != null
+            || lastBoundGlId <= 0 || lastBoundGlintSlot != ShaderGlint.NO_TINT
+            || !TextureMap.LOCATION_BLOCKS_TEXTURE.equals(lastBoundLocation)) return false;
+        final GLContextState ctx = GLStateManager.ctx();
+        if (!ctx.textures.getTextureUnitStates(0).isEnabled() || DeferredTextureBinding.modelTexture(ctx) != lastBoundGlId
+            || !ctx.blendMode.isEffectivelyEnabled() || ctx.scissorTest.isEnabled()
+            || ctx.colorLogicOpState.isEnabled()
+            || ctx.polygonState.getOffsetClamp() != 0 || !unitTexIdentity(ctx)) return false;
+        // A completed base draw can keep an enabled stencil test if both faces pass and preserve every value.
+        if (ctx.stencilTest.isEnabled() && (!completedDraw || !ItemGlint.canResetStencil())) return false;
+        final boolean allowScale = shaderPipeline == null && (!ctx.lightingState.isEnabled()
+            || ctx.normalizeState.isEnabled() || ctx.rescaleNormalState.isEnabled());
+        return EntityMaterials.supportsTransform(ctx.modelViewMatrix, allowScale);
+    }
+
     public boolean replayGlint(GlintCapture capture) {
         return replayGlint(capture, GLStateManager.getTextures().getTextureUnitMatrix(0));
     }
@@ -763,7 +811,6 @@ public final class ModelPartBatcher {
         invalidateModelSubmission();
         BatchStateFallback.install();
         this.mode = mode;
-        if (mode == Mode.ENTITIES) BatchStateGuard.drawFlush = ENTITY_DRAW_FLUSH;
         this.shadow = shadow;
         instancedThisCycle = TesrBatchRenderer.instancedCapable();
         shaderPipeline = TesrBatchRenderer.deferredPipeline();
@@ -779,6 +826,10 @@ public final class ModelPartBatcher {
         // Held entity translucents draw after deferred and can still sample regions released before them
         if (!entityTranslucentsHeld) recycleAtlas();
         active = true;
+        if (mode == Mode.ENTITIES) {
+            BatchStateGuard.drawFlush = ENTITY_DRAW_FLUSH;
+            BatchStateGuard.drawCounter = ENTITY_DRAW_COUNT;
+        }
         final long nowMs = System.currentTimeMillis();
         mvCaptured = false;
         texCaptured = false;
@@ -908,10 +959,16 @@ public final class ModelPartBatcher {
         try {
             flushNow(true);
         } finally {
+            clearEntityHooks();
             BatchStateGuard.resume();
             DeferredTextureBinding.consume();
         }
-        releaseEntityDrawFlush();
+    }
+
+    private void clearEntityHooks() {
+        clearEntityStream();
+        if (BatchStateGuard.drawFlush == ENTITY_DRAW_FLUSH) BatchStateGuard.drawFlush = null;
+        if (BatchStateGuard.drawCounter == ENTITY_DRAW_COUNT) BatchStateGuard.drawCounter = null;
     }
 
     private EntityRenderCommands.DrawInputs glintInputs(ResourceLocation texture, TesrMaterial material, int glintSlot, boolean lit) {
@@ -965,6 +1022,7 @@ public final class ModelPartBatcher {
     }
 
     private void resolveCheckedModelSubmission(ModelSubmission submission, GLContextState context) {
+        finishEntityStream();
         final GLContextState ctx = context != null ? context : GLStateManager.ctx();
         submission.context = ctx;
         if (shadow && isDepthEqualDecalState()) {
@@ -1103,6 +1161,7 @@ public final class ModelPartBatcher {
 
     private boolean prepareGeometry(TemplateBuffer template, ResourceLocation texture, TesrMaterial requested) {
         if (!acceptsGeometry()) return false;
+        finishEntityStream();
         final GLContextState ctx = GLStateManager.ctx();
         final TesrMaterial resolved = requested == TesrMaterial.CURRENT_STATE
             ? EntityMaterials.fromCurrentState(ctx, unitTexIdentity(ctx)) : requested;
@@ -1266,6 +1325,7 @@ public final class ModelPartBatcher {
             bail(BailReason.INACTIVE);
             return false;
         }
+        finishEntityStream();
         final GLContextState ctx = GLStateManager.ctx();
         if (shaderPipeline != null && ctx.activeProgram != shaderPipeline.getActivePassProgramId()) {
             bail(BailReason.FOREIGN_PROGRAM);
@@ -1395,6 +1455,7 @@ public final class ModelPartBatcher {
     }
 
     void beginReplay(Matrix4fc mainFromShadow) {
+        finishEntityStream();
         invalidateModelSubmission();
         replayTransform = mainFromShadow;
         final PolygonState polygon = GLSMRasterizer.getPolygonState();
@@ -1482,7 +1543,12 @@ public final class ModelPartBatcher {
     private enum TessellatorRoute { DRAW_NOW, DRAW_NOW_EXPECTED, QUEUE }
 
     public static int drawTessellator(ITessellatorData tess) {
-        switch (INSTANCE.routeTessellatorDraw(tess)) {
+        return drawTessellator(tess, tess instanceof BufferBuilder buffer ? buffer.getVertexFormat() : null);
+    }
+
+    /** The source format determines which attributes can survive conversion to the shared layout. */
+    public static int drawTessellator(ITessellatorData tess, VertexFormat format) {
+        switch (INSTANCE.routeTessellatorDraw(tess, format)) {
             case QUEUE -> {
                 return consumeTessellator(tess);
             }
@@ -1627,13 +1693,24 @@ public final class ModelPartBatcher {
 
     private boolean orderEntityEffect(RenderLayer layer) {
         // The buffer source submits opaque layers before translucent layers.
-        if (pendingEntityEffect == null || pendingEntityEffect == layer) return false;
+        if (pendingEntityStream == null && (pendingEntityEffect == null || pendingEntityEffect == layer)) return false;
         flushEntityEffects();
         return true;
     }
 
+    private void finishEntityStream() {
+        if (pendingEntityStream != null) flushEntityEffects();
+    }
+
+    private void clearEntityStream() {
+        pendingEntityStream = null;
+        if (BatchStateGuard.framebufferDraw == ENTITY_STREAM_FLUSH) BatchStateGuard.framebufferDraw = null;
+    }
+
     private void flushEntityEffects() {
+        final long before = GLSMDraws.drawCalls;
         final int matrixMode = GLSMMatrices.getMatrixMode().getMode();
+        DeferredTextureBinding.consumeNow();
         entityEffectCallerTexture.capture();
         BatchStateGuard.suspend();
         try {
@@ -1645,14 +1722,16 @@ public final class ModelPartBatcher {
                 entityEffectCallerTexture.apply();
             } finally {
                 BatchStateGuard.resume();
+                BatchEligibility.onBatchFlushed(GLSMDraws.drawCalls - before);
             }
         }
     }
 
-    private TessellatorRoute routeTessellatorDraw(ITessellatorData tess) {
-        if (!active || !GLStateManager.isMainThread() || mode != Mode.BLOCK_ENTITIES || !BatchEligibility.insideRenderer()) {
+    private TessellatorRoute routeTessellatorDraw(ITessellatorData tess, VertexFormat format) {
+        if (!active || !GLStateManager.isMainThread() || !BatchEligibility.insideRenderer()) {
             return TessellatorRoute.DRAW_NOW;
         }
+        if (mode == Mode.ENTITIES) return routeEntityGeometry(tess, format);
         if (!canStreamTessellator(tess)) return TessellatorRoute.DRAW_NOW;
         final TesrMaterial material = EntityMaterials.fromCurrentState(true);
         if (material == null || EntityMaterials.isOverlay(material)) return TessellatorRoute.DRAW_NOW;
@@ -1665,6 +1744,61 @@ public final class ModelPartBatcher {
         TessellatorStreamingDrawer.fillMissingAttributes(tess, vertices);
         activeGroups.streamVertices(layer, tessellatorGroupId(inputs.pass), vertices, tess.getVertexCount(), currentModelView());
         return TessellatorRoute.QUEUE;
+    }
+
+    private TessellatorRoute routeEntityGeometry(ITessellatorData tess, VertexFormat format) {
+        if (format == DefaultVertexFormats.ITEM && shaderPipeline == null && DroppedItemInstancer.queueLitDraw(tess)) {
+            return TessellatorRoute.QUEUE;
+        }
+        if (!EntityMaterials.supportsVertexFormat(format) || !tess.hasTexture() || DroppedItemInstancer.inItemScope()
+            || BatchStateGuard.isSuspended() || DeferredDrawBatcher.isActive() || activeGroups.glintCapture != null) {
+            return TessellatorRoute.DRAW_NOW;
+        }
+        RenderLayer layer = entityStreamLayer(tess);
+        if (layer == null) return TessellatorRoute.DRAW_NOW;
+        BatchEligibility.observeEntityGeometry();
+        if (!BatchEligibility.batchingAllowed()) return TessellatorRoute.DRAW_NOW_EXPECTED;
+
+        // Dynamic vertices precede retained models within a layer, and opaque segments sort by id.
+        // Keep only one consecutive layer and id in the queue while drawing arbitrary geometry.
+        int id = tessellatorGroupId(drawInputs.pass);
+        if ((pendingEntityStream != layer || pendingEntityStreamId != id) && hasQueuedGeometry()) {
+            flushEntityEffects();
+            layer = entityStreamLayer(tess);
+            if (layer == null) return TessellatorRoute.DRAW_NOW;
+            id = tessellatorGroupId(drawInputs.pass);
+        }
+        final int[] vertices = tess.getBorrowedRawBuffer();
+        TessellatorStreamingDrawer.fillMissingAttributes(tess, vertices);
+        activeGroups.streamVertices(layer, id, vertices, tess.getVertexCount(), currentModelView());
+        pendingEntityStream = layer;
+        pendingEntityStreamId = id;
+        BatchStateGuard.framebufferDraw = ENTITY_STREAM_FLUSH;
+        return TessellatorRoute.QUEUE;
+    }
+
+    private RenderLayer entityStreamLayer(ITessellatorData tess) {
+        if (!canStreamTessellator(tess) || GLSMTextures.getActiveTextureUnit() != 0
+            || GLSMMatrices.getMatrixMode().getMode() != GL11.GL_MODELVIEW
+            || GLSMRasterizer.getPolygonState().getOffsetClamp() != 0
+            || lastBoundLocation == null || lastBoundGlId <= 0 || lastBoundGlintSlot != ShaderGlint.NO_TINT) return null;
+        final GLContextState ctx = GLStateManager.ctx();
+        if (DeferredTextureBinding.modelTexture(ctx) != lastBoundGlId || ctx.savedFilterTextureId == lastBoundGlId
+            || (shaderPipeline == null && ctx.overlayA != 0)) return null;
+        final TesrMaterial material = EntityMaterials.fromCurrentState(ctx, true);
+        if (material == null || EntityMaterials.isOverlay(material) || !matchesEntityPass(material)) return null;
+        final boolean lit = DrawState.liveLit(ctx, material);
+        // Shader packs can read normals independently of the fixed-function lighting switches.
+        final boolean normalize = shaderPipeline == null && ctx.normalizeState.isEnabled();
+        final boolean usesNormals = lit || shaderPipeline != null;
+        final boolean allowScale = !usesNormals || normalize || (shaderPipeline == null && ctx.rescaleNormalState.isEnabled());
+        // A floating-point current normal can saturate or vanish when converted to signed bytes.
+        if (!EntityMaterials.supportsTransform(ctx.modelViewMatrix, allowScale)
+            || (usesNormals && (!normalize || !tess.hasNormals()) && !EntityMaterials.hasUnitNormals(tess))) return null;
+        final ITextureObject texture = Minecraft.getMinecraft().getTextureManager().getTexture(lastBoundLocation);
+        if (texture == null || (texture.getClass() != SimpleTexture.class && texture.getClass() != TextureMap.class)
+            || texture.getGlTextureId() != lastBoundGlId) return null;
+        return layerFor(lastBoundLocation, tessellatorInputs(lastBoundLocation, lastBoundGlId, material));
     }
 
     private boolean canStreamTessellator(ITessellatorData tess) {
@@ -1838,11 +1972,15 @@ public final class ModelPartBatcher {
         return layerFor(texture, material, pass, offsetEnabled ? offsetFactor : 0, offsetEnabled ? offsetUnits : 0, glintSlot, cullCode, lit, lightmap, afterGlint);
     }
 
+    void endProjectedShadowFrame() {
+        for (RetainedTesrGroups group : allGroups) group.endProjectedShadowFrame();
+    }
+
     public void clear() {
-        releaseEntityDrawFlush();
         invalidateModelSubmission();
         if (AngelicaConfig.entityShadowReplayEnabled()) EntityShadowReplay.clear();
         pendingEntityEffect = null;
+        clearEntityHooks();
         for (RetainedTesrGroups group : allGroups) group.clear();
         faceCulling.clear();
         for (PartTemplate entry : templates.values()) {

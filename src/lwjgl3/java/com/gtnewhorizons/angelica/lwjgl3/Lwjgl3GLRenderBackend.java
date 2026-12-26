@@ -2422,7 +2422,9 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
 
     @Override
     public boolean supportsSeparateVertexFormat() {
-        return gles != null || caps.OpenGL43 || caps.GL_ARB_vertex_attrib_binding;
+        if (gles != null) return true;
+        final GLCapabilities current = GL.getCapabilities();
+        return current.OpenGL43 || current.GL_ARB_vertex_attrib_binding;
     }
 
     @Override

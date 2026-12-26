@@ -1,15 +1,16 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
 import com.dhj.actinium.debug.MinecraftRenderCaptures;
-import com.dhj.actinium.render.world.DynamicMotion;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.StateSet;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import com.dhj.actinium.mixinterface.features.iris.LivingEntityLayerAccess;
 import com.dhj.actinium.mixinterface.features.iris.RenderManagerBoundsAccess;
 import com.dhj.actinium.mixinterface.features.iris.RenderManagerRendererAccess;
+import com.dhj.actinium.render.RenderWorldRecursionGuard;
 import com.dhj.actinium.render.entity.EntityLighting;
 import com.dhj.actinium.render.entity.EntityRendererSelection;
+import com.dhj.actinium.render.world.DynamicMotion;
 import com.gtnewhorizons.angelica.rendering.DeferredEntityOverlay;
 import com.gtnewhorizons.angelica.rendering.items.DroppedItemInstancer;
 import net.coderbot.iris.apiimpl.IrisApiV0Impl;
@@ -37,7 +38,17 @@ public final class EntityRenderCalls {
         MODEL, EFFECTS, MULTIPASS, BOUNDS
     }
 
+    private static int drawDepth;
+    private static boolean outerEntityModel;
+
     private EntityRenderCalls() {
+    }
+
+    /** The two-argument RenderItem overload carries no entity, so only the owning draw can identify it. */
+    static boolean insideWorldEntityModel() {
+        return drawDepth == 1 && outerEntityModel && GbufferPrograms.isEntityLoopActive()
+            && !RenderWorldRecursionGuard.isNested() && BatchEligibility.insideRenderer()
+            && TesrBatchRenderer.INSTANCE.currentScope() == 0;
     }
 
     /** Reuses the visit's renderer while vanilla prepares coordinates, light and draw error reports. */
@@ -125,8 +136,9 @@ public final class EntityRenderCalls {
     private static void render(Draw draw, RenderManager manager, Render<Entity> renderer, Entity entity,
                                 double x, double y, double z, float yaw, float partialTicks, boolean outlines) {
         ModelPartBatcher.INSTANCE.invalidateModelSubmission();
-        boolean model = !outlines && (draw == Draw.MODEL || draw == Draw.MULTIPASS);
-        int motion = DynamicMotion.beginObject(model ? entity : null);
+        final boolean model = !outlines && (draw == Draw.MODEL || draw == Draw.MULTIPASS);
+        final int motion = DynamicMotion.beginObject(model ? entity : null);
+        if (drawDepth++ == 0) outerEntityModel = draw == Draw.MODEL && !outlines && entity != null;
         try (CaptureScope ignored = MinecraftRenderCaptures.entity(entity, renderer, switch (draw) {
             case MODEL -> "entity_model";
             case EFFECTS -> "entity_effects";
@@ -158,6 +170,7 @@ public final class EntityRenderCalls {
                 }
             }
         } finally {
+            if (--drawDepth == 0) outerEntityModel = false;
             DynamicMotion.endObject(motion);
             ModelPartBatcher.INSTANCE.invalidateModelSubmission();
         }

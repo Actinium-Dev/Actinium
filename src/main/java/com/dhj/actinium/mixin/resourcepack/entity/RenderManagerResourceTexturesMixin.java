@@ -27,7 +27,7 @@ public abstract class RenderManagerResourceTexturesMixin {
     private void actinium$entityTextures(Entity entity, double x, double y, double z, float yaw, float tick,
                                          boolean skipBounds, Operation<Void> original) {
         try (var scope = ResourcePackEntities.enter(entity, renderOutlines);
-             var models = new CemRenderContext(entity, tick)) {
+             var models = CemRenderContext.enter(entity, tick)) {
             original.call(entity, x, y, z, yaw, tick, skipBounds);
         }
     }
@@ -35,7 +35,7 @@ public abstract class RenderManagerResourceTexturesMixin {
     @WrapMethod(method = "renderMultipass")
     private void actinium$multipassTextures(Entity entity, float tick, Operation<Void> original) {
         try (var scope = ResourcePackEntities.enter(entity, renderOutlines);
-             var models = new CemRenderContext(entity, tick)) {
+             var models = CemRenderContext.enter(entity, tick)) {
             original.call(entity, tick);
         }
     }

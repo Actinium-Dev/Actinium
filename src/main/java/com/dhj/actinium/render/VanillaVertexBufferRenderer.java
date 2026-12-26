@@ -191,7 +191,7 @@ public final class VanillaVertexBufferRenderer {
      */
     static void drawPreparedArrays(int drawMode, int firstVertex, int vertexCount) {
         if (vertexCount <= 0) return;
-        GLSMDraws.drawCalls++;
+        GLSMDraws.countDraws(1);
         if (drawMode == GL11.GL_QUADS) {
             QuadConverter.drawQuadsAsTriangles(firstVertex, vertexCount);
         } else if (drawMode == GL11.GL_QUAD_STRIP) {

@@ -1,46 +1,58 @@
 package com.dhj.actinium.compat.lumenized;
 
-import it.unimi.dsi.fastutil.booleans.BooleanArrayList;
+import com.gtnewhorizons.angelica.glsm.states.BlendState;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL14;
 
-/** Tracks whether each Lumenized bloom ticket group contains renderable work. */
-public final class BloomSubmissionState {
-    private static final ThreadLocal<Frames> FRAMES = ThreadLocal.withInitial(Frames::new);
+/** One world view. The preview and the bloom pass evaluate each ticket independently. */
+final class BloomSubmissionState {
+    private boolean group;
+    private boolean empty;
+    private long writesAtStart;
 
-    private BloomSubmissionState() {
+    void reset() {
+        group = false;
+        empty = false;
     }
 
-    public static void beginGroup() {
-        final Frames frames = FRAMES.get();
-        if (frames.depth == frames.groups.size()) {
-            frames.groups.add(false);
-        } else {
-            frames.groups.set(frames.depth, false);
-        }
-        frames.depth++;
-        frames.lastGroupHasContent = false;
+    void beginTerrain(boolean passesEmpty, long writes) {
+        empty = passesEmpty;
+        writesAtStart = writes;
     }
 
-    public static void markRenderable() {
-        final Frames frames = FRAMES.get();
-        if (frames.depth > 0) {
-            frames.groups.set(frames.depth - 1, true);
-        }
+    void finishSource(long writes) {
+        // A layer callback or ticket predicate may submit work even without a visible pass or accepted ticket.
+        empty &= writesAtStart == writes;
     }
 
-    public static void endGroup() {
-        final Frames frames = FRAMES.get();
-        if (frames.depth > 0) {
-            frames.lastGroupHasContent = frames.groups.getBoolean(--frames.depth);
-        }
+    void beginGroup(long writes) {
+        group = true;
+        empty = true;
+        writesAtStart = writes;
     }
 
-    public static boolean lastGroupHasContent() {
-        return FRAMES.get().lastGroupHasContent;
+    /** A later rejected ticket must not erase a preceding submission. */
+    void accept(boolean renderable) {
+        if (group && renderable) empty = false;
     }
 
-    private static final class Frames {
-        private final BooleanArrayList groups = new BooleanArrayList(2);
-        private int depth;
-        private boolean lastGroupHasContent = true;
+    void requireFilter() { empty = false; }
+    boolean isGroup() { return group; }
+    boolean empty() { return empty; }
+
+    static boolean masksWithZeroAlpha(boolean enabled, BlendState blend) {
+        return enabled && blend.getEquationRgb() == GL14.GL_FUNC_ADD && blend.getEquationAlpha() == GL14.GL_FUNC_ADD
+            && blend.getSrcRgb() == GL11.GL_DST_ALPHA && blend.getSrcAlpha() == GL11.GL_DST_ALPHA
+            && blend.getDstRgb() == GL11.GL_ZERO && blend.getDstAlpha() == GL11.GL_ZERO;
+    }
+
+    /** A zero source still replaces destination alpha with separate ONE,ZERO blending. */
+    static boolean transparentBlackIsIdentity(boolean enabled, BlendState blend) {
+        return enabled && blend.getEquationRgb() == GL14.GL_FUNC_ADD && blend.getEquationAlpha() == GL14.GL_FUNC_ADD
+            && preservesDestination(blend.getDstRgb()) && preservesDestination(blend.getDstAlpha());
+    }
+
+    private static boolean preservesDestination(int factor) {
+        return factor == GL11.GL_ONE || factor == GL11.GL_ONE_MINUS_SRC_ALPHA || factor == GL11.GL_ONE_MINUS_SRC_COLOR;
     }
 }
