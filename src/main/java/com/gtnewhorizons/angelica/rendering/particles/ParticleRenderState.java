@@ -68,10 +68,11 @@ public final class ParticleRenderState {
     public boolean matches(ParticleRenderState other) {
         return texture == other.texture && lightmap == other.lightmap
             && textureEnabled == other.textureEnabled && lightmapEnabled == other.lightmapEnabled
-            && alphaTest == other.alphaTest && alpha.sameAs(other.alpha)
+            && alphaTest == other.alphaTest && (!alphaTest || alpha.sameAs(other.alpha))
             && depthTest == other.depthTest && depthFunc == other.depthFunc && depthMask == other.depthMask
-            && blend == other.blend && blendSrc == other.blendSrc && blendDst == other.blendDst
-            && blendSrcAlpha == other.blendSrcAlpha && blendDstAlpha == other.blendDstAlpha;
+            && blend == other.blend
+            && (!blend || (blendSrc == other.blendSrc && blendDst == other.blendDst
+                && blendSrcAlpha == other.blendSrcAlpha && blendDstAlpha == other.blendDstAlpha));
     }
 
     public void apply() {

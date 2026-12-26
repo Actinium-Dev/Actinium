@@ -37,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class TessellatorDrawRouterGLTest extends GLStateManagerIntegrationFixture {
 
     /** The builder's vertices in the shared layout, reporting the drawing state the test opened. */
-    static final class BufferView implements ITessellatorData {
+    static class BufferView implements ITessellatorData {
         private final BufferBuilder buffer;
         private final int[] vertices = new int[4 * SharedVertexLayout.VERTEX_INTS];
         private boolean drawing = true;

@@ -56,6 +56,8 @@ public class TessellatorStreamingDrawer {
     private static final int FORMAT_COUNT = VertexFlags.BITSET_SIZE; // 16
     private static final int INITIAL_REPACK_CAPACITY = 0x10000;
     private static final int RAW_VERTEX_STRIDE_INTS = 8;
+    private static final int ITEM_VERTEX_STRIDE_INTS = 7;
+    private static final int ITEM_FLAGS = VertexFlags.TEXTURE_BIT | VertexFlags.COLOR_BIT | VertexFlags.NORMAL_BIT;
     private static final VertexFormat[] RAW_FORMATS = {
         DefaultVertexFormat.POSITION,
         DefaultVertexFormat.POSITION_TEXTURE,
@@ -147,49 +149,54 @@ public class TessellatorStreamingDrawer {
                 return tess.getRawBufferIndex() * Integer.BYTES;
             }
 
-            // A quad draw without normals still needs one per face when the active program reads them; the handler
-            // derives it from the four corners instead of the constant vanilla fills in.
+            final int drawMode = tess.getDrawMode();
+            final boolean hasTexture = tess.hasTexture();
+            final boolean hasColor = tess.hasColor();
+            final boolean hasBrightness = tess.hasBrightness();
+            final boolean sourceHasNormals = tess.hasNormals();
             final ImmediateExtendedAttribHandler normalHandler = GLSMHooks.immediateExtendedHandler;
-            final boolean faceNormals = !tess.hasNormals() && normalHandler != null
-                && ImmediateExtendedAttribHandler.extPrimVerts(tess.getDrawMode(), vertexCount) == 4
+            final boolean faceNormals = !sourceHasNormals && normalHandler != null
+                && ImmediateExtendedAttribHandler.extPrimVerts(drawMode, vertexCount) == 4
                 && normalHandler.wantsFaceNormals();
-            final boolean hasNormals = tess.hasNormals() || faceNormals;
+            final boolean hasNormals = sourceHasNormals || faceNormals;
 
-            GLStateManager.requireExitVertexDefaults(!hasNormals, !tess.hasTexture(), !tess.hasColor(), !tess.hasBrightness());
-            final int flags = VertexFlags.convertToFlags(tess.hasTexture(), tess.hasColor(), hasNormals, tess.hasBrightness());
+            GLStateManager.requireExitVertexDefaults(!hasNormals, !hasTexture, !hasColor, !hasBrightness);
+            final int flags = VertexFlags.convertToFlags(hasTexture, hasColor, hasNormals, hasBrightness);
             final VertexFormat format = DefaultVertexFormat.ALL_FORMATS[flags];
             final int vertexSize = format.getVertexSize();
+            ensureRepackCapacity(vertexCount * vertexSize);
 
-            final int requiredBytes = vertexCount * vertexSize;
-            ensureRepackCapacity(requiredBytes);
-
-            final int[] rawBuffer = tess.getBorrowedRawBuffer();
-            final int rawBufferIndex = tess.getRawBufferIndex();
-            if (faceNormals) normalHandler.writeFaceNormals(rawBuffer, vertexCount);
-            final int packedBytes = packRawVertices(repackIntBuffer, rawBuffer, rawBufferIndex, flags);
-            final long writePtr;
-            if (packedBytes >= 0) {
-                writePtr = repackAddress + packedBytes;
+            final ByteBuffer item = flags == ITEM_FLAGS && !faceNormals && supportsRawPacking(flags)
+                ? tess.borrowItemVertexBuffer() : null;
+            final boolean singleQuadFastPath;
+            final int packedBytes;
+            if (item != null) {
+                packedBytes = packItemVertices(repackIntBuffer, item, vertexCount);
+                singleQuadFastPath = drawMode == GL11.GL_QUADS && vertexCount == 4 && isPackedItemQuadFastPath(repackIntBuffer);
             } else {
-                writePtr = format.writeToBuffer0(repackAddress, rawBuffer, rawBufferIndex);
+                final int[] rawBuffer = tess.getBorrowedRawBuffer();
+                final int rawBufferIndex = tess.getRawBufferIndex();
+                if (faceNormals) normalHandler.writeFaceNormals(rawBuffer, vertexCount);
+                final int rawPackedBytes = packRawVertices(repackIntBuffer, rawBuffer, rawBufferIndex, flags);
+                packedBytes = rawPackedBytes >= 0 ? rawPackedBytes
+                    : (int) (format.writeToBuffer0(repackAddress, rawBuffer, rawBufferIndex) - repackAddress);
+                singleQuadFastPath = isSingleQuadFastPath(drawMode, vertexCount, flags, rawBuffer, rawBufferIndex);
             }
             repackBuffer.position(0);
-            repackBuffer.limit((int)(writePtr - repackAddress));
+            repackBuffer.limit(packedBytes);
 
-            final boolean singleQuadFastPath = isSingleQuadFastPath(
-                tess.getDrawMode(), vertexCount, flags, rawBuffer, rawBufferIndex);
             final int idRuns = TessellatorEntityIds.runsFor(tess, vertexCount);
             final GLContextState swappedCtx = idRuns >= 1 ? GLStateManager.ctx() : null;
             final long restoreIds = swappedCtx != null ? swapEntityIds(swappedCtx, TessellatorEntityIds.firstRunIds()) : 0L;
             try {
-                if (!tryExtended(repackBuffer, flags, format, vertexSize, tess.getDrawMode(), vertexCount,
+                if (!tryExtended(repackBuffer, flags, format, vertexSize, drawMode, vertexCount,
                         singleQuadFastPath, idRuns)) {
                     uploadAndDraw(
                         repackBuffer,
                         flags,
                         format,
                         vertexSize,
-                        tess.getDrawMode(),
+                        drawMode,
                         vertexCount,
                         singleQuadFastPath);
                 }
@@ -239,8 +246,12 @@ public class TessellatorStreamingDrawer {
                 + " vertices in the shared " + ModelQuadUtil.VERTEX_SIZE + "-int layout");
         }
 
+        final boolean fillTexture = !tess.hasTexture();
+        final boolean fillColor = !tess.hasColor();
+        final boolean fillBrightness = !tess.hasBrightness();
+        final boolean missingNormal = !tess.hasNormals();
         final int defaultColor;
-        if (!tess.hasColor()) {
+        if (fillColor) {
             final Color4 c = GLSMCurrentAttribs.getColor();
             defaultColor = ((int) (Color4.clamp01(c.getAlpha()) * 255) << 24) | ((int) (Color4.clamp01(c.getBlue()) * 255) << 16)
                 | ((int) (Color4.clamp01(c.getGreen()) * 255) << 8) | (int) (Color4.clamp01(c.getRed()) * 255);
@@ -248,13 +259,13 @@ public class TessellatorStreamingDrawer {
             defaultColor = 0;
         }
 
-        final int defaultBrightness = tess.hasBrightness() ? 0 : GLSMConfig.packedLastBrightness();
+        final int defaultBrightness = fillBrightness ? GLSMConfig.packedLastBrightness() : 0;
 
         final ImmediateExtendedAttribHandler normalHandler = GLSMHooks.immediateExtendedHandler;
-        final boolean faceNormals = !tess.hasNormals() && normalHandler != null
+        final boolean faceNormals = missingNormal && normalHandler != null
             && ImmediateExtendedAttribHandler.extPrimVerts(tess.getDrawMode(), vertexCount) == 4 && normalHandler.wantsFaceNormals();
-        final boolean fillNormal = !tess.hasNormals() && !faceNormals;
-        GLStateManager.requireExitVertexDefaults(fillNormal, !tess.hasTexture(), !tess.hasColor(), !tess.hasBrightness());
+        final boolean fillNormal = missingNormal && !faceNormals;
+        GLStateManager.requireExitVertexDefaults(fillNormal, fillTexture, fillColor, fillBrightness);
 
         final int defaultNormal;
         if (fillNormal) {
@@ -265,7 +276,7 @@ public class TessellatorStreamingDrawer {
         }
 
         final int defaultTexU, defaultTexV;
-        if (!tess.hasTexture()) {
+        if (fillTexture) {
             final Vector4f tc = ShaderManager.getCurrentTexCoord();
             defaultTexU = Float.floatToRawIntBits(tc.x);
             defaultTexV = Float.floatToRawIntBits(tc.y);
@@ -274,20 +285,22 @@ public class TessellatorStreamingDrawer {
             defaultTexV = 0;
         }
 
-        for (int i = 0; i < vertexCount; i++) {
-            final int base = i * ModelQuadUtil.VERTEX_SIZE;
-            if (!tess.hasTexture()) {
-                rawBuffer[base | ModelQuadUtil.TEX_X_INDEX] = defaultTexU;
-                rawBuffer[base | ModelQuadUtil.TEX_Y_INDEX] = defaultTexV;
-            }
-            if (!tess.hasColor()) {
-                rawBuffer[base | ModelQuadUtil.COLOR_INDEX] = defaultColor;
-            }
-            if (fillNormal) {
-                rawBuffer[base | ModelQuadUtil.NORMAL_INDEX] = defaultNormal;
-            }
-            if (!tess.hasBrightness()) {
-                rawBuffer[base | ModelQuadUtil.LIGHT_INDEX] = defaultBrightness;
+        if (fillTexture || fillColor || fillNormal || fillBrightness) {
+            for (int i = 0; i < vertexCount; i++) {
+                final int base = i * ModelQuadUtil.VERTEX_SIZE;
+                if (fillTexture) {
+                    rawBuffer[base | ModelQuadUtil.TEX_X_INDEX] = defaultTexU;
+                    rawBuffer[base | ModelQuadUtil.TEX_Y_INDEX] = defaultTexV;
+                }
+                if (fillColor) {
+                    rawBuffer[base | ModelQuadUtil.COLOR_INDEX] = defaultColor;
+                }
+                if (fillNormal) {
+                    rawBuffer[base | ModelQuadUtil.NORMAL_INDEX] = defaultNormal;
+                }
+                if (fillBrightness) {
+                    rawBuffer[base | ModelQuadUtil.LIGHT_INDEX] = defaultBrightness;
+                }
             }
         }
         if (faceNormals) {
@@ -769,13 +782,32 @@ public class TessellatorStreamingDrawer {
         repackCapacity = newCapacity;
     }
 
+    static int packItemVertices(IntBuffer destination, ByteBuffer source, int vertexCount) {
+        final int stride = ITEM_VERTEX_STRIDE_INTS * Integer.BYTES;
+        destination.clear();
+        for (int vertex = 0; vertex < vertexCount; vertex++) {
+            final int at = vertex * stride;
+            final int normal = Byte.toUnsignedInt(source.get(at + 24))
+                | Byte.toUnsignedInt(source.get(at + 25)) << 8
+                | Byte.toUnsignedInt(source.get(at + 26)) << 16;
+            destination.put(source.getInt(at))
+                .put(source.getInt(at + 4))
+                .put(source.getInt(at + 8))
+                .put(source.getInt(at + 16))
+                .put(source.getInt(at + 20))
+                .put(source.getInt(at + 12))
+                .put(normal);
+        }
+        return destination.position() * Integer.BYTES;
+    }
+
     static int packRawVertices(IntBuffer destination, int[] rawBuffer, int rawBufferIndex, int flags) {
         if (!supportsRawPacking(flags)) {
             return -1;
         }
 
         destination.clear();
-        if (flags == (VertexFlags.TEXTURE_BIT | VertexFlags.COLOR_BIT | VertexFlags.NORMAL_BIT)) {
+        if (flags == ITEM_FLAGS) {
             for (int index = 0; index < rawBufferIndex; index += RAW_VERTEX_STRIDE_INTS) {
                 destination.put(rawBuffer[index])
                     .put(rawBuffer[index + 1])
@@ -834,6 +866,20 @@ public class TessellatorStreamingDrawer {
         return (flags & VertexFlags.BRIGHTNESS_BIT) == 0 || hasConstantAttribute(rawBuffer, 7);
     }
 
+    static boolean isPackedItemQuadFastPath(IntBuffer packed) {
+        final int stride = ITEM_VERTEX_STRIDE_INTS;
+        for (int component = 0; component < 5; component++) {
+            if (!oppositeCornersMatch(packed.get(component), packed.get(stride + component),
+                packed.get(stride * 2 + component), packed.get(stride * 3 + component))) return false;
+        }
+        for (int attribute = 5; attribute < ITEM_VERTEX_STRIDE_INTS; attribute++) {
+            final int first = packed.get(attribute);
+            if (packed.get(stride + attribute) != first || packed.get(stride * 2 + attribute) != first
+                || packed.get(stride * 3 + attribute) != first) return false;
+        }
+        return true;
+    }
+
     private static boolean hasConstantAttribute(int[] rawBuffer, int attributeOffset) {
         final int first = rawBuffer[attributeOffset];
         return rawBuffer[RAW_VERTEX_STRIDE_INTS + attributeOffset] == first
@@ -843,15 +889,16 @@ public class TessellatorStreamingDrawer {
 
     private static boolean isParallelogram(int[] rawBuffer, int attributeOffset) {
         for (int component = 0; component < (attributeOffset == 0 ? 3 : 2); component++) {
-            final float first = Float.intBitsToFloat(rawBuffer[attributeOffset + component]);
-            final float second = Float.intBitsToFloat(rawBuffer[RAW_VERTEX_STRIDE_INTS + attributeOffset + component]);
-            final float third = Float.intBitsToFloat(rawBuffer[RAW_VERTEX_STRIDE_INTS * 2 + attributeOffset + component]);
-            final float fourth = Float.intBitsToFloat(rawBuffer[RAW_VERTEX_STRIDE_INTS * 3 + attributeOffset + component]);
-            if (first + third != second + fourth) {
-                return false;
-            }
+            final int offset = attributeOffset + component;
+            if (!oppositeCornersMatch(rawBuffer[offset], rawBuffer[RAW_VERTEX_STRIDE_INTS + offset],
+                rawBuffer[RAW_VERTEX_STRIDE_INTS * 2 + offset], rawBuffer[RAW_VERTEX_STRIDE_INTS * 3 + offset])) return false;
         }
         return true;
+    }
+
+    private static boolean oppositeCornersMatch(int first, int second, int third, int fourth) {
+        return Float.intBitsToFloat(first) + Float.intBitsToFloat(third)
+            == Float.intBitsToFloat(second) + Float.intBitsToFloat(fourth);
     }
 
     /** Calculates the next power-of-two repack capacity, including after a full drawer destroy. */

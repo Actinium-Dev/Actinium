@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.rendering.tesr;
 
 import com.dhj.actinium.render.TessellatorDrawRouter;
 import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.gtnewhorizon.gtnhlib.client.renderer.cel.util.ModelQuadUtil;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
@@ -42,6 +43,7 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 class EntityTessellatorGLTest extends GLStateManagerIntegrationFixture {
     private static final ResourceLocation TEXTURE = new ResourceLocation("test", "entity.png");
@@ -236,6 +238,51 @@ class EntityTessellatorGLTest extends GLStateManagerIntegrationFixture {
             GLSMLighting.disableLight(0);
             GLSMLighting.disableLighting();
         }
+    }
+
+    @Test
+    void immediateItemDrawUsesTheSourceBufferAndHonorsSharedVertexEdits() {
+        final long before = GLSMDraws.drawCalls;
+        GLSMMatrices.setModelViewMatrix(new Matrix4f().translation(-0.5f, 0, 0));
+        drawImmediateItem(false);
+        GLSMMatrices.setModelViewMatrix(new Matrix4f().translation(0.5f, 0, 0));
+        drawImmediateItem(true);
+
+        assertEquals(before + 2, GLSMDraws.drawCalls);
+        assertPixel(WINDOW_WIDTH / 4, 255, 0, 0);
+        assertPixel(3 * WINDOW_WIDTH / 4, 0, 255, 0);
+    }
+
+    private static void drawImmediateItem(boolean editSharedColors) {
+        final BufferBuilder buffer = new BufferBuilder(128);
+        buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.ITEM);
+        for (int i = 0; i < 4; i++) {
+            final float x = i == 0 || i == 3 ? -0.25f : 0.25f;
+            final float y = i < 2 ? -0.25f : 0.25f;
+            buffer.pos(x, y, 0).color(255, 0, 0, 255).tex(0.5, 0.5).normal(0, 0, 1).endVertex();
+        }
+        final SharedVertexLayout.PackedVertices packed = new SharedVertexLayout.PackedVertices();
+        if (editSharedColors) {
+            final int[] vertices = packed.borrowed(buffer.getByteBuffer(), buffer.getVertexFormat(), buffer.getVertexCount());
+            for (int i = 0; i < buffer.getVertexCount(); i++) {
+                vertices[i * SharedVertexLayout.VERTEX_INTS + ModelQuadUtil.COLOR_INDEX] = 0xFF00FF00;
+            }
+        }
+        final BufferView view = new BufferView(buffer) {
+            @Override
+            public ByteBuffer borrowItemVertexBuffer() {
+                return packed.originalItemVertices(buffer.getByteBuffer(), buffer.getVertexFormat(), buffer.getVertexCount());
+            }
+
+            @Override
+            public int[] getRawBuffer() {
+                if (!editSharedColors) return fail("An unedited ITEM draw can upload directly from its source buffer");
+                return packed.borrowed(buffer.getByteBuffer(), buffer.getVertexFormat(), buffer.getVertexCount());
+            }
+        };
+        assertTrue(TessellatorDrawRouter.draw(buffer, view));
+        assertFalse(view.isDrawing());
+        assertEquals(0, buffer.getVertexCount());
     }
 
     private static int[] draw(VertexFormat format) {

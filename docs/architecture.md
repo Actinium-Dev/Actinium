@@ -278,7 +278,7 @@ pack 变体与 FFP 都用常量法线 `(0, 0, 1)`，与 billboard 朝向一致�
 第 0 至 2 层的自定义粒子直接写入共享 `BufferBuilder`。当缓冲区为空且使用标准粒子格式时，
 `ParticleQuadDecoder` 逐面验证本次追加的四边形。全部符合相机朝向、矩形 UV、逐面同色和同光照要求时，
 `ParticleInstancer` 才撤回顶点。任一面解码失败时保留本次全部顶点，后续粒子继续追加到原缓冲区，
-直到下一次共享提交。实例按原顺序存入连续缓冲区，只有相邻且材质、混合、深度和透明度声明一致的实例才共用一次绘制。
+直到下一次共享提交。实例按原顺序存入连续缓冲区，只有相邻且实际应用的渲染状态和透明度声明一致的实例才共用一次绘制。关闭 alpha test 或混合时，分组忽略对应的函数、阈值或因子。
 
 粒子自行提交共享缓冲区时，`ParticleDrawBoundary` 先绘制已积累的实例。粒子继续执行自己的
 `draw()` 和 `begin()`，返回后恢复收集。独立缓冲区的提交排在尚未提交的共享缓冲区之前。
@@ -367,7 +367,8 @@ FFP 原生流式模型组使用 `PackedInstanceRecords` 直接记录最终 TEMPL
 
 `InstancedTemplateRenderer` 从 `InstanceRing.reserve` 取得现有持久 ring 的 mapped 地址，TEMPLATE/CUBE gather 直接写入该范围；`commit` 调用后端的 `onPersistentBufferWrite` 发布已完成的写入。原列数据继续服务 retained、分组与重放，slice 沿已有 fence 回收。持久映射不可用或 ring 范围不足时，按原 staging/upload/orphan 选择规则执行。
 
-`VertexTransform` 将常用 batch 格式的变换和 native 输出合为一遍，连续相同 packed normal 共用变换结果，`SegmentedBufferBuilder` 使用同一写入实现。`FastVertexLayout` 在格式构建时保存预选的 `VertexWriter[]`；`TessellatorStreamingDrawer` 对 16 种 canonical 格式直接打包，custom 与 `LIGHTF` 使用 generic writer。即时打包数据可借用 `SharedVertexLayout.PackedVertices` 的复用数组，`reset` 结束借用期限；retained、录制和模板在保留数据前取得自有副本。
+`VertexTransform` 将常用 batch 格式的变换和 native 输出合为一遍，连续相同 packed normal 共用变换结果，`SegmentedBufferBuilder` 使用同一写入实现。`FastVertexLayout` 在格式构建时保存预选的 `VertexWriter[]`；`TessellatorStreamingDrawer` 对 16 种 canonical 格式直接打包，custom 与 `LIGHTF` 使用 generic writer。
+原版 `BufferBuilder` 的 `ITEM` 立即绘制在共享数组尚未生成时直接重排原始字节。已生成的共享数组继续用于绘制，保留调用方对顶点的修改。即时打包可借用 `SharedVertexLayout.PackedVertices` 的复用数组，`reset` 结束借用期限。retained、录制和模板在保留数据前取得自有副本。
 
 实体脚下阴影由薄 `MixinRenderEntityShadowBatch` 委托 `EntityShadowRendererImpl`，按 1.12.2 的实体插值、采样范围、接收面条件、亮度与 alpha 生成矩形。`TesrLightCache` 按帧与世界复用 `ShadowReceiver`，一次取得接收面条件、邻居光照与 bounds，帧开始或世界切换时使样本失效。每个有效 receiver 写一条 56B `Instancing.SHADOW` 记录，包含 origin/span、UV 范围、颜色、light、IDs 与 overlay；顶点 shader 展开四个 corner、UV 并应用所属 run 的 model-view。
 

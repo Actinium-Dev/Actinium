@@ -371,6 +371,12 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
     }
 
     @Override
+    public ByteBuffer borrowItemVertexBuffer() {
+        if (((Object) this).getClass() != BufferBuilder.class) return null;
+        return this.actinium$packedVertices.originalItemVertices(this.byteBuffer, this.vertexFormat, this.vertexCount);
+    }
+
+    @Override
     public int getRawBufferIndex() {
         return this.vertexCount * SharedVertexLayout.VERTEX_INTS;
     }

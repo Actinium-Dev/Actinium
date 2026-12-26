@@ -4,7 +4,9 @@ import com.dhj.actinium.compat.replaymod.ReplayCapture;
 import com.dhj.actinium.mixinterface.features.iris.IndependentParticleDraw;
 import com.dhj.actinium.render.TessellatorDrawRouter;
 import com.gtnewhorizons.angelica.client.rendering.DeferredDrawBatcher;
+import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
+import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
@@ -579,6 +581,35 @@ class ParticleBatchRunGLTest extends GLStateManagerIntegrationFixture {
             GLSMTextures.glDeleteTextures(first);
             GLSMTextures.glDeleteTextures(second);
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false, false, 1", "true, false, 3", "false, true, 3"})
+    void groupsAdjacentParticlesByEnabledAlphaAndBlendState(boolean alphaTest, boolean blend, int expectedDraws) {
+        final BufferBuilder run = new ParticleTestBuffer();
+        final Particle particle = new CaptureParticle();
+        if (alphaTest) GLSMDepthStencilAlpha.enableAlphaTest();
+        else GLSMDepthStencilAlpha.disableAlphaTest();
+        if (blend) GLSMBlend.enableBlend();
+        else GLSMBlend.disableBlend();
+
+        beginRun(run);
+        try {
+            GLSMDepthStencilAlpha.glAlphaFunc(GL11.GL_GREATER, 0.25F);
+            GLSMBlend.glBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
+            render(particle, run);
+
+            GLSMDepthStencilAlpha.glAlphaFunc(GL11.GL_GEQUAL, 0.5F);
+            GLSMBlend.glBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ZERO, GL11.GL_ONE);
+            render(particle, run);
+
+            GLSMDepthStencilAlpha.glAlphaFunc(GL11.GL_GREATER, 0.25F);
+            GLSMBlend.glBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
+            render(particle, run);
+        } finally {
+            endRun(run);
+        }
+        assertEquals(drawsBefore + expectedDraws, ParticleInstancer.getDraws());
     }
 
     private static void render(Particle particle, BufferBuilder run) {

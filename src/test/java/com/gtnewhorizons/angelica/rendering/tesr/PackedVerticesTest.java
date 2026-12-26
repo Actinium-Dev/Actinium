@@ -12,6 +12,7 @@ import java.util.Arrays;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -36,6 +37,31 @@ class PackedVerticesTest {
             buffer.getVertexCount(), expected);
         assertSame(previous, borrow(vertices, buffer));
         assertArrayEquals(expected, previous);
+    }
+
+    @Test
+    void itemSourceStopsBeingAvailableOnceTheSharedArrayCanContainChanges() {
+        final SharedVertexLayout.PackedVertices vertices = new SharedVertexLayout.PackedVertices();
+        final BufferBuilder buffer = new BufferBuilder(256);
+        buffer.begin(GL11.GL_QUADS, DefaultVertexFormats.ITEM);
+        buffer.pos(1, 2, 3).color(23, 45, 67, 89).tex(0.5, 0.25).normal(0, -1, 0).endVertex();
+        final ByteBuffer source = buffer.getByteBuffer();
+        final VertexFormat format = buffer.getVertexFormat();
+        final int count = buffer.getVertexCount();
+
+        assertSame(source, vertices.originalItemVertices(source, format, count));
+        final int[] modified = borrow(vertices, buffer);
+        modified[5] = 0x12345678;
+        assertNull(vertices.originalItemVertices(source, format, count));
+        assertEquals(0x12345678, borrow(vertices, buffer)[5]);
+
+        vertices.reset();
+        assertSame(source, vertices.originalItemVertices(source, format, count));
+        final int[] owned = own(vertices, buffer);
+        owned[5] = 0x12345678;
+        assertNull(vertices.originalItemVertices(source, format, count));
+        assertEquals(0x12345678, borrow(vertices, buffer)[5]);
+        assertNull(vertices.originalItemVertices(source, new VertexFormat(format), count));
     }
 
     @Test

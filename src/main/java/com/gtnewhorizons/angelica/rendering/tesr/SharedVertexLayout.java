@@ -181,6 +181,13 @@ public final class SharedVertexLayout {
             return current;
         }
 
+        /** Returns the ITEM source only when no shared array can contain edits for this draw. */
+        public ByteBuffer originalItemVertices(ByteBuffer source, VertexFormat format, int vertexCount) {
+            if (format != DefaultVertexFormats.ITEM || format.getSize() != 7 * Integer.BYTES
+                || matches(format, vertexCount)) return null;
+            return source;
+        }
+
         /** Reports snapshot storage independently of the reusable draw capacity. */
         public int ownedSize() {
             return snapshot.length;
