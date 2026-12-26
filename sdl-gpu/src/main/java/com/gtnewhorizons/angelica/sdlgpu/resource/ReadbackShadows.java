@@ -65,15 +65,11 @@ public final class ReadbackShadows {
         if (glId == 0) return;
         final Long2ObjectOpenHashMap<Slot> slots = byBuffer.get(glId);
         if (slots == null) return;
-        for (Slot slot : slots.values()) {
-            slot.validLen = 0;
-            dropSync(slot);
-        }
+        for (Slot slot : slots.values()) slot.validLen = 0;
     }
 
     public boolean serve(int glId, long offset, ByteBuffer out, int len) {
-        final Long2ObjectOpenHashMap<Slot> slots = byBuffer.get(glId);
-        final Slot slot = slots != null ? slots.get(offset) : null;
+        final Slot slot = findSlot(glId, offset);
         if (slot == null || len <= 0 || slot.validLen < len) return false;
 
         if (slot.sync != 0) {
@@ -99,6 +95,11 @@ public final class ReadbackShadows {
         return byBuffer.containsKey(glId);
     }
 
+    long transferBuffer(int glId, long offset) {
+        final Slot slot = findSlot(glId, offset);
+        return slot != null ? slot.transferBuffer : 0;
+    }
+
     public void release(int glId) {
         final Long2ObjectOpenHashMap<Slot> slots = byBuffer.remove(glId);
         if (slots == null) return;
@@ -112,11 +113,20 @@ public final class ReadbackShadows {
         byBuffer.clear();
     }
 
+    private Slot findSlot(int glId, long offset) {
+        final Long2ObjectOpenHashMap<Slot> slots = byBuffer.get(glId);
+        return slots != null ? slots.get(offset) : null;
+    }
+
     private Slot ensureSlot(int glId, long offset, int size) {
         Long2ObjectOpenHashMap<Slot> slots = byBuffer.get(glId);
         Slot slot = slots != null ? slots.get(offset) : null;
-        if (slot != null && slot.capacity >= size) return slot;
+        // SDL does not order overlapping downloads into the same transfer buffer.
+        if (slot != null && slot.capacity >= size && (slot.sync == 0 || fenceTracker.isFenceSignaled(slot.sync))) {
+            return slot;
+        }
 
+        final long transferBuffer = resourceManager.createTransferBuffer(size, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD);
         if (slot == null) {
             if (slots == null) {
                 slots = new Long2ObjectOpenHashMap<>();
@@ -128,12 +138,12 @@ public final class ReadbackShadows {
             releaseSlot(slot);
         }
 
-        slot.transferBuffer = resourceManager.createTransferBuffer(size, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD);
-        if (slot.transferBuffer == 0) {
+        if (transferBuffer == 0) {
             slots.remove(offset);
             if (slots.isEmpty()) byBuffer.remove(glId);
             return null;
         }
+        slot.transferBuffer = transferBuffer;
         slot.capacity = size;
         slot.validLen = 0;
         return slot;

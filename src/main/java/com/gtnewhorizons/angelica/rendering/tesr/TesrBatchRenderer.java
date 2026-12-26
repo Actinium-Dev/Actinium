@@ -128,11 +128,6 @@ public final class TesrBatchRenderer {
         bufferSource.capturePassLighting();
         BatchDrawDefaults.capturePassFramebuffer();
         final DeferredWorldRenderingPipeline deferred = deferredPipeline();
-        if (deferred != null && AngelicaConfig.enableEntityBatching()) {
-            // Links are done before any batch opens; creating one while vertices are queued would
-            // leave the batch bound to a program other than the one it recorded.
-            deferred.compileInstancedVariants();
-        }
         passBase.set(baseMV);
         passCamX = camX;
         passCamY = camY;
