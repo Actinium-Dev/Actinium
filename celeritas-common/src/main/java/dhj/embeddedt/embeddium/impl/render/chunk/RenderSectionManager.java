@@ -425,9 +425,10 @@ public abstract class RenderSectionManager {
     }
 
     private static Collection<ChunkJobResult.Success<? extends ChunkTaskOutput>> filterChunkBuildResults(ObjectArrayList<ChunkJobResult.Success<? extends ChunkTaskOutput>> outputs) {
-        var map = new Reference2ReferenceLinkedOpenHashMap<RenderSection, ChunkJobResult.Success<? extends ChunkTaskOutput>>();
-
         final var holderCount = outputs.size();
+        // The caller still owns every result, even when the only mesh has already been superseded.
+        var map = holderCount <= 1 ? null
+                : new Reference2ReferenceLinkedOpenHashMap<RenderSection, ChunkJobResult.Success<? extends ChunkTaskOutput>>(holderCount);
         final Object[] holderArray = outputs.elements();
         for (int i = 0; i < holderCount; i++) {
             ChunkJobResult.Success<? extends ChunkTaskOutput> holder = (ChunkJobResult.Success<? extends ChunkTaskOutput>) holderArray[i];
@@ -448,6 +449,7 @@ public abstract class RenderSectionManager {
                 continue;
             }
 
+            if (holderCount == 1) return outputs;
             var render = output.render;
             var previousHolder = map.get(render);
 
@@ -459,7 +461,7 @@ public abstract class RenderSectionManager {
             }
         }
 
-        return map.values();
+        return map == null ? Collections.emptyList() : map.values();
     }
 
     /**
@@ -839,7 +841,7 @@ public abstract class RenderSectionManager {
 
     public void uploadChunks() {
         this.blockingResultsPending = false;
-
+        if (this.buildResults.isEmpty()) return;
         var results = this.collectChunkBuildResults();
 
         if (results.isEmpty()) {
