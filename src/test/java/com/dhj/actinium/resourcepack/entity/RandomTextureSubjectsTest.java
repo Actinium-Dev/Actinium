@@ -9,8 +9,12 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
 import java.util.TreeSet;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import com.dhj.actinium.resourcepack.ResourcePackTestSupport;
+import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
+import com.dhj.actinium.resourcepack.cem.CemRenderContext;
 import net.minecraft.block.BlockChest;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.resources.FolderResourcePack;
@@ -44,6 +48,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 class RandomTextureSubjectsTest {
@@ -164,6 +172,94 @@ class RandomTextureSubjectsTest {
         horse.setCustomNameTag("Base");
         try (var scope = ResourcePackEntities.enter(horse, false)) {
             assertEquals(new ResourceLocation("textures/entity/horse/horse_white.png"), scope.select(pack, composite));
+        }
+    }
+
+    @Test
+    void failedNestedDrawRestoresParentTextureAndAnimationState() {
+        var sheep = new EntitySheep(new FixtureWorld());
+        var yaw = CemRenderContext.parameter("head_yaw");
+        var failure = new IllegalArgumentException("nested draw");
+        try (var textures = ResourcePackEntities.enter(sheep, false);
+             var models = CemRenderContext.enter(sheep, 0.5F)) {
+            CemRenderContext.animation(1, 2, 3, 4, 5, 6);
+            CemRenderContext.eyes(() -> {
+                assertSame(failure, assertThrows(IllegalArgumentException.class, () -> {
+                    try (var tile = ResourcePackEntities.enter(new TileEntityBeacon(), 1);
+                         var nested = CemRenderContext.enter(null, 0)) {
+                        assertFalse(ResourcePackEntities.allowsModelTexture());
+                        assertFalse(CemRenderContext.eyes());
+                        assertEquals(0, yaw.evaluate());
+                        CemRenderContext.animation(7, 8, 9, 10, 11, 12);
+                        throw failure;
+                    }
+                }));
+                assertTrue(ResourcePackEntities.allowsModelTexture());
+                assertTrue(CemRenderContext.eyes());
+                assertEquals(4, yaw.evaluate());
+                try (var nested = CemRenderContext.enter(sheep, 0)) {
+                    assertFalse(CemRenderContext.eyes());
+                    for (String name : List.of("limb_swing", "limb_speed", "age", "head_yaw", "head_pitch", "scale")) {
+                        assertEquals(0, CemRenderContext.parameter(name).evaluate(), name);
+                    }
+                }
+            });
+            assertFalse(CemRenderContext.eyes());
+            assertEquals(4, yaw.evaluate());
+        }
+        assertEquals(0, yaw.evaluate());
+    }
+
+    @Test
+    void openTextureScopesStayOnTheirThreadAcrossRenderOwnerChanges() throws Exception {
+        final Thread previous = ClientRenderThread.get();
+        final Thread here = Thread.currentThread();
+        ClientRenderThread.bind(here);
+        try (var worker = Executors.newSingleThreadExecutor();
+             var outer = ResourcePackEntities.enter(new TileEntityBeacon(), 1)) {
+            assertFalse(ResourcePackEntities.allowsModelTexture());
+            worker.submit(() -> {
+                ClientRenderThread.bind(Thread.currentThread());
+                try {
+                    assertTrue(ResourcePackEntities.allowsModelTexture());
+                    assertThrows(IllegalStateException.class, outer::close);
+                    try (var inner = ResourcePackEntities.enter(new TileEntityBeacon(), 1)) {
+                        assertFalse(ResourcePackEntities.allowsModelTexture());
+                        ClientRenderThread.bind(here);
+                        assertFalse(ResourcePackEntities.allowsModelTexture());
+                    }
+                    assertTrue(ResourcePackEntities.allowsModelTexture());
+                } finally {
+                    ClientRenderThread.bind(here);
+                }
+            }).get(10, TimeUnit.SECONDS);
+            assertFalse(ResourcePackEntities.allowsModelTexture());
+            try (var nested = ResourcePackEntities.enter(new TileEntityBeacon(), -1)) {
+                assertThrows(IllegalStateException.class, outer::close);
+                assertTrue(ResourcePackEntities.allowsModelTexture());
+            }
+            assertFalse(ResourcePackEntities.allowsModelTexture());
+        } finally {
+            ClientRenderThread.bind(previous);
+        }
+        assertTrue(ResourcePackEntities.allowsModelTexture());
+    }
+
+    @Test
+    void standaloneEyesFailureLeavesTheNextDrawClean() {
+        var sheep = new EntitySheep(new FixtureWorld());
+        assertThrows(IllegalArgumentException.class, () -> CemRenderContext.eyes(() -> {
+            assertTrue(CemRenderContext.eyes());
+            throw new IllegalArgumentException("eyes draw");
+        }));
+        try (var models = CemRenderContext.enter(sheep, 0)) {
+            assertFalse(CemRenderContext.eyes());
+            CemRenderContext.animation(1, 2, 3, 4, 5, 6);
+            var pitch = CemRenderContext.parameter("head_pitch");
+            try (var explicit = new CemRenderContext(null, 0)) {
+                assertEquals(0, pitch.evaluate());
+            }
+            assertEquals(5, pitch.evaluate());
         }
     }
 

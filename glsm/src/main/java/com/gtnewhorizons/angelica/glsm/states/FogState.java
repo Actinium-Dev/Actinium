@@ -14,7 +14,7 @@ public class FogState implements ISettableState<FogState> {
     protected int fogMode = GL11.GL_EXP;
     protected final Vector3d fogColor = new Vector3d(0.0F, 0.0F, 0.0F);
     protected float fogAlpha = 1.0F;
-    protected final FloatBuffer fogColorBuffer = FloatBuffer.allocate(4);
+    protected final FloatBuffer fogColorBuffer = FloatBuffer.allocate(4).put(3, fogAlpha);
     protected float density = 1.0F;
     protected float start;
     protected float end = 1.0F;

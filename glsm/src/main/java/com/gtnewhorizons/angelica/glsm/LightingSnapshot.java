@@ -24,4 +24,18 @@ public final class LightingSnapshot {
             lights[i] = new LightState(GL11.GL_LIGHT0 + i);
         }
     }
+
+    /** Batched vertices already carry transformed normals, but still use the pass lights and materials. */
+    public boolean matchesVertexLighting(GLContextState state) {
+        if (colorMaterial != state.colorMaterial.isEnabled()
+            || colorMaterialFace != state.colorMaterialFace.getValue()
+            || colorMaterialParameter != state.colorMaterialParameter.getValue()
+            || !lightModel.sameAs(state.lightModel)
+            || !frontMaterial.sameAs(state.frontMaterial) || !backMaterial.sameAs(state.backMaterial)) return false;
+        for (int i = 0; i < lights.length; i++) {
+            if (lightEnabled[i] != state.lightStates[i].isEnabled()) return false;
+            if (lightEnabled[i] && !lights[i].sameAs(state.lightDataStates[i])) return false;
+        }
+        return true;
+    }
 }

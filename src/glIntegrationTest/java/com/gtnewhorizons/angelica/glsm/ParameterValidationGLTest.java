@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizons.angelica.glsm.dsa.DSAARB;
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.hooks.DeferredAlphaHandler;
 import com.gtnewhorizons.angelica.glsm.hooks.DeferredBlendHandler;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
@@ -24,6 +25,8 @@ import org.lwjgl.opengl.GL33;
 
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -163,6 +166,37 @@ class ParameterValidationGLTest extends GLStateManagerIntegrationFixture {
             assertEquals(2f, GL11.glGetTexParameterf(target, parameter));
         } finally {
             GLSMTextures.glBindTexture(target, 0);
+            GLSMTextures.glDeleteTextures(texture);
+        }
+    }
+
+    @Test
+    void pendingEntityDrawsKeepTheirParametersUntilAValidTextureChange() {
+        assumeTrue(GL.getCapabilities().OpenGL45 || GL.getCapabilities().GL_ARB_direct_state_access);
+        final int target = GL11.GL_TEXTURE_2D;
+        final int texture = GLSMTextures.glGenTextures();
+        final int previousBinding = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        final Runnable previousDraw = BatchStateGuard.framebufferDraw;
+        try {
+            GLSMTextures.glBindTexture(target, texture);
+            GLStateManager.glTextureParameteri(texture, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+            final List<Integer> observed = new ArrayList<>();
+            BatchStateGuard.framebufferDraw = () -> observed.add(GL11.glGetTexParameteri(target, GL33.GL_TEXTURE_SWIZZLE_R));
+            rejected(GL11.GL_INVALID_ENUM, () -> GLStateManager.glTextureParameteriv(texture,
+                GL33.GL_TEXTURE_SWIZZLE_RGBA, new int[]{GL11.GL_BLUE, GL11.GL_GREEN, GL11.GL_RED, -1}));
+            GLStateManager.glTextureParameterf(texture, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+            assertTrue(observed.isEmpty());
+
+            GLStateManager.glTextureParameteriv(texture, GL33.GL_TEXTURE_SWIZZLE_RGBA,
+                new int[]{GL11.GL_BLUE, GL11.GL_GREEN, GL11.GL_RED, GL11.GL_ALPHA});
+            assertEquals(List.of(GL11.GL_RED), observed);
+            GLStateManager.glTextureParameterf(texture, GL33.GL_TEXTURE_SWIZZLE_R, GL11.GL_GREEN);
+            assertEquals(List.of(GL11.GL_RED, GL11.GL_BLUE), observed);
+            assertEquals(GL11.GL_GREEN, GL11.glGetTexParameteri(target, GL33.GL_TEXTURE_SWIZZLE_R));
+            assertEquals(GL11.GL_NO_ERROR, GLSMQueries.glGetError());
+        } finally {
+            BatchStateGuard.framebufferDraw = previousDraw;
+            GLSMTextures.glBindTexture(target, previousBinding);
             GLSMTextures.glDeleteTextures(texture);
         }
     }

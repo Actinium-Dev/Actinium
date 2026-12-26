@@ -25,6 +25,8 @@ import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
 import com.gtnewhorizons.angelica.glsm.ffp.ProjectedShadowInstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.ffp.ShadowInstancedAttribs;
+import com.gtnewhorizons.angelica.glsm.streaming.InstanceUploadBuffer;
+import com.gtnewhorizons.angelica.glsm.streaming.PersistentStreamingBuffer;
 import com.gtnewhorizons.angelica.shadercompat.ShaderGlint;
 import it.unimi.dsi.fastutil.ints.IntSets;
 import net.coderbot.batchedentityrendering.impl.AngelicaBufferSource;
@@ -45,7 +47,10 @@ import org.joml.Vector4f;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
@@ -281,21 +286,31 @@ class EntityShadowInstancesGLTest extends GLStateManagerIntegrationFixture {
         assertPixels(expected, read());
     }
 
-    @Test
-    void gpuProjectionMatchesCpuReceiversAndClipsNegativeOpacityBeforeRasterization() {
+    private enum ProjectionStorage { ORPHAN, PERSISTENT, REJECT_SECOND_RESERVATION }
+
+    @ParameterizedTest
+    @EnumSource(ProjectionStorage.class)
+    void projectedSegmentsMatchCpuReceiversAndRetireTogetherAtFrameEnd(ProjectionStorage mode) {
+        final boolean persistent = mode != ProjectionStorage.ORPHAN;
+        assumeTrue(!persistent || GL.getCapabilities().OpenGL44 || GL.getCapabilities().GL_ARB_buffer_storage);
         final int oldVersion = RenderSystem.getMaxGlslVersion();
+        final boolean oldStorage = RenderSystem.supportsBufferStorage();
+        RenderSystem.setBufferStorageSupportForTesting(persistent);
         RenderSystem.initializeGlslCapabilityForTesting(430);
+        EntityShadowInstancesRenderer target = renderer;
+        RejectSecondReservation injected = null;
         try {
             assumeTrue(EntityShadowInstancesRenderer.projectionAvailable());
-            final ByteBuffer entities = BufferUtils.createByteBuffer(ProjectedShadowInstancedAttribs.ENTITY_STRIDE);
-            ProjectedShadowInstancedAttribs.putEntity(entities, 0,
-                0.125F, 0.25F, -0.125F, 1F, 0.25F, 0.5F, 0.75F, 1F,
-                0x00F000A0, InstancedAttribs.DEFAULT_ENTITY_IDS, 0);
-            final ByteBuffer receivers = BufferUtils.createByteBuffer(2 * ProjectedShadowInstancedAttribs.STRIDE);
-            ProjectedShadowInstancedAttribs.putReceiver(receivers, 0,
-                -0.75F, -0.25F, -0.125F, 0.75F, 1.375F, 0F, 0.75F, 0);
-            ProjectedShadowInstancedAttribs.putReceiver(receivers, 1,
-                -0.25F, -0.25F, 0.25F, 0.25F, 0.75F, -4F, 1F, 0);
+            if (mode == ProjectionStorage.REJECT_SECOND_RESERVATION) {
+                final int capacity = 2 * ProjectedShadowInstancedAttribs.ENTITY_STRIDE;
+                final PersistentStreamingBuffer original = PersistentStreamingBuffer.createOrNull(capacity, false);
+                assertNotNull(original);
+                injected = new RejectSecondReservation(original);
+                target = new EntityShadowInstancesRenderer(ring, injected, capacity);
+            }
+            final ShadowInstanceStream stream = new ShadowInstanceStream(new AngelicaBufferSource(),
+                RenderLayer.tesr(null, TesrMaterial.CURRENT_STATE, PassOverride.NONE, 0f, 0f,
+                    ShaderGlint.NO_TINT, DrawState.DISABLED, false, true));
             final ByteBuffer oracle = BufferUtils.createByteBuffer(ShadowInstancedAttribs.STRIDE);
             final float size = 1F;
             final float x0 = 0.125F - 0.75F - 0.25F;
@@ -303,26 +318,69 @@ class EntityShadowInstancesGLTest extends GLStateManagerIntegrationFixture {
             final float y = 0.25F - 0.25F - 0.5F + 0.015625F;
             final float z0 = -0.125F - 0.125F - 0.75F;
             final float z1 = -0.125F + 1.375F - 0.75F;
-            final int alpha = (int) ((1F - 0.5F / 2F) * 0.5F * 0.75F * 255F);
-            ShadowInstancedAttribs.put(oracle, 0, x0, y, z0, x1, z1,
-                (0.125F - x0) / 2F / size + 0.5F, (-0.125F - z0) / 2F / size + 0.5F,
-                (0.125F - x1) / 2F / size + 0.5F, (-0.125F - z1) / 2F / size + 0.5F,
-                0xFFFFFF | alpha << 24, 0x00F000A0, InstancedAttribs.DEFAULT_ENTITY_IDS, 0);
             final Matrix4f view = shadowView(0, 0);
-            clear();
-            drawOccluder();
-            drawOracle(oracle, 0, view);
-            final ByteBuffer expected = read();
-            for (int iteration = 0; iteration < 2; iteration++) {
-                clear();
-                drawOccluder();
-                renderer.uploadProjected(receivers, 2, entities, 1);
-                renderer.drawProjected(0, 2, view, null);
-                renderer.endProjectedSegment();
-                assertPixels(expected, read());
+            for (int frame = 0; frame < 2; frame++) {
+                final long before = PersistentStreamingBuffer.getFencesIssuedByAllRings();
+                for (float opacity : new float[]{1F, 0.75F, 0.875F}) {
+                    final int alpha = (int) ((opacity - 0.5F / 2F) * 0.5F * 0.75F * 255F);
+                    ShadowInstancedAttribs.put(oracle, 0, x0, y, z0, x1, z1,
+                        (0.125F - x0) / 2F / size + 0.5F, (-0.125F - z0) / 2F / size + 0.5F,
+                        (0.125F - x1) / 2F / size + 0.5F, (-0.125F - z1) / 2F / size + 0.5F,
+                        0xFFFFFF | alpha << 24, 0x00F000A0, InstancedAttribs.DEFAULT_ENTITY_IDS, 0);
+                    clear();
+                    drawOccluder();
+                    drawOracle(oracle, 0, view);
+                    final ByteBuffer expected = read();
+                    stream.clear();
+                    stream.begin(view, 0x00F000A0, InstancedAttribs.DEFAULT_ENTITY_IDS, 0, true);
+                    stream.projection(0.125F, 0.25F, -0.125F, 0.25F, 0.5F, 0.75F, size, opacity);
+                    stream.receiver(-0.75F, -0.25F, -0.125F, 0.75F, 1.375F, 0F, 0.75F);
+                    stream.receiver(-0.25F, -0.25F, 0.25F, 0.25F, 0.75F, -4F, 1F);
+                    clear();
+                    drawOccluder();
+                    stream.draw(target, null);
+                    assertPixels(expected, read());
+                    assertEquals(before, PersistentStreamingBuffer.getFencesIssuedByAllRings());
+                }
+                target.endFrame();
+                assertFalse(target.projectedReady());
+                target.endFrame();
+                assertEquals(before + (mode == ProjectionStorage.PERSISTENT ? 1 : 0),
+                    PersistentStreamingBuffer.getFencesIssuedByAllRings());
+                if (injected != null) {
+                    assertEquals(2, injected.reservations);
+                    assertEquals(1, injected.deletions);
+                }
             }
         } finally {
+            if (target != renderer) target.delete();
+            RenderSystem.setBufferStorageSupportForTesting(oldStorage);
             RenderSystem.initializeGlslCapabilityForTesting(oldVersion);
+        }
+    }
+
+    private static final class RejectSecondReservation implements InstanceUploadBuffer {
+        private final InstanceUploadBuffer original;
+        private int reservations;
+        private int deletions;
+
+        private RejectSecondReservation(InstanceUploadBuffer original) {
+            this.original = original;
+        }
+
+        @Override public long reserve(int bytes, int alignment) {
+            return ++reservations == 2 ? -1 : original.reserve(bytes, alignment);
+        }
+        @Override public long address(long offset) { return original.address(offset); }
+        @Override public void commit(long offset, int bytes) { original.commit(offset, bytes); }
+        @Override public int getBufferId() { return original.getBufferId(); }
+        @Override public int getEpoch() { return original.getEpoch(); }
+        @Override public void endFrame() { original.endFrame(); }
+        @Override public void destroy() {
+            final int id = original.getBufferId();
+            original.destroy();
+            deletions++;
+            assertFalse(GLSMBuffers.glIsBuffer(id));
         }
     }
 

@@ -4,14 +4,22 @@ import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial.AlphaBlend;
 import com.gtnewhorizons.angelica.glsm.GLContextState;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.ITessellatorData;
+import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.states.AlphaState;
 import com.gtnewhorizons.angelica.glsm.states.BlendState;
 import com.gtnewhorizons.angelica.glsm.states.ColorMask;
+import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraft.client.renderer.vertex.VertexFormat;
+import org.joml.Matrix4fc;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL14;
 
 import javax.annotation.Nullable;
 import java.util.function.Supplier;
+
+import static com.gtnewhorizon.gtnhlib.client.renderer.cel.util.ModelQuadUtil.NORMAL_INDEX;
+import static com.gtnewhorizon.gtnhlib.client.renderer.cel.util.ModelQuadUtil.VERTEX_SIZE;
 
 public final class EntityMaterials {
 
@@ -73,6 +81,48 @@ public final class EntityMaterials {
 
     static boolean isOverlay(TesrMaterial material) {
         return material.isDepthEqual() && (OVERLAYS.contains(material) || OVERLAYS_NO_DEPTH_WRITE.contains(material));
+    }
+
+    /** These layouts fit the shared vertex stream and have no item or block upload hooks. */
+    static boolean supportsVertexFormat(VertexFormat format) {
+        return format != null && (format.equals(DefaultVertexFormats.POSITION_TEX)
+            || format.equals(DefaultVertexFormats.POSITION_TEX_COLOR)
+            || format.equals(DefaultVertexFormats.POSITION_TEX_NORMAL)
+            || format.equals(DefaultVertexFormats.POSITION_TEX_COLOR_NORMAL)
+            || format.equals(DefaultVertexFormats.POSITION_TEX_LMAP_COLOR)
+            || format.equals(DefaultVertexFormats.PARTICLE_POSITION_TEX_COLOR_LMAP)
+            || format.equals(DefaultVertexFormats.OLDMODEL_POSITION_TEX_NORMAL));
+    }
+
+    /** Packed vertices carry unit normals, while an unscaled normal matrix preserves the input length. */
+    static boolean hasUnitNormals(ITessellatorData tess) {
+        if (!tess.hasNormals()) return Math.abs(ShaderManager.getCurrentNormal().lengthSquared() - 1) <= 1.0e-5f;
+        final int[] vertices = tess.getBorrowedRawBuffer();
+        final int limit = tess.getVertexCount() * VERTEX_SIZE;
+        for (int i = NORMAL_INDEX; i < limit; i += VERTEX_SIZE) {
+            final int normal = vertices[i];
+            final int x = (byte) normal, y = (byte) (normal >> 8), z = (byte) (normal >> 16);
+            if (x * x + y * y + z * z != Byte.MAX_VALUE * Byte.MAX_VALUE) return false;
+        }
+        return true;
+    }
+
+    /** Uniform scale changes the inverse-transpose length unless the draw compensates for it. */
+    static boolean supportsTransform(Matrix4fc pose, boolean allowUniformScale) {
+        if (!pose.isAffine() || !pose.isFinite()) return false;
+        if ((pose.properties() & Matrix4fc.PROPERTY_ORTHONORMAL) != 0) return true;
+        final float ax = pose.m00(), ay = pose.m01(), az = pose.m02();
+        final float bx = pose.m10(), by = pose.m11(), bz = pose.m12();
+        final float cx = pose.m20(), cy = pose.m21(), cz = pose.m22();
+        final float squared = ax * ax + ay * ay + az * az;
+        final float tolerance = squared * 1.0e-5f;
+        return squared > 0 && Float.isFinite(squared)
+            && (allowUniformScale || Math.abs(squared - 1) <= tolerance)
+            && Math.abs(bx * bx + by * by + bz * bz - squared) <= tolerance
+            && Math.abs(cx * cx + cy * cy + cz * cz - squared) <= tolerance
+            && Math.abs(ax * bx + ay * by + az * bz) <= tolerance
+            && Math.abs(ax * cx + ay * cy + az * cz) <= tolerance
+            && Math.abs(bx * cx + by * cy + bz * cz) <= tolerance;
     }
 
     @Nullable

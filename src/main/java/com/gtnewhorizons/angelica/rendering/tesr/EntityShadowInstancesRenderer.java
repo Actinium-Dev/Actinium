@@ -20,6 +20,7 @@ import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.ImmediateExtendedAttribHandler;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuModelDrawState;
 import com.gtnewhorizons.angelica.glsm.streaming.InstanceUploadBuffer;
+import com.gtnewhorizons.angelica.glsm.streaming.OrphanInstanceUploadBufferImpl;
 import net.coderbot.iris.pipeline.TesrInstancingPipeline;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
@@ -46,6 +47,8 @@ public final class EntityShadowInstancesRenderer {
     private int projectedBuffer;
     private InstanceUploadBuffer entityStorage;
     private int entityStorageCapacity;
+    private boolean projectionPending;
+    private boolean fallbackStorage;
     private int entityBase;
     private Instancing boundVariant;
     private int quadEpoch;
@@ -55,7 +58,14 @@ public final class EntityShadowInstancesRenderer {
 
     /** Uses the entity batch's existing ring and frame fences. */
     public EntityShadowInstancesRenderer(InstanceRing ring) {
+        this(ring, null, 0);
+    }
+
+    /** Takes ownership of the supplied projection storage, if already allocated. */
+    EntityShadowInstancesRenderer(InstanceRing ring, InstanceUploadBuffer storage, int capacity) {
         this.ring = ring;
+        entityStorage = storage;
+        entityStorageCapacity = capacity;
     }
 
     /** Requires instanced drawing and GLSM's programmable fixed-function implementation. */
@@ -93,17 +103,29 @@ public final class EntityShadowInstancesRenderer {
         final int oldPosition = receivers.position();
         final int oldLimit = receivers.limit();
         final int oldVbo = GLStateManager.getBoundVBO();
-        final int entityBytes = entityCount * ProjectedShadowInstancedAttribs.ENTITY_STRIDE;
+        final int entityBytes = Math.multiplyExact(entityCount, ProjectedShadowInstancedAttribs.ENTITY_STRIDE);
         try {
             if (entityStorage == null || entityBytes > entityStorageCapacity) {
-                if (entityStorage != null) entityStorage.destroy();
-                entityStorageCapacity = Math.max(InstanceUploadBuffer.DEFAULT_CAPACITY, entityBytes);
-                entityStorage = BackendManager.RENDER_BACKEND.createStorageUploadBuffer(entityStorageCapacity);
+                replaceEntityStorage(Math.max(InstanceUploadBuffer.DEFAULT_CAPACITY, entityBytes), fallbackStorage);
             }
-            final long offset = entityStorage.reserve(entityBytes, ProjectedShadowInstancedAttribs.ENTITY_STRIDE);
-            if (offset < 0) throw new IllegalStateException("Projected shadow entity range exceeds reserved storage");
-            memCopy(memAddress0(entities), entityStorage.address(offset), entityBytes);
-            entityStorage.commit(offset, entityBytes);
+            long offset = entityStorage.reserve(entityBytes, ProjectedShadowInstancedAttribs.ENTITY_STRIDE);
+            if (offset < 0 && !fallbackStorage) {
+                final RenderBackend backend = BackendManager.RENDER_BACKEND;
+                GLStateManager.LOGGER.warn("Could not reserve {} of {} bytes for projected shadows on {}, switching to {}",
+                    entityBytes, entityStorageCapacity, backend.getName(),
+                    backend.isSDLGPU() ? "a new SDL graphics storage buffer" : "orphan uploads");
+                replaceEntityStorage(entityStorageCapacity, true);
+                offset = entityStorage.reserve(entityBytes, ProjectedShadowInstancedAttribs.ENTITY_STRIDE);
+            }
+            if (offset < 0) throw new IllegalStateException("Projected shadow fallback storage rejected " + entityBytes + " bytes");
+            projectionPending = true;
+            try {
+                memCopy(memAddress0(entities), entityStorage.address(offset), entityBytes);
+                entityStorage.commit(offset, entityBytes);
+            } catch (RuntimeException | Error failure) {
+                endFrame();
+                throw failure;
+            }
             entityBase = (int) (offset / ProjectedShadowInstancedAttribs.ENTITY_STRIDE);
             receivers.position(0).limit(count * ProjectedShadowInstancedAttribs.STRIDE);
             projectedOffset = ring.upload(receivers, ProjectedShadowInstancedAttribs.STRIDE);
@@ -116,6 +138,20 @@ public final class EntityShadowInstancesRenderer {
             receivers.limit(oldLimit).position(oldPosition);
             GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, oldVbo);
         }
+    }
+
+    private void replaceEntityStorage(int capacity, boolean fallback) {
+        final RenderBackend backend = BackendManager.RENDER_BACKEND;
+        // A failed wait leaves earlier draws using the old range. Allocate independent storage before retiring it.
+        final InstanceUploadBuffer next = fallback && !backend.isSDLGPU()
+            ? new OrphanInstanceUploadBufferImpl(capacity) : backend.createStorageUploadBuffer(capacity);
+        final InstanceUploadBuffer previous = entityStorage;
+        entityStorage = next;
+        entityStorageCapacity = capacity;
+        fallbackStorage = fallback;
+        projectionPending = false;
+        projectedReady = false;
+        if (previous != null) previous.destroy();
     }
 
     /** Starts a new logical segment whose CPU input ranges have not been uploaded yet. */
@@ -203,9 +239,12 @@ public final class EntityShadowInstancesRenderer {
         }
     }
 
-    /** Fences projection storage after all consuming draws in this segment have been encoded. */
-    public void endProjectedSegment() {
-        if (entityStorage != null) entityStorage.endFrame();
+    /** Retires this frame's projection inputs after the last layer and replay. */
+    public void endFrame() {
+        if (!projectionPending) return;
+        entityStorage.endFrame();
+        projectionPending = false;
+        projectedReady = false;
     }
 
     /** Reports storage allocated only when receiver projection is used. */
@@ -220,6 +259,9 @@ public final class EntityShadowInstancesRenderer {
         if (entityStorage != null) entityStorage.destroy();
         entityStorage = null;
         entityStorageCapacity = 0;
+        fallbackStorage = false;
+        projectionPending = false;
+        projectedReady = false;
         uploadBuffer = 0;
         uploadOffset = 0;
         projectedBuffer = 0;
