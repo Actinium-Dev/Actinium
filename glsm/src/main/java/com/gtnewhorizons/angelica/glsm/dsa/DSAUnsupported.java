@@ -243,6 +243,10 @@ public class DSAUnsupported implements DSAAccess {
     }
 
     private static int previousBinding(int target) {
+        // Non-2D edits bind directly on OpenGL and can follow a mod's untracked binding.
+        if (target != GL11.GL_TEXTURE_2D && RENDER_BACKEND.isOpenGL()) {
+            return RENDER_BACKEND.getInteger(TextureTargets.bindingQuery(target));
+        }
         return GLSMTextures.getBoundTextureForTarget(target);
     }
 

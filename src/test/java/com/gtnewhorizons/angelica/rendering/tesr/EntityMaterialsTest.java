@@ -3,6 +3,10 @@ package com.gtnewhorizons.angelica.rendering.tesr;
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial.AlphaBlend;
 import com.gtnewhorizons.angelica.glsm.states.BlendState;
+import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraft.client.renderer.vertex.VertexFormat;
+import net.minecraft.client.renderer.vertex.VertexFormatElement;
+import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -22,6 +26,33 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EntityMaterialsTest {
+    @Test
+    void entityStreamKeepsOnlyFullyRepresentableLayouts() {
+        assertTrue(EntityMaterials.supportsVertexFormat(DefaultVertexFormats.POSITION_TEX));
+        assertTrue(EntityMaterials.supportsVertexFormat(DefaultVertexFormats.POSITION_TEX_COLOR_NORMAL));
+        final VertexFormat custom = new VertexFormat(DefaultVertexFormats.POSITION_TEX_LMAP_COLOR);
+        assertTrue(EntityMaterials.supportsVertexFormat(custom));
+        custom.addElement(new VertexFormatElement(2, VertexFormatElement.EnumType.FLOAT,
+            VertexFormatElement.EnumUsage.UV, 2));
+        assertFalse(EntityMaterials.supportsVertexFormat(custom));
+        assertFalse(EntityMaterials.supportsVertexFormat(DefaultVertexFormats.ITEM));
+        assertFalse(EntityMaterials.supportsVertexFormat(DefaultVertexFormats.BLOCK));
+        assertFalse(EntityMaterials.supportsVertexFormat(DefaultVertexFormats.POSITION_COLOR));
+    }
+
+    @Test
+    void vertexNormalsRequireOrthogonalAxesWithMatchingScale() {
+        final Matrix4f rotated = new Matrix4f().translation(0.7f, -0.5f, 4).rotateXYZ(-0.2f, 1.65f, -0.4f);
+        assertTrue(EntityMaterials.supportsTransform(rotated, false));
+        final Matrix4f scaled = new Matrix4f(rotated).scale(-0.3f, 0.3f, 0.3f);
+        assertTrue(EntityMaterials.supportsTransform(scaled, true));
+        assertFalse(EntityMaterials.supportsTransform(scaled, false));
+        assertFalse(EntityMaterials.supportsTransform(new Matrix4f(rotated).scale(1, 0.2f, 1), true));
+        assertFalse(EntityMaterials.supportsTransform(new Matrix4f().m10(0.6f).m11(0.8f), true));
+        assertFalse(EntityMaterials.supportsTransform(new Matrix4f().scale(0), true));
+        assertFalse(EntityMaterials.supportsTransform(new Matrix4f().perspective(0.9f, 1, 0.1f, 100f), true));
+    }
+
     @ParameterizedTest
     @CsvSource({ "false, false", "false, true", "true, false", "true, true" })
     void texturedModelsRetainIndependentBlendDepthAndAlphaState(boolean blend, boolean depthWrite) {

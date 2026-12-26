@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.stacks.MatrixModeStack;
 import lombok.SneakyThrows;
 import org.joml.Matrix4f;
@@ -42,6 +43,7 @@ public final class GLSMMatrices {
 
     /** Absolute changes replace the matrix, so a capture cannot model them as a relative edit. */
     private static void beforeMatrixChange(GLContextState c, boolean absolute) {
+        BatchStateGuard.flushLiveDraw();
         c.exitCapture.matrixChange(absolute);
         if (isUncapturedMatrix(c)) beforeUncapturedStateChange();
     }
@@ -342,6 +344,7 @@ public final class GLSMMatrices {
     }
 
     public static void glPopMatrix() {
+        BatchStateGuard.flushLiveDraw();
         final GLContextState glCtx = ctx();
         glCtx.exitCapture.popMatrix();
         if (isUncapturedMatrix(glCtx)) beforeUncapturedStateChange();
@@ -419,6 +422,7 @@ public final class GLSMMatrices {
         }
 
     public static void setModelViewMatrix(Matrix4fc m) {
+            BatchStateGuard.flushLiveDraw();
             final GLContextState glCtx = ctx();
             glCtx.exitCapture.matrixChange(GL11.GL_MODELVIEW, 0, true);
             if (isCachingEnabled()) {
@@ -428,6 +432,7 @@ public final class GLSMMatrices {
         }
 
     public static void setTextureMatrix(int unit, Matrix4fc m) {
+            BatchStateGuard.flushLiveDraw();
             final GLContextState glCtx = ctx();
             glCtx.exitCapture.matrixChange(GL11.GL_TEXTURE, unit, true);
             if (unit != 0) beforeUncapturedStateChange();

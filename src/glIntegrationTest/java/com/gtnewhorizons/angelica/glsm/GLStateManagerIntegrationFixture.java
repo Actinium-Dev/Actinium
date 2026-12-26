@@ -81,16 +81,24 @@ public abstract class GLStateManagerIntegrationFixture {
         VertexFormat.registerSetupBufferStateOverride((format, offset) -> {
             if (!routeFormats) return false;
             final int stride = format.getVertexSize();
-            int elementOffset = (int) offset;
+            long elementOffset = offset;
             for (VertexFormatElement element : format.getElements()) {
                 final VertexFormatElement.Usage usage = element.getUsage();
-                final boolean normalized = usage == VertexFormatElement.Usage.COLOR
-                    || usage == VertexFormatElement.Usage.NORMAL;
-                GLSMVertexInput.glEnableVertexAttribArray(usage.getAttributeLocation());
-                GLSMVertexInput.glVertexAttribPointer(usage.getAttributeLocation(), element.getCount(),
-                    element.getType().getGlType(), normalized, stride, elementOffset);
+                final int location = usage.getAttributeLocation(element.getIndex());
+                GLSMVertexInput.glEnableVertexAttribArray(location);
+                GLSMVertexInput.glVertexAttribPointer(location, element.getCount(),
+                    element.getType().getGlType(), usage.isNormalized(), stride, elementOffset);
                 elementOffset += element.getByteSize();
             }
+            GLStateManager.getVaoManager().setVertexFlags(format.getVertexFlags());
+            return true;
+        });
+        VertexFormat.registerClearBufferStateOverride(format -> {
+            if (!routeFormats) return false;
+            for (VertexFormatElement element : format.getElements()) {
+                GLSMVertexInput.glDisableVertexAttribArray(element.getUsage().getAttributeLocation(element.getIndex()));
+            }
+            GLStateManager.getVaoManager().setVertexFlags(0);
             return true;
         });
     }

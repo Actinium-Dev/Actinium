@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.glsm.debug.capture.TextureAllocations;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResources;
 
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.stacks.TextureBindingStack;
@@ -83,6 +84,7 @@ public final class GLSMTextureLifetime {
     static void deferDeleteTexture(int id) {
         final GLContextState glCtx = ctx();
         if (id == 0) return;
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
 
         final int savedUnit = GLSMTextures.getActiveTextureUnitForServerState();
         int activeUnit = savedUnit;
@@ -389,9 +391,7 @@ public final class GLSMTextureLifetime {
 
     static boolean beginAttach(GLContextState glCtx, int framebuffer, int attachment, int texture) {
         if (isDeferredDelete(texture)) return false;
-        // Upstream also reports the attach to TextureInfoCache.onWrittenOutsideUploads, which marks the texture as
-        // written by something other than an upload. Local TextureInfoCache has no such flag, and the only consumer
-        // of it upstream is EntityTextureAtlas, which does not exist here either.
+        if (framebuffer == glCtx.drawFramebuffer) BatchStateGuard.beforeTextureOrFramebufferAccess();
         trackFramebufferAttachment(glCtx, framebuffer, attachment, texture);
         return true;
     }

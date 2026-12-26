@@ -10,12 +10,19 @@ import com.gtnewhorizons.angelica.glsm.recording.CommandRecorder;
 import org.lwjgl.opengl.GL15;
 
 import java.util.function.BooleanSupplier;
+import java.util.function.IntConsumer;
 
 /** Drains deferred geometry before changing state that is not stored with each batch. */
 public final class BatchStateGuard {
     public static Runnable flush;
     /** Drains deferred geometry before the host submits a blended immediate draw. */
     public static Runnable drawFlush;
+    /** Reports physical submissions while an entity renderer tracks immediate draw ordering. */
+    public static IntConsumer drawCounter;
+    /** A contiguous draw that still depends on the current GL state, including the model-view matrix. */
+    public static Runnable liveDraw;
+    /** A vertex stream whose textures and framebuffer attachments must remain valid until submission. */
+    public static Runnable framebufferDraw;
     /** A program change must wait while the host can batch the current draw. */
     public static volatile BooleanSupplier batchingAllowed = () -> false;
     private static int suspended;
@@ -41,7 +48,19 @@ public final class BatchStateGuard {
 
     /** Orders deferred geometry without consuming the texture binding needed by FFP. */
     public static void beforePhysicalDraw() {
+        flushLiveDraw();
         run(drawFlush);
+    }
+
+    /** Completes the live draw before its inputs change or another command observes its result. */
+    public static void flushLiveDraw() {
+        if (liveDraw != null) run(liveDraw);
+    }
+
+    /** Preserve draw order across texture updates, attachment changes and readbacks. */
+    public static void beforeTextureOrFramebufferAccess() {
+        flushLiveDraw();
+        if (framebufferDraw != null) run(framebufferDraw);
     }
 
     private static void run(Runnable action) {

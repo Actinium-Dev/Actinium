@@ -205,6 +205,14 @@ public final class GLSMDraws {
         return true;
     }
 
+    /** A single multi-draw submission may cover several draw calls. */
+    public static void countDraws(int count) {
+        if (BatchStateGuard.drawCounter != null && !BatchStateGuard.isSuspended() && GLStateManager.isMainThread()) {
+            BatchStateGuard.drawCounter.accept(count);
+        }
+        drawCalls += count;
+    }
+
     public static void glBegin(int mode) {
         rejectExitCapture();
         final boolean recording = DisplayListManager.isRecording();
@@ -260,7 +268,7 @@ public final class GLSMDraws {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
-        drawCalls++;
+        countDraws(1);
         CommandRecorder savedRecorder = null;
         final RecordMode recordMode = DisplayListManager.getRecordMode();
         if (recordMode != RecordMode.NONE) {
@@ -304,7 +312,7 @@ public final class GLSMDraws {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
-        drawCalls++;
+        countDraws(1);
         CommandRecorder savedRecorder = null;
         final RecordMode recordMode = DisplayListManager.getRecordMode();
         if (recordMode != RecordMode.NONE) {
@@ -348,7 +356,7 @@ public final class GLSMDraws {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
-        drawCalls++;
+        countDraws(1);
         CommandRecorder savedRecorder = null;
         final RecordMode recordMode = DisplayListManager.getRecordMode();
         if (recordMode != RecordMode.NONE) {
@@ -392,7 +400,7 @@ public final class GLSMDraws {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
-        drawCalls++;
+        countDraws(1);
         CommandRecorder savedRecorder = null;
         final RecordMode recordMode = DisplayListManager.getRecordMode();
         if (recordMode != RecordMode.NONE) {
@@ -440,7 +448,7 @@ public final class GLSMDraws {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
-        drawCalls++;
+        countDraws(1);
         CommandRecorder savedRecorder = null;
         final RecordMode recordMode = DisplayListManager.getRecordMode();
         if (recordMode != RecordMode.NONE) {
@@ -497,7 +505,7 @@ public final class GLSMDraws {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
-        drawCalls++;
+        countDraws(1);
         CommandRecorder savedRecorder = null;
         final RecordMode recordMode = DisplayListManager.getRecordMode();
         if (recordMode != RecordMode.NONE) {
@@ -657,7 +665,7 @@ public final class GLSMDraws {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
-        drawCalls += drawcount;
+        countDraws(drawcount);
         prepareWideLineEmulation(mode);
         preDrawFFP();
         prepareClientArrays();
@@ -674,7 +682,7 @@ public final class GLSMDraws {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
-        drawCalls += drawcount;
+        countDraws(drawcount);
         prepareWideLineEmulation(mode);
         preDrawFFP();
         prepareClientArrays();
@@ -695,7 +703,7 @@ public final class GLSMDraws {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
-        drawCalls++;
+        countDraws(1);
         prepareWideLineEmulation(mode);
         preDrawFFP();
         prepareClientArrays();
@@ -708,7 +716,7 @@ public final class GLSMDraws {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
-        drawCalls++;
+        countDraws(1);
         prepareWideLineEmulation(mode);
         warnIfInstancedWideLines(mode);
         preDrawFFP();
@@ -722,7 +730,7 @@ public final class GLSMDraws {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
-        drawCalls++;
+        countDraws(1);
         prepareWideLineEmulation(mode);
         warnIfInstancedWideLines(mode);
         preDrawFFP();
@@ -735,6 +743,7 @@ public final class GLSMDraws {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
+        countDraws(1);
         prepareWideLineEmulation(mode);
         if (LineQuads.segmentCount(mode, count) > 0 && tryDrawIndexedPackLines(() -> lineElementsFromBuffer(mode, count, type, indices))) {
             return;
@@ -754,6 +763,7 @@ public final class GLSMDraws {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
+        countDraws(1);
         preDrawFFP();
         prepareClientArrays();
         recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, count);
@@ -765,6 +775,7 @@ public final class GLSMDraws {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
+        countDraws(counts.remaining());
         prepareWideLineEmulation(mode);
         if (LineQuads.isLineMode(mode) && tryMultiDrawPackLines(mode, firsts, counts)) return;
         if (LineQuads.isLineMode(mode) && ffpWidensLineQuads()) {
@@ -785,6 +796,7 @@ public final class GLSMDraws {
     public static void glMultiDrawArrays(int mode, int[] firsts, int[] counts) {
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
+        countDraws(counts.length);
         prepareWideLineEmulation(mode);
         if (LineQuads.isLineMode(mode) && GLSMHooks.lineDrawHandler != null
         && tryMultiDrawPackLines(mode, IntBuffer.wrap(firsts), IntBuffer.wrap(counts))) return;
@@ -879,7 +891,7 @@ public final class GLSMDraws {
         rejectExitCapture();
         if (DepthEcho.skipsCall()) return;
         BatchStateGuard.beforePhysicalDraw();
-        drawCalls += drawcount;
+        countDraws(drawcount);
         preDraw(mode);
         recordGpuCommand(GpuCommandType.DRAW_ARRAYS, mode, drawcount);
         final GLContextState glCtx = ctx();
@@ -901,7 +913,9 @@ public final class GLSMDraws {
         if (ConvertedDraws.convertsArraysIndirect(glCtx, mode, true)) {
             if (ConvertedDraws.rejectsNegative(maxdrawcount) || maxdrawcount == 0) return;
             final int draws = ConvertedDraws.readDrawCount(glCtx, drawcount, maxdrawcount);
-            if (draws >= 0) ConvertedDraws.drawArraysIndirect(glCtx, mode, indirect, draws, stride);
+            if (draws <= 0) return;
+            countDraws(draws);
+            ConvertedDraws.drawArraysIndirect(glCtx, mode, indirect, draws, stride);
         } else {
             RENDER_BACKEND.multiDrawArraysIndirectCount(mode, indirect, drawcount, maxdrawcount, stride);
         }
@@ -918,7 +932,9 @@ public final class GLSMDraws {
         if (ConvertedDraws.convertsElementsIndirect(glCtx, mode, type, stride, true)) {
             if (ConvertedDraws.rejectsNegative(maxdrawcount) || maxdrawcount == 0) return;
             final int draws = ConvertedDraws.readDrawCount(glCtx, drawcount, maxdrawcount);
-            if (draws >= 0) ConvertedDraws.drawElementsIndirect(glCtx, mode, type, indirect, draws, stride);
+            if (draws <= 0) return;
+            countDraws(draws);
+            ConvertedDraws.drawElementsIndirect(glCtx, mode, type, indirect, draws, stride);
         } else {
             RENDER_BACKEND.multiDrawElementsIndirectCount(mode, type, indirect, drawcount, maxdrawcount, stride);
         }

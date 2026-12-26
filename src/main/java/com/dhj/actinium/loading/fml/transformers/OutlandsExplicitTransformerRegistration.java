@@ -53,6 +53,7 @@ public final class OutlandsExplicitTransformerRegistration {
             new Adapter(new EntityDataEntriesTransformer());
         private static final IExplicitTransformer LIVING_RENDER_EVENTS =
             new Adapter(new LivingRenderEventsTransformer());
+        private static final IExplicitTransformer PARTICLE_BRIGHTNESS = ParticleBrightnessTransformer::transform;
 
         private static synchronized void register() {
             Map<String, PriorityQueue<IExplicitTransformer>> registry =
@@ -66,6 +67,7 @@ public final class OutlandsExplicitTransformerRegistration {
             }
             register(registry, ENTITY_DATA_ENTRIES, EntityDataEntriesTransformer.TARGET);
             register(registry, LIVING_RENDER_EVENTS, LivingRenderEventsTransformer.TARGET);
+            register(registry, PARTICLE_BRIGHTNESS, ParticleBrightnessTransformer.TARGET);
             if (SdlGpuBootstrap.isSupported()) {
                 for (String target : SdlGpuHostTransformer.TARGETS) {
                     register(registry, SDL_HOST, target);

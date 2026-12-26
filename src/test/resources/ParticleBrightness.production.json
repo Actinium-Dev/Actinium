@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8.5",
+  "compatibilityLevel": "JAVA_21",
+  "package": "com.dhj.actinium.mixin.vintage.features.dynamiclights",
+  "mixins": ["MixinParticleBrightness"],
+  "injectors": {"defaultRequire": 1}
+}
