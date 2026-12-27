@@ -443,6 +443,21 @@ class GLSMRedirectorTest {
         }
     }
 
+    @ParameterizedTest(name = "GL11.{0} matrix buffer aliases")
+    @CsvSource({"glLoadMatrix", "glMultMatrix"})
+    void redirectsLwjglMatrixBuffers(String method) {
+        String owner = "org/lwjgl/opengl/GL11";
+        String doubles = "(Ljava/nio/DoubleBuffer;)V";
+        assertRedirectedToGlsm(owner, method, doubles, method);
+        assertRedirectedToGlsm(owner, method + "d", doubles, method);
+        assertRedirectedToGlsm(owner, method + "f", "(Ljava/nio/FloatBuffer;)V", method);
+
+        ClassNode arrayCaller = new ClassNode();
+        new ClassReader(generateClassCallingGl(owner, method + "d", "([D)V")).accept(arrayCaller, 0);
+        assertEquals(false, new GLSMRedirector().transformClassNode(arrayCaller.name, arrayCaller),
+            "GLStateManager has no double[] overload");
+    }
+
     /** IrisGlDebug's state queries must be served by GLSM (cached state) rather than the driver. */
     @Test
     void rewritesIrisGlDebugQueryCallsToGlsm() {
