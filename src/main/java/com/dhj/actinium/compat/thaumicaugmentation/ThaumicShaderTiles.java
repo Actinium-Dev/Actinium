@@ -110,15 +110,25 @@ public final class ThaumicShaderTiles implements WorldDrawStage.Drawer {
 
     /** Only a main-view pass 0 can arm this draw. Bloom may repeat the translucent prelude. */
     public static void afterDeferred(WorldRenderingPipeline pipeline) {
-        if (INSTANCE.deferredView != 0 && pipeline instanceof DeferredWorldRenderingPipeline deferred) {
-            INSTANCE.drawDeferred(deferred::getPostDeferredColorFramebuffer);
+        if (INSTANCE.readyForDeferred() && pipeline instanceof DeferredWorldRenderingPipeline deferred) {
+            // The deferred renderer has released its program. Keep foreign-draw cleanup from
+            // selecting a new geometry pass until the caller actually starts that pass.
+            deferred.beginPostChain();
+            try {
+                INSTANCE.drawDeferred(deferred::getPostDeferredColorFramebuffer);
+            } finally {
+                deferred.endPostChain();
+            }
         }
     }
 
+    private boolean readyForDeferred() {
+        return deferredView != 0 && deferredView == RenderWorldRecursionGuard.outerPassId()
+            && RenderWorldRecursionGuard.isMainView();
+    }
+
     void drawDeferred(Supplier<GlFramebuffer> target) {
-        if (deferredView == 0 || deferredView != RenderWorldRecursionGuard.outerPassId()
-            || !RenderWorldRecursionGuard.isMainView()) return;
-        flush(target);
+        if (readyForDeferred()) flush(target);
     }
 
     private void flush(Supplier<GlFramebuffer> target) {
