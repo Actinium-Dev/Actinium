@@ -2212,14 +2212,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         IrisGlDebug.check("level:begin-hand:copy-depth");
 	}
 
-    /**
-     * Additional translucent terrain draws can occur in the same view. Repeating deferred
-     * lighting would replace colors already drawn over its output using the opaque G-buffer.
-     */
-    public boolean shouldBeginTranslucents() {
-        return isRenderingWorld && isBeforeTranslucent;
-    }
-
 	@Override
 	public void beginTranslucents() {
         IrisGlDebug.check("level:begin-translucents:start");

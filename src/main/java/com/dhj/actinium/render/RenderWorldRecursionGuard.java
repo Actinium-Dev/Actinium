@@ -14,6 +14,7 @@ public final class RenderWorldRecursionGuard {
     private static int portalSubviewDepth;
     private static ICamera unculledCamera;
     private static long worldPassId;
+    private static boolean beganTranslucents;
 
     private RenderWorldRecursionGuard() {
     }
@@ -25,6 +26,7 @@ public final class RenderWorldRecursionGuard {
     public static void enter() {
         if (depth == 0) {
             worldPassId++;
+            beganTranslucents = false;
         }
         depth++;
     }
@@ -49,6 +51,17 @@ public final class RenderWorldRecursionGuard {
      */
     public static boolean isNested() {
         return depth > 1;
+    }
+
+    /**
+     * Replaying deferred lighting for another translucent layer erases draws over the lit scene.
+     * Recursive calls share the outer pipeline but keep their own draw and batch flushes.
+     */
+    public static boolean claimTranslucentPrelude() {
+        if (depth != 1) return true;
+        if (beganTranslucents) return false;
+        beganTranslucents = true;
+        return true;
     }
 
     /** Runs BetterPortals' dependent views even when they enter renderWorldPass at depth one. */

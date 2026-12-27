@@ -41,7 +41,6 @@ import net.coderbot.iris.apiimpl.IrisApiV0Impl;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
 import net.coderbot.iris.pipeline.HandRenderer;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
-import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
@@ -194,8 +193,9 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
     public int renderBlockLayer(BlockRenderLayer blockLayerIn, double partialTicks, int pass, Entity entityIn) {
         WorldRenderingPipeline pipeline = Iris.enabled ? Iris.getPipelineManager().getPipelineNullable() : null;
         if (blockLayerIn == BlockRenderLayer.TRANSLUCENT && !ShadowRenderingState.areShadowsCurrentlyBeingRendered()) {
-            if (pipeline instanceof DeferredWorldRenderingPipeline deferred && deferred.shouldBeginTranslucents()) {
-                this.actinium$beginIrisTranslucents(deferred, (float) partialTicks);
+            if (pipeline != null && IrisApiV0Impl.INSTANCE.isShaderPackInUse()
+                    && RenderWorldRecursionGuard.claimTranslucentPrelude()) {
+                this.actinium$beginIrisTranslucents(pipeline, (float) partialTicks);
             }
             this.renderer.renderBlockEntitiesBeforeTranslucent(this.mc,
                     new ActiniumWorldRenderer.TileEntityRenderContext(damagedBlocks, (float) partialTicks));
