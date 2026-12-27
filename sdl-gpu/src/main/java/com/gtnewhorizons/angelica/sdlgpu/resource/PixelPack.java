@@ -729,7 +729,7 @@ public final class PixelPack {
         return bgra ? bgraOffset(ch) : ch;
     }
 
-    private static boolean layoutMatches(int fmt, int format, int type) {
+    static boolean layoutMatches(int fmt, int format, int type) {
         return switch (fmt) {
             case SDL_GPU_TEXTUREFORMAT_R8_UNORM -> format == GL11.GL_RED && type == GL11.GL_UNSIGNED_BYTE;
             case SDL_GPU_TEXTUREFORMAT_R8G8_UNORM -> format == GL30.GL_RG && type == GL11.GL_UNSIGNED_BYTE;
