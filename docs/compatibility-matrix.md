@@ -9,6 +9,19 @@
 本轮验证环境：Actinium `30c7ffb`、Java 25.0.3、Cleanroom 0.5.12-alpha、Distant Horizons 3.1.2-b、
 Windows 10、NVIDIA GeForce RTX 5070 Laptop GPU（驱动 610.74）。
 
+> 2026-12-27，Actinium `e275b97e`（含 `a480dc21`），[PR #591](https://github.com/Actinium-Dev/Actinium/pull/591)
+> 的星域玻璃复验。Windows 11、Java 25.0.4.1、RTX 5090、OpenGL 4.6、驱动 616.92。
+> 原版绘制入口被取消的原因和首次验证见下条。
+>
+> - Photon v1.3b 的 `gbuffers_block` 将输出 0 写入 `colortex1`，后续光照程序按打包的材质读取。
+>   神秘进阶输出的是颜色。启用光影时，第 0 遍只标记主视图的队列，延迟光照完成后、半透明几何绘制前，
+>   单独写入按当前翻转状态选择的 `colortex0`，沿用世界深度。关闭光影时仍在第 0 遍直接绘制。
+>   独立 OpenGL 测试读回了可见和被遮挡的像素，确认材质数据未变，并验证了创建帧缓冲失败时的状态恢复。
+> - 神秘进阶 [`c878f8c`](https://github.com/TheCodex6824/ThaumicAugmentation/commit/c878f8c8bf046593343a62e474ca52fb7bf53496)
+>   将 `ShaderType` 移到 `api.util`。注入只接收 `CallbackInfo`，现在按方法名匹配并要求恰好命中一次。
+>   Java 25 下，Sponge Mixin 0.8.7 和 CleanMix 0.7.2 均在该提交的队列源码夹具上复现旧注入失败。
+>   修订包在两种环境下对 2.1.13、2.1.14 发行包和该夹具各命中一次。完整上游开发版启动待验。
+
 > 2026-12-27，Actinium `ea31109d`（基于 `30c06d0b`），Minecraft 1.12.2、Cleanroom 0.6.13-alpha、
 > Java 25.0.3、Windows 11、RTX 5090，OpenGL 4.6，驱动 616.92。验证范围为
 > [#557](https://github.com/Actinium-Dev/Actinium/issues/557) 中的神秘进阶星域玻璃。
