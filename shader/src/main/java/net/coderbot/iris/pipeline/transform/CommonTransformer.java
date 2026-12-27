@@ -185,7 +185,7 @@ public class CommonTransformer {
 
 	private static void injectClipDistances(Transformer root, AttributeParameters parameters) {
 		if (RenderSystem.hasClipCullDistance()) {
-			if (parameters.type == ShaderType.VERTEX) {
+			if (parameters.type == ShaderType.VERTEX && !parameters.hasGeometry && !parameters.hasTesselation) {
 				injectNativeClipPlanes(root, RenderSystem.requiresClipDistanceMask());
 			}
 			return;
