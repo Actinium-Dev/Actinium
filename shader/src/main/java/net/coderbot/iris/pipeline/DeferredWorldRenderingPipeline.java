@@ -1526,6 +1526,11 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         return postDeferredColor;
     }
 
+    /** Finish an opaque scene-color draw before translucent batches start. May rebind framebuffers. */
+    public void refreshPostDeferredDepth() {
+        renderTargets.refreshPreTranslucentDepth();
+    }
+
     /** Draws a mod's single color output over the material and depth already supplied by the pack. */
     public boolean drawColorOverlay(int program, boolean coplanar, Runnable geometry) {
         if (isRenderingShadow) return true;

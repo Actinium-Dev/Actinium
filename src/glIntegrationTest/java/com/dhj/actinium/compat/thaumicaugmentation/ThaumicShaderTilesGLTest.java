@@ -16,6 +16,7 @@ import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import it.unimi.dsi.fastutil.ints.IntSets;
+import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.texture.DepthBufferFormat;
 import net.coderbot.iris.rendertarget.DepthTexture;
 import net.coderbot.iris.rendertarget.RenderTargets;
@@ -24,6 +25,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
@@ -87,11 +90,12 @@ class ThaumicShaderTilesGLTest extends GLStateManagerIntegrationFixture {
         }
     }
 
-    @Test
-    void deferredTilesWriteOnlySceneColorAndRespectWorldDepth() {
-        var depth = new DepthTexture(2, 1, DepthBufferFormat.DEPTH24);
+    @ParameterizedTest
+    @EnumSource(value = DepthBufferFormat.class, names = {"DEPTH24", "DEPTH24_STENCIL8"})
+    void deferredTilesWriteSceneColorAndOpaqueDepth(DepthBufferFormat format) {
+        var depth = new DepthTexture(2, 1, format);
         var directives = PackDirectivesFixtures.colortex0And1();
-        var targets = new RenderTargets(2, 1, depth.getTextureId(), 0, DepthBufferFormat.DEPTH24,
+        var targets = new RenderTargets(2, 1, depth.getTextureId(), 0, format,
             directives.getRenderTargetDirectives().getRenderTargetSettings(), directives);
         var packed = targets.createGbufferFramebuffer(IntSets.EMPTY_SET, new int[]{1});
         var scene = targets.createGbufferFramebuffer(IntSets.singleton(0), new int[]{0});
@@ -134,6 +138,9 @@ class ThaumicShaderTilesGLTest extends GLStateManagerIntegrationFixture {
             GLSMRasterizer.enableScissorTest();
             GL30.glClearBufferfv(GL11.GL_DEPTH, 0, new float[]{0.25f});
             GLSMRasterizer.disableScissorTest();
+            targets.copyPreHandDepth();
+            targets.copyPreTranslucentDepth();
+            scene.bindAsReadBuffer();
             GLSMEnable.glDisable(GL11.GL_DEPTH_TEST);
             GLSMDepthStencilAlpha.glDepthMask(false);
             packed.bindAsDrawBuffer();
@@ -141,8 +148,8 @@ class ThaumicShaderTilesGLTest extends GLStateManagerIntegrationFixture {
             queue.add("glass");
             tiles.draw(0, 0);
             assertEquals(List.of("glass"), queue);
-            tiles.drawDeferred(() -> scene);
-            tiles.drawDeferred(() -> fail("repeated translucent prelude"));
+            tiles.drawDeferred(() -> scene, targets::refreshPreTranslucentDepth);
+            tiles.drawDeferred(() -> fail("repeated translucent prelude"), () -> fail("repeated depth copy"));
             assertTrue(queue.isEmpty());
             assertFalse(GLStateManager.isForeignDraw());
             assertFalse(GL11.glIsEnabled(GL11.GL_DEPTH_TEST));
@@ -153,6 +160,13 @@ class ThaumicShaderTilesGLTest extends GLStateManagerIntegrationFixture {
             assertEquals(0xff0000, pixel(1), "visible tile");
             packed.bindAsReadBuffer();
             assertEquals(0x00ff00, pixel(1), "packed material");
+            assertDepth(targets.getDepthTextureNoTranslucents(), 0.25f, 0.5f);
+            assertDepth(targets.getDepthTextureNoHand(), 0.25f, 1.0f);
+            scene.bind();
+            GLSMDepthStencilAlpha.glDepthMask(true);
+            GL30.glClearBufferfv(GL11.GL_DEPTH, 0, new float[]{0.1f});
+            targets.copyPreTranslucentDepth();
+            assertDepth(targets.getDepthTextureNoTranslucents(), 0.25f, 0.5f);
             assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
         } finally {
             tiles.discard();
@@ -163,6 +177,22 @@ class ThaumicShaderTilesGLTest extends GLStateManagerIntegrationFixture {
             GL20.glDeleteProgram(program);
             targets.destroy();
             depth.destroy();
+        }
+    }
+
+    private static void assertDepth(DepthTexture texture, float occluder, float glass) {
+        var probe = new GlFramebuffer();
+        try {
+            probe.addDepthAttachment(texture.getTextureId());
+            probe.noDrawBuffers();
+            probe.noReadBuffer();
+            probe.bindAsReadBuffer();
+            var values = BufferUtils.createFloatBuffer(2);
+            GLSMFramebuffer.glReadPixels(0, 0, 2, 1, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, values);
+            assertEquals(occluder, values.get(0), 0.0001f);
+            assertEquals(glass, values.get(1), 0.0001f);
+        } finally {
+            probe.destroy();
         }
     }
 
@@ -196,7 +226,7 @@ class ThaumicShaderTilesGLTest extends GLStateManagerIntegrationFixture {
             assertSame(failure, assertThrows(IllegalStateException.class, () -> tiles.drawDeferred(() -> {
                 GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, fbo);
                 throw failure;
-            })));
+            }, () -> fail("failed draw published depth"))));
             assertEquals(0, GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));
             assertEquals(0, GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
             assertFalse(GLStateManager.isForeignDraw());

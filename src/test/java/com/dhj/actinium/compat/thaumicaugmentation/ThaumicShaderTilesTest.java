@@ -73,13 +73,13 @@ class ThaumicShaderTilesTest {
         queues.get(0).add("glass");
         pending = true;
         tiles.draw(0, 0);
-        RenderWorldRecursionGuard.renderPortalSubviews(() -> tiles.drawDeferred(() -> fail()));
+        RenderWorldRecursionGuard.renderPortalSubviews(() -> tiles.drawDeferred(() -> fail(), () -> fail()));
         RenderWorldRecursionGuard.exit();
         RenderWorldRecursionGuard.enter();
-        tiles.drawDeferred(() -> fail());
+        tiles.drawDeferred(() -> fail(), () -> fail());
         assertTrue(pending);
         tiles.discard();
-        tiles.drawDeferred(() -> fail());
+        tiles.drawDeferred(() -> fail(), () -> fail());
         assertFalse(pending);
         assertTrue(queues.get(0).isEmpty());
     }

@@ -105,7 +105,7 @@ public final class ThaumicShaderTiles implements WorldDrawStage.Drawer {
             deferredView = RenderWorldRecursionGuard.outerPassId();
             return;
         }
-        flush(null);
+        flush(null, null);
     }
 
     /** Only a main-view pass 0 can arm this draw. Bloom may repeat the translucent prelude. */
@@ -115,7 +115,7 @@ public final class ThaumicShaderTiles implements WorldDrawStage.Drawer {
             // selecting a new geometry pass until the caller actually starts that pass.
             deferred.beginPostChain();
             try {
-                INSTANCE.drawDeferred(deferred::getPostDeferredColorFramebuffer);
+                INSTANCE.drawDeferred(deferred::getPostDeferredColorFramebuffer, deferred::refreshPostDeferredDepth);
             } finally {
                 deferred.endPostChain();
             }
@@ -127,15 +127,15 @@ public final class ThaumicShaderTiles implements WorldDrawStage.Drawer {
             && RenderWorldRecursionGuard.isMainView();
     }
 
-    void drawDeferred(Supplier<GlFramebuffer> target) {
-        if (readyForDeferred()) flush(target);
+    void drawDeferred(Supplier<GlFramebuffer> target, Runnable publishDepth) {
+        if (readyForDeferred()) flush(target, publishDepth);
     }
 
-    private void flush(Supplier<GlFramebuffer> target) {
+    private void flush(Supplier<GlFramebuffer> target, Runnable publishDepth) {
         deferredView = 0;
         try {
             if (target == null) drawBatch(null);
-            else drawSceneColor(target);
+            else drawSceneColor(target, publishDepth);
             pending = null;
             resetFlag = null;
         } catch (RuntimeException | Error failure) {
@@ -144,13 +144,15 @@ public final class ThaumicShaderTiles implements WorldDrawStage.Drawer {
         }
     }
 
-    private void drawSceneColor(Supplier<GlFramebuffer> target) {
+    private void drawSceneColor(Supplier<GlFramebuffer> target, Runnable publishDepth) {
         int read = GLSMFramebuffer.getReadFramebuffer();
         int draw = GLSMFramebuffer.getDrawFramebuffer();
         GLStateManager.beginForeignDraw();
         Throwable failure = null;
         try {
             drawBatch(target);
+            // Photon treats a stale depthtex1 over sky as a transparent layer with far-plane fog.
+            publishDepth.run();
         } catch (RuntimeException | Error drawFailure) {
             failure = drawFailure;
         }
