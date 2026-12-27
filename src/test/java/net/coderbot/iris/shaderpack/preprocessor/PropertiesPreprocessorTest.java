@@ -118,6 +118,27 @@ class PropertiesPreprocessorTest {
     }
 
     @Test
+    void featureContinuationsPreserveFollowingLineNumbers() throws IOException {
+        String source = """
+            iris.features.required=CUSTOM_IMAGES \\
+                SSBO
+            next=__LINE__
+            #if __LINE__ == 4
+            selected=original
+            #else
+            selected=shifted
+            #endif
+            """;
+        String result = PropertiesPreprocessor.preprocessSource(source, List.of(new StringPair("SSBO", "1")));
+        Properties properties = new Properties();
+        properties.load(new StringReader(result));
+
+        assertEquals("CUSTOM_IMAGES SSBO", properties.getProperty("iris.features.required"));
+        assertEquals("3", properties.getProperty("next"));
+        assertEquals("original", properties.getProperty("selected"));
+    }
+
+    @Test
     void cleanLinesDropsCommentsAndBlankLines() {
         String result = PropertiesPreprocessor.cleanLines("# a comment\n\n#define QUALITY 1\nkey = va#lue\n");
 

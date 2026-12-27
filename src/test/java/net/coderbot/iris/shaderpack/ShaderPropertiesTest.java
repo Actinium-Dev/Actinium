@@ -160,6 +160,19 @@ class ShaderPropertiesTest {
     }
 
     @Test
+    void expandsFeatureAliases() throws IOException {
+        ShaderProperties properties = parse("""
+            #define PACK_STORAGE SSBO
+            #define PACK_TESSELLATION TESSELLATION_SHADERS
+            iris.features.required=PACK_STORAGE PACK_TESSELLATION
+            iris.features.optional=PACK_STORAGE
+            """);
+
+        assertEquals(List.of("SSBO", "TESSELLATION_SHADERS"), properties.getRequiredFeatureFlags());
+        assertEquals(List.of("SSBO"), properties.getOptionalFeatureFlags());
+    }
+
+    @Test
     void parsesNumericBooleans() throws IOException {
         ShaderProperties properties = parse("""
             oldLighting=1

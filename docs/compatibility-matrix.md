@@ -452,8 +452,8 @@ Windows 10、NVIDIA GeForce RTX 5070 Laptop GPU（驱动 610.74）。
 该包的 `shaders.properties` 要求 `CUSTOM_IMAGES`、`SSBO` 和 `COMPUTE_SHADERS`，GLSL 同时用 `SSBO` 作为包含保护宏。
 属性预处理曾把功能列表中的 `SSBO` 展开成 `1`。早期版本在遇到未知功能时重入重载，关闭仍在读取的 ZIP，随后读取 `block.properties` 时抛出 `ClosedFileSystemException`。
 
-修复后，`iris.features.required` 和 `iris.features.optional` 保留原始功能名，`#if` 分支与其他属性仍按原规则预处理。
-Windows、Java 25，基线 `30c06d0b`。原版 ZIP 的条目完整性和属性解析已通过校验，解析结果包含三项必需功能、六个自定义图像和一个 SSBO。回归测试覆盖同名宏、条件分支和重复声明。游戏内画面待复测。
+修复后，`iris.features.required` 和 `iris.features.optional` 中直接写出的功能名不会被同名宏替换，宏别名、`#if` 分支和多行声明后的 `__LINE__` 仍按原规则处理。
+Windows、Java 25，基线 `30c06d0b`。原版 ZIP 的条目完整性和属性解析已通过校验，解析结果包含三项必需功能、六个自定义图像和一个 SSBO。回归测试覆盖同名宏、宏别名、条件分支、重复声明和续行行号。游戏内画面待复测。
 
 ### 光影包 SSBO 清零
 
