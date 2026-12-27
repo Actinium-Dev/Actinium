@@ -44,6 +44,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.joml.Vector4f;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL;
@@ -836,6 +837,90 @@ class IrisInstancingGLTest extends GLStateManagerIntegrationFixture {
         } finally {
             RenderSystem.initializeClipCullDistanceSupportForTesting(previous);
             RenderSystem.initializeGlslCapabilityForTesting(previousVersion);
+        }
+    }
+
+    private static final String CLIP_GEOM_VERTEX = """
+        #version 330
+        void main() {
+            gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0);
+        }
+        """;
+
+    private static final String CLIP_GEOM_GEOMETRY = """
+        #version 330
+        layout(triangles) in;
+        layout(triangle_strip, max_vertices = 3) out;
+        out vec4 geomColor;
+        void main() {
+            for (int i = 0; i < 3; i++) {
+                gl_Position = gl_in[i].gl_Position;
+                geomColor = vec4(0.0, 1.0, 0.0, 1.0);
+                EmitVertex();
+            }
+            EndPrimitive();
+        }
+        """;
+
+    private static final String CLIP_GEOM_FRAGMENT = """
+        #version 330
+        in vec4 geomColor;
+        void main() { gl_FragData[0] = geomColor; }
+        """;
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void geometryProgramLinksAndDrawsWithNativeClipPlanes(boolean clippedVariant) {
+        boolean previous = RenderSystem.hasClipCullDistance();
+        RenderSystem.initializeClipCullDistanceSupportForTesting(true);
+        TransformPatcher.clearCache();
+        try {
+            Map<PatchShaderType, String> stages = TransformPatcher.patchAttributesInstanced(
+                CLIP_GEOM_VERTEX, CLIP_GEOM_GEOMETRY, null, null, CLIP_GEOM_FRAGMENT, TEX_LM, Instancing.NONE, clippedVariant);
+            assertTrue(RenderSystem.hasClipCullDistance(), "expected native clip support in test");
+            assertNotNull(stages.get(PatchShaderType.GEOMETRY));
+            int program = linkProgram("nativeClipGeometry", stages);
+            try {
+                assertTrue(GL20.glGetUniformLocation(program, "actinium_ClipPlane[7]") < 0);
+                GLSMPrograms.glUseProgram(program);
+                clear();
+                GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError(), "draw error");
+                assertRgb(SIZE / 2, 0, 255, 0);
+            } finally {
+                GLSMPrograms.glUseProgram(0);
+                GLSMPrograms.glDeleteProgram(program);
+            }
+        } finally {
+            RenderSystem.initializeClipCullDistanceSupportForTesting(previous);
+            TransformPatcher.clearCache();
+        }
+    }
+
+    @Test
+    void tessellationProgramLinksWithNativeClipPlanes() {
+        assumeTrue(GL.getCapabilities().OpenGL40, "tessellation stages need a GL 4.0 context");
+        boolean previousClip = RenderSystem.hasClipCullDistance();
+        int previousVersion = RenderSystem.getMaxGlslVersion();
+        RenderSystem.initializeClipCullDistanceSupportForTesting(true);
+        RenderSystem.initializeGlslCapabilityForTesting(460);
+        ShaderTransformer.init();
+        TransformPatcher.clearCache();
+        try {
+            Map<PatchShaderType, String> stages = TransformPatcher.patchAttributes(
+                TES_VERTEX, null, TES_CONTROL, TES_EVAL, TES_FRAGMENT, TEX_LM);
+            assertNotNull(stages.get(PatchShaderType.TESS_EVAL));
+            int program = linkProgram("nativeClipTess", stages);
+            try {
+                assertTrue(GL20.glGetUniformLocation(program, "actinium_ClipPlane[7]") < 0);
+            } finally {
+                GLSMPrograms.glDeleteProgram(program);
+            }
+        } finally {
+            RenderSystem.initializeClipCullDistanceSupportForTesting(previousClip);
+            RenderSystem.initializeGlslCapabilityForTesting(previousVersion);
+            TransformPatcher.clearCache();
+            ShaderTransformer.init();
         }
     }
 
