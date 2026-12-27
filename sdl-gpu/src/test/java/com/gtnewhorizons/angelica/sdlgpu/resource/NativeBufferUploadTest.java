@@ -389,6 +389,52 @@ class NativeBufferUploadTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void readbackReplacesAnUnsubmittedTransferAndReusesACompletedOne(boolean invalidate) {
+        final int source = nextBufferId++;
+        final int destination = nextBufferId++;
+        final ByteBuffer bytes = ByteBuffer.allocate(16);
+        for (int i = 0; i < bytes.capacity(); i++) bytes.put(i, (byte) i);
+        final long handle = resources.createBuffer(source, SDL_GPU_BUFFERUSAGE_VERTEX, bytes.capacity());
+        assertTrue(handle != 0, SDLError::SDL_GetError);
+        final FenceTracker fences = new FenceTracker(device, frames);
+        final ReadbackShadows shadows = new ReadbackShadows(device, resources, fences);
+        final ByteBuffer output = ByteBuffer.allocate(4);
+        frames.beginFrame();
+        frames.frame().swapchainUnavailable = true;
+        try {
+            resources.uploadToBuffer(frames.ensureCopyPass(), bytes, handle, 0, false);
+            final long copyPass = frames.ensureCopyPass();
+            shadows.scheduleDownload(copyPass, handle, 0, destination, 0, 8);
+            final long pendingTransfer = shadows.transferBuffer(destination, 0);
+            if (invalidate) {
+                shadows.invalidateAll(destination);
+                assertFalse(shadows.serve(destination, 0, output, output.remaining()));
+            }
+
+            shadows.scheduleDownload(copyPass, handle, 4, destination, 0, 8);
+            final long replacement = shadows.transferBuffer(destination, 0);
+            assertNotEquals(pendingTransfer, replacement, "downloads queued in the same pass need separate transfer buffers");
+            frames.submitMidFrame();
+            fences.resolvePendingFences();
+            assertTrue(SDL_WaitForGPUIdle(device.getDevice()), SDLError::SDL_GetError);
+
+            shadows.scheduleDownload(frames.ensureCopyPass(), handle, 12, destination, 0, output.remaining());
+            assertEquals(replacement, shadows.transferBuffer(destination, 0), "the completed transfer buffer can be reused");
+            frames.submitMidFrame();
+            fences.resolvePendingFences();
+            assertTrue(shadows.serve(destination, 0, output, output.remaining()));
+            assertEquals(bytes.slice(12, 4), output.flip());
+        } finally {
+            frames.endFrame();
+            fences.resolvePendingFences();
+            shadows.dispose();
+            fences.dispose();
+            resources.deleteBuffer(source);
+        }
+    }
+
     private static void upload(ByteBuffer bytes, long buffer, long offset) {
         frames.beginFrame();
         frames.frame().swapchainUnavailable = true;

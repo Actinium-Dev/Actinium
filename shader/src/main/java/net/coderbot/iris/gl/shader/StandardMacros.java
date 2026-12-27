@@ -28,11 +28,19 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 public class StandardMacros {
+
+	private static volatile BooleanSupplier connectedTexturesEnabled = () -> false;
+
+	/** Supplies the host's current setting for standard connected texture rules. */
+	public static void setConnectedTexturesEnabledProvider(BooleanSupplier provider) {
+		connectedTexturesEnabled = Objects.requireNonNull(provider);
+	}
 
 	private static void define(List<StringPair> defines, String key) {
 		defines.add(new StringPair(key, ""));
@@ -113,10 +121,12 @@ public class StandardMacros {
 		define(standardDefines, "MC_RENDER_QUALITY", "1.0");
 		define(standardDefines, "MC_SHADOW_QUALITY", "1.0");
 		define(standardDefines, "IS_ACTINIUM");
-		if (IrisDebugOptions.defineIsIris()) {
+		boolean defineIsIris = IrisDebugOptions.defineIsIris();
+		if (defineIsIris) {
 			define(standardDefines, "IS_IRIS");
 			define(standardDefines, "IRIS_VERSION", "11005");
 		}
+		addConnectedTextureDefine(standardDefines, defineIsIris, connectedTexturesEnabled.getAsBoolean());
 		define(standardDefines, "IRIS_TAG_SUPPORT", "2");
 		define(standardDefines, "IRIS_PARTICLE_PROPERTIES_SUPPORT");
 
@@ -206,6 +216,12 @@ public class StandardMacros {
 
 	public static String getGlVersion(int name) {
 		return RenderSystem.parseGlVersionString(GLSMQueries.glGetString(name));
+	}
+
+	static void addConnectedTextureDefine(List<StringPair> defines, boolean defineIsIris, boolean connectedTextures) {
+		if (defineIsIris && connectedTextures) {
+			define(defines, "IRIS_HAS_CONNECTED_TEXTURES");
+		}
 	}
 
     static void addBackendDefines(List<StringPair> defines, int platform) {
