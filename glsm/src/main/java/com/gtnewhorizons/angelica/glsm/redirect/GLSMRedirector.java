@@ -1358,6 +1358,9 @@ public class GLSMRedirector {
 
         // Exact-signature entries for calls whose LWJGL owner has additional overloads; a
         // name-only mapping would retarget those overloads to methods that do not exist.
+        // Outlands renames LWJGL 2's DoubleBuffer calls before GLSM sees them. LWJGL 3 also has double[] overloads.
+        GL_DESC_REDIRECTS.put("org/lwjgl/opengl/GL11 glLoadMatrixd(Ljava/nio/DoubleBuffer;)V", "glLoadMatrix");
+        GL_DESC_REDIRECTS.put("org/lwjgl/opengl/GL11 glMultMatrixd(Ljava/nio/DoubleBuffer;)V", "glMultMatrix");
         GL_DESC_REDIRECTS.put("org/lwjgl/opengl/GL13 glCompressedTexImage3D(IIIIIIILjava/nio/ByteBuffer;)V", "glCompressedTexImage3D");
         GL_DESC_REDIRECTS.put("org/lwjgl/opengl/GL13 glCompressedTexSubImage3D(IIIIIIIIILjava/nio/ByteBuffer;)V", "glCompressedTexSubImage3D");
         GL_DESC_REDIRECTS.put("org/lwjgl/opengl/GL13 glGetCompressedTexImage(IILjava/nio/ByteBuffer;)V", "glGetCompressedTexImage");
