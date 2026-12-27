@@ -17,11 +17,8 @@ public abstract class MixinRenderEventHandler {
     @Shadow @Final private static ArrayList<ArrayList<IShaderRenderingCallback>> SHADER_RENDERS;
     @Shadow private static boolean renderShaders;
 
-    @Inject(
-        method = "onRenderShaderTile(Lthecodex6824/thaumicaugmentation/common/util/ShaderType;"
-            + "Lthecodex6824/thaumicaugmentation/common/util/IShaderRenderingCallback;)V",
-        at = @At("HEAD"), cancellable = true
-    )
+    // TA moved ShaderType from common.util to api.util. Neither signature needs argument capture.
+    @Inject(method = "onRenderShaderTile", at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
     private static void actinium$beforeShaderTile(CallbackInfo ci) {
         if (!ThaumicShaderTiles.beforeQueue(SHADER_RENDERS, () -> renderShaders = false)) {
             ci.cancel();
