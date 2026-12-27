@@ -16,6 +16,8 @@ Thaumic Augmentation 2.1.14 在 JEI 中显示装有裂隙的罐子时，会调�
 
 GLSM 按完整签名将 `glMultMatrixd(DoubleBuffer)` 和 `glLoadMatrixd(DoubleBuffer)` 转发给已有的矩阵栈实现，保留原来的裂隙绘制。仅匹配缓冲区重载，因为 `GLStateManager` 没有对应的 `double[]` 方法。
 
+录制显示列表时，JOML 从缓冲区当前位置读取矩阵，读取后位置不变。对 `DoubleBuffer` 和 `FloatBuffer` 都应保留这个位置和调用方的标记。若在录制后调用 `rewind()`，`GL_COMPILE_AND_EXECUTE` 会立即加载第一份矩阵，回放却使用原偏移处的矩阵。
+
 用 Outlands 0.13.2 和 0.14.1 的兼容变换器分别处理 Thaumcraft 的原始类，再运行 Actinium 的重定向。修复前，`CoreGLE` 有 3 处、`matrix` 有 8 处调用仍指向 `GL11.glMultMatrixd`。修复后，11 处都调用 `GLStateManager.glMultMatrix(DoubleBuffer)`。完整客户端可在创造物品栏中将 JEI 的裂隙罐图标滚入、滚出可见区域，检查裂隙动画和后续物品绘制。
 
 ## 启动配置
