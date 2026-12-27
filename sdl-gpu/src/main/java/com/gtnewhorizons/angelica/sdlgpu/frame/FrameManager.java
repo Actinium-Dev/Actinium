@@ -17,7 +17,7 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.PersistentMapping;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.UploadArena;
 import com.gtnewhorizons.angelica.spirv.util.MemoryAccess;
-import com.gtnewhorizons.angelica.sdlgpu.util.ThreadRegistry;
+import com.gtnewhorizons.angelica.glsm.threading.ThreadRegistry;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
@@ -147,20 +147,9 @@ public final class FrameManager {
 
     private final ThreadRegistry<FrameState> registeredFrames = new ThreadRegistry<>(new FrameState[0]);
 
-    private final ThreadLocal<FrameState> tlFrame = new ThreadLocal<>();
-
     public FrameState frame() {
-        final FrameState sole = registeredFrames.sole();
-        if (sole != null && sole.owner == Thread.currentThread()) return sole;
-        final FrameState f = tlFrame.get();
-        return f != null ? f : registerFrame();
-    }
-
-    private FrameState registerFrame() {
-        final FrameState f = new FrameState();
-        tlFrame.set(f);
-        registeredFrames.add(f);
-        return f;
+        final FrameState f = registeredFrames.current();
+        return f != null ? f : registeredFrames.register(new FrameState());
     }
 
     public int registeredFrameCount() {
@@ -746,13 +735,12 @@ public final class FrameManager {
 
 
     public void releaseThreadState() {
-        final FrameState f = tlFrame.get();
+        final FrameState f = registeredFrames.current();
         if (f == null) return;
         if (resourceManager != null) resourceManager.flushUploadArena(f);
         flushPendingUploadCommandBuffer(f);
         releaseFrameStateResources(f);
-        tlFrame.remove();
-        registeredFrames.remove(f);
+        registeredFrames.release();
     }
 
     public void reacquireCommandBuffer() {
@@ -1028,8 +1016,7 @@ public final class FrameManager {
         }
     }
 
-    public static final class FrameState {
-        public final Thread owner = Thread.currentThread();
+    public static final class FrameState extends ThreadRegistry.Owned {
         public final int[] uniformBlockFlushesThisFrame = new int[2];
         public final long[] uniformBlockBytesThisFrame = new long[2];
         public final int[] passEndCauseCountsThisFrame = new int[PASS_END_CAUSE_COUNT];

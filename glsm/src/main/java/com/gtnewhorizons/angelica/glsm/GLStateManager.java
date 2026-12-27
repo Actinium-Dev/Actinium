@@ -11,6 +11,8 @@ import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.GLDebugMessageListener;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
+import com.gtnewhorizons.angelica.glsm.stacks.DrawBuffersStack;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
@@ -64,7 +66,6 @@ import com.gtnewhorizons.angelica.glsm.states.Color4;
 import com.gtnewhorizons.angelica.glsm.states.ImageUnitArray;
 import com.gtnewhorizons.angelica.glsm.states.ImageUnitBinding;
 import com.gtnewhorizons.angelica.glsm.states.PixelStoreState;
-import com.gtnewhorizons.angelica.glsm.states.TextureBinding;
 import com.gtnewhorizons.angelica.glsm.states.TextureUnitArray;
 import com.gtnewhorizons.angelica.glsm.streaming.LineQuads;
 import com.gtnewhorizons.angelica.glsm.streaming.StreamingVaos;
@@ -101,9 +102,9 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
-import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
+import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GLContext;
 import org.lwjgl.opengl.GLUtil;
 import org.lwjgl.opengl.KHRDebugCallback;
@@ -416,8 +417,7 @@ public class GLStateManager {
 
     private static void setDrawableSize(GLContextState state, int width, int height) {
         // A new drawable can be initialized while another context owns the current attribute stack.
-        state.viewportState.beforeModify(state);
-        state.viewportState.setViewPort(0, 0, width, height);
+        GLSMRasterizer.storeViewport(state, 0, 0, width, height);
         state.scissorState.beforeModify(state);
         state.scissorState.setScissor(0, 0, width, height);
     }
@@ -442,6 +442,8 @@ public class GLStateManager {
     public static final int MAX_LEGACY_TEXTURE_UNITS = Math.min(VertexKey.MAX_UNITS, MAX_TEXTURE_UNITS);
     /** Client-side texture coordinate units: every accepted unit owns a conventional texture coordinate slot. */
     public static final int MAX_TEXTURE_COORDS = Math.min(VAOManager.TEX_COORD_UNITS, MAX_TEXTURE_UNITS);
+    public static final int MAX_ACTIVE_TEXTURE_UNITS = Math.max(MAX_TEXTURE_UNITS,
+        RENDER_BACKEND.getInteger(GL20.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS));
 
     public static final GLFeatureSet HAS_MULTIPLE_SET = new GLFeatureSet();
 
@@ -499,6 +501,7 @@ public class GLStateManager {
 
     // This setting varies depending on driver, so it gets queried at runtime
     public static int DEFAULT_DRAW_BUFFER = 0x0405; // GL_BACK
+    public static final int MAX_DRAW_BUFFERS = 8;
     public static int DEFAULT_READ_BUFFER = 0x0405; // GL_BACK
     /**
      * Largest point size the driver accepts, queried once at init. Read through {@link #maxPointSize()} so a
@@ -529,6 +532,15 @@ public class GLStateManager {
     public static boolean isCachingEnabled() {
         if (splashComplete) return true;
         return Thread.currentThread() == drawableGLHolder || tlWorkerContext.get() != null;
+    }
+
+    public static void recordError(int error) {
+        final GLSMInitConfig config = initConfig;
+        if (!isCachingEnabled() || (config != null && config.isNoErrorChecks())) return;
+        ctx().recordError(error);
+        if (GLSMDebug.isEnabled()) {
+            LOGGER.warn("GLSM recorded GL error 0x{}", Integer.toHexString(error), new IllegalStateException("GLSM error source"));
+        }
     }
 
     /**
@@ -600,6 +612,7 @@ public class GLStateManager {
 
     public static void reset() {
         final GLContextState glCtx = ctx();
+        glCtx.takeError();
         glCtx.exitCapture.cancel();
         runningSplash = true;
         glCtx.attribDepth = 0;
@@ -753,6 +766,8 @@ public class GLStateManager {
             .addFeature(GL11.GL_MODELVIEW_MATRIX)
             .addFeature(GL11.GL_POINT_SIZE_RANGE)
             .addFeature(GL11.GL_POLYGON_MODE)
+            .addFeature(GL40.GL_PATCH_DEFAULT_INNER_LEVEL)
+            .addFeature(GL40.GL_PATCH_DEFAULT_OUTER_LEVEL)
             .addFeature(GL11.GL_PROJECTION_MATRIX)
             .addFeature(GL11.GL_SCISSOR_BOX)
             .addFeature(GL11.GL_TEXTURE_ENV_COLOR)
@@ -783,15 +798,26 @@ public class GLStateManager {
         final GLContextState state = ctx();
         state.drawFramebuffer = drawFbo;
         state.readFramebuffer = readFbo;
-        state.drawBuffer.setValue(drawFbo == 0 ? DEFAULT_DRAW_BUFFER : RENDER_BACKEND.getInteger(GL11.GL_DRAW_BUFFER));
+        state.defaultFramebufferState.drawBuffers[0] = DEFAULT_DRAW_BUFFER;
+        state.defaultFramebufferState.readBuffer = DEFAULT_READ_BUFFER;
+        GLSMFramebuffer.syncBoundFramebufferStates(state, true, true);
+        if (drawFbo != 0) {
+            final int count = Math.min(MAX_DRAW_BUFFERS, RENDER_BACKEND.getInteger(GL20.GL_MAX_DRAW_BUFFERS));
+            for (int i = 0; i < count; i++) {
+                state.drawBuffer.current().drawBuffers[i] = RENDER_BACKEND.getInteger(GL20.GL_DRAW_BUFFER0 + i);
+            }
+        }
+        if (readFbo != 0) state.readBuffer.current().readBuffer = RENDER_BACKEND.getInteger(GL11.GL_READ_BUFFER);
     }
 
     static void init(Runnable initCallback) {
         final String glVendor = RENDER_BACKEND.getString(GL11.GL_VENDOR);
         VENDOR = glVendor == null ? Vendor.UNKNOWN : Vendor.getVendor(glVendor.toLowerCase(Locale.ROOT));
         RenderSystem.initRenderer();
+        GLSMVertexInput.probeVertexInputLimits();
 
         captureDefaultFramebufferBuffers();
+        GLSMDraws.probeDebugGroupLimits();
 
         final String glRenderer = RENDER_BACKEND.getString(GL11.GL_RENDERER);
         final String glVersion = RENDER_BACKEND.getString(GL11.GL_VERSION);
@@ -889,6 +915,7 @@ public class GLStateManager {
         while ((err = RENDER_BACKEND.getError()) != 0) {
             LOGGER.debug("Drained GL error 0x{} during init", Integer.toHexString(err));
         }
+        glCtx.takeError();
     }
 
     public static void assertMainThread() {
@@ -953,6 +980,7 @@ public class GLStateManager {
                     GL11.GL_STENCIL_TEST, GL11.GL_TEXTURE_1D, GL11.GL_TEXTURE_2D,
                     GL12.GL_TEXTURE_3D, GL13.GL_TEXTURE_CUBE_MAP, GL11.GL_TEXTURE_GEN_S, GL11.GL_TEXTURE_GEN_T,
                     GL11.GL_TEXTURE_GEN_R, GL11.GL_TEXTURE_GEN_Q, GL20.GL_VERTEX_PROGRAM_TWO_SIDE,
+                    GL31.GL_PRIMITIVE_RESTART, GL43.GL_PRIMITIVE_RESTART_FIXED_INDEX,
                     // Client array enables answer through VAOManager's conventional slot table, which is the
                     // only record of them the core profile keeps.
                     GL11.GL_VERTEX_ARRAY, GL11.GL_NORMAL_ARRAY, GL11.GL_COLOR_ARRAY, GL11.GL_INDEX_ARRAY,
@@ -1224,12 +1252,12 @@ public class GLStateManager {
             emittedBlendSrcAlpha(coverage, preserve, srcAlpha), emittedBlendDstAlpha(coverage, preserve, dstAlpha));
     }
 
-    private static int emittedBlendSrcAlpha(boolean coverage, boolean preserve, int srcAlpha) {
+    static int emittedBlendSrcAlpha(boolean coverage, boolean preserve, int srcAlpha) {
         if (preserve) return GL11.GL_ZERO;
         return coverage || GLSMConfig.hudCacheOverride ? GL11.GL_ONE : srcAlpha;
     }
 
-    private static int emittedBlendDstAlpha(boolean coverage, boolean preserve, int dstAlpha) {
+    static int emittedBlendDstAlpha(boolean coverage, boolean preserve, int dstAlpha) {
         if (preserve) return GL11.GL_ONE;
         return coverage || GLSMConfig.hudCacheOverride ? GL11.GL_ONE_MINUS_SRC_ALPHA : dstAlpha;
     }
@@ -1556,19 +1584,14 @@ public class GLStateManager {
             public static void glMultiDrawArraysIndirectCount(int mode, long indirect, long drawcount, int maxdrawcount, int stride) { GLSMDraws.glMultiDrawArraysIndirectCount(mode, indirect, drawcount, maxdrawcount, stride); }
 
     public static void glMultiDrawArraysIndirect(int mode, long indirect, int drawcount, int stride) {
-        rejectExitCapture();
-        if (DepthEcho.skipsCall()) return;
-        BatchStateGuard.beforePhysicalDraw();
-        GLSMDraws.countDraws(drawcount);
-        preDrawFFP();
-        prepareClientArrays();
-        recordGpuCommand(GpuCommandType.DRAW_ARRAYS, mode, drawcount);
-        RENDER_BACKEND.multiDrawArraysIndirect(mode, indirect, drawcount, stride);
+        GLSMDraws.glMultiDrawArraysIndirect(mode, indirect, drawcount, stride);
     }
 
             public static void glMultiDrawElementsIndirectCount(int mode, int type, long indirect, long drawcount, int maxdrawcount, int stride) { GLSMDraws.glMultiDrawElementsIndirectCount(mode, type, indirect, drawcount, maxdrawcount, stride); }
 
             public static void glPrimitiveRestartIndex(int index) { GLSMDraws.glPrimitiveRestartIndex(index); }
+
+    public static void glProvokingVertex(int mode) { GLSMDraws.glProvokingVertex(mode); }
 
     public static void glPointParameterf(int pname, float param) { GLSMRasterizer.glPointParameterf(pname, param); }
 
@@ -1733,15 +1756,6 @@ public class GLStateManager {
         return false;
     }
 
-    static boolean isLegalVertexAttrib(int index, int size, int type, int stride, boolean integer) {
-        if (stride < 0) {
-            LOGGER.warn("Negative vertex attribute stride {} for location {}; the pointer keeps it, the driver rejects it", stride, index);
-        }
-        if (VAOManager.isLegalGeneric(index, size, type, integer)) return true;
-        LOGGER.warn("Ignoring vertex attribute {} with size {} / type 0x{}", index, size, Integer.toHexString(type));
-        return false;
-    }
-
     static void ffpClientArrayPointer(int conv, int size, int type, boolean normalized, int stride, long offset) {
         if (!isLegalClientArray(conv, size, type, stride)) return;
         if (ctx().vaos.setConventional(conv, size, type, normalized, stride, offset, ctx().boundVBO)) {
@@ -1881,11 +1895,13 @@ public class GLStateManager {
         glVertexAttribDivisor(index, divisor);
     }
 
-    public static void glGetVertexAttrib(int index, int pname, IntBuffer params) { RENDER_BACKEND.getVertexAttribi(index, pname, params); }
-    public static void glBindVertexBuffer(int bindingindex, int buffer, long offset, int stride) { RENDER_BACKEND.bindVertexBuffer(bindingindex, buffer, offset, stride); }
-    public static void glVertexAttribFormat(int attribindex, int size, int type, boolean normalized, int relativeoffset) { RENDER_BACKEND.vertexAttribFormat(attribindex, size, type, normalized, relativeoffset); }
-    public static void glVertexAttribIFormat(int attribindex, int size, int type, int relativeoffset) { RENDER_BACKEND.vertexAttribIFormat(attribindex, size, type, relativeoffset); }
-    public static void glVertexAttribBinding(int attribindex, int bindingindex) { RENDER_BACKEND.vertexAttribBinding(attribindex, bindingindex); }
+    public static void glGetVertexAttrib(int index, int pname, IntBuffer params) { GLSMQueries.glGetVertexAttrib(index, pname, params); }
+    public static void glGetVertexAttrib(int index, int pname, FloatBuffer params) { GLSMQueries.glGetVertexAttrib(index, pname, params); }
+    public static void glGetVertexAttrib(int index, int pname, DoubleBuffer params) { GLSMQueries.glGetVertexAttrib(index, pname, params); }
+    public static void glBindVertexBuffer(int bindingindex, int buffer, long offset, int stride) { GLSMVertexInput.glBindVertexBuffer(bindingindex, buffer, offset, stride); }
+    public static void glVertexAttribFormat(int attribindex, int size, int type, boolean normalized, int relativeoffset) { GLSMVertexInput.glVertexAttribFormat(attribindex, size, type, normalized, relativeoffset); }
+    public static void glVertexAttribIFormat(int attribindex, int size, int type, int relativeoffset) { GLSMVertexInput.glVertexAttribIFormat(attribindex, size, type, relativeoffset); }
+    public static void glVertexAttribBinding(int attribindex, int bindingindex) { GLSMVertexInput.glVertexAttribBinding(attribindex, bindingindex); }
 
     public static void glEnableVertexAttribArray(int index) { GLSMVertexInput.glEnableVertexAttribArray(index); }
 
@@ -1986,19 +2002,12 @@ public class GLStateManager {
     public static void glShadeModel(int mode) { GLSMRasterizer.glShadeModel(mode); }
 
     static void onDeleteTexture(int id) {
-        final GLContextState glCtx = ctx();
         TextureInfoCache.INSTANCE.onDeleteTexture(id);
         if (GLSMHooks.TEXTURE_DELETE.hasListeners()) {
             GLSMHooks.textureDeleteEvent.textureId = id;
             GLSMHooks.TEXTURE_DELETE.post(GLSMHooks.textureDeleteEvent);
         }
 
-        for (int i = 0; i <= glCtx.maxBoundTextureUnit; i++) {
-            if (glCtx.textures.getTextureUnitBindings(i).getBinding() == id) {
-                if (id != 0) glCtx.invalidateModelDrawInputs();
-                mod(glCtx.textures.getTextureUnitBindings(i)).setBinding(0);
-            }
-        }
     }
 
     public static void makeCurrent(Drawable drawable) throws LWJGLException {
@@ -2384,8 +2393,7 @@ public class GLStateManager {
             // A shared GLES drawable can have its own window size.
             final IntBuffer bounds = BufferUtils.createIntBuffer(4);
             RENDER_BACKEND.getInteger(GL11.GL_VIEWPORT, bounds);
-            target.viewportState.beforeModify(target);
-            target.viewportState.setViewPort(bounds.get(0), bounds.get(1), bounds.get(2), bounds.get(3));
+            GLSMRasterizer.storeViewport(target, bounds.get(0), bounds.get(1), bounds.get(2), bounds.get(3));
             bounds.clear();
             RENDER_BACKEND.getInteger(GL11.GL_SCISSOR_BOX, bounds);
             target.scissorState.beforeModify(target);
@@ -2443,6 +2451,7 @@ public class GLStateManager {
                 if (cow == glCtx.blendMode && glCtx.bufferBlendEnables.hasOverrides()) {
                     changed |= StateSet.R_BUFFER_BLEND_ENABLE;
                 }
+                if (cow == glCtx.scissorTest && glCtx.scissorEnables.hasOverrides()) changed |= StateSet.R_SCISSOR_ENABLE;
                 if (trackTextureUnit && enabledBeforeRestore != ((TextureUnitBooleanStateStack) cow).isEnabled()) {
                     if (restoredTextureUnits == null) restoredTextureUnits = new IntArrayList();
                     restoredTextureUnits.add(((TextureUnitBooleanStateStack) cow).getUnitIndex());
@@ -2526,18 +2535,33 @@ public class GLStateManager {
                 GLSMEnable.replayBufferBlendEnables(glCtx);
             }
         }
-        if (globalBlendChanged) {
+        if (globalBlendChanged || (restore & changed & StateSet.R_BUFFER_BLEND_EQUATION) != 0) {
             RENDER_BACKEND.blendEquationSeparate(blend.getEquationRgb(), blend.getEquationAlpha());
+            GLSMBlend.replayBufferBlendEquations(glCtx);
+        }
+        if (globalBlendChanged) {
             RENDER_BACKEND.blendColor(blend.getBlendColorR(), blend.getBlendColorG(), blend.getBlendColorB(), blend.getBlendColorA());
         }
         if ((restore & StateSet.R_COLOR_MASK) != 0 && (changed & StateSet.R_COLOR_MASK) != 0 && !isDepthColorOverridden()) {
-            GLSMBlend.issueColorMask(glCtx.colorMask);
+            GLSMBlend.restoreColorMasks(glCtx);
         }
         if ((restore & StateSet.R_CLEAR_COLOR) != 0 && (changed & StateSet.R_CLEAR_COLOR) != 0) {
             RENDER_BACKEND.clearColor(glCtx.clearColor.getRed(), glCtx.clearColor.getGreen(), glCtx.clearColor.getBlue(), glCtx.clearColor.getAlpha());
         }
-        if ((restore & StateSet.R_DRAW_BUFFER) != 0 && (changed & StateSet.R_DRAW_BUFFER) != 0 && glCtx.drawFramebuffer == 0) {
-            RENDER_BACKEND.drawBuffer(glCtx.drawBuffer.getValue());
+        if ((restore & changed & StateSet.R_DRAW_BUFFER) != 0) {
+            GLSMFramebuffer.applyRestoredDrawBuffers(glCtx, glCtx.drawBuffer.restored());
+        }
+        if ((restore & changed & StateSet.R_READ_BUFFER) != 0) {
+            GLSMFramebuffer.applyRestoredReadBuffer(glCtx, glCtx.readBuffer.restored());
+        }
+        if ((restore & changed & StateSet.R_CLIP_CONTROL) != 0) {
+            RENDER_BACKEND.clipControl(glCtx.clipControl.getInt(0), glCtx.clipControl.getInt(1));
+        }
+        if ((restore & changed & StateSet.R_READ_COLOR_CLAMP) != 0) {
+            RENDER_BACKEND.clampColor(GL30.GL_CLAMP_READ_COLOR, glCtx.clampReadColor.getValue());
+        }
+        if ((restore & changed & StateSet.R_SAMPLE_COVERAGE) != 0) {
+            RENDER_BACKEND.sampleCoverage(glCtx.sampleCoverage.getFloat(0), glCtx.sampleCoverage.getInt(1) != 0);
         }
         if ((restore & StateSet.R_LOGIC_OP) != 0 && (changed & StateSet.R_LOGIC_OP) != 0) {
             RENDER_BACKEND.logicOp(glCtx.logicOpMode.getValue());
@@ -2552,11 +2576,14 @@ public class GLStateManager {
             RENDER_BACKEND.clearStencil(glCtx.stencilState.getClearValue());
         }
         if ((restore & StateSet.R_VIEWPORT) != 0 && (changed & StateSet.R_VIEWPORT) != 0) {
-            RENDER_BACKEND.viewport(glCtx.viewportState.x, glCtx.viewportState.y, glCtx.viewportState.width, glCtx.viewportState.height);
-            RENDER_BACKEND.depthRange(glCtx.viewportState.depthRangeNear, glCtx.viewportState.depthRangeFar);
+            GLSMAttribStack.replayViewportAndDepth(glCtx);
         }
         if ((restore & StateSet.R_SCISSOR) != 0 && (changed & StateSet.R_SCISSOR) != 0) {
-            RENDER_BACKEND.scissor(glCtx.scissorState.x, glCtx.scissorState.y, glCtx.scissorState.width, glCtx.scissorState.height);
+            GLSMAttribStack.replayScissorRects(glCtx);
+        }
+        if ((restore & changed & StateSet.R_SCISSOR_ENABLE) != 0) {
+            glCtx.scissorTest.applyToBackend();
+            GLSMEnable.replayScissorEnables(glCtx);
         }
         if ((restore & StateSet.R_LINE) != 0 && (changed & StateSet.R_LINE) != 0) {
             RENDER_BACKEND.lineWidth(Math.max(lineWidthMin, Math.min(lineWidthMax, glCtx.lineState.getWidth())));
@@ -2575,24 +2602,9 @@ public class GLStateManager {
         }
 
         final boolean restoreTextures = (restore & StateSet.R_TEXTURE) != 0 && (changed & StateSet.R_TEXTURE) != 0;
-        final boolean restoreActiveUnit = (restore & StateSet.R_ACTIVE_UNIT) != 0;
+        final boolean restoreActiveUnit = (restore & changed & StateSet.R_ACTIVE_UNIT) != 0;
         if (restoreTextures || restoreActiveUnit) {
-            boolean unitTouched = false;
-            if (restoreTextures) {
-                final long unitsChanged = glCtx.restoreUnitChangedMask;
-                for (int i = 0; i < MAX_TEXTURE_UNITS; i++) {
-                    if ((unitsChanged & (1L << Math.min(i, 63))) != 0) {
-                        final TextureBinding restored = glCtx.textures.getTextureUnitBindings(i);
-                        final int target = restored.getTarget() != 0 ? restored.getTarget() : GL11.GL_TEXTURE_2D;
-                        RENDER_BACKEND.activeTexture(GL13.GL_TEXTURE0 + i);
-                        RENDER_BACKEND.bindTexture(target, restored.getBinding());
-                        unitTouched = true;
-                    }
-                }
-            }
-            if (unitTouched || (restoreActiveUnit && (changed & StateSet.R_ACTIVE_UNIT) != 0)) {
-                RENDER_BACKEND.activeTexture(GL13.GL_TEXTURE0 + glCtx.activeTextureUnit.getValue());
-            }
+            GLSMAttribStack.restoreTextureBindingsToBackend(glCtx, restoreTextures ? glCtx.restoreUnitChangedMask : 0L, restoreActiveUnit);
         }
 
     }
@@ -2760,7 +2772,7 @@ public class GLStateManager {
         final GLContextState glCtx = ctx();
         if (isCachingEnabled()) {
             final TextureBindingStack binding = glCtx.textures.getTextureUnitBindings(glCtx.activeTextureUnit.getValue());
-            if (GLSMTextureLifetime.is2D(binding.getTarget())) return binding.getOrResolveInfo();
+            if (!GLSMTextures.needs2DBindingQuery(binding)) return binding.getOrResolveInfo();
         }
         return TextureInfoCache.INSTANCE.getInfo(getBoundTextureForServerState());
     }
@@ -3244,7 +3256,7 @@ public class GLStateManager {
     static void setLineStippleActive(boolean active) {
         if (lineStippleActive != active) {
             lineStippleActive = active;
-            RENDER_BACKEND.provokingVertex(active ? GL32.GL_FIRST_VERTEX_CONVENTION : GL32.GL_LAST_VERTEX_CONVENTION);
+            GLSMDraws.issueProvokingVertex(ctx());
         }
     }
 
@@ -3460,6 +3472,7 @@ public class GLStateManager {
         if (glCtx.boundCopyReadBuffer == buffer) glCtx.boundCopyReadBuffer = 0;
         if (glCtx.boundCopyWriteBuffer == buffer) glCtx.boundCopyWriteBuffer = 0;
         if (glCtx.boundStorageBuffer == buffer) glCtx.boundStorageBuffer = 0;
+        glCtx.boundOtherBuffers.int2IntEntrySet().removeIf(entry -> entry.getIntValue() == buffer);
         for (int i = 0; i < INDEXED_BUFFER_SLOTS; i++) {
             if (glCtx.uniformBufferBindings[i] == buffer) glCtx.uniformBufferBindings[i] = 0;
             if (glCtx.storageBufferBindings[i] == buffer) {
@@ -3954,6 +3967,7 @@ public class GLStateManager {
                         if (cow == glCtx.blendMode && glCtx.bufferBlendEnables.hasOverrides()) {
                             changed |= StateSet.R_BUFFER_BLEND_ENABLE;
                         }
+                        if (cow == glCtx.scissorTest && glCtx.scissorEnables.hasOverrides()) changed |= StateSet.R_SCISSOR_ENABLE;
                     }
                     if (trackTextureUnit && enabledBeforeRestore != ((TextureUnitBooleanStateStack) cow).isEnabled()) {
                         if (restoredTextureUnits == null) restoredTextureUnits = new IntArrayList();
@@ -4670,7 +4684,7 @@ public class GLStateManager {
 
             public static ColorMaskStack getColorMask() { return GLSMBlend.getColorMask(); }
 
-            public static IntegerStateStack getDrawBuffer() { return GLSMFramebuffer.getDrawBuffer(); }
+            public static DrawBuffersStack getDrawBuffer() { return GLSMFramebuffer.getDrawBuffer(); }
 
             public static IntegerStateStack getLogicOpMode() { return GLSMBlend.getLogicOpMode(); }
 

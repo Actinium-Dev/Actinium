@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.glsm.DepthPeel;
 import com.gtnewhorizons.angelica.glsm.GLESFormatRemap;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.backend.convert.PrimitiveSupport;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug.FenceSource;
 import com.gtnewhorizons.angelica.glsm.streaming.InstanceUploadBuffer;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeInstances;
@@ -101,6 +102,14 @@ public abstract class RenderBackend {
 
     /** Includes native OpenGL ES contexts provided by the GL backends. */
     public boolean isOpenGL() { return true; }
+
+    public boolean supportsSeparateVertexFormat() { return false; }
+    public boolean vertexIdIncludesBaseVertex() { return true; }
+    public int primitiveSupport() { return PrimitiveSupport.ALL; }
+
+    /** Returns the provoking convention fixed by the backend, or zero when it is configurable. */
+    public int fixedProvokingVertex() { return 0; }
+    public boolean programHasFlatFragmentInputs(int program) { return false; }
 
     /** The backend consumes SPIR-V stages directly, independently of GLES translation. */
     public boolean requiresSpirvShaders() { return false; }
@@ -510,6 +519,8 @@ public abstract class RenderBackend {
         return getIntegerIndexed(cap, index) != 0;
     }
     public abstract void blendFuncSeparatei(int buf, int srcRGB, int dstRGB, int srcAlpha, int dstAlpha);
+    public abstract void blendEquationSeparatei(int buf, int modeRGB, int modeAlpha);
+    public abstract void colorMaski(int buf, boolean r, boolean g, boolean b, boolean a);
     public abstract void blendFunc(int sfactor, int dfactor);
     public abstract void blendFuncSeparate(int srcRGB, int dstRGB, int srcAlpha, int dstAlpha);
     public abstract void blendEquation(int mode);
@@ -531,6 +542,15 @@ public abstract class RenderBackend {
     public abstract void stencilMaskSeparate(int face, int mask);
     public abstract void viewport(int x, int y, int width, int height);
     public abstract void depthRange(double nearVal, double farVal);
+    public abstract void viewportIndexed(int index, float x, float y, float width, float height);
+    public abstract void scissorIndexed(int index, int x, int y, int width, int height);
+    public abstract void depthRangeIndexed(int index, double near, double far);
+    public abstract void clipControl(int origin, int depth);
+    public abstract void sampleMaski(int index, int mask);
+    public abstract void minSampleShading(float value);
+    public abstract void patchParameteri(int pname, int value);
+    public abstract void patchParameterfv(int pname, FloatBuffer values);
+    public abstract void clampColor(int target, int clamp);
     public abstract void scissor(int x, int y, int width, int height);
     public abstract void clearColor(float red, float green, float blue, float alpha);
     public abstract void clearDepth(double depth);
@@ -558,6 +578,7 @@ public abstract class RenderBackend {
     public void multiDrawElementsIndirectCount(int mode, int type, long indirect, long drawcount, int maxdrawcount, int stride) { throw new UnsupportedOperationException(getName() + ": indirect draw-count buffers unsupported"); }
     public abstract void copyBufferSubData(int readTarget, int writeTarget, long readOffset, long writeOffset, long size);
     public abstract void drawElementsInstanced(int mode, int count, int type, long indices, int primcount);
+    public abstract void drawElementsInstancedBaseVertexBaseInstance(int mode, int count, int type, long indices, int primcount, int basevertex, int baseinstance);
     /** Reports whether the active backend can draw with per-instance vertex attributes. */
     public boolean supportsInstancedDrawing() {
         return false;
@@ -844,6 +865,9 @@ public abstract class RenderBackend {
     public abstract void detachShader(int program, int shader);
     public abstract void linkProgram(int program);
     public abstract void useProgram(int program);
+
+    /** Validates a program bind before GLSM updates its state cache. */
+    public int programUseError(int program) { return GL11.GL_NO_ERROR; }
     public abstract String getShaderInfoLog(int shader, int maxLength);
     public String getShaderInfoLog(int shader) {
         return getShaderInfoLog(shader, getShaderi(shader, GL20.GL_INFO_LOG_LENGTH));
@@ -944,6 +968,8 @@ public abstract class RenderBackend {
     public abstract void vertexAttrib2f(int index, float v0, float v1);
     public abstract void vertexAttrib3f(int index, float v0, float v1, float v2);
     public abstract void vertexAttrib4f(int index, float v0, float v1, float v2, float v3);
+    public abstract void vertexAttribI4i(int index, int v0, int v1, int v2, int v3);
+    public abstract void vertexAttribI4ui(int index, int v0, int v1, int v2, int v3);
 
     public abstract int genBuffers();
     public abstract void deleteBuffers(int buffer);
@@ -1081,11 +1107,17 @@ public abstract class RenderBackend {
     public abstract void enableVertexAttribArray(int index);
     public abstract void disableVertexAttribArray(int index);
     public abstract void getVertexAttribi(int index, int pname, IntBuffer params);
+    public abstract void getVertexAttribfv(int index, int pname, FloatBuffer params);
+    public abstract void getVertexAttribdv(int index, int pname, DoubleBuffer params);
+    public abstract void getVertexAttribIiv(int index, int pname, IntBuffer params);
+    public abstract void getVertexAttribIuiv(int index, int pname, IntBuffer params);
+    public abstract long getVertexAttribPointer(int index, int pname);
     public abstract void vertexAttribDivisor(int index, int divisor);
     public abstract void bindVertexBuffer(int bindingindex, int buffer, long offset, int stride);
     public abstract void vertexAttribFormat(int attribindex, int size, int type, boolean normalized, int relativeoffset);
     public abstract void vertexAttribIFormat(int attribindex, int size, int type, int relativeoffset);
     public abstract void vertexAttribBinding(int attribindex, int bindingindex);
+    public abstract void vertexBindingDivisor(int bindingindex, int divisor);
 
     public abstract int createTextures(int target);
     public abstract void bindTextureUnit(int unit, int texture);
@@ -1112,7 +1144,19 @@ public abstract class RenderBackend {
         throw new UnsupportedOperationException(getName() + ": named framebuffer renderbuffer attachments unsupported");
     }
     public abstract void namedFramebufferReadBuffer(int framebuffer, int mode);
+    public void namedFramebufferDrawBuffer(int framebuffer, int mode) {
+        namedFramebufferDrawBuffers(framebuffer, BufferUtils.createIntBuffer(1).put(0, mode));
+    }
     public abstract void namedFramebufferDrawBuffers(int framebuffer, IntBuffer bufs);
+    public void framebufferReadBufferEXT(int framebuffer, int mode) {
+        namedFramebufferReadBuffer(framebuffer, mode);
+    }
+    public void framebufferDrawBufferEXT(int framebuffer, int mode) {
+        namedFramebufferDrawBuffer(framebuffer, mode);
+    }
+    public void framebufferDrawBuffersEXT(int framebuffer, IntBuffer bufs) {
+        namedFramebufferDrawBuffers(framebuffer, bufs);
+    }
     public abstract void blitNamedFramebuffer(int readFramebuffer, int drawFramebuffer, int srcX0, int srcY0, int srcX1, int srcY1, int dstX0, int dstY0, int dstX1, int dstY1, int mask, int filter);
     public abstract int createBuffers();
     public abstract void namedBufferData(int buffer, ByteBuffer data, int usage);
@@ -1182,8 +1226,11 @@ public abstract class RenderBackend {
     public abstract void getCompressedTextureImage(int texture, int level, ByteBuffer pixels);
 
     public abstract int getInteger(int pname);
+    public abstract long getInteger64(int pname);
     public abstract void getInteger(int pname, IntBuffer params);
     public abstract int getIntegerIndexed(int pname, int index);
+    public abstract float getFloatIndexed(int pname, int index);
+    public abstract double getDoubleIndexed(int pname, int index);
     /** Queries indexed byte offsets and lengths without truncating them to 32 bits. */
     public long getInteger64Indexed(int pname, int index) { return getIntegerIndexed(pname, index); }
     public abstract float getFloat(int pname);
@@ -1235,6 +1282,7 @@ public abstract class RenderBackend {
 
     // Debug output
     public boolean supportsDebugOutput() { return false; }
+    public boolean supportsDebugGroups() { return false; }
 
     /**
      * Installs a GL-style debug message callback.

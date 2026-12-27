@@ -181,7 +181,7 @@ class NativeCloudFacesTest {
         if (!prewarm) {
             final var transform = ShaderStageSerializer.decodeTransform(stage);
             assertNotNull(transform, "Invalid vertex transform");
-            stage = ShaderDiskCache.get(ShaderManager.stageKey(transform.source(), GL20.GL_VERTEX_SHADER, positionChain));
+            stage = ShaderDiskCache.get(ShaderManager.stageKey(transform, GL20.GL_VERTEX_SHADER, positionChain));
             assertNotNull(stage, "Missing compiled vertex stage");
         }
         assertNotNull(ShaderStageSerializer.decode(stage), "Invalid compiled vertex stage");

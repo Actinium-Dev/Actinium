@@ -392,6 +392,27 @@ class GLSMRedirectorTest {
         }
     }
 
+    @Test
+    void rewritesNamedFramebufferBufferSelectionOverloads() {
+        final String glsm = "com/gtnewhorizons/angelica/glsm/GLSMFramebuffer";
+        for (String glClass : new String[]{"GL45", "GL45C", "ARBDirectStateAccess"}) {
+            final String owner = "org/lwjgl/opengl/" + glClass;
+            assertRedirectedToGlsm(owner, "glNamedFramebufferReadBuffer", "(II)V", "glNamedFramebufferReadBuffer", glsm);
+            assertRedirectedToGlsm(owner, "glNamedFramebufferDrawBuffer", "(II)V", "glNamedFramebufferDrawBuffer", glsm);
+            for (String desc : new String[]{"(II)V", "(ILjava/nio/IntBuffer;)V", "(I[I)V"}) {
+                assertRedirectedToGlsm(owner, "glNamedFramebufferDrawBuffers", desc, "glNamedFramebufferDrawBuffers", glsm);
+            }
+            assertRedirectedToGlsm(owner, "nglNamedFramebufferDrawBuffers", "(IIJ)V", "nglNamedFramebufferDrawBuffers", glsm);
+        }
+
+        final String ext = "org/lwjgl/opengl/EXTDirectStateAccess";
+        assertRedirectedToGlsm(ext, "glFramebufferReadBufferEXT", "(II)V", "glFramebufferReadBufferEXT", glsm);
+        assertRedirectedToGlsm(ext, "glFramebufferDrawBufferEXT", "(II)V", "glFramebufferDrawBufferEXT", glsm);
+        assertRedirectedToGlsm(ext, "glFramebufferDrawBuffersEXT", "(ILjava/nio/IntBuffer;)V", "glFramebufferDrawBuffersEXT", glsm);
+        assertRedirectedToGlsm(ext, "glFramebufferDrawBuffersEXT", "(I[I)V", "glFramebufferDrawBuffersEXT", glsm);
+        assertRedirectedToGlsm(ext, "nglFramebufferDrawBuffersEXT", "(IIJ)V", "nglFramebufferDrawBuffersEXT", glsm);
+    }
+
     /**
      * OpenGlHelper's uniform upload paths (LWJGL2 GL20 + ARBShaderObjects owners) must reach the
      * tracked uniform entry points.
@@ -488,7 +509,45 @@ class GLSMRedirectorTest {
         }
     }
 
+    @Test
+    void redirectsVertexFormatAndCurrentAttributeEntryPoints() {
+        final String prefix = "com/gtnewhorizons/angelica/glsm/";
+        assertRedirectedToGlsm("org/lwjgl/opengl/GL44C", "glBindVertexBuffers", "(I[ILorg/lwjgl/PointerBuffer;[I)V", "glBindVertexBuffers", prefix + "GLSMVertexInput");
+        assertRedirectedToGlsm("org/lwjgl/opengl/ARBVertexAttribBinding", "glVertexBindingDivisor", "(II)V", "glVertexBindingDivisor", prefix + "GLSMVertexInput");
+        assertRedirectedToGlsm("org/lwjgl/opengl/EXTGpuShader4", "glVertexAttribI4uiEXT", "(IIIII)V", "glVertexAttribI4ui", prefix + "GLSMCurrentAttribs");
+        assertRedirectedToGlsm("org/lwjgl/opengl/ARBVertexShader", "glGetVertexAttribdvARB", "(II[D)V", "glGetVertexAttribdv", prefix + "GLSMQueries");
+        assertRedirectedToGlsm("org/lwjgl/opengl/GL32", "glGetInteger64", "(IILjava/nio/LongBuffer;)V", "glGetInteger64i_v", prefix + "GLSMQueries");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "GL30C, glColorMaski, (IZZZZ)V, glColorMaski, GLSMBlend",
+        "GL30, glGetBoolean, (IILjava/nio/ByteBuffer;)V, glGetBooleani_v, GLStateManager",
+        "GL40C, glBlendEquationSeparatei, (III)V, glBlendEquationSeparatei, GLSMBlend",
+        "ARBDrawBuffersBlend, glBlendEquationiARB, (II)V, glBlendEquationi, GLSMBlend",
+        "EXTDrawBuffers2, glColorMaskIndexedEXT, (IZZZZ)V, glColorMaski, GLSMBlend",
+        "EXTDrawBuffers2, glGetBooleanIndexedvEXT, (IILjava/nio/ByteBuffer;)V, glGetBooleani_v, GLStateManager",
+        "GL41C, glViewportArrayv, (I[F)V, glViewportArrayv, GLSMRasterizer",
+        "GL41, glGetFloat, (IILjava/nio/FloatBuffer;)V, glGetFloati, GLSMQueries",
+        "ARBViewportArray, glScissorIndexedv, (I[I)V, glScissorIndexedv, GLSMRasterizer",
+        "ARBViewportArray, glDepthRangeIndexed, (IDD)V, glDepthRangeIndexed, GLSMDepthStencilAlpha",
+        "EXTDirectStateAccess, glGetFloatEXT, (II)F, glGetFloati, GLSMQueries",
+        "EXTDirectStateAccess, glGetFloatEXT, (IILjava/nio/FloatBuffer;)V, glGetFloati, GLSMQueries",
+        "EXTDirectStateAccess, glGetDoubleEXT, (II)D, glGetDoublei, GLSMQueries",
+        "EXTDirectStateAccess, glGetDoubleEXT, (IILjava/nio/DoubleBuffer;)V, glGetDoublei, GLSMQueries",
+        "EXTDirectStateAccess, glGetFloatiEXT, (II)F, glGetFloati, GLSMQueries",
+        "EXTDirectStateAccess, glGetDoublei_vEXT, (II[D)V, glGetDoublei_v, GLSMQueries"
+    })
+    void redirectsIndexedBlendAndRasterState(String glClass, String name, String desc, String expectedName, String glsmClass) {
+        assertRedirectedToGlsm("org/lwjgl/opengl/" + glClass, name, desc, expectedName,
+            "com/gtnewhorizons/angelica/glsm/" + glsmClass);
+    }
+
     private static void assertRedirectedToGlsm(String owner, String name, String desc, String expectedName) {
+        assertRedirectedToGlsm(owner, name, desc, expectedName, GLSM_GL_STATE_MANAGER);
+    }
+
+    private static void assertRedirectedToGlsm(String owner, String name, String desc, String expectedName, String expectedOwner) {
         final String label = owner + "." + name + desc;
         byte[] classBytes = generateClassCallingGl(owner, name, desc);
         GLSMRedirector redirector = new GLSMRedirector();
@@ -506,14 +565,14 @@ class GLSMRedirectorTest {
         boolean originalSurvived = false;
         for (AbstractInsnNode node : render.instructions) {
             if (node instanceof MethodInsnNode call && call.getOpcode() == Opcodes.INVOKESTATIC) {
-                if (call.owner.equals(GLSM_GL_STATE_MANAGER) && call.name.equals(expectedName) && call.desc.equals(desc)) {
+                if (call.owner.equals(expectedOwner) && call.name.equals(expectedName) && call.desc.equals(desc)) {
                     redirected = true;
                 } else if (call.owner.equals(owner) && call.name.equals(name)) {
                     originalSurvived = true;
                 }
             }
         }
-        assertTrue(redirected, label + " must be redirected to GLSM GLStateManager." + expectedName + desc);
+        assertTrue(redirected, label + " must be redirected to " + expectedOwner + "." + expectedName + desc);
         assertEquals(false, originalSurvived, "no driver-side " + label + " call may survive the rewrite");
     }
 

@@ -6,7 +6,7 @@ import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileUtil;
 import com.gtnewhorizons.angelica.sdlgpu.shader.msl.MslCrossCompile;
-import com.gtnewhorizons.angelica.spirv.reflect.VsInput;
+import com.gtnewhorizons.angelica.spirv.reflect.StageVariable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -129,8 +129,8 @@ class ClipZRemapTest {
                 assertEquals(Set.of("enabled"), runtime.boolUniforms());
                 assertEquals(runtime.boolUniforms(), stage.boolUniforms());
                 assertEquals(Set.of("position"), runtime.explicitVsInputs());
-                assertEquals(runtime.explicitVsInputs(), Set.copyOf(stage.reflection().vsInputs().stream()
-                    .filter(VsInput::explicit).map(VsInput::name).toList()));
+                assertEquals(runtime.explicitVsInputs(), Set.copyOf(stage.reflection().inputs().stream()
+                    .filter(StageVariable::explicit).map(StageVariable::name).toList()));
                 checkPositionMath(ByteBuffer.wrap(stage.spirv()).order(ByteOrder.nativeOrder()).asIntBuffer(), precise);
                 assertNull(ShaderDiskCache.get(oldTransform), "Old clip transform key was reused");
                 assertNull(ShaderDiskCache.get(oldPrewarm), "Old prewarm key was reused");

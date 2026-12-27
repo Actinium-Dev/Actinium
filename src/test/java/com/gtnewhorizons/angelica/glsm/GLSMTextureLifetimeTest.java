@@ -138,6 +138,14 @@ class GLSMTextureLifetimeTest {
     }
 
     @Test
+    void generatedTextureCannotBeRetargetedAfterTheFirstBind() {
+        GLSMTextureLifetime.markGenerated(NON_2D);
+        assertEquals(GLSMTextureLifetime.DEFERRED_ABSENT, GLSMTextureLifetime.claimForBind(NON_2D, GL12.GL_TEXTURE_3D));
+        assertEquals(GLSMTextureLifetime.BIND_REJECTED, GLSMTextureLifetime.claimForBind(NON_2D, GL11.GL_TEXTURE_2D));
+        assertEquals(GL12.GL_TEXTURE_3D, GLSMTextureLifetime.targetOf(NON_2D));
+    }
+
+    @Test
     void non2DNameIsDeferredWithoutA2DStorageRelease() {
         GLSMTextureLifetime.recordTarget(NON_2D, GL12.GL_TEXTURE_3D);
         GLSMTextureLifetime.markDeferred(NON_2D);

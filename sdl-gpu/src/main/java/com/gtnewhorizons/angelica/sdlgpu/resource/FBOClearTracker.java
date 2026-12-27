@@ -140,8 +140,9 @@ public final class FBOClearTracker {
 
     private void collectStageClears(ContextState st, ShaderManager.ProgramObject prog, boolean fragment) {
         final int[] units = SamplerLookup.resolvedUnits(prog, fragment);
-        for (int i = 0; i < Math.min(units.length, ContextState.MAX_SAMPLERS); i++) {
-            collectPendingClear(st, st.boundTexture(units[i]));
+        final int[] targets = SamplerLookup.resolvedTargets(st, prog, fragment);
+        for (int i = 0; i < Math.min(units.length, targets.length); i++) {
+            collectPendingClear(st, st.boundTextureAt(units[i], targets[i]));
         }
         final int count = (fragment ? prog.fragmentImageNames : prog.vertexImageNames).size();
         for (int i = 0; i < count; i++) {

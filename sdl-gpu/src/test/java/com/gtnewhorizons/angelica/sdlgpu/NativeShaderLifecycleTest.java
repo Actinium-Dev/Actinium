@@ -1,8 +1,10 @@
 package com.gtnewhorizons.angelica.sdlgpu;
 
 import com.gtnewhorizons.angelica.glsm.CompatUniformManager;
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import org.junit.jupiter.api.Test;
@@ -24,6 +26,26 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NativeShaderLifecycleTest extends MipSamplingFixture {
+    @Test
+    void rejectedGlsmProgramBindKeepsExecutableAndFirstError() {
+        GLStateManager.markSplashComplete("NativeShaderLifecycleTest");
+        colorTarget();
+        final int program = sampledProgram(Stage.FRAGMENT, "", "vec4(0,1,0,1)");
+        final int unlinked = GLSMPrograms.glCreateProgram();
+        try {
+            GLSMPrograms.glUseProgram(program);
+            GLSMPrograms.glUseProgram(unlinked);
+            GLSMAttribStack.glPopAttrib();
+            assertEquals(GL11.GL_INVALID_OPERATION, GLSMQueries.glGetError());
+            assertEquals(GL11.GL_NO_ERROR, GLSMQueries.glGetError());
+            assertEquals(program, GLSMPrograms.getActiveProgram());
+            assertSample(Stage.FRAGMENT, 0, 1, 0, 1);
+        } finally {
+            GLSMPrograms.glUseProgram(0);
+            GLSMPrograms.glDeleteProgram(unlinked);
+        }
+    }
+
     @ParameterizedTest
     @EnumSource(Stage.class)
     void detachedAndDeletedShadersLeaveTheExecutableUsable(Stage stage) {

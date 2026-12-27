@@ -1,7 +1,6 @@
 package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
-import com.gtnewhorizons.angelica.glsm.stacks.ColorMaskStack;
 import com.gtnewhorizons.angelica.glsm.stacks.DepthStateStack;
 import org.lwjgl.opengl.GL11;
 
@@ -131,9 +130,9 @@ public final class DepthPeel {
     }
 
     private static void drawDepth(Runnable draw) {
-        final ColorMaskStack mask = GLSMBlend.getColorMask();
-        final DepthStateStack depth = GLSMDepthStencilAlpha.getDepthState();
-        final boolean depthTest = GLSMDepthStencilAlpha.getDepthTest().isEnabled();
+        final GLContextState glCtx = GLStateManager.ctx();
+        final DepthStateStack depth = glCtx.depthState;
+        final boolean depthTest = glCtx.depthTest.isEnabled();
         try {
             if (!depthTest) RENDER_BACKEND.enable(GL11.GL_DEPTH_TEST);
             RENDER_BACKEND.colorMask(false, false, false, false);
@@ -143,7 +142,7 @@ public final class DepthPeel {
         } finally {
             RENDER_BACKEND.depthFunc(depth.getFunc());
             RENDER_BACKEND.depthMask(depth.isMaskEnabled());
-            RENDER_BACKEND.colorMask(mask.red, mask.green, mask.blue, mask.alpha);
+            GLSMBlend.restoreColorMasks(glCtx);
             if (!depthTest) RENDER_BACKEND.disable(GL11.GL_DEPTH_TEST);
         }
     }

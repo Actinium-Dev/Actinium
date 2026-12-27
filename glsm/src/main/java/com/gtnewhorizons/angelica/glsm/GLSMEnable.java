@@ -7,6 +7,8 @@ import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL31;
+import org.lwjgl.opengl.GL43;
 
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.beforeUncapturedStateChange;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ctx;
@@ -34,6 +36,7 @@ import static com.gtnewhorizons.angelica.glsm.GLStateManager.enableScissorTest;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.enableTexture;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.isCachingEnabled;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.recordError;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.shouldBypassCache;
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
@@ -77,6 +80,8 @@ public final class GLSMEnable {
             case GL11.GL_LIGHT7 -> enableLight(7);
             case GL11.GL_LINE_SMOOTH -> ctx().lineSmoothState.enable();
             case GL11.GL_LINE_STIPPLE -> ctx().lineStippleState.enable();
+            case GL31.GL_PRIMITIVE_RESTART -> ctx().primitiveRestartState.enable();
+            case GL43.GL_PRIMITIVE_RESTART_FIXED_INDEX -> ctx().primitiveRestartFixedIndexState.enable();
             case GL11.GL_MAP1_COLOR_4 -> ctx().map1Color4State.enable();
             case GL11.GL_MAP1_INDEX -> ctx().map1IndexState.enable();
             case GL11.GL_MAP1_NORMAL -> ctx().map1NormalState.enable();
@@ -161,6 +166,8 @@ public final class GLSMEnable {
             case GL11.GL_LIGHT7 -> disableLight(7);
             case GL11.GL_LINE_SMOOTH -> ctx().lineSmoothState.disable();
             case GL11.GL_LINE_STIPPLE -> ctx().lineStippleState.disable();
+            case GL31.GL_PRIMITIVE_RESTART -> ctx().primitiveRestartState.disable();
+            case GL43.GL_PRIMITIVE_RESTART_FIXED_INDEX -> ctx().primitiveRestartFixedIndexState.disable();
             case GL11.GL_MAP1_COLOR_4 -> ctx().map1Color4State.disable();
             case GL11.GL_MAP1_INDEX -> ctx().map1IndexState.disable();
             case GL11.GL_MAP1_NORMAL -> ctx().map1NormalState.disable();
@@ -247,6 +254,8 @@ public final class GLSMEnable {
             case GL11.GL_LIGHT7 -> ctx().lightStates[7].isEnabled();
             case GL11.GL_LINE_SMOOTH -> ctx().lineSmoothState.isEnabled();
             case GL11.GL_LINE_STIPPLE -> ctx().lineStippleState.isEnabled();
+            case GL31.GL_PRIMITIVE_RESTART -> ctx().primitiveRestartState.isEnabled();
+            case GL43.GL_PRIMITIVE_RESTART_FIXED_INDEX -> ctx().primitiveRestartFixedIndexState.isEnabled();
             case GL11.GL_MAP1_COLOR_4 -> ctx().map1Color4State.isEnabled();
             case GL11.GL_MAP1_INDEX -> ctx().map1IndexState.isEnabled();
             case GL11.GL_MAP1_NORMAL -> ctx().map1NormalState.isEnabled();
@@ -277,7 +286,7 @@ public final class GLSMEnable {
             case GL13.GL_SAMPLE_ALPHA_TO_COVERAGE -> ctx().sampleAlphaToCoverageState.isEnabled();
             case GL13.GL_SAMPLE_ALPHA_TO_ONE -> ctx().sampleAlphaToOneState.isEnabled();
             case GL13.GL_SAMPLE_COVERAGE -> ctx().sampleCoverageState.isEnabled();
-            case GL11.GL_SCISSOR_TEST -> ctx().scissorTest.isEnabled();
+            case GL11.GL_SCISSOR_TEST -> isScissorEnabled(ctx(), 0);
             case GL11.GL_STENCIL_TEST -> ctx().stencilTest.isEnabled();
             case GL11.GL_TEXTURE_1D -> ctx().textures.getTexture1DStates(ctx().activeTextureUnit.getValue()).isEnabled();
             case GL11.GL_TEXTURE_2D -> ctx().textures.getTextureUnitStates(ctx().activeTextureUnit.getValue()).isEnabled();
@@ -297,18 +306,38 @@ public final class GLSMEnable {
     }
 
     public static boolean glIsEnabledi(int cap, int index) {
-        GLStateManager.rejectExitCapture();
+        rejectExitCapture();
         final GLContextState glCtx = ctx();
-        if (cap == GL11.GL_BLEND && !shouldBypassCache() && GLSMBlend.validDrawBufferIndex(glCtx, index)
-            && glCtx.blendMode.isStateKnown()) {
-            return isBufferBlendEnabled(glCtx, index);
-        }
-        return RENDER_BACKEND.isEnabledIndexed(cap, index);
+        if (shouldBypassCache()) return RENDER_BACKEND.isEnabledIndexed(cap, index);
+        if (!validIndexedCap(glCtx, cap, index)) return false;
+        return switch (cap) {
+            case GL11.GL_BLEND -> glCtx.blendMode.isStateKnown()
+                ? isBufferBlendEnabled(glCtx, index) : RENDER_BACKEND.isEnabledIndexed(cap, index);
+            case GL11.GL_SCISSOR_TEST -> glCtx.scissorTest.isStateKnown()
+                ? isScissorEnabled(glCtx, index) : RENDER_BACKEND.isEnabledIndexed(cap, index);
+            default -> false;
+        };
     }
 
     static boolean isBufferBlendEnabled(GLContextState glCtx, int index) {
         final Boolean indexed = glCtx.bufferBlendEnables.get(index);
         return indexed == null ? glCtx.blendMode.isEnabled() : indexed;
+    }
+
+    static boolean isScissorEnabled(GLContextState glCtx, int index) {
+        final Boolean indexed = glCtx.scissorEnables.get(index);
+        return indexed == null ? glCtx.scissorTest.isEnabled() : indexed;
+    }
+
+    private static boolean validIndexedCap(GLContextState glCtx, int cap, int index) {
+        return switch (cap) {
+            case GL11.GL_BLEND -> GLSMBlend.validateDrawBufferIndex(glCtx, index);
+            case GL11.GL_SCISSOR_TEST -> GLSMRasterizer.validViewportRange(index, 1);
+            default -> {
+                recordError(GL11.GL_INVALID_ENUM);
+                yield false;
+            }
+        };
     }
 
     public static void glEnablei(int cap, int index) {
@@ -321,23 +350,36 @@ public final class GLSMEnable {
 
     private static void setIndexedEnabled(int cap, int index, boolean enabled) {
         rejectExitCapture();
-        if (cap == GL11.GL_BLEND && isCachingEnabled()) {
+        final RecordMode mode = DisplayListManager.getRecordMode();
+        if (mode != RecordMode.NONE) {
+            DisplayListManager.recordStateCommand(() -> setIndexedEnabled(cap, index, enabled));
+            if (mode == RecordMode.COMPILE) return;
+        }
+        if (isCachingEnabled()) {
             final GLContextState glCtx = ctx();
-            if (GLSMBlend.validDrawBufferIndex(glCtx, index) && !Boolean.valueOf(enabled).equals(glCtx.bufferBlendEnables.get(index))) {
-                beforeUncapturedStateChange();
-                glCtx.bufferBlendEnables.set(index, enabled);
-            }
-        } else if (cap == GL11.GL_SCISSOR_TEST) {
-            ctx().scissorTest.setUnknownState();
+            if (!validIndexedCap(glCtx, cap, index)) return;
+            final boolean blend = cap == GL11.GL_BLEND;
+            final var baseline = blend ? glCtx.blendMode : glCtx.scissorTest;
+            final var overrides = blend ? glCtx.bufferBlendEnables : glCtx.scissorEnables;
+            final boolean current = blend ? isBufferBlendEnabled(glCtx, index) : isScissorEnabled(glCtx, index);
+            if (!shouldBypassCache() && baseline.isStateKnown() && current == enabled) return;
+            beforeUncapturedStateChange();
+            overrides.set(index, enabled);
         }
         issueIndexedEnable(cap, index, enabled);
     }
 
     static void replayBufferBlendEnables(GLContextState glCtx) {
-        if (!glCtx.bufferBlendEnables.hasOverrides()) return;
         for (var iterator = glCtx.bufferBlendEnables.entries().fastIterator(); iterator.hasNext(); ) {
-            var entry = iterator.next();
+            final var entry = iterator.next();
             issueIndexedEnable(GL11.GL_BLEND, entry.getIntKey(), entry.getValue());
+        }
+    }
+
+    static void replayScissorEnables(GLContextState glCtx) {
+        for (var iterator = glCtx.scissorEnables.entries().fastIterator(); iterator.hasNext(); ) {
+            final var entry = iterator.next();
+            issueIndexedEnable(GL11.GL_SCISSOR_TEST, entry.getIntKey(), entry.getValue());
         }
     }
 

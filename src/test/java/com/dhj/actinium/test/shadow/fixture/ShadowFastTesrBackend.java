@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 abstract class ShadowFastTesrBackend {
     @Inject(method = "getInteger(I)I", at = @At("HEAD"), cancellable = true)
     private void textureUnits(int name, CallbackInfoReturnable<Integer> ci) {
-        if (name != GL20.GL_MAX_TEXTURE_IMAGE_UNITS) {
+        if (name != GL20.GL_MAX_TEXTURE_IMAGE_UNITS && name != GL20.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS) {
             throw new AssertionError("Unexpected driver query: " + name);
         }
         ci.setReturnValue(8);

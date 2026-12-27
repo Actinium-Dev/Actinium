@@ -6,6 +6,7 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineApplier;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FBOClearTracker;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
+import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerLookup;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.ProgramObject;
 import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryPrimitives.Batch;
@@ -13,6 +14,8 @@ import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryProgram;
 import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryShaderCompiler.Plan;
 import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryVertexCompiler;
 import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryVertexCompiler.Metadata;
+import com.gtnewhorizons.angelica.spirv.transform.SamplerOverflow;
+import org.lwjgl.opengl.GL11;
 import org.lwjgl.util.spvc.Spv;
 
 import java.nio.ByteBuffer;
@@ -185,8 +188,9 @@ public final class GeometryDispatcher implements AutoCloseable {
         if (!st.pendingColorTextures.isEmpty() || !st.pendingDepthTextures.isEmpty() || !st.pendingStencilTextures.isEmpty()) {
             var map = stage.computeBindingMap;
             for (int i = 0; i < map.samplerNames().length; i++) {
-                int unit = ComputeImageBindings.unit(stage.samplerTextureUnits, map.samplerNames(), map.samplerGlSlots(), i, st.boundTextures.length);
-                clears.materializePendingClearForTexture(st, resources.getTextureHandle(st.boundTextures[unit]));
+                int unit = SamplerLookup.computeUnit(stage, map, i);
+                int texture = st.boundTextureAt(unit, stage.computeSamplerTargets[i]);
+                clears.materializePendingClearForTexture(st, resources.getTextureHandle(texture));
             }
             flushImageClears(st, stage, map.roStorageTextureNames(), map.roStorageTextureGlSlots());
             flushImageClears(st, stage, map.rwStorageTextureNames(), map.rwStorageTextureGlSlots());
@@ -205,8 +209,14 @@ public final class GeometryDispatcher implements AutoCloseable {
 
     private void flushImageClears(ContextState st, ProgramObject stage, String[] names, int[] slots) {
         for (int i = 0; i < slots.length; i++) {
-            int unit = ComputeImageBindings.unit(stage.imageTextureUnits, names, slots, i, ContextState.MAX_IMAGE_UNITS);
-            clears.materializePendingClearForTexture(st, resources.getTextureHandle(st.boundStorageTextureByUnit[unit]));
+            final int texture;
+            if (SamplerOverflow.isMoved(names[i])) {
+                texture = st.boundTexture(ComputeImageBindings.movedSamplerUnit(stage, i), GL11.GL_TEXTURE_2D);
+            } else {
+                int unit = ComputeImageBindings.unit(stage.imageTextureUnits, names, slots, i, ContextState.MAX_IMAGE_UNITS);
+                texture = st.boundStorageTextureByUnit[unit];
+            }
+            clears.materializePendingClearForTexture(st, resources.getTextureHandle(texture));
         }
     }
 

@@ -31,7 +31,7 @@ public class TextureUnitArray {
     public final Matrix4fStack[] textureMatricies;
 
     public TextureUnitArray() {
-        bindings = new TextureBindingStack[GLStateManager.MAX_TEXTURE_UNITS];
+        bindings = new TextureBindingStack[GLStateManager.MAX_ACTIVE_TEXTURE_UNITS];
         states = new TextureUnitBooleanStateStack[GLStateManager.MAX_TEXTURE_UNITS];
         texture1DStates = new TextureUnitBooleanStateStack[GLStateManager.MAX_TEXTURE_UNITS];
         texture3DStates = new TextureUnitBooleanStateStack[GLStateManager.MAX_TEXTURE_UNITS];
@@ -57,6 +57,9 @@ public class TextureUnitArray {
             texGenStates[i] = new TexGenState();
             texEnvStates[i] = member(new TexEnvState(StackIdAllocator.nextId()));
             textureMatricies[i] = new Matrix4fStack(GLStateManager.MAX_TEXTURE_STACK_DEPTH);
+        }
+        for (int i = GLStateManager.MAX_TEXTURE_UNITS; i < bindings.length; i++) {
+            bindings[i] = member(new TextureBindingStack(StackIdAllocator.nextId(), i));
         }
     }
 
@@ -127,8 +130,10 @@ public class TextureUnitArray {
     public boolean equals(Object state) {
         if (this == state) return true;
         if (!(state instanceof TextureUnitArray textureUnitArray)) return false;
-        for (int i = 0; i < GLStateManager.MAX_TEXTURE_UNITS; i++) {
+        for (int i = 0; i < bindings.length; i++) {
             if (!bindings[i].sameAs(textureUnitArray.bindings[i])) return false;
+        }
+        for (int i = 0; i < states.length; i++) {
             if (!states[i].sameAs(textureUnitArray.states[i])) return false;
             if (!texture1DStates[i].sameAs(textureUnitArray.texture1DStates[i])) return false;
             if (!texture3DStates[i].sameAs(textureUnitArray.texture3DStates[i])) return false;

@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.texture;
 
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -100,13 +101,13 @@ public class TextureInfoCache {
     }
 
     public void onBoundStorage(int target, int internalformat, int width, int height) {
-        if (!isTrackedTarget(target)) return;
-        int texture = target == GL11.GL_TEXTURE_2D ? GLStateManager.getBoundTextureForServerState()
-            : GLStateManager.glGetInteger(TextureTargets.bindingQuery(target));
+        if (!isTrackedTarget(TextureTargets.bindingTarget(target))) return;
+        final int texture = GLSMTextures.getBoundTextureForTarget(target);
         onTextureStorage(texture, target, internalformat, width, height);
     }
 
     public void onTextureStorage(int texture, int target, int internalformat, int width, int height) {
+        target = TextureTargets.bindingTarget(target);
         if (!isTrackedTarget(target)) return;
         final TextureInfo info = getInfo(texture);
         if (info == null) return;
@@ -119,8 +120,8 @@ public class TextureInfoCache {
     }
 
     public void onTexSubImage2D(int target, int level) {
-        if (!isTrackedTarget(target) || level != 0) return;
-        final TextureInfo info = getInfo(GLStateManager.getBoundTextureForServerState());
+        if (!isTrackedTarget(TextureTargets.bindingTarget(target)) || level != 0) return;
+        final TextureInfo info = getInfo(GLSMTextures.getBoundTextureForTarget(target));
         if (info == null) return;
         info.bumpUploadGeneration();
     }

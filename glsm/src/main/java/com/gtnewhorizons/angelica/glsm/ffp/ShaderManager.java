@@ -203,7 +203,7 @@ public final class ShaderManager {
         if (variantChanged) {
             commitVariant(vkPacked, fkLen);
         } else {
-            RENDER_BACKEND.useProgram(currentProgram.getProgramId());
+            bindCurrentVariant();
         }
     }
 
@@ -232,7 +232,13 @@ public final class ShaderManager {
         System.arraycopy(currentFKScratch, 0, currentFKPacked, 0, fkLen);
         currentFKLen = fkLen;
         currentProgram = cache.getOrCreate(vkPacked, currentFKPacked, currentFKLen);
-        RENDER_BACKEND.useProgram(currentProgram.getProgramId());
+        bindCurrentVariant();
+    }
+
+    private void bindCurrentVariant() {
+        final int program = currentProgram.getProgramId();
+        RENDER_BACKEND.useProgram(program);
+        GLStateManager.ctx().setEffectiveFfpProgram(program, currentProgram.getFragmentKey().lineStipple());
     }
 
     private void uploadUniforms() {

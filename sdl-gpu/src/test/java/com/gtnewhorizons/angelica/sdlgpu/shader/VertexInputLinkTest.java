@@ -47,10 +47,10 @@ class VertexInputLinkTest {
         int base = linked.resolvedAttribLocations.getInt("transforms");
         assertTrue(base >= 6 && base + 6 <= 15);
         for (int i = base; i < base + 6; i++) assertEquals(3, linked.vertexInputVecSize[i]);
-        for (var input : ShaderManager.reflectStage(linked.vertexSpirv, true).vsInputs()) {
+        for (var input : ShaderManager.reflectStage(linked.vertexSpirv, true).inputs()) {
             int location = linked.resolvedAttribLocations.getInt(input.name());
-            if (input.slots() == 0) assertEquals(-1, location, input.name());
-            else assertEquals(location, input.originalLocation(), input.name());
+            if (!input.active()) assertEquals(-1, location, input.name());
+            else assertEquals(location, input.location(), input.name());
         }
     }
 

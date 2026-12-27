@@ -139,26 +139,38 @@ public final class TextureOps {
         }
     }
 
+    public int colorReadBufferIndex(ContextState st, int framebuffer) {
+        if (framebuffer == st.defaultFboId) return st.defaultReadBuffer == GL11.GL_NONE ? -1 : 0;
+        final FboState fbo = resourceManager.getFbo(framebuffer);
+        return fbo == null ? -1 : fbo.readBufferIndex;
+    }
+
     public void copyTexSubImageImpl(ContextState st, AttachmentClear clear, int destGlId, int level, int xoffset, int yoffset, int x, int y, int width, int height) {
         if (destGlId == 0) return;
         final long destTex = resourceManager.getTextureHandle(destGlId);
         if (destTex == 0) return;
 
+        final ResourceManager.TextureMeta destMeta = resourceManager.getTextureMeta(destGlId);
+        final boolean isDepthDest = destMeta != null && PixelOps.isDepthFormat(destMeta.sdlFormat());
+        final int readBufferIndex = colorReadBufferIndex(st, st.boundReadFboId);
+        if (!isDepthDest && readBufferIndex < 0) {
+            st.recordError(GL11.GL_INVALID_OPERATION);
+            return;
+        }
+
         if (st.boundReadFboId == 0) {
-            copyFromDefaultFramebuffer(st, clear, destGlId, destTex, level, xoffset, yoffset, x, y, width, height);
+            if (!isDepthDest) copyFromDefaultFramebuffer(st, clear, destMeta, destTex, level, xoffset, yoffset, x, y, width, height);
             return;
         }
 
         final FboState fbo = resourceManager.getFbo(st.boundReadFboId);
         if (fbo == null) return;
 
-        final ResourceManager.TextureMeta destMeta = resourceManager.getTextureMeta(destGlId);
-        final boolean isDepthDest = destMeta != null && PixelOps.isDepthFormat(destMeta.sdlFormat());
-        final long srcTex = isDepthDest ? fbo.depthTexture : fbo.colorTextures[fbo.readBufferIndex];
+        final long srcTex = isDepthDest ? fbo.depthTexture : fbo.colorTextures[readBufferIndex];
         if (srcTex == 0) return;
 
-        final int srcGlId = isDepthDest ? fbo.depthGlId : fbo.colorGlIds[fbo.readBufferIndex];
-        final int srcLevel = isDepthDest ? fbo.depthLevel : fbo.colorLevels[fbo.readBufferIndex];
+        final int srcGlId = isDepthDest ? fbo.depthGlId : fbo.colorGlIds[readBufferIndex];
+        final int srcLevel = isDepthDest ? fbo.depthLevel : fbo.colorLevels[readBufferIndex];
         final ResourceManager.TextureMeta srcMeta = srcGlId != 0 ? resourceManager.getTextureMeta(srcGlId) : null;
         final long clip = CopyRectClip.clipCopyRect(x, y, xoffset, yoffset, width, height, srcMeta != null ? levelWidth(srcMeta, srcLevel) : fbo.width, srcMeta != null ? levelHeight(srcMeta, srcLevel) : fbo.height, levelWidth(destMeta, level), levelHeight(destMeta, level));
         if (clip == CopyRectClip.EMPTY) return;
@@ -194,10 +206,7 @@ public final class TextureOps {
         return meta != null ? PixelOps.mipLevelSize(meta.height(), level) : 0;
     }
 
-    private void copyFromDefaultFramebuffer(ContextState st, AttachmentClear clear, int destGlId, long destTex, int level, int xoffset, int yoffset, int x, int y, int width, int height) {
-        final ResourceManager.TextureMeta destMeta = resourceManager.getTextureMeta(destGlId);
-        if (destMeta != null && PixelOps.isDepthFormat(destMeta.sdlFormat())) return;
-
+    private void copyFromDefaultFramebuffer(ContextState st, AttachmentClear clear, ResourceManager.TextureMeta destMeta, long destTex, int level, int xoffset, int yoffset, int x, int y, int width, int height) {
         final long srcTex = frameManager.getFbo0Texture();
         if (srcTex == 0) return;
         final int srcFullW = frameManager.getFbo0Width();
