@@ -35,13 +35,11 @@ public final class CommandBufferBuilder {
 
         AccumulatedDraw draw;
         while (rawBuffer.hasRemaining()) {
-            CommandBufferProcessor.copyCommand(rawBuffer, finalBuffer);
-
-            while (rangeIndex < drawCount && (draw = (drawArray == null ? accumulatedDraws.get(rangeIndex) : (AccumulatedDraw) drawArray[rangeIndex])).commandIndex == cmdIndex) {
-                emitDrawRangeToBuffer(draw, finalBuffer, rangeIndex);
+            while (rangeIndex < drawCount && accumulatedDraws.get(rangeIndex).commandIndex <= cmdIndex) {
+                emitDrawRangeToBuffer(accumulatedDraws.get(rangeIndex), finalBuffer, rangeIndex);
                 rangeIndex++;
             }
-
+            CommandBufferProcessor.copyCommand(rawBuffer, finalBuffer);
             cmdIndex++;
         }
 

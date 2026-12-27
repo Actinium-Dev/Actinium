@@ -1054,8 +1054,9 @@ public class DisplayListManager {
     }
 
     private static void addAccumulatedDraw(DirectTessellator tessellator, boolean copyLast) {
-        final int cmdIndex = getCommandCount();
+
         matrixBarrier();
+        final int cmdIndex = getCommandCount();
 
         if (accumulatedDraws.isEmpty()) {
             accumulatedDraws.add(
