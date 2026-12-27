@@ -5,16 +5,27 @@ import com.dhj.actinium.render.iris.WorldRenderRecovery;
 import com.dhj.actinium.render.terrain.TileEntityGlStateGuard;
 import com.dhj.actinium.shadows.ShadowRenderingState;
 import com.gtnewhorizons.angelica.api.world.WorldDrawStage;
+import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
+import com.gtnewhorizons.angelica.glsm.GLSMEnable;
+import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.rendering.RenderFailures;
+import net.coderbot.iris.Iris;
+import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
+import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
+import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL30;
 import thecodex6824.thaumicaugmentation.client.event.RenderEventHandler;
 import thecodex6824.thaumicaugmentation.core.ThaumicAugmentationCore;
 
 import java.util.List;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /** Restores the shader tile callback in the part of renderEntities replaced by Actinium. */
 public final class ThaumicShaderTiles implements WorldDrawStage.Drawer {
@@ -29,14 +40,18 @@ public final class ThaumicShaderTiles implements WorldDrawStage.Drawer {
         }
     }
 
-    private static final ThaumicShaderTiles INSTANCE = new ThaumicShaderTiles(Hook::render);
+    private static final ThaumicShaderTiles INSTANCE = new ThaumicShaderTiles(Hook::render,
+        () -> Iris.enabled && Iris.getPipelineManager().getPipelineNullable() instanceof DeferredWorldRenderingPipeline);
     private final Runnable render;
+    private final BooleanSupplier defer;
     private List<? extends List<?>> pending;
     private Runnable resetFlag;
     private boolean registered;
+    private long deferredView;
 
-    ThaumicShaderTiles(Runnable render) {
+    ThaumicShaderTiles(Runnable render, BooleanSupplier defer) {
         this.render = render;
+        this.defer = defer;
     }
 
     /** TA shares its lists between views. Shadow and recursive TESRs must not append a second copy. */
@@ -64,6 +79,7 @@ public final class ThaumicShaderTiles implements WorldDrawStage.Drawer {
         if (!registered) return;
         WorldDrawStage.unregister(this);
         registered = false;
+        deferredView = 0;
         if (pending != null) {
             for (List<?> queue : pending) queue.clear();
             resetFlag.run();
@@ -85,8 +101,31 @@ public final class ThaumicShaderTiles implements WorldDrawStage.Drawer {
             discard();
             return;
         }
+        if (defer.getAsBoolean()) {
+            deferredView = RenderWorldRecursionGuard.outerPassId();
+            return;
+        }
+        flush(null);
+    }
+
+    /** Only a main-view pass 0 can arm this draw. Bloom may repeat the translucent prelude. */
+    public static void afterDeferred(WorldRenderingPipeline pipeline) {
+        if (INSTANCE.deferredView != 0 && pipeline instanceof DeferredWorldRenderingPipeline deferred) {
+            INSTANCE.drawDeferred(deferred::getPostDeferredColorFramebuffer);
+        }
+    }
+
+    void drawDeferred(Supplier<GlFramebuffer> target) {
+        if (deferredView == 0 || deferredView != RenderWorldRecursionGuard.outerPassId()
+            || !RenderWorldRecursionGuard.isMainView()) return;
+        flush(target);
+    }
+
+    private void flush(Supplier<GlFramebuffer> target) {
+        deferredView = 0;
         try {
-            drawBatch(render);
+            if (target == null) drawBatch(null);
+            else drawSceneColor(target);
             pending = null;
             resetFlag = null;
         } catch (RuntimeException | Error failure) {
@@ -95,12 +134,43 @@ public final class ThaumicShaderTiles implements WorldDrawStage.Drawer {
         }
     }
 
-    private static void drawBatch(Runnable render) {
+    private void drawSceneColor(Supplier<GlFramebuffer> target) {
+        int read = GLSMFramebuffer.getReadFramebuffer();
+        int draw = GLSMFramebuffer.getDrawFramebuffer();
+        GLStateManager.beginForeignDraw();
+        Throwable failure = null;
+        try {
+            drawBatch(target);
+        } catch (RuntimeException | Error drawFailure) {
+            failure = drawFailure;
+        }
+        try {
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, draw);
+        } catch (RuntimeException | Error cleanup) {
+            failure = RenderFailures.suppress(failure, cleanup);
+        }
+        try {
+            GLStateManager.endForeignDraw();
+        } catch (RuntimeException | Error cleanup) {
+            failure = RenderFailures.suppress(failure, cleanup);
+        }
+        RenderFailures.rethrow(failure);
+    }
+
+    private void drawBatch(Supplier<GlFramebuffer> target) {
         int program = GLSMPrograms.getActiveProgram();
         int depth = WorldRenderRecovery.modelViewDepth();
         TileEntityGlStateGuard.push();
         Throwable failure = null;
         try {
+            if (target != null) {
+                target.get().bindAsDrawBuffer();
+                GLSMPrograms.glUseProgram(0);
+                GLSMEnable.glEnable(GL11.GL_DEPTH_TEST);
+                GLSMDepthStencilAlpha.glDepthFunc(GL11.GL_LEQUAL);
+                GLSMDepthStencilAlpha.glDepthMask(true);
+            }
             GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
             GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
             render.run();

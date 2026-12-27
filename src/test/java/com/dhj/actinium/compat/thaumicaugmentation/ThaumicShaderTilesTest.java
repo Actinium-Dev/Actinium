@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 class ThaumicShaderTilesTest {
-    private final ThaumicShaderTiles tiles = new ThaumicShaderTiles(() -> fail("Unexpected draw"));
+    private final ThaumicShaderTiles tiles = new ThaumicShaderTiles(() -> fail("Unexpected draw"), () -> true);
     private final List<List<String>> queues = List.of(new ArrayList<>(), new ArrayList<>());
     private boolean pending;
 
@@ -65,6 +65,23 @@ class ThaumicShaderTilesTest {
         assertTrue(pending);
         assertTrue(WorldDrawStage.hasDrawers(0));
         assertFalse(WorldDrawStage.hasDrawers(1));
+    }
+
+    @Test
+    void abandonedSolidPassCannotDrawInAnotherViewOrAfterTeardown() {
+        assertTrue(tiles.enqueue(queues, () -> pending = false, false));
+        queues.get(0).add("glass");
+        pending = true;
+        tiles.draw(0, 0);
+        RenderWorldRecursionGuard.renderPortalSubviews(() -> tiles.drawDeferred(() -> fail()));
+        RenderWorldRecursionGuard.exit();
+        RenderWorldRecursionGuard.enter();
+        tiles.drawDeferred(() -> fail());
+        assertTrue(pending);
+        tiles.discard();
+        tiles.drawDeferred(() -> fail());
+        assertFalse(pending);
+        assertTrue(queues.get(0).isEmpty());
     }
 
     @Test

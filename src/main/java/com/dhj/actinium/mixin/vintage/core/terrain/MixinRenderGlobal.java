@@ -3,6 +3,7 @@ package com.dhj.actinium.mixin.vintage.core.terrain;
 import com.dhj.actinium.compat.ichunutil.PortalViewportProvider;
 import com.dhj.actinium.compat.mmce.MmceControllerRenderCompat;
 import com.dhj.actinium.compat.replaymod.ReplayCapture;
+import com.dhj.actinium.compat.thaumicaugmentation.ThaumicShaderTiles;
 import com.dhj.actinium.debug.TerrainPassCapture;
 import com.dhj.actinium.mixinterface.features.iris.RenderManagerRendererAccess;
 import com.dhj.actinium.render.BoundingBoxOutline;
@@ -402,6 +403,7 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
         RenderDebugHooksHolder.logWorldPassState("after-hand-solid", pipeline.getPhase().name(), "translucent-prelude");
         this.mc.profiler.endStartSection("iris_pre_translucent");
         pipeline.beginTranslucents();
+        ThaumicShaderTiles.afterDeferred(pipeline);
         // Deferred programs bind a different program per pass, so the entity and block entity batches
         // held back until after the deferred pass have to flush under the translucent program.
         ModelPartBatcher.INSTANCE.flushEntitiesAfterDeferred();

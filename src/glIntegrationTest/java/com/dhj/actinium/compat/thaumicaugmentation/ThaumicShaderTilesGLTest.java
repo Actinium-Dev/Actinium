@@ -3,19 +3,33 @@ package com.dhj.actinium.compat.thaumicaugmentation;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
 import com.dhj.actinium.render.iris.WorldRenderRecovery;
 import com.gtnewhorizons.angelica.api.world.WorldDrawStage;
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
+import com.gtnewhorizons.angelica.glsm.GLSMEnable;
+import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import it.unimi.dsi.fastutil.ints.IntSets;
+import net.coderbot.iris.gl.texture.DepthBufferFormat;
+import net.coderbot.iris.rendertarget.DepthTexture;
+import net.coderbot.iris.rendertarget.RenderTargets;
+import net.coderbot.iris.shaderpack.PackDirectivesFixtures;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -32,6 +46,9 @@ class ThaumicShaderTilesGLTest extends GLStateManagerIntegrationFixture {
     static void initializeGlsm() {
         installDefaultGlsmConfig();
         GLStateManager.bindDisplayContext(new Object(), context);
+        var caps = GL.getCapabilities();
+        RenderSystem.initializeGlslCapabilityForTesting(caps.OpenGL30 ? 130 : 120);
+        RenderSystem.initializeFormatFallbackSupportForTesting(caps.OpenGL31, caps.OpenGL30);
     }
 
     @BeforeEach
@@ -51,7 +68,7 @@ class ThaumicShaderTilesGLTest extends GLStateManagerIntegrationFixture {
         ThaumicShaderTiles tiles = new ThaumicShaderTiles(() -> {
             draws.add(List.copyOf(queue));
             queue.clear();
-        });
+        }, () -> false);
         try {
             assertTrue(tiles.enqueue(List.of(queue), () -> fail(), false));
             queue.add("obelisk");
@@ -71,6 +88,127 @@ class ThaumicShaderTilesGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void deferredTilesWriteOnlySceneColorAndRespectWorldDepth() {
+        var depth = new DepthTexture(2, 1, DepthBufferFormat.DEPTH24);
+        var directives = PackDirectivesFixtures.colortex0And1();
+        var targets = new RenderTargets(2, 1, depth.getTextureId(), 0, DepthBufferFormat.DEPTH24,
+            directives.getRenderTargetDirectives().getRenderTargetSettings(), directives);
+        var packed = targets.createGbufferFramebuffer(IntSets.EMPTY_SET, new int[]{1});
+        var scene = targets.createGbufferFramebuffer(IntSets.singleton(0), new int[]{0});
+        int program = GL20.glCreateProgram();
+        int vao = GL30.glGenVertexArrays();
+        List<String> queue = new ArrayList<>();
+        ThaumicShaderTiles tiles = new ThaumicShaderTiles(() -> {
+            assertTrue(GLStateManager.isForeignDraw());
+            assertEquals(scene.getId(), GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
+            assertEquals(GL11.GL_NONE, GL11.glGetInteger(GL20.GL_DRAW_BUFFER1));
+            GLSMPrograms.glUseProgram(program);
+            GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+            queue.clear();
+        }, () -> true);
+        GLSMAttribStack.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        try {
+            attachShader(program, GL20.GL_VERTEX_SHADER, """
+                #version 130
+                void main() {
+                    gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0);
+                }
+                """);
+            attachShader(program, GL20.GL_FRAGMENT_SHADER, """
+                #version 130
+                out vec4 color;
+                void main() { color = vec4(1, 0, 0, 1); }
+                """);
+            GL20.glLinkProgram(program);
+            assertEquals(GL11.GL_TRUE, GL20.glGetProgrami(program, GL20.GL_LINK_STATUS), GL20.glGetProgramInfoLog(program));
+            GLSMVertexInput.glBindVertexArray(vao);
+            GLSMRasterizer.glViewport(0, 0, 2, 1);
+            GLSMEnable.glDisable(GL11.GL_BLEND);
+            GLSMDepthStencilAlpha.glDepthMask(true);
+            packed.bind();
+            GL30.glClearBufferfv(GL11.GL_COLOR, 0, new float[]{0, 1, 0, 1});
+            scene.bind();
+            GL30.glClearBufferfv(GL11.GL_COLOR, 0, new float[]{0, 0, 1, 1});
+            GL30.glClearBufferfv(GL11.GL_DEPTH, 0, new float[]{1});
+            GLSMRasterizer.glScissor(0, 0, 1, 1);
+            GLSMRasterizer.enableScissorTest();
+            GL30.glClearBufferfv(GL11.GL_DEPTH, 0, new float[]{0.25f});
+            GLSMRasterizer.disableScissorTest();
+            GLSMEnable.glDisable(GL11.GL_DEPTH_TEST);
+            GLSMDepthStencilAlpha.glDepthMask(false);
+            packed.bindAsDrawBuffer();
+            assertTrue(tiles.enqueue(List.of(queue), () -> fail(), false));
+            queue.add("glass");
+            tiles.draw(0, 0);
+            assertEquals(List.of("glass"), queue);
+            tiles.drawDeferred(() -> scene);
+            tiles.drawDeferred(() -> fail("repeated translucent prelude"));
+            assertTrue(queue.isEmpty());
+            assertFalse(GLStateManager.isForeignDraw());
+            assertFalse(GL11.glIsEnabled(GL11.GL_DEPTH_TEST));
+            assertFalse(GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK));
+            assertEquals(packed.getId(), GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
+            assertEquals(scene.getId(), GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));
+            assertEquals(0x0000ff, pixel(0), "opaque occluder");
+            assertEquals(0xff0000, pixel(1), "visible tile");
+            packed.bindAsReadBuffer();
+            assertEquals(0x00ff00, pixel(1), "packed material");
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        } finally {
+            tiles.discard();
+            GLSMAttribStack.glPopAttrib();
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+            GLSMVertexInput.glBindVertexArray(0);
+            GL30.glDeleteVertexArrays(vao);
+            GL20.glDeleteProgram(program);
+            targets.destroy();
+            depth.destroy();
+        }
+    }
+
+    private static void attachShader(int program, int type, String source) {
+        int shader = GL20.glCreateShader(type);
+        try {
+            GL20.glShaderSource(shader, source);
+            GL20.glCompileShader(shader);
+            assertEquals(GL11.GL_TRUE, GL20.glGetShaderi(shader, GL20.GL_COMPILE_STATUS), GL20.glGetShaderInfoLog(shader));
+            GL20.glAttachShader(program, shader);
+        } finally {
+            GL20.glDeleteShader(shader);
+        }
+    }
+
+    private static int pixel(int x) {
+        var color = BufferUtils.createByteBuffer(4);
+        GL11.glReadPixels(x, 0, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, color);
+        return (color.get(0) & 255) << 16 | (color.get(1) & 255) << 8 | (color.get(2) & 255);
+    }
+
+    @Test
+    void failedTargetCreationRestoresBindingsAndDiscardsTheQueue() {
+        int fbo = GL30.glGenFramebuffers();
+        var failure = new IllegalStateException("incomplete framebuffer");
+        var tiles = new ThaumicShaderTiles(() -> fail(), () -> true);
+        var queue = new ArrayList<>(List.of("glass"));
+        try {
+            assertTrue(tiles.enqueue(List.of(queue), () -> assertTrue(queue.isEmpty()), false));
+            tiles.draw(0, 0);
+            assertSame(failure, assertThrows(IllegalStateException.class, () -> tiles.drawDeferred(() -> {
+                GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, fbo);
+                throw failure;
+            })));
+            assertEquals(0, GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));
+            assertEquals(0, GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
+            assertFalse(GLStateManager.isForeignDraw());
+            assertFalse(WorldDrawStage.hasDrawers());
+            assertTrue(queue.isEmpty());
+        } finally {
+            tiles.discard();
+            GLSMFramebuffer.glDeleteFramebuffers(fbo);
+        }
+    }
+
+    @Test
     void interruptedTileRestoresOuterStateAndDoesNotReplay() {
         RuntimeException failure = new IllegalStateException("shader tile");
         List<String> queue = new ArrayList<>();
@@ -80,7 +218,7 @@ class ThaumicShaderTilesGLTest extends GLStateManagerIntegrationFixture {
             GLSMDepthStencilAlpha.glDepthMask(false);
             GLSMPrograms.glUseProgram(0);
             throw failure;
-        });
+        }, () -> false);
         int previousUnit = GLSMTextures.getActiveTextureUnit();
         boolean previousMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
         int previousProgram = GLSMPrograms.getActiveProgram();
