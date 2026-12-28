@@ -14,8 +14,20 @@ import static net.minecraft.block.material.Material.GLASS;
 public final class CutoutGlass {
     public static final String KEY = "actinium:cutout_glass";
     public static final String BLOOM_KEY = "actinium:bloom_coverage";
+    public static final String BLOOM_CUTOUT_KEY = "actinium:bloom_cutout";
 
     private CutoutGlass() { }
+
+    /** Complementary shell and light masks must agree on the sampled texel, even at grazing angles. */
+    public static Material bloomMask(RenderPassConfiguration<?> config, Material selected,
+                                     @Nullable TextureAtlasSprite sprite) {
+        Material mask = config.namedMaterials().get(BLOOM_CUTOUT_KEY);
+        if (mask != null && mask.pass == selected.pass && selected.mipped && sprite != null
+                && SpriteTransparencyLevel.Holder.getTransparencyLevel(sprite) == SpriteTransparencyLevel.TRANSPARENT) {
+            return mask;
+        }
+        return selected;
+    }
 
     /** Only fully aligned, binary masks can use tile-local taps. Animated frames share this classification. */
     public static Material selectBloom(RenderPassConfiguration<?> config, Material selected,

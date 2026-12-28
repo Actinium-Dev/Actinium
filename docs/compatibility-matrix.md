@@ -1,10 +1,19 @@
 # Actinium 兼容性矩阵
 
-最后更新：2026-12-27。
+最后更新：2026-12-28。
 
 状态定义：`已验证` 表示在记录的版本和场景中通过；`部分` 表示能运行但存在已知缺口；
 `无法启用` 表示光影包不能成功开启；`未验证` 不代表不兼容。更新记录时必须填写 Actinium commit、
 光影/模组版本和测试环境。
+
+> 2026-12-28，PR 基线 `9b460463`。使用带相同修复的本地组合发行包（SHA-256 前八位 `d8939fd6`），
+> Minecraft 1.12.2、Cleanroom 0.6.13-alpha、Java 25.0.3、Windows 11、RTX 5090、
+> 驱动 616.92、OpenGL 4.6、1280 × 720 WGL Pbuffer，视距 12 区块。
+>
+> - [环流网络](compat/circulation-networks.md) 1.2.0 的三种节点 HUD 和中枢均完成绘制与状态恢复。
+> - [AE2 UEL](compat/ae2.md) v0.56.8-novaeng_ver、CTM 1.0.2.31、Lumenized 1.0.3。
+>   关闭光影、使用 BSL v10.0 和重新载入 ModernityAdjunct f3-1.3 后，单块与柱段的灯带均完整。
+>   本轮为自动化离屏复验，未进行玩家联机手测。
 
 本轮验证环境：Actinium `30c7ffb`、Java 25.0.3、Cleanroom 0.5.12-alpha、Distant Horizons 3.1.2-b、
 Windows 10、NVIDIA GeForce RTX 5070 Laptop GPU（驱动 610.74）。
@@ -631,6 +640,8 @@ LittleTiles 1.5.87 的图层缓存原先通过 CreativeCore 1.10.71 直接替换
 | Modular Machinery CE 光影发光部件 | 已验证（天气发电机） | 条件 Mixin（主画面发光几何与阴影阶段入队） | MMCE 2.3.3、Lumenized 1.0.3 与 BSL v10.0 下，工作中的晶体和线圈随主批次绘制，阴影阶段不再重复入队。见 [兼容说明](compat/modular-machinery-ce.md) |
 | Forge SplashProgress | 已验证（dev 与整合包启动） | GLSM 串行化 reset / VAO bind；字体 provider 按实例隔离，启动字体保留原始纹理和字宽 | issue #216 的 VAO 状态崩溃由 `7a5b9361` 修复；2026-12-02 修复 Cleanroom 0.6.13-alpha 下启动字体纹理对象不匹配引发的 `IllegalArgumentException`，用户确认元素之诗整合包正常启动且兼容龙核，详见 [兼容说明](compat/forge-splash-progress.md) |
 | Immersive Engineering | 部分（Solas V3.7b 场景已验证） | 无 Mixin（Iris `BlockTrans` 默认 blend 状态修正） | 0.12-98：Garden Cloche 玻璃不透明（issue #197）已由用户在 Solas V3.7b 下确认修复；ITT 3.2 与 Photon v1.3b 因各自 1.12.2 shader fallback 仍呈现泛白/发黑，详见 [docs/compat/immersiveengineering.md](compat/immersiveengineering.md) |
+| 环流网络 | 已验证（离屏整合包） | GLSM 转发 GL13 和 ARB 四分量纹理坐标 | 1.2.0 的节点 HUD 和中枢共用坐标恢复逻辑。两处调用均已转向模拟入口，见[复验说明](compat/circulation-networks.md) |
+| AE2 UEL 通电控制器与 CTM | 已验证（离屏整合包） | 分离 UV0，光影下提前绘制发光面，关闭光影时对齐裁切采样 | v0.56.8-novaeng_ver、CTM 1.0.2.31 和 Lumenized 1.0.3。见 [CTM 坐标](compat/chisel-ctm.md)与[地形绘制](compat/lumenized.md) |
 | AE2 Unofficial Extended Life | 已验证 | 无 Mixin（`CUTOUT` 材质改为非 mipped + 地形着色器消费 `useMip` 位） | 0.56.6（CurseForge 570458:5411078，issue #191）：已供电 ME 控制器的彩色光效随距离变淡/消失已修复并经用户实机确认（`Render Pass 合并` 开/关、mipmap 等级 0 与 4 均通过），详见 [docs/compat/ae2.md](compat/ae2.md) |
 | LittleTiles      | 部分（Photon v1.3b 实测通过） | 条件 Mixin（shader quad context + 独立 AO 顶点通道） | 1.5.87 + CreativeCore 1.10.71（issue #193）：放置的微型方块在光影下比相邻原版方块暗；已修复并经用户确认，Solas 与其他 shader pack 待回归，详见 [docs/compat/littletiles.md](compat/littletiles.md) |
 | ArchitectureCraft | 部分（Photon v1.3b 实测通过） | 条件 Mixin（`RenderTargetWorld#setLight` 的 AO / 方向着色拆分） | 1.12-3.108：用户发现放置 shape 有同类偏暗现象；与原版木板、LittleTiles 同场验证，其他 shader pack 待回归，详见 [docs/compat/architecturecraft.md](compat/architecturecraft.md) |

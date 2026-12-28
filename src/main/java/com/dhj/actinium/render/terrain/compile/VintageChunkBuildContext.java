@@ -219,6 +219,11 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
         if (material == null && CutoutGlass.eligibleBlock(layer, state)
                 && context.renderType() != ExtendedDataHelper.FLUID_RENDER_TYPE) {
             material = this.renderPassConfiguration.namedMaterials().get(CutoutGlass.KEY);
+        } else if (material == null && layer != null && layer.name().equals("BLOOM")
+                && context.renderType() != ExtendedDataHelper.FLUID_RENDER_TYPE
+                && state.getBlock().getRenderLayer() == BlockRenderLayer.CUTOUT) {
+            // The sprite is known only when copying the completed Forge buffer.
+            material = this.renderPassConfiguration.namedMaterials().get(CutoutGlass.BLOOM_CUTOUT_KEY);
         }
         if (material != null) context = context.withRenderMaterial(material);
         extension.actinium$setActiveQuadContext(context);
@@ -406,12 +411,15 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
                     sourceState == null ? null : sourceState.getBlock(), isFluidQuad, this.writeStainedGlassDepth);
             Material override = quadContext == null ? null : quadContext.renderMaterial();
             boolean glass = override != null && override == configuration.namedMaterials().get(CutoutGlass.KEY);
-            Material correctMaterial = override != null && !glass ? override
+            boolean bloomMask = override != null && override == configuration.namedMaterials().get(CutoutGlass.BLOOM_CUTOUT_KEY);
+            Material correctMaterial = override != null && !glass && !bloomMask ? override
                     : isFluidQuad || translucentMaterial != material ? translucentMaterial
                     : materialSelector.choose(quadContext, facing, sprite, quad);
             if (glass || (override == null && sourceState != null && !isFluidQuad
                     && CutoutGlass.eligibleBlock(layer, sourceState))) {
                 correctMaterial = CutoutGlass.select(configuration, correctMaterial, sprite);
+            } else if (bloomMask) {
+                correctMaterial = CutoutGlass.bloomMask(configuration, correctMaterial, sprite);
             }
 
             ChunkModelBuilder builder = buffers.get(correctMaterial);

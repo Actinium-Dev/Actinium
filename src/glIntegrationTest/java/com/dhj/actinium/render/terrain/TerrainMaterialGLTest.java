@@ -13,6 +13,7 @@ import dhj.embeddedt.embeddium.impl.gl.shader.ShaderType;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.parameters.AlphaCutoffParameter;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkMeshFormats;
 import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
 import net.minecraft.util.BlockRenderLayer;
@@ -118,6 +119,27 @@ class TerrainMaterialGLTest extends GLStateManagerIntegrationFixture {
             draw(fluid, 8, 2, 0, 1);
             assertColor(0, 0, 1, 0);
         }
+    }
+
+    @Test
+    void complementaryBloomMaskUsesTheSameTexelsAsTheCutoutShellAtMinification() {
+        // The first ray hits a red light and the second its green shell. The coarse mip has neither.
+        upload(0, x -> x == 7 ? 0xff0000ff : x == 25 ? 0x00ff00ff : 0);
+        upload(1, x -> 0);
+        upload(2, x -> 0);
+        var pass = VintageRenderPassConfigurationBuilder.customPass(TerrainRenderPass.builder()
+                .vertexType(ChunkMeshFormats.COMPACT).primitiveType(QuadPrimitiveType.TRIANGULATED)
+                .extraDefines(Map.of("ACTINIUM_BLOOM_LEVELS", "2")), "BLOOM");
+        GL11.glDisable(GL11.GL_DEPTH_TEST);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        var layout = VintageRenderPassConfigurationBuilder.build(ChunkMeshFormats.COMPACT, true, null, true);
+        draw(layout.getMaterialForRenderType(BlockRenderLayer.CUTOUT), 23.5f, 2, 0, 1);
+        draw(new Material(pass, AlphaCutoffParameter.HALF, true), 7.5f, 2, 0, 1);
+        assertColor(0, 0, 0, 0);
+        draw(new Material(pass, AlphaCutoffParameter.HALF, false), 7.5f, 2, 0, 1);
+        assertColor(0, 1, 0, 0);
+        assertColor(1, 0, 1, 0);
     }
 
     @Test

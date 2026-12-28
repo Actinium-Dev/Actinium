@@ -30,6 +30,7 @@ import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.util.BlockRenderLayer;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.block_rendering.BlockRenderingSettings;
 import net.coderbot.iris.shaderpack.ShaderPack;
 import org.lwjgl.opengl.EXTTextureFilterAnisotropic;
 import org.lwjgl.opengl.GL11;
@@ -41,6 +42,7 @@ import com.dhj.actinium.resourcepack.ctm.TerrainPackRules;
 
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Function;
 
 public class VintageRenderPassConfigurationBuilder {
     public static final int ATLAS_EDGE_MASK_TEXTURE_UNIT = 3;
@@ -223,6 +225,23 @@ public class VintageRenderPassConfigurationBuilder {
                 .writesDepth(!layerName.equals("BLOOM")).build();
     }
 
+    static <L extends Enum<L>> void registerCustomLayers(L[] layers, boolean shaders, Material cutout,
+            Map<L, Material> materials, ImmutableListMultimap.Builder<L, TerrainRenderPass> stages,
+            Function<L, Material> createMaterial) {
+        for (L layer : layers) {
+            if (materials.containsKey(layer)) continue;
+            // CTM still queries BLOOM for its masked faces. Iris needs them in the cutout G-buffer
+            // before deferred lighting, and the late bloom callback must not draw that pass again.
+            if (shaders && layer.name().equals("BLOOM")) {
+                materials.put(layer, cutout);
+                continue;
+            }
+            Material material = createMaterial.apply(layer);
+            materials.put(layer, material);
+            stages.put(layer, material.pass);
+        }
+    }
+
     public static RenderPassConfiguration<BlockRenderLayer> build(ChunkVertexType vertexType) {
         // Single-level atlases must never select mipmapped materials.
         boolean mipEnabled = Minecraft.getMinecraft().gameSettings.mipmapLevels > 0;
@@ -340,23 +359,25 @@ public class VintageRenderPassConfigurationBuilder {
         if (filterSurfaces) {
             namedMaterials.put(VintageTranslucentMaterials.SOLID_FLUID, Material.solidFluid(solidPass));
         }
-        for (BlockRenderLayer layer : SOURCE_LAYERS) {
-            if (!renderTypeToMaterialMap.containsKey(layer)) {
-                ActiniumRuntime.logger().warn("Falling back to cutout-like behavior for custom block render layer '{}'", layer);
-                boolean bloom = filterSurfaces && atlasLevels > 0 && layer.name().equals("BLOOM");
-                var builder = builderForRenderType(layer, vertexType, mipEnabled, sampling);
-                if (bloom) {
-                    builder.extraDefines(Map.of("ACTINIUM_BLOOM_LEVELS", Integer.toString(Math.min(4, atlasLevels))));
-                }
-                TerrainRenderPass pass = customPass(builder, layer.name());
-                if (bloom) {
-                    namedMaterials.put(CutoutGlass.BLOOM_KEY, Material.coverageBloom(pass));
-                }
-                Material material = new Material(pass, AlphaCutoffParameter.HALF, mipEnabled);
-                vanillaRenderStages.put(layer, pass);
-                renderTypeToMaterialMap.put(layer, material);
+        boolean shaderTerrain = ShaderProviderHolder.isActive()
+                && BlockRenderingSettings.INSTANCE.shouldUseExtendedVertexFormat();
+        registerCustomLayers(SOURCE_LAYERS, shaderTerrain, cutoutMaterial,
+                renderTypeToMaterialMap, vanillaRenderStages, layer -> {
+            ActiniumRuntime.logger().warn("Falling back to cutout-like behavior for custom block render layer '{}'", layer);
+            boolean bloom = filterSurfaces && atlasLevels > 0 && layer.name().equals("BLOOM");
+            var builder = builderForRenderType(layer, vertexType, mipEnabled, sampling);
+            if (bloom) {
+                builder.extraDefines(Map.of("ACTINIUM_BLOOM_LEVELS", Integer.toString(Math.min(4, atlasLevels))));
             }
-        }
+            TerrainRenderPass pass = customPass(builder, layer.name());
+            if (mipEnabled && layer.name().equals("BLOOM")) {
+                namedMaterials.put(CutoutGlass.BLOOM_CUTOUT_KEY, new Material(pass, AlphaCutoffParameter.HALF, false));
+            }
+            if (bloom) {
+                namedMaterials.put(CutoutGlass.BLOOM_KEY, Material.coverageBloom(pass));
+            }
+            return new Material(pass, AlphaCutoffParameter.HALF, mipEnabled);
+        });
 
         if (coverage) {
             namedMaterials.put(CutoutGlass.KEY, Material.coverageCutout(cutoutMaterial.pass));

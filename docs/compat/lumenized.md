@@ -1,7 +1,7 @@
 # Lumenized / GTCEu Bloom 兼容性说明
 
-兼容状态：Lumenized 和 GTCEu 共用 Bloom 兼容代码。帧缓冲修复已通过独立 OpenGL 测试，原整合包的画面待实测。
-最后更新：2026-12-24
+Lumenized 和 GTCEu 共用 Bloom 兼容代码。Lumenized 1.0.3 的控制器发光面已完成离屏复验。下文 GTCEu 帧缓冲修复已通过独立 OpenGL 测试，原整合包的画面待实测。
+最后更新：2026-12-28
 
 ## 模组信息
 
@@ -18,6 +18,31 @@
   `BloomEffectUtil.renderBloomBlockLayer`。方法体结构也有差异：Lumenized 将全部流程内联在
   `renderBloomBlockLayer`；GTCEu 2.8 拆成 `renderBloomBlockLayer` 包装 +
   `renderBloomInternal` 实现（framebuffer 调用在后者）。
+
+## 光影下的 CTM 发光面
+
+AE2 UEL `v0.56.8-novaeng_ver` 的通电 ME 控制器由外壳和灯带两个同位置的模型面组成。
+原包的 CTM 元数据将灯带放在 `BLOOM` 层。普通控制器每面有 83 个像素只由灯带覆盖，
+柱体侧面有 79 个。缺少灯带时会透出背景。ModernityAdjunct `f3-1.3` 的通电灯带
+保留了相同的透明区域，但动画元数据没有指定独立图层，两个面都随 `CUTOUT` 绘制。
+
+Lumenized 1.0.3 只通过 OptiFine 判断是否需要提前绘制发光面。在 Iris 管线中，
+晚于半透明阶段提交的 `BLOOM` 地形仍会绑定地形裁切程序的 G-buffer，此时延迟光照已经结束。
+启用光影包时，区块构建仍按原始 Forge 图层向模型取面，`BLOOM` 的顶点使用 `CUTOUT`
+材质，随外壳一次写入颜色和深度。后续泛光回调不会再次绘制整个裁切批次。
+关闭光影时保留独立泛光目标和共享深度测试。动态泛光回调不变。
+
+在斜面上，外壳按原始纹素裁切，独立发光面却混合了相邻纹素的覆盖率。即使每个位置都有
+对应的模型面，两层混合后仍会露出一部分背景。默认图层为 `CUTOUT` 的方块在独立
+`BLOOM` 层绘制二值遮罩时，使用和外壳一致的零级采样和裁切阈值。
+区块快速绘制与 Forge 缓冲区回退都按实际贴图判断。普通泛光灯具继续使用原有的覆盖率过滤。
+
+只改变绘制阶段仍会看到斜纹。需要同时修复 [CTM 读取多套 UV 的方式](chisel-ctm.md)。
+关光影时也要单独检查这一项。
+
+复验时分别开启和关闭 ModernityAdjunct，在控制器下接创造能源元件，纵向连接三个控制器。
+对照两端与中段的灯带、前景遮挡和后方色块。分别检查 BSL、Photon 和关闭光影的画面，
+再切回原始设置，确认重建区块后灯带仍完整。
 
 ## 关闭光影后世界花屏
 

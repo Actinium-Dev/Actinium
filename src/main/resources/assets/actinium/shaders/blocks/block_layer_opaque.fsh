@@ -110,7 +110,8 @@ void main() {
     vec4 diffuseColor = _sample_terrain(u_BlockTex, v_TexCoord, v_MaterialUseMip > 0.5);
 #elif defined(ACTINIUM_BLOOM_LEVELS)
     vec4 diffuseColor = v_MaterialUseMip > 1.5 ? _sample_bloom(v_TexCoord)
-            : texture(u_BlockTex, v_TexCoord);
+            : v_MaterialUseMip > 0.5 ? texture(u_BlockTex, v_TexCoord)
+            : textureLod(u_BlockTex, v_TexCoord, 0.0);
 #elif defined(ACTINIUM_SOLID_MINIFICATION) || defined(ACTINIUM_TRANSLUCENT_MINIFICATION)
     // Start the existing mip blend before a repeating pattern reaches one texel per pixel.
     // Magnification still uses the original nearest texel, without an extra texture lookup.

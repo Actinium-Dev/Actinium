@@ -59,6 +59,25 @@ class CutoutGlassTest {
         assertSame(mipped, CutoutGlass.selectBloom(config, mipped, new Sprite(16, 0, SpriteTransparencyLevel.OPAQUE)));
     }
 
+    @Test
+    void bloomRespectsCutoutMasksWithoutChangingOtherLampsOrMovingGeometry() {
+        var bloom = Material.coverageBloom(pass);
+        var config = config(Map.of(CutoutGlass.BLOOM_KEY, bloom, CutoutGlass.BLOOM_CUTOUT_KEY, cutout));
+        var mask = new Sprite(16, 16, SpriteTransparencyLevel.TRANSPARENT);
+        var shellLight = CutoutGlass.bloomMask(config, mipped, mask);
+        assertSame(cutout, CutoutGlass.selectBloom(config, shellLight, mask));
+        assertSame(bloom, CutoutGlass.selectBloom(config, mipped, mask));
+        assertSame(mipped, CutoutGlass.bloomMask(config, mipped, null));
+        for (var level : new SpriteTransparencyLevel[] {SpriteTransparencyLevel.OPAQUE, SpriteTransparencyLevel.TRANSLUCENT}) {
+            assertSame(mipped, CutoutGlass.bloomMask(config, mipped, new Sprite(16, 0, level)));
+        }
+        var otherPass = TerrainRenderPass.builder().name("other").vertexType(ChunkMeshFormats.COMPACT)
+                .primitiveType(QuadPrimitiveType.TRIANGULATED).fragmentDiscard(true).build();
+        var custom = new Material(otherPass, AlphaCutoffParameter.HALF, true);
+        assertSame(custom, CutoutGlass.bloomMask(config, custom, mask));
+        assertSame(mipped, CutoutGlass.bloomMask(config(Map.of()), mipped, mask));
+    }
+
     private static final class Sprite extends TextureAtlasSprite implements SpriteTransparencyLevel.Holder {
         private final SpriteTransparencyLevel transparency;
 

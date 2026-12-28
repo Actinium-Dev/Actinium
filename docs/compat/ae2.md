@@ -1,9 +1,22 @@
 # AE2 Unofficial Extended Life（应用能源 2）兼容性说明
 
-兼容状态:**已验证**（dev 实机,用户确认）
-最后更新:2026-10-17
+兼容状态 **已验证**。0.56.6 已经用户实机确认，0.56.8 的通电控制器已通过离屏整合包复验。
+最后更新:2026-12-28
 
-## 验证范围
+## 通电控制器近处透出背景（2026-12-28）
+
+AE2 UEL `v0.56.8-novaeng_ver` 搭配 CTM 1.0.2.31 和 Lumenized 1.0.3 时，关闭
+ModernityAdjunct 后，贴近控制器也能从灯带看到墙面或天空。先核对
+[CTM 对纹理坐标与光照坐标的处理](chisel-ctm.md)，再检查
+[发光面的绘制时机和采样方式](lumenized.md)。在关闭光影时还要从斜上方检查顶面和柱体侧面，
+仅查看正面会漏掉两层遮罩采样不一致造成的背景穿透。下文 #191 记录的是 0.56.6 中随距离变化的独立问题。
+
+在固定机位把背后的黄墙换成蓝墙。关闭 ModernityAdjunct 并启用 BSL v10.0 时，
+旧包在单块和柱段正面各 52 × 52 的采样区内分别有 1089、1088 个像素随墙变色。
+修正后两个区域均为 0，裸墙对照为 2704。关光影、在游戏内开启 BSL、重新载入
+ModernityAdjunct 后也检查了顶面、柱侧和接缝。测试环境见[兼容矩阵](../compatibility-matrix.md)。
+
+## 0.56.6 的验证范围
 
 - 版本:AE2 Unofficial Extended Life 0.56.6,CurseForge `ae2-extended-life-570458`
   文件 `5411078`（dev 侧 `modRuntimeOnly 'curse.maven:ae2-extended-life-570458:5411078'`）
