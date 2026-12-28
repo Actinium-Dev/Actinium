@@ -9,6 +9,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class MixinLateTest {
     @Test
+    void ctmRequiresItsQuadBuilder() {
+        String builder = "team.chisel.ctm.client.util.Quad$Builder";
+        assertEquals(List.of(), MixinLate.configsFor("ctm"::equals, name -> false));
+        assertEquals(List.of(), MixinLate.configsFor(id -> false, builder::equals));
+        assertEquals(List.of("mixins.actinium.ctm.json"), MixinLate.configsFor("ctm"::equals, builder::equals));
+    }
+
+    @Test
     void selectsExactConfigsForLoadedMods() {
         assertEquals(Set.of(), Set.copyOf(MixinLate.configsFor(modId -> false, className -> false)));
 
@@ -103,6 +111,7 @@ class MixinLateTest {
                 "mixins.actinium.ichunutil.json",
                 "mixins.actinium.betterportals.json",
                 "mixins.actinium.lumenized.json",
+                "mixins.actinium.ctm.json",
                 "mixins.actinium.replaymod.json",
                 "mixins.actinium.revoui.json",
                 "mixins.actinium.betterfoliage.json",

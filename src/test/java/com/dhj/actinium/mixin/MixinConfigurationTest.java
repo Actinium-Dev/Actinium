@@ -49,6 +49,7 @@ class MixinConfigurationTest {
         "mixins.actinium.ichunutil.json",
         "mixins.actinium.betterportals.json",
         "mixins.actinium.lumenized.json",
+        "mixins.actinium.ctm.json",
         "mixins.actinium.replaymod.json",
         "mixins.actinium.revoui.json",
         "mixins.actinium.betterfoliage.json",
