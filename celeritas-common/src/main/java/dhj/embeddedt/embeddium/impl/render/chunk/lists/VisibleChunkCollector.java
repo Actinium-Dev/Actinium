@@ -86,13 +86,11 @@ public class VisibleChunkCollector implements OcclusionCuller.Visitor {
 
         if (visible) {
             int visualsFlags = PackedSectionMetadata.getCompactVisualsFlags(meta);
-            if (visualsFlags != 0) {
-                if (this.captureTerrain) {
-                    var owner = Objects.requireNonNull(section);
-                    renderList.capture(sectionIndex, visualsFlags, owner, owner.terrainGeometryId());
-                } else {
-                    renderList.add(sectionIndex, visualsFlags);
-                }
+            if (this.captureTerrain) {
+                var owner = Objects.requireNonNull(section);
+                renderList.capture(sectionIndex, visualsFlags, owner, owner.terrainGeometryId());
+            } else if (visualsFlags != 0) {
+                renderList.add(sectionIndex, visualsFlags);
             }
 
             ChunkUpdateType type = PackedSectionMetadata.getCompactPendingUpdate(meta);

@@ -10,7 +10,6 @@ import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkSortOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.GlobalChunkBuildContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderTask;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.jetbrains.annotations.Nullable;
@@ -403,22 +402,12 @@ public class ChunkBuilder {
         if (pipeline == null) return false;
         if (!this.queue.isRunning() || this.queue.isEmpty()) return true;
 
-        var order = ChunkJobQueue.getOrder(pipeline, true);
-        if (order == null) return false;
-        var submittedPositions = new Reference2IntOpenHashMap<ChunkJob>(submitted.size());
-        submittedPositions.defaultReturnValue(-1);
-        for (int i = 0; i < submitted.size(); i++) {
-            var job = submitted.get(i);
-            if (!job.isStarted()) submittedPositions.put(job, i);
-        }
-
-        ChunkJob job;
-        while (!submittedPositions.isEmpty() && (job = this.queue.claimSubmittedJob(pipeline, order, submittedPositions)) != null) {
-            submittedPositions.removeInt(job);
-            this.executeJobWithLocalContext(job);
-            if (submittedPositions.isEmpty() || this.queue.isEmpty()) break;
-            order = ChunkJobQueue.getOrder(pipeline, true);
-            if (order == null) return false;
+        try (var waiting = this.queue.new Submitted(submitted)) {
+            while (!this.queue.isEmpty()) {
+                var job = waiting.poll(ChunkJobQueue.getOrder(pipeline, true));
+                if (job == null) break;
+                this.executeJobWithLocalContext(job);
+            }
         }
         return true;
     }

@@ -2,12 +2,9 @@ package dhj.embeddedt.embeddium.impl.render.chunk.compile.executor;
 
 import dhj.embeddedt.embeddium.api.render.chunk.TerrainOrder;
 import dhj.embeddedt.embeddium.api.render.chunk.TerrainPipeline;
-import dhj.embeddedt.embeddium.impl.render.chunk.TerrainTask;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.Reference2IntMap;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.PriorityQueue;
@@ -15,9 +12,6 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 class ChunkJobQueue {
-    /**
-     * Priority given to important jobs, which always run before any deferred job.
-     */
     static final long IMPORTANT_PRIORITY = Long.MIN_VALUE;
 
     @SuppressWarnings("ComparatorCombinators")
@@ -28,23 +22,21 @@ class ChunkJobQueue {
 
     private final PriorityQueue<ChunkJobTyped<?, ?>> jobs = new PriorityQueue<>(ORDER);
     private long nextSequence;
-
     private final Semaphore semaphore = new Semaphore(0);
-
     private final AtomicBoolean isRunning = new AtomicBoolean(true);
+    private volatile @Nullable TerrainPipeline terrainPipeline;
+    private @Nullable TerrainClaimIndex indexed;
 
-    @Nullable
-    private volatile TerrainPipeline terrainPipeline;
-    private ThreadLocal<ChunkJobTyped<?, ?>[]> claimBuffers;
-
-    @Nullable
-    TerrainPipeline getTerrainPipeline() {
+    @Nullable TerrainPipeline getTerrainPipeline() {
         return this.terrainPipeline;
     }
 
     void setTerrainPipeline(TerrainPipeline pipeline) {
-        this.claimBuffers = ThreadLocal.withInitial(() -> new ChunkJobTyped<?, ?>[0]);
-        this.terrainPipeline = pipeline;
+        synchronized (jobs) {
+            if (indexed != null || !jobs.isEmpty()) throw new IllegalStateException("Bind a terrain pipeline before scheduling work");
+            indexed = new TerrainClaimIndex(pipeline, jobs);
+            terrainPipeline = pipeline;
+        }
     }
 
     public boolean isRunning() {
@@ -52,85 +44,66 @@ class ChunkJobQueue {
     }
 
     public void add(ChunkJobTyped<?, ?> job, long priority) {
-        synchronized (this.jobs) {
-            if (!this.isRunning()) throw new IllegalStateException("Queue is no longer running");
+        synchronized (jobs) {
+            if (!isRunning()) throw new IllegalStateException("Queue is no longer running");
             job.priority = priority;
-            job.sequence = this.nextSequence++;
-            this.jobs.add(job);
-            if (this.terrainPipeline != null) {
-                // Shutdown must not drain between publishing the job and publishing its permit.
-                this.semaphore.release();
+            job.sequence = nextSequence++;
+            if (indexed == null) {
+                jobs.add(job);
+            } else {
+                indexed.add(job, priority);
+                // Shutdown cannot drain an indexed job before its permit is visible.
+                semaphore.release();
                 return;
             }
         }
-        this.semaphore.release();
+        semaphore.release();
     }
 
-    @Nullable
-    public ChunkJob pollJob() {
-        if (this.isRunning() && this.semaphore.tryAcquire()) {
-            return this.claimNextJob();
-        } else {
-            return null;
-        }
+    public @Nullable ChunkJob pollJob() {
+        return isRunning() && semaphore.tryAcquire() ? claimNextJob() : null;
     }
 
-    @Nullable
-    public ChunkJob waitForNextJob() throws InterruptedException {
-        if (!this.isRunning()) {
-            return null;
-        }
-
-        this.semaphore.acquire();
-
-        return this.claimNextJob();
+    public @Nullable ChunkJob waitForNextJob() throws InterruptedException {
+        if (!isRunning()) return null;
+        semaphore.acquire();
+        return claimNextJob();
     }
 
     public boolean stealJob(ChunkJob job) {
-        if (!this.semaphore.tryAcquire()) {
-            return false;
-        }
-
+        if (!semaphore.tryAcquire()) return false;
         boolean success;
-
-        synchronized (this.jobs) {
-            success = this.jobs.remove(job);
-            if (success && this.terrainPipeline != null && job instanceof ChunkJobTyped<?, ?> typed) typed.claimed = true;
+        synchronized (jobs) {
+            if (indexed == null) success = jobs.remove(job);
+            else if (job instanceof ChunkJobTyped<?, ?> typed && typed.queuedIn == indexed) {
+                take(typed);
+                success = true;
+            } else success = false;
         }
-
-        if (!success) {
-            this.semaphore.release(1);
-        } else if (this.terrainPipeline != null && job instanceof ChunkJobTyped<?, ?> typed) {
-            checkClaim(typed, null);
-        }
-
+        if (!success) semaphore.release();
+        else if (terrainPipeline != null && job instanceof ChunkJobTyped<?, ?> typed) checkClaim(typed, null);
         return success;
     }
 
-    @Nullable
-    private ChunkJob claimNextJob() {
-        TerrainPipeline pipeline = this.terrainPipeline;
-        if (pipeline == null || !this.isRunning()) {
-            return this.getNextTask();
+    private @Nullable ChunkJob claimNextJob() {
+        TerrainPipeline pipeline = terrainPipeline;
+        if (pipeline == null) {
+            synchronized (jobs) {
+                return jobs.poll();
+            }
         }
-
+        if (!isRunning()) return null;
         TerrainOrder order;
         try {
             order = getOrder(pipeline, false);
         } catch (Error failure) {
-            this.semaphore.release();
+            semaphore.release();
             throw failure;
         }
-        if (order == null) {
-            var job = this.getNextTask();
-            if (job != null) checkClaim(job, null);
-            return job;
-        }
-        return this.claim(pipeline, order, null);
+        return claim(order, null);
     }
 
-    @Nullable
-    static TerrainOrder getOrder(TerrainPipeline pipeline, boolean blocking) {
+    static @Nullable TerrainOrder getOrder(TerrainPipeline pipeline, boolean blocking) {
         try {
             return pipeline.order(TerrainOrder.Stage.CLAIM, blocking);
         } catch (RuntimeException failure) {
@@ -139,231 +112,161 @@ class ChunkJobQueue {
         }
     }
 
-    @Nullable
-    ChunkJob claimSubmittedJob(TerrainPipeline pipeline, TerrainOrder order, Reference2IntMap<ChunkJob> submittedPositions) {
-        if (!this.isRunning() || !this.semaphore.tryAcquire()) {
-            return null;
+    /** The collector borrows its original registration list. Only a ranked claim needs a second index. */
+    final class Submitted implements AutoCloseable {
+        private final ObjectArrayList<ChunkJob> registrations;
+        private int cursor;
+        private TerrainClaimIndex ranked;
+
+        Submitted(ObjectArrayList<ChunkJob> registrations) {
+            this.registrations = registrations;
         }
 
-        return this.claim(pipeline, order, submittedPositions);
-    }
-
-    @Nullable
-    private ChunkJob claim(TerrainPipeline pipeline, TerrainOrder order, @Nullable Reference2IntMap<ChunkJob> submittedPositions) {
-        JobSelection selection;
-        try {
-            selection = this.removeSelectedJob(pipeline, order, submittedPositions);
-        } catch (RuntimeException | Error failure) {
-            this.semaphore.release(1);
-            throw failure;
+        @Nullable ChunkJob poll(@Nullable TerrainOrder order) {
+            if (!isRunning() || !semaphore.tryAcquire()) return null;
+            return claim(order, this);
         }
-        if (selection == null) {
-            if (submittedPositions != null) {
-                this.semaphore.release(1);
+
+        private @Nullable ChunkJobTyped<?, ?> first() {
+            while (cursor < registrations.size()) {
+                if (registrations.get(cursor++) instanceof ChunkJobTyped<?, ?> job && job.queuedIn == indexed) return job;
             }
             return null;
         }
 
-        var job = selection.job();
-        if (selection.failure() != null) {
-            job.rejectClaim(selection.failure());
-        } else if (selection.invalid()) {
-            job.setCancelled();
-        } else {
-            checkClaim(job, boundTask(job, pipeline) == null ? null : order);
+        private TerrainClaimIndex index() {
+            if (ranked == null) {
+                ranked = new TerrainClaimIndex(terrainPipeline, jobs);
+                ranked.register(registrations, cursor, indexed);
+            }
+            return ranked;
         }
+
+        @Override public void close() {
+            if (ranked == null) return;
+            synchronized (jobs) {
+                if (ranked.root() != null) ranked.root().unregister();
+            }
+        }
+    }
+
+    /** The caller already owns one permit. Selection callbacks must never run under the queue lock. */
+    private @Nullable ChunkJob claim(@Nullable TerrainOrder order, @Nullable Submitted submitted) {
+        ChunkJobTyped<?, ?> job;
+        TerrainClaimIndex.Score score = null;
+        try {
+            boolean reorder;
+            Object key;
+            try {
+                reorder = order != null && order.reorders();
+                key = reorder ? order.rankKey() : null;
+            } catch (RuntimeException failure) {
+                ChunkBuilder.LOGGER.error("Could not obtain chunk claim policy", failure);
+                reorder = false;
+                key = null;
+                order = null;
+            }
+            if (!reorder) {
+                synchronized (jobs) {
+                    job = submitted == null ? indexed.firstCancelled() : submitted.first();
+                    if (submitted == null && job == null) job = indexed.first();
+                    if (job != null) take(job);
+                }
+            } else {
+                while (true) {
+                    TerrainClaimIndex.Node snapshot;
+                    TerrainClaimIndex.Token token;
+                    TerrainClaimIndex source;
+                    ChunkJobTyped<?, ?> validation;
+                    synchronized (jobs) {
+                        source = submitted == null ? indexed : submitted.index();
+                        if (source.root() == null) {
+                            job = null;
+                            break;
+                        }
+                        job = source.firstCancelled();
+                        if (job != null) {
+                            score = null;
+                            take(job);
+                            break;
+                        }
+                        token = source.token(key);
+                        validation = source.nextValidation();
+                        snapshot = source.borrow();
+                    }
+                    try {
+                        score = TerrainClaimIndex.obsolete(validation);
+                        if (score == null) score = snapshot.select(order, token);
+                    } catch (RuntimeException | Error failure) {
+                        synchronized (jobs) {
+                            source.release();
+                        }
+                        throw failure;
+                    }
+                    job = score.job();
+                    synchronized (jobs) {
+                        source.release();
+                        if (job.queuedIn != indexed) continue;
+                        // A collector's registration order only shrinks. Worker priority order also admits new barriers.
+                        if (!score.invalid() && submitted == null && snapshot != indexed.root() && !indexed.root().admits(job)) continue;
+                        take(job);
+                        break;
+                    }
+                }
+            }
+        } catch (RuntimeException | Error failure) {
+            semaphore.release();
+            throw failure;
+        }
+        if (job == null) {
+            if (submitted != null) semaphore.release();
+            return null;
+        }
+        if (score != null && score.failure() != null) job.rejectClaim(score.failure());
+        else if (score != null && score.invalid()) job.setCancelled();
+        else checkClaim(job, order);
         return job;
     }
 
-    private static void checkClaim(ChunkJobTyped<?, ?> job, @Nullable TerrainOrder order) {
+    private void take(ChunkJobTyped<?, ?> job) {
+        indexed.remove(job, job.priority);
+        job.queuedIn = null;
+        if (job.submittedTo != null) {
+            job.submittedTo.remove(job, job.submittedPosition);
+            job.submittedTo = null;
+        }
+        job.claimed = true;
+    }
+
+    private void checkClaim(ChunkJobTyped<?, ?> job, @Nullable TerrainOrder order) {
         if (job.isCancelled()) return;
         try {
             var task = job.terrainTask();
             if (task == null) return;
             if (!task.valid()) job.setCancelled();
-            else if (order != null) order.claimed(task.work());
+            else if (!job.isCancelled() && order != null && task.pipeline() == terrainPipeline) order.claimed(task.work());
         } catch (RuntimeException | Error failure) {
             job.rejectClaim(failure);
         }
     }
 
-    @Nullable
-    private JobSelection removeSelectedJob(TerrainPipeline pipeline, TerrainOrder order,
-                                            @Nullable Reference2IntMap<ChunkJob> submittedPositions) {
-        retry:
-        while (true) {
-            var candidates = claimBuffers.get();
-            int count;
-            long firstNewSequence;
-            synchronized (this.jobs) {
-                firstNewSequence = this.nextSequence;
-                count = this.jobs.size();
-                if (count > candidates.length) {
-                    candidates = new ChunkJobTyped<?, ?>[Math.max(count, candidates.length * 2)];
-                    claimBuffers.set(candidates);
-                }
-                this.jobs.toArray(candidates);
-            }
-
-            JobSelection selection;
-            try {
-                selection = selectJob(candidates, count, pipeline, order, submittedPositions);
-            } finally {
-                Arrays.fill(candidates, 0, count, null);
-            }
-            if (selection == null) {
-                // Every entry in the snapshot may have been claimed while a new job arrived. A worker
-                // still owns one queue permit, whereas a collector may only use its submitted subset.
-                if (submittedPositions == null) {
-                    synchronized (this.jobs) {
-                        if (!this.jobs.isEmpty()) continue;
-                    }
-                }
-                return null;
-            }
-
-            synchronized (this.jobs) {
-                if (submittedPositions == null && !selection.invalid()) {
-                    var selected = selection.job();
-                    // A new sort or reserved job can split the ranked prefix without becoming the heap head.
-                    if (firstNewSequence != this.nextSequence && selected.priority != IMPORTANT_PRIORITY) {
-                        for (var arrived : this.jobs) {
-                            if (arrived.sequence >= firstNewSequence && arrived.priority < selected.priority
-                                && !sameGroup(arrived, selected, pipeline)) continue retry;
-                        }
-                    }
-                }
-                if (this.jobs.remove(selection.job())) {
-                    selection.job().claimed = true;
-                    return selection;
-                }
-            }
-        }
-    }
-
-    @Nullable
-    private static JobSelection selectJob(ChunkJobTyped<?, ?>[] candidates, int count, TerrainPipeline pipeline,
-                                          TerrainOrder order,
-                                          @Nullable Reference2IntMap<ChunkJob> submittedPositions) {
-        ChunkJobTyped<?, ?> first = null;
-        ChunkJobTyped<?, ?> boundary = null;
-        for (int i = 0; i < count; i++) {
-            var candidate = candidates[i];
-            if (candidate.claimed || submittedPositions != null && submittedPositions.getInt(candidate) < 0) {
-                continue;
-            }
-            try {
-                var task = candidate.terrainTask();
-                if (candidate.isCancelled() || task != null && !task.valid()) {
-                    return new JobSelection(candidate, true, null);
-                }
-            } catch (RuntimeException | Error failure) {
-                return new JobSelection(candidate, true, failure);
-            }
-            if (first == null) {
-                first = candidate;
-                continue;
-            }
-            // The heap array is not sorted. Track both the native head and the earliest job outside
-            // its group. A new head of a different group makes the former head the new boundary.
-            boolean earlier = compareNative(candidate, first, submittedPositions) < 0;
-            if (!sameGroup(candidate, first, pipeline)) {
-                if (earlier) boundary = first;
-                else if (boundary == null || compareNative(candidate, boundary, submittedPositions) < 0) boundary = candidate;
-            }
-            if (earlier) first = candidate;
-        }
-
-        if (first == null) {
-            return null;
-        }
-        if (boundTask(first, pipeline) == null) {
-            return new JobSelection(first, false, null);
-        }
-
-        ChunkJobTyped<?, ?> best = null;
-        long bestRank = 0;
-        for (int i = 0; i < count; i++) {
-            var candidate = candidates[i];
-            if (candidate.claimed || submittedPositions != null && submittedPositions.getInt(candidate) < 0
-                || boundary != null && compareNative(candidate, boundary, submittedPositions) >= 0) continue;
-            var task = boundTask(candidate, pipeline);
-            if (task == null) continue;
-            try {
-                long rank = order.rank(task.section(), task.type(), task.work(), candidate.priority, candidate.sequence);
-                if (best == null || rank < bestRank || (rank == bestRank && candidate.sequence < best.sequence)) {
-                    best = candidate;
-                    bestRank = rank;
-                }
-            } catch (RuntimeException | Error failure) {
-                return new JobSelection(candidate, true, failure);
-            }
-        }
-
-        return new JobSelection(best == null ? first : best, false, null);
-    }
-
-    /** Read only immutable queue keys here. This also runs under the queue lock before a worker removes a job. */
-    private static boolean sameGroup(ChunkJobTyped<?, ?> a, ChunkJobTyped<?, ?> b, TerrainPipeline pipeline) {
-        if (a.priority != b.priority && (a.priority < 0 || b.priority < 0)) return false;
-        if (a.deferredFinish != b.deferredFinish) return false;
-        var left = boundTask(a, pipeline);
-        var right = boundTask(b, pipeline);
-        return left != null && right != null && left.type().isImportant() == right.type().isImportant()
-            && left.type().isSort() == right.type().isSort();
-    }
-
-    private static int compareNative(ChunkJobTyped<?, ?> first, ChunkJobTyped<?, ?> second,
-                                     @Nullable Reference2IntMap<ChunkJob> submittedPositions) {
-        return submittedPositions == null ? ORDER.compare(first, second)
-            : Integer.compare(submittedPositions.getInt(first), submittedPositions.getInt(second));
-    }
-
-    @Nullable
-    private static TerrainTask boundTask(ChunkJobTyped<?, ?> job, TerrainPipeline pipeline) {
-        TerrainTask task = job.terrainTask();
-        return task != null && task.pipeline() == pipeline ? task : null;
-    }
-
-    private record JobSelection(ChunkJobTyped<?, ?> job, boolean invalid, @Nullable Throwable failure) {}
-
-    @Nullable
-    private ChunkJobTyped<?, ?> getNextTask() {
-        synchronized (this.jobs) {
-            var job = this.jobs.poll();
-            if (job != null && this.terrainPipeline != null) job.claimed = true;
-            return job;
-        }
-    }
-
     public Collection<ChunkJob> shutdown() {
         var list = new ObjectArrayList<ChunkJob>();
-
-        synchronized (this.jobs) {
-            this.isRunning.set(false);
-            if (this.terrainPipeline != null) {
-                // A ranker can be outside the lock with a permit but without a job. Claim the remaining
-                // entries here so that shutdown delivers every cancellation through the local context.
-                for (ChunkJobTyped<?, ?> job; (job = this.jobs.poll()) != null;) {
-                    job.claimed = true;
-                    list.add(job);
-                }
-                this.semaphore.drainPermits();
+        synchronized (jobs) {
+            isRunning.set(false);
+            if (indexed != null) {
+                // A worker can own a permit while it still borrows a root for scoring.
+                indexed.drain(list);
+                semaphore.drainPermits();
             }
         }
-        if (claimBuffers != null) claimBuffers.remove();
-
-        while (this.semaphore.tryAcquire()) {
-            var task = this.getNextTask();
-
-            if (task != null) {
-                list.add(task);
+        while (semaphore.tryAcquire()) {
+            synchronized (jobs) {
+                var task = jobs.poll();
+                if (task != null) list.add(task);
             }
         }
-
-        // force the worker threads to wake up and exit
-        this.semaphore.release(Runtime.getRuntime().availableProcessors());
-
+        semaphore.release(Runtime.getRuntime().availableProcessors());
         return list;
     }
 

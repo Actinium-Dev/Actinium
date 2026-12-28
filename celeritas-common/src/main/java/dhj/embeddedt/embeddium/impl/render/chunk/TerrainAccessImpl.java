@@ -85,7 +85,7 @@ final class TerrainAccessImpl implements TerrainAccess {
 
     @Override
     public void rebuild(RenderSection section, boolean important) {
-        if (attached(section)) renderer.scheduleSectionForRebuild(section.getChunkX(), section.getChunkY(),
+        if (attached(section)) renderer.forceSectionRebuild(section.getChunkX(), section.getChunkY(),
             section.getChunkZ(), important);
     }
 

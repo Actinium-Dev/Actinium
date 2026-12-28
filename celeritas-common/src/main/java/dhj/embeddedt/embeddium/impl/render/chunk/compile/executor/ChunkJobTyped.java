@@ -46,6 +46,10 @@ public class ChunkJobTyped<TASK extends ChunkBuilderTask<OUTPUT>, OUTPUT>
     final boolean deferredFinish;
     /** A concurrent ranker can still hold a snapshot of a job another thread already removed. */
     volatile boolean claimed;
+    /** Queue ownership and the optional blocking collector's registration, guarded by the queue lock. */
+    volatile @Nullable TerrainClaimIndex queuedIn;
+    @Nullable TerrainClaimIndex submittedTo;
+    int submittedPosition;
 
     ChunkJobTyped(TASK task, Consumer<@Nullable ChunkJobResult<OUTPUT>> consumer) {
         this.task = task;
@@ -78,6 +82,10 @@ public class ChunkJobTyped<TASK extends ChunkBuilderTask<OUTPUT>, OUTPUT>
     @Override
     public void setCancelled() {
         this.cancelled = true;
+        var admission = task.terrainTask();
+        if (admission != null) admission.signalCaptureCancellation();
+        var index = queuedIn;
+        if (index != null) index.cancelled(this);
     }
 
     /** A claimed job still owns its snapshot and a completion permit when a policy callback fails. */

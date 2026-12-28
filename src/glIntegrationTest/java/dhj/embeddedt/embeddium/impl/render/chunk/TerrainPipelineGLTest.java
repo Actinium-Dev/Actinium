@@ -168,6 +168,110 @@ class TerrainPipelineGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void redundantWorldNotificationDoesNotInvalidateOrCancelWork() {
+        policy.rebuildNeeded = false;
+        policy.rebuildEvents.clear();
+        first.setPendingUpdate(null);
+        var token = new CancellationToken() {
+            private boolean cancelled;
+
+            @Override public boolean isCancelled() { return cancelled; }
+            @Override public void setCancelled() {
+                cancelled = true;
+                policy.rebuildEvents.add("cancel");
+            }
+        };
+        first.setBuildCancellationToken(token);
+        long revision = first.terrain().revision;
+
+        sections.scheduleRebuild(0, 0, 0, true);
+
+        assertEquals(List.of("needs:0:true"), policy.rebuildEvents);
+        assertEquals(revision, first.terrain().revision);
+        assertSame(token, first.getBuildCancellationToken());
+        assertFalse(token.isCancelled());
+        assertNull(first.getPendingUpdate());
+        assertFalse(sections.sectionsRequestingUpdate.contains(first));
+
+        policy.rebuildNeeded = true;
+        sections.scheduleRebuild(0, 0, 0, true);
+
+        assertEquals(List.of("needs:0:true", "needs:0:true", "invalidate:0", "dirty:0:true:false", "cancel"),
+            policy.rebuildEvents);
+        assertEquals(revision + 1, first.terrain().revision);
+        assertTrue(token.isCancelled());
+        assertNull(first.getBuildCancellationToken());
+        assertEquals(ChunkUpdateType.REBUILD, first.getPendingUpdate());
+    }
+
+    @Test
+    void deferredWorldNotificationIsCheckedOnTheRenderThread() throws InterruptedException {
+        policy.rebuildNeeded = false;
+        policy.rebuildEvents.clear();
+        first.setPendingUpdate(null);
+        var sender = new Thread(() -> sections.scheduleRebuild(0, 0, 0, false));
+        sender.start();
+        sender.join();
+
+        assertTrue(policy.rebuildEvents.isEmpty());
+        sections.runAsyncTasks();
+        assertEquals(List.of("needs:0:false"), policy.rebuildEvents);
+        assertNull(first.getPendingUpdate());
+    }
+
+    @Test
+    void directRetriesRenderOnlyAndFullRebuildsBypassNotificationFilter() {
+        policy.rebuildNeeded = false;
+        policy.rebuildEvents.clear();
+        first.setPendingUpdate(null);
+        second.setPendingUpdate(null);
+
+        policy.access.rebuild(first, false);
+        assertEquals(List.of("invalidate:0", "dirty:0:false:false"), policy.rebuildEvents);
+        assertEquals(ChunkUpdateType.REBUILD, first.getPendingUpdate());
+
+        policy.rebuildEvents.clear();
+        sections.forceSectionRebuild(1, 0, 0, false);
+        assertEquals(List.of("invalidate:1", "dirty:1:false:false"), policy.rebuildEvents);
+        assertEquals(ChunkUpdateType.REBUILD, second.getPendingUpdate());
+
+        policy.rebuildEvents.clear();
+        assertTrue(sections.scheduleRenderOnlyRebuild(0, 0, 0));
+        assertEquals(List.of("dirty:0:false:true"), policy.rebuildEvents);
+
+        policy.rebuildEvents.clear();
+        sections.scheduleRebuildAll();
+        assertEquals(4, policy.rebuildEvents.size());
+        for (int x = 0; x < 2; x++) {
+            int dirty = policy.rebuildEvents.indexOf("dirty:" + x + ":false:false");
+            assertTrue(dirty >= 0);
+            assertEquals("invalidate:" + x, policy.rebuildEvents.get(dirty + 1));
+        }
+    }
+
+    @Test
+    void missingSectionAndNativeWorldNotificationsStillInvalidateCache() {
+        policy.rebuildNeeded = false;
+        policy.rebuildEvents.clear();
+        sections.scheduleRebuild(2, 0, 0, false);
+        assertEquals(List.of("invalidate:2"), policy.rebuildEvents);
+
+        Sections nativeSections;
+        try (var commands = RenderDevice.INSTANCE.createCommandList()) {
+            nativeSections = new Sections(commands, new Draws(), null);
+        }
+        try {
+            nativeSections.onSectionAdded(0, 0, 0);
+            nativeSections.rebuildEvents.clear();
+            nativeSections.scheduleRebuild(0, 0, 0, false);
+            assertEquals(List.of("invalidate:0"), nativeSections.rebuildEvents);
+            assertEquals(ChunkUpdateType.REBUILD, nativeSections.getRenderSection(0, 0, 0).getPendingUpdate());
+        } finally {
+            nativeSections.destroy();
+        }
+    }
+
+    @Test
     void aLaterAdmissionFailureStillCompletesTheEarlierBlockingJob() {
         policy.failAdmission = second;
         policy.access.offer(first);
@@ -839,6 +943,7 @@ class TerrainPipelineGLTest extends GLStateManagerIntegrationFixture {
         final List<TerrainRange> withdrawn = new ArrayList<>();
         final List<TerrainWork.Outcome> outcomes = new ArrayList<>();
         final List<String> drawEvents = new ArrayList<>();
+        final List<String> rebuildEvents = new ArrayList<>();
         final List<Integer> computeBases = new ArrayList<>();
         final IllegalStateException failure = new IllegalStateException("publication interrupted");
         RuntimeException recoverable;
@@ -857,6 +962,7 @@ class TerrainPipelineGLTest extends GLStateManagerIntegrationFixture {
         boolean compute;
         boolean skipDraws;
         boolean wakeImmediately;
+        boolean rebuildNeeded = true;
         int admissions;
 
         TerrainRange range(RenderSection section) {
@@ -864,6 +970,13 @@ class TerrainPipelineGLTest extends GLStateManagerIntegrationFixture {
         }
 
         @Override public boolean deferEmpty(RenderSection section) { return true; }
+        @Override public boolean needsRebuild(RenderSection section, boolean important) {
+            rebuildEvents.add("needs:" + section.getChunkX() + ":" + important);
+            return rebuildNeeded;
+        }
+        @Override public void dirty(RenderSection section, boolean important, boolean renderOnly) {
+            rebuildEvents.add("dirty:" + section.getChunkX() + ":" + important + ":" + renderOnly);
+        }
         @Override public long viewEpoch() { return epoch; }
 
         @Override
@@ -1030,6 +1143,7 @@ class TerrainPipelineGLTest extends GLStateManagerIntegrationFixture {
     }
 
     private static final class Sections extends RenderSectionManager {
+        private final List<String> rebuildEvents;
         private boolean empty;
         private boolean solid;
         private RenderSection water;
@@ -1038,10 +1152,13 @@ class TerrainPipelineGLTest extends GLStateManagerIntegrationFixture {
 
         Sections(CommandList commands, Draws draws, Policy policy) {
             super(PASSES, () -> new ChunkBuildContext(PASSES), (device, passes) -> draws, 4, commands, 0, 1, -1, false);
-            openTerrainPipeline(access -> {
-                policy.access = access;
-                return policy;
-            });
+            rebuildEvents = policy == null ? new ArrayList<>() : policy.rebuildEvents;
+            if (policy != null) {
+                openTerrainPipeline(access -> {
+                    policy.access = access;
+                    return policy;
+                });
+            }
         }
 
         @Override protected AsyncOcclusionMode getAsyncOcclusionMode() { return AsyncOcclusionMode.NONE; }
@@ -1050,6 +1167,9 @@ class TerrainPipelineGLTest extends GLStateManagerIntegrationFixture {
         @Override protected boolean shouldUseOcclusionCulling(Viewport viewport, boolean spectator) { return false; }
         @Override public FogService getFogService() { throw new AssertionError("Fog is disabled"); }
         @Override protected boolean isSectionVisuallyEmpty(int x, int y, int z) { return true; }
+        @Override protected void invalidateCachedSectionData(int x, int y, int z) {
+            rebuildEvents.add("invalidate:" + x);
+        }
 
         @Override
         protected void prepareSectionInfo(BuiltRenderSectionData info) {

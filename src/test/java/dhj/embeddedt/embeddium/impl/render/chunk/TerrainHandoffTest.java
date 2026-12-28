@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -43,6 +44,10 @@ class TerrainHandoffTest {
     private final Queue<Runnable> captures = new ArrayDeque<>();
     private final Queue<ChunkJobResult<? extends ChunkTaskOutput>> results = new ArrayDeque<>();
     private final List<Integer> claimed = new ArrayList<>();
+    private final List<Integer> scored = new ArrayList<>();
+    private final List<Integer> retries = new ArrayList<>();
+    private Object rankingKey;
+    private boolean reorder = true;
     private final ChunkBuilder builder = new ChunkBuilder(done -> {
         if (!done.getAsBoolean()) throw new AssertionError("A blocking finish lost its permit");
     }, () -> new ChunkBuildContext(null), -1);
@@ -53,8 +58,13 @@ class TerrainHandoffTest {
         public TerrainOrder order(TerrainOrder.Stage stage, boolean blocking) {
             if (stage != TerrainOrder.Stage.DEFERRED) return null;
             return new TerrainOrder() {
+                @Override public boolean reorders() { return reorder; }
+                @Override public Object rankKey() { return rankingKey; }
+
                 @Override
                 public long rank(RenderSection section, ChunkUpdateType type, TerrainWork work, long priority, long sequence) {
+                    scored.add(section.getChunkX());
+                    if (!reorder) throw new AssertionError("Native capture must skip ranking");
                     return -section.getChunkX();
                 }
 
@@ -131,6 +141,174 @@ class TerrainHandoffTest {
     }
 
     @Test
+    void nativeCaptureNotifiesInBlockingRegistrationAndNormalDistanceOrder() {
+        reorder = false;
+        submit(1, true, null);
+        submit(2, true, null);
+        submit(5, false, null);
+        submit(4, false, null);
+        submit(3, false, null);
+        scheduler.update();
+        assertEquals(List.of(1, 2), claimed);
+        captures.remove().run();
+        builder.tick();
+        assertEquals(List.of(1, 2, 3), claimed);
+        scheduler.update();
+        captures.remove().run();
+        builder.tick();
+        assertEquals(List.of(1, 2, 3, 4), claimed);
+        assertEquals(0, scheduler.pendingCount());
+        assertTrue(scored.isEmpty());
+    }
+
+    @Test
+    void normalCaptureReusesRetentionScoresAndOnlyRanksNewArrivals() {
+        rankingKey = new Object();
+        var trimmed = submit(1, false, null);
+        submit(2, false, null);
+        submit(3, false, null);
+        scheduler.update();
+        assertTrue(trimmed.retried);
+        assertEquals(List.of(1, 2, 3), scored);
+        captures.remove().run();
+        builder.tick();
+        assertEquals(List.of(3), claimed);
+        assertEquals(List.of(1, 2, 3), scored);
+        submit(4, false, null);
+        captures.remove().run();
+        builder.tick();
+        assertEquals(List.of(3, 4), claimed);
+        assertEquals(List.of(1, 2, 3, 4), scored);
+        rankingKey = new Object();
+        scheduler.update();
+        captures.remove().run();
+        builder.tick();
+        assertEquals(List.of(3, 4, 2), claimed);
+        assertEquals(List.of(1, 2, 3, 4, 2), scored);
+        assertEquals(0, scheduler.pendingCount());
+    }
+
+    @Test
+    void idleUpdatesRotateThroughUnselectedCapturesWithoutCancellationEvents() {
+        var near = submit(1, false, null);
+        var far = submit(2, false, null);
+        scheduler.update();
+        assertEquals(1, near.inspections + far.inspections);
+        far.valid = false;
+        scheduler.update();
+        assertEquals(1, far.slice.releaseCount());
+        assertEquals(1, scheduler.pendingCount());
+        assertTrue(retries.isEmpty());
+        assertTrue(claimed.isEmpty());
+        assertSame(far.terrainTask(), abandoned.remove());
+        captures.remove().run();
+        builder.tick();
+        assertEquals(List.of(1), claimed);
+        assertEquals(0, scheduler.pendingCount());
+    }
+
+    @Test
+    void explicitCancellationReleasesEveryCancelledCaptureAtTheNextUpdate() {
+        var first = submit(1, false, null);
+        var second = submit(2, false, null);
+        scheduler.update();
+        first.section.getBuildCancellationToken().setCancelled();
+        second.section.getBuildCancellationToken().setCancelled();
+        scheduler.update();
+        assertEquals(0, scheduler.pendingCount());
+        assertEquals(1, first.slice.releaseCount());
+        assertEquals(1, second.slice.releaseCount());
+        assertSame(first.terrainTask(), abandoned.remove());
+        assertSame(second.terrainTask(), abandoned.remove());
+        assertTrue(retries.isEmpty());
+        assertTrue(claimed.isEmpty());
+    }
+
+    @Test
+    void cancellationBeforeHandoffRegistrationDoesNotWaitForTheInspectionCursor() {
+        submit(1, false, null);
+        var second = submit(2, false, null);
+        second.section.getBuildCancellationToken().setCancelled();
+        scheduler.update();
+        assertEquals(1, scheduler.pendingCount());
+        assertEquals(1, second.slice.releaseCount());
+        assertSame(second.terrainTask(), abandoned.remove());
+        assertTrue(retries.isEmpty());
+    }
+
+    @Test
+    void invalidCapturesCannotDisplaceLiveOnesWhenTheQueueOverflows() {
+        var first = submit(1, false, null);
+        submit(2, false, null);
+        var third = submit(3, false, null);
+        submit(4, false, null);
+        first.valid = third.valid = false;
+        scheduler.update();
+        assertEquals(2, scheduler.pendingCount());
+        assertTrue(retries.isEmpty());
+        assertTrue(scored.isEmpty());
+        assertEquals(1, first.slice.releaseCount());
+        assertEquals(1, third.slice.releaseCount());
+        assertSame(first.terrainTask(), abandoned.remove());
+        assertSame(third.terrainTask(), abandoned.remove());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void mixedTrimRanksOnlyTheSplitRunAndDetachesAllRetriesBeforeReentry(boolean cache) {
+        if (cache) rankingKey = new Object();
+        submit(1, false, null, ChunkUpdateType.IMPORTANT_REBUILD);
+        submit(2, false, null);
+        var third = submit(3, false, null);
+        submit(4, false, null);
+        submit(5, false, null, ChunkUpdateType.IMPORTANT_REBUILD);
+        submit(6, false, null);
+        third.onRetry = scheduler::update;
+        scheduler.update();
+        assertEquals(List.of(2, 3, 4), scored);
+        assertEquals(List.of(3, 2, 5, 6), retries);
+        assertEquals(2, scheduler.pendingCount());
+        assertEquals(4, abandoned.size());
+        captures.remove().run();
+        builder.tick();
+        assertEquals(List.of(4), claimed);
+        if (cache) assertEquals(List.of(2, 3, 4, 1), scored);
+        scheduler.update();
+        captures.remove().run();
+        builder.tick();
+        assertEquals(List.of(4, 1), claimed);
+        assertEquals(0, scheduler.pendingCount());
+    }
+
+    @Test
+    void cutBetweenGroupsDoesNotRankEitherSide() {
+        rankingKey = new Object();
+        submit(1, false, null);
+        submit(2, false, null);
+        submit(3, false, null, ChunkUpdateType.IMPORTANT_REBUILD);
+        submit(4, false, null, ChunkUpdateType.IMPORTANT_REBUILD);
+        scheduler.update();
+        assertEquals(List.of(3, 4), retries);
+        assertTrue(scored.isEmpty());
+    }
+
+    @Test
+    void cancellationAfterRetentionDropsTheCachedWinnerWithoutClaimingIt() {
+        rankingKey = new Object();
+        submit(1, false, null);
+        submit(2, false, null);
+        var stale = submit(3, false, null);
+        scheduler.update();
+        stale.section.getBuildCancellationToken().setCancelled();
+        captures.remove().run();
+        builder.tick();
+        assertEquals(List.of(2), claimed);
+        assertEquals(1, stale.slice.releaseCount());
+        assertEquals(0, scheduler.pendingCount());
+        assertEquals(List.of(1, 2, 3), scored);
+    }
+
+    @Test
     void normalQueueKeepsTheRankedMeshesAndNeverClaimsAnObsoleteCapture() {
         var trimmed = submit(1, false, null);
         var obsolete = submit(2, false, null);
@@ -201,6 +379,9 @@ class TerrainHandoffTest {
         RecordingDeferredSlice slice;
         DeferredSectionMesh staged;
         boolean retried;
+        boolean valid = true;
+        int inspections;
+        Runnable onRetry;
         Throwable failure;
 
         Build(int x, boolean blocking, Fault fault, ChunkUpdateType type) {
@@ -234,8 +415,16 @@ class TerrainHandoffTest {
         }
 
         @Override public boolean captureDeferred() { return staged != null; }
-        @Override public boolean isObsolete() { return staged.token.isCancelled(); }
-        @Override public void retryLater(DeferredSectionMesh mesh) { retried = true; }
+        @Override public boolean valid() { return valid; }
+        @Override public boolean isObsolete() {
+            inspections++;
+            return staged.token.isCancelled();
+        }
+        @Override public void retryLater(DeferredSectionMesh mesh) {
+            retried = true;
+            retries.add(section.getChunkX());
+            if (onRetry != null) onRetry.run();
+        }
         @Override public boolean recover(Throwable cause) { return cause == problem; }
 
         @Override

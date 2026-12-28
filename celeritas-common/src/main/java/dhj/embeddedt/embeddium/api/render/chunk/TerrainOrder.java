@@ -21,6 +21,21 @@ public interface TerrainOrder {
         UPLOAD
     }
 
+    /** CLAIM and DEFERRED can observe a native selection without ranking any candidates. */
+    default boolean reorders() {
+        return true;
+    }
+
+    /**
+     * Optional identity for reusing CLAIM ranks and normal DEFERRED ranks across selections.
+     * Equal references must produce identical ranks for the same queued job in that stage.
+     * Workers, blocking collectors and render-thread captures have separate caches.
+     * Null requests fresh scoring. Validity and claim notification are never cached.
+     */
+    default @Nullable Object rankKey() {
+        return null;
+    }
+
     /**
      * Smaller ranks run first. VISIBLE accepts signed int ranks and uses the lattice index to break ties.
      * Work is absent before admission. Priority and sequence are the native key and stable tie breaker.

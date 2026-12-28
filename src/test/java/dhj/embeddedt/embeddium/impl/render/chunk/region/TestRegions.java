@@ -1,7 +1,10 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.region;
 
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.impl.CompactChunkVertex;
+
+import java.util.Set;
 
 /**
  * Creates a {@link RenderRegion} for a test that owns no region manager and no staging buffer. The production
@@ -27,5 +30,15 @@ public final class TestRegions {
 
     public static RenderRegion create(int id) {
         return create(0, 0, 0, id);
+    }
+
+    /** Model pass publication without acquiring GPU resources. */
+    public static RenderRegion create(int id, Set<TerrainRenderPass> passes) {
+        return new RenderRegion(0, 0, 0, id, null, ARENA_STRIDE) {
+            @Override
+            public Set<TerrainRenderPass> getPasses() {
+                return passes;
+            }
+        };
     }
 }

@@ -58,7 +58,11 @@ final class DrawCount implements TerrainPipeline {
 
 中心列必须具备两类输入。半径范围内的邻列缺少输入时，`source.supplies` 可以确认该中心是否有可用的替代输入。此查询必须只读。邻列可用性改变时调用 `inputChanged(x, z)`。`source.reconcile()` 应补登记缺失列、替换变化的代次并撤销已卸载的列。关闭登记会依次撤销就绪列，此后原生事件与世界核对流程恢复。
 
+`source.retainReadyCenter()` 在登记时读取，默认返回 `false`。返回 `true` 时，已经就绪且代次未变的中心列只要保有 `FLAG_ALL`，邻列撤销登记、丢失输入或 `supplies` 返回值变化均不会引发该中心的卸载和重新加载事件。初次就绪、中心重获自身输入以及新代次的就绪仍要求全部邻列输入可用。中心失去任一自身输入、代次替换和关闭登记时仍按顺序发布卸载事件。扩展可以在邻列变化后保留现有网格，新的建网任务仍需校验实际输入。
+
 `sectionAdded(section, empty)` 在区段和区域槽位建立后调用。`empty` 表示初始化时已发布空区段。`deferEmpty` 返回 `true` 时，初始空段也必须经过普通请求与快照流程。`dirty` 区分世界更新与仅刷新显示的请求。`sectionRemoved` 发生在旧槽位和取消令牌释放之前，客户端可以在这里撤销等待、断开关联。`RenderSection.setTerrainData` 保存的对象仅属于当前区段，移除回调结束后清空。坐标相同的新区段有独立身份。
+
+`needsRebuild(section, important)` 在渲染线程收到单段世界更新通知且该区段存在时调用，默认返回 `true`。返回 `false` 会跳过本次缓存失效、`dirty` 回调、构建取消与排队。`important` 是原通知携带的标志。扩展只有在确认通知重复时才应返回 `false`，无法确认来源或输入状态时必须接受通知。未登记策略或区段缺席时，原有缓存失效继续执行。`TerrainAccess.rebuild`、延迟构建重试、全量重建及仅刷新显示的请求直接进入各自的重建流程。
 
 `TerrainAccess.section` 使用带符号的区段坐标。`minSection()` 至 `maxSectionExclusive()` 是当前高度窗口的左闭右开区间。`invalidate` 只使指定输入的缓存失效，`rebuild` 还请求重新建网。`offer` 将已有建网需求放入调度候选，保持原有可见性。对已替换的区段引用执行这些区段操作没有效果。
 
@@ -75,6 +79,10 @@ final class DrawCount implements TerrainPipeline {
 | `UPLOAD` | 已完成且身份有效的输出，在传输到 GPU 前排序。 |
 
 `rank` 必须无副作用。`claimed` 只在实际取出且仍有效的任务上调用。任务失效时，Actinium 归还未启动的快照，完成原收集器的计数。扩展不得自行执行、取消、释放队列成员或补发完成计数。
+
+`CLAIM` 和 `DEFERRED` 只需要领取通知时，返回 `reorders()` 为 `false` 的 `TerrainOrder`。此时工作线程按优先级和入队序号取队首，等待中的收集器按登记顺序取任务，延迟捕获保留各自的原生顺序。三条路径都跳过 `rank`，选中有效任务后仍调用当前快照的 `claimed`。
+
+`CLAIM` 和普通 `DEFERRED` 可以通过 `rankKey()` 返回不可变排序依据的引用。同一引用必须让同一阶段内的同一排队任务得到相同分值。视点、路线或评分规则发生影响分值的变化时，应换用新引用。工作线程、阻塞收集器和普通延迟捕获分别缓存，缓存只复用评分。默认返回 `null`，每次选择都重新评估当前可排序的候选。普通捕获在裁减和领取间可复用同一评分，使用当前次序快照发出领取通知。
 
 `beforeUpdate(shadow)` 适合处理输入变化和调用 `offer`。`admit` 在创建快照前执行。返回值决定这一次请求如何继续。
 

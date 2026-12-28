@@ -1,6 +1,9 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.lists;
 
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainPipeline;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainView;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
+import dhj.embeddedt.embeddium.impl.render.chunk.TestTerrainSections;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.BuiltRenderSectionData;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.SectionLattice;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
@@ -79,6 +82,44 @@ class RenderListPoolTest {
         assertEquals(5, iterator.nextByteAsInt());
         assertFalse(iterator.hasNext());
         assertEquals(1, list.size());
+    }
+
+    @Test
+    void filteredTerrainRetainsTheOrderOfEachVisualCategory() {
+        var region = TestRegions.create(0);
+        var original = new ChunkRenderList(region, true);
+        int sprites = 1 << RenderVisualsService.HAS_SPRITES;
+        int entities = 1 << RenderVisualsService.HAS_BLOCK_ENTITIES;
+        int[] flags = { ALL_FLAGS ^ entities, entities, GEOMETRY, sprites | entities, entities };
+        var sections = new RenderSection[flags.length];
+        for (int x = 0; x < flags.length; x++) {
+            var section = sections[x] = TestTerrainSections.add(region, x, 0, 0);
+            int visualFlags = flags[x];
+            section.setInfo(new BuiltRenderSectionData() {
+                @Override
+                public int getVisualBitmaskForSection() {
+                    return visualFlags;
+                }
+            });
+            original.capture(section.getSectionIndex(), section.getVisualsServiceFlags(), section, section.terrainGeometryId());
+        }
+
+        var viewport = new Viewport(ALWAYS_VISIBLE, new Vector3d(8, 8, 8));
+        var view = new TerrainView(1, viewport, 1, true, false, false);
+        var filtered = original.deriveTerrain(view, new TerrainPipeline() {
+            @Override
+            public boolean visible(TerrainView camera, RenderSection section) {
+                return section != sections[1];
+            }
+        });
+
+        assertEquals(4, filtered.size());
+        assertNull(filtered.terrainSection(sections[1].getSectionIndex()));
+        assertSame(sections[1], original.terrainSection(sections[1].getSectionIndex()));
+        assertSectionOrder(filtered.sectionsWithGeometryIterator(), sections[0], sections[2]);
+        assertSectionOrder(filtered.sectionsWithSpritesIterator(), sections[0], sections[3]);
+        assertSectionOrder(filtered.sectionsWithEntitiesIterator(), sections[3], sections[4]);
+        assertSectionOrder(filtered.sectionsNeedingDynamicSortIterator(), sections[0]);
     }
 
     @Test
@@ -193,6 +234,13 @@ class RenderListPoolTest {
                 viewport.getBlockCoord());
         lattice.findVisible(collector, viewport, SEARCH_DISTANCE, REGION_COUNT, false, true, frame);
         return collector;
+    }
+
+    private static void assertSectionOrder(ByteIterator iterator, RenderSection... sections) {
+        for (var section : sections) {
+            assertEquals(section.getSectionIndex(), iterator.nextByteAsInt());
+        }
+        assertFalse(iterator.hasNext());
     }
 
     // The list stores local section indices, so the expected section is the one occupying that

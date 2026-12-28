@@ -69,7 +69,8 @@ public class SortedRenderLists implements ChunkRenderListIterable {
             }
             if (list != null) derived.add(list);
         }
-        return new SortedRenderLists(derived == null ? this.lists : derived, this.capturedTerrain ? this.passes : Collections.emptySet(),
+        var current = derived == null ? this.lists : derived;
+        return new SortedRenderLists(current, getAllPassesInLists(current, true),
                 this.capturedTerrain, owner, view, pipeline, epoch);
     }
 

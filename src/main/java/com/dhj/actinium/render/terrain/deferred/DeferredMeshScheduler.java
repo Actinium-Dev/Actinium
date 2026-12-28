@@ -46,7 +46,7 @@ import java.util.function.Supplier;
  * which build threads call.</p>
  */
 public final class DeferredMeshScheduler {
-    private static final Logger LOGGER = LogManager.getLogger("Actinium/DeferredMeshScheduler");
+    static final Logger LOGGER = LogManager.getLogger("Actinium/DeferredMeshScheduler");
 
     /**
      * Priority of a finish job. Finishes hold pooled buffers and a section snapshot, so they always
@@ -69,6 +69,7 @@ public final class DeferredMeshScheduler {
     private final ObjectPool<DeferredCapture> captures;
     private final ConcurrentLinkedQueue<DeferredSectionMesh> important = new ConcurrentLinkedQueue<>();
     private final PriorityBlockingQueue<DeferredSectionMesh> normal = new PriorityBlockingQueue<>(11, NEAREST_FIRST);
+    private @Nullable NormalCaptures waiting;
     private final Set<DeferredSectionMesh> inFlight = ConcurrentHashMap.newKeySet();
     private final Runnable runNext = this::runNext;
     private final AtomicInteger pending = new AtomicInteger();
@@ -175,9 +176,9 @@ public final class DeferredMeshScheduler {
         DeferredSectionMesh mesh;
 
         TerrainOrder order = this.captureOrder(true);
-        if (order == null) {
+        if (!reorders(order)) {
             while ((mesh = this.important.poll()) != null) {
-                run(mesh, collector, null);
+                run(mesh, collector, order);
             }
         } else {
             ObjectArrayList<DeferredSectionMesh> batch = new ObjectArrayList<>();
@@ -213,6 +214,9 @@ public final class DeferredMeshScheduler {
 
         while ((mesh = this.normal.poll()) != null) {
             releaseOrphan(mesh, "scheduler_shutdown");
+        }
+        if (waiting != null) {
+            while ((mesh = waiting.poll(null)) != null) releaseOrphan(mesh, "scheduler_shutdown");
         }
 
         for (DeferredSectionMesh orphan : this.inFlight) {
@@ -325,7 +329,7 @@ public final class DeferredMeshScheduler {
         runImportant();
         trimNormalQueue();
 
-        if (!this.destroyed && !this.normal.isEmpty()) {
+        if (!this.destroyed && (!this.normal.isEmpty() || waiting != null && waiting.size() != 0)) {
             scheduleNextNormalCapture();
         }
     }
@@ -335,32 +339,25 @@ public final class DeferredMeshScheduler {
      * Trimmed meshes retry on a later frame.
      */
     private void trimNormalQueue() {
-        if (this.normal.isEmpty()) {
+        if (normal.isEmpty() && (waiting == null || waiting.size() == 0)) return;
+        if (terrainPipeline != null) {
+            NormalCaptures ready = receiveNormal();
+            ready.discardObsolete(minFree, this);
+            if (ready.size() > minFree) {
+                TerrainOrder order = captureOrder(false);
+                ready.trim(minFree, reorders(order) ? order : null, this::retryTrimmed);
+            }
             return;
         }
-
-        ObjectArrayList<DeferredSectionMesh> queued = new ObjectArrayList<>(this.normal.size());
-        this.normal.drainTo(queued);
-
-        ObjectArrayList<DeferredSectionMesh> live = new ObjectArrayList<>(queued.size());
-        final var meshTraversalSize = queued.size();
-        final Object[] meshTraversalArray = queued.elements();
-        for (int meshTraversalIndex = 0; meshTraversalIndex < meshTraversalSize; meshTraversalIndex++) {
-            DeferredSectionMesh mesh = (DeferredSectionMesh) meshTraversalArray[meshTraversalIndex];
-            if (!this.discardObsolete(mesh)) {
-                live.add(mesh);
-            }
+        // PriorityBlockingQueue drains in poll order. Iterator removal shifts the entire tail in fastutil 7.
+        ObjectArrayList<DeferredSectionMesh> live = new ObjectArrayList<>(this.normal.size());
+        this.normal.drainTo(live);
+        int liveSize = 0;
+        for (int i = 0; i < live.size(); i++) {
+            var mesh = live.get(i);
+            if (!discardObsolete(mesh)) live.set(liveSize++, mesh);
         }
 
-        live.sort(NEAREST_FIRST);
-        if (live.size() > this.minFree) {
-            TerrainOrder order = this.captureOrder(false);
-            if (order != null) {
-                this.rankCaptureSlots(live, order);
-            }
-        }
-
-        final var liveSize = live.size();
         final Object[] liveArray = live.elements();
         int kept = 0;
         for (int index = 0; index < liveSize; index++) {
@@ -397,7 +394,8 @@ public final class DeferredMeshScheduler {
             DeferredSectionMesh mesh;
             TerrainOrder order = this.captureOrder(false);
 
-            while ((mesh = this.pollCapture(this.normal, order)) != null) {
+            TerrainOrder ranking = reorders(order) ? order : null;
+            while ((mesh = this.pollCapture(ranking)) != null) {
                 if (this.discardObsolete(mesh)) {
                     continue;
                 }
@@ -416,16 +414,24 @@ public final class DeferredMeshScheduler {
                 return false;
             }
         } catch (Throwable failure) {
+            discardInvalid(mesh, failure);
+            return true;
+        }
+        discardInvalid(mesh, null);
+        return true;
+    }
+
+    void discardInvalid(DeferredSectionMesh mesh, @Nullable Throwable failure) {
+        if (failure != null) {
             if (mesh.terrainTask != null) {
                 releaseOrphan(mesh, "validity_check_failed", failure);
             } else {
                 releaseOrphan(mesh, "validity_check_failed");
                 this.results.add(new ChunkJobResult.Failure<ChunkBuildOutput>(failure));
             }
-            return true;
+        } else {
+            releaseOrphan(mesh, "obsolete");
         }
-        releaseOrphan(mesh, "obsolete");
-        return true;
     }
 
     @Nullable
@@ -442,39 +448,25 @@ public final class DeferredMeshScheduler {
         }
     }
 
-    @Nullable
-    private DeferredSectionMesh pollCapture(Queue<DeferredSectionMesh> queue, @Nullable TerrainOrder order) {
-        if (order == null) {
-            return queue.poll();
-        }
-
-        DeferredSectionMesh first = queue.peek();
-        if (first == null || first.terrainTask == null) {
-            return queue.poll();
-        }
-
-        DeferredSectionMesh selected = first;
+    private static boolean reorders(@Nullable TerrainOrder order) {
         try {
-            if (first.isObsolete()) {
-                return queue.poll();
-            }
-            long bestRank = rank(order, first);
-            for (DeferredSectionMesh candidate : queue.toArray(new DeferredSectionMesh[0])) {
-                if (candidate == first || candidate.terrainTask == null || candidate.isObsolete()) {
-                    continue;
-                }
-                long rank = rank(order, candidate);
-                if (rank < bestRank || (rank == bestRank && serial(candidate) < serial(selected))) {
-                    selected = candidate;
-                    bestRank = rank;
-                }
-            }
+            return order != null && order.reorders();
         } catch (Throwable failure) {
-            LOGGER.error("Could not rank deferred meshes for capture", failure);
-            return queue.poll();
+            LOGGER.error("Could not obtain deferred mesh ordering policy", failure);
+            return false;
         }
+    }
 
-        return queue.remove(selected) ? selected : queue.poll();
+    private NormalCaptures receiveNormal() {
+        if (waiting == null) waiting = new NormalCaptures();
+        waiting.receive(normal);
+        return waiting;
+    }
+
+    @Nullable
+    private DeferredSectionMesh pollCapture(@Nullable TerrainOrder order) {
+        if (terrainPipeline == null) return normal.poll();
+        return receiveNormal().poll(order);
     }
 
     private void rankCaptureSlots(ObjectArrayList<DeferredSectionMesh> live, TerrainOrder order) {

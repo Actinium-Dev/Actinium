@@ -59,5 +59,14 @@ public interface TerrainColumns extends AutoCloseable {
         default boolean supplies(int centerX, int centerZ, int neighborX, int neighborZ) {
             return false;
         }
+
+        /**
+         * Keep a ready render center when its neighbors lose inputs, while the center's own
+         * generation and both flags remain present. Initial readiness and later center
+         * generations still require all neighbor inputs. Sampled when the source is installed.
+         */
+        default boolean retainReadyCenter() {
+            return false;
+        }
     }
 }

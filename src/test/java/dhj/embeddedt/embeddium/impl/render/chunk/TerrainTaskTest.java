@@ -109,6 +109,155 @@ class TerrainTaskTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
+    void nativeSelectionStillNotifiesOnlyValidClaims(boolean blocking) {
+        var observed = new ArrayList<Integer>();
+        var policy = new TerrainPipeline() {
+            @Override
+            public TerrainOrder order(TerrainOrder.Stage stage, boolean collector) {
+                return new TerrainOrder() {
+                    @Override public boolean reorders() { return false; }
+
+                    @Override
+                    public long rank(RenderSection section, ChunkUpdateType type, TerrainWork work, long priority, long sequence) {
+                        throw new AssertionError("Native selection must not score a job");
+                    }
+
+                    @Override
+                    public void claimed(TerrainWork work) {
+                        assertEquals(blocking, collector);
+                        observed.add(((Work) work).section.getChunkX());
+                    }
+                };
+            }
+        };
+        var executor = new ChunkBuilder(TerrainTaskTest::awaitWorker, () -> new ChunkBuildContext(null), -1);
+        try {
+            executor.setTerrainPipeline(policy);
+            var group = collector();
+            schedule(executor, policy, group, new Work(3), blocking, 1);
+            var stale = new Work(2);
+            schedule(executor, policy, group, stale, blocking, 2);
+            schedule(executor, policy, group, new Work(1), blocking, 3);
+            stale.valid = false;
+            if (!blocking) executor.tick();
+            group.awaitCompletion(executor);
+            assertEquals(blocking ? List.of(3, 1) : List.of(1, 3), observed);
+            abandoned.remove().completeAbandoned(false);
+            assertEquals(List.of("snapshot released", "STALE"), stale.events);
+            assertTrue(abandoned.isEmpty());
+        } finally {
+            executor.shutdown();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void alternatingOrdersReuseScoresAndValidateTheWinnerAtClaimTime(boolean blocking) {
+        var descending = new Object();
+        var ascending = new Object();
+        var observed = new ArrayList<Integer>();
+        var highScores = new ArrayList<Integer>();
+        var lowScores = new ArrayList<Integer>();
+        var stale = new Work(5);
+        var policy = new TerrainPipeline() {
+            @Override
+            public TerrainOrder order(TerrainOrder.Stage stage, boolean collector) {
+                boolean high = observed.size() % 2 == 0;
+                return new TerrainOrder() {
+                    @Override public Object rankKey() { return high ? descending : ascending; }
+
+                    @Override
+                    public long rank(RenderSection section, ChunkUpdateType type, TerrainWork work, long priority, long sequence) {
+                        int x = section.getChunkX();
+                        (high ? highScores : lowScores).add(x);
+                        return high ? -x : x;
+                    }
+
+                    @Override
+                    public void claimed(TerrainWork work) {
+                        assertEquals(high, observed.size() % 2 == 0);
+                        observed.add(((Work) work).section.getChunkX());
+                        if (observed.size() == 2) stale.valid = false;
+                    }
+                };
+            }
+        };
+        var executor = new ChunkBuilder(TerrainTaskTest::awaitWorker, () -> new ChunkBuildContext(null), -1);
+        try {
+            executor.setTerrainPipeline(policy);
+            var group = collector();
+            for (int x = 1; x <= 6; x++) schedule(executor, policy, group, x == 5 ? stale : new Work(x), blocking, x);
+            if (!blocking) executor.tick();
+            group.awaitCompletion(executor);
+            assertEquals(List.of(6, 1, 4, 2, 3), observed);
+            assertEquals(List.of(1, 2, 3, 4, 5, 6), highScores.stream().sorted().toList());
+            assertEquals(List.of(1, 2, 3, 4, 5), lowScores.stream().sorted().toList());
+            abandoned.remove().completeAbandoned(false);
+            assertEquals(List.of("snapshot released", "STALE"), stale.events);
+            assertTrue(executor.isBuildQueueEmpty());
+        } finally {
+            executor.shutdown();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void nativeAndRankedClaimsCanAlternateWhileCachedJobsAreCancelled(boolean blocking) {
+        var observed = new ArrayList<Integer>();
+        var scored = new ArrayList<Integer>();
+        var cancelled = new Work(1);
+        var stale = new Work(2);
+        var policy = new TerrainPipeline() {
+            final Object key = new Object();
+
+            @Override
+            public TerrainOrder order(TerrainOrder.Stage stage, boolean collector) {
+                boolean nativeTurn = observed.size() == 1;
+                return new TerrainOrder() {
+                    @Override public boolean reorders() { return !nativeTurn; }
+                    @Override public Object rankKey() { return key; }
+
+                    @Override
+                    public long rank(RenderSection section, ChunkUpdateType type, TerrainWork work, long priority, long sequence) {
+                        scored.add(section.getChunkX());
+                        return -section.getChunkX();
+                    }
+
+                    @Override
+                    public void claimed(TerrainWork work) {
+                        observed.add(((Work) work).section.getChunkX());
+                        if (observed.size() == 2) {
+                            cancelled.section.getBuildCancellationToken().setCancelled();
+                            stale.valid = false;
+                        } else if (observed.size() == 3) {
+                            assertTrue(cancelled.events.contains("snapshot released"));
+                        }
+                    }
+                };
+            }
+        };
+        var executor = new ChunkBuilder(TerrainTaskTest::awaitWorker, () -> new ChunkBuildContext(null), -1);
+        try {
+            executor.setTerrainPipeline(policy);
+            var group = collector();
+            for (var work : List.of(new Work(3), stale, new Work(4), cancelled, new Work(5), new Work(0))) {
+                schedule(executor, policy, group, work, blocking, work.section.getChunkX() + 1);
+            }
+            if (!blocking) executor.tick();
+            group.awaitCompletion(executor);
+            assertEquals(blocking ? List.of(5, 3, 4, 0) : List.of(5, 0, 4, 3), observed);
+            assertEquals(List.of(0, 1, 2, 3, 4, 5), scored.stream().sorted().toList());
+            assertEquals(2, abandoned.size());
+            while (!abandoned.isEmpty()) abandoned.remove().completeAbandoned(false);
+            assertEquals(List.of("snapshot released", "CANCELLED"), cancelled.events);
+            assertEquals(List.of("snapshot released", "STALE"), stale.events);
+        } finally {
+            executor.shutdown();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void rankingStaysInsideTheLeadingBuildSortOrFinishGroup(boolean blocking) {
         var group = collector();
         schedule(group, 1, ChunkUpdateType.IMPORTANT_REBUILD, TerrainWork.Phase.BUILD);
@@ -172,22 +321,30 @@ class TerrainTaskTest {
         work.section.setBuildCancellationToken(job);
     }
 
-    @Test
-    void aSortArrivingInsideTheRankedPrefixRestoresItsNativePosition() throws InterruptedException {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aSortArrivingInsideTheRankedPrefixRestoresItsNativePosition(boolean cached) throws InterruptedException {
         var queued = new CountDownLatch(1);
         var ranked = new CountDownLatch(1);
         var inserted = new CountDownLatch(1);
         var delivered = new CountDownLatch(3);
         var policy = new TerrainPipeline() {
+            private final Object key = new Object();
+
             @Override
             public TerrainOrder order(TerrainOrder.Stage stage, boolean blocking) {
                 awaitWorker(() -> queued.getCount() == 0);
-                return (section, type, work, priority, sequence) -> {
-                    if (section.getChunkX() == 3) {
-                        ranked.countDown();
-                        awaitWorker(() -> inserted.getCount() == 0);
+                return new TerrainOrder() {
+                    @Override public Object rankKey() { return cached ? key : null; }
+
+                    @Override
+                    public long rank(RenderSection section, ChunkUpdateType type, TerrainWork work, long priority, long sequence) {
+                        if (section.getChunkX() == 3) {
+                            ranked.countDown();
+                            awaitWorker(() -> inserted.getCount() == 0);
+                        }
+                        return -priority;
                     }
-                    return -priority;
                 };
             }
         };

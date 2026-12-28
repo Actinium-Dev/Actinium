@@ -72,13 +72,13 @@ public class ChunkTracker implements ClientChunkEventListener {
             throw new IllegalStateException("Terrain columns already have a source");
         }
 
+        TerrainColumnsImpl columns = new TerrainColumnsImpl(source, radius);
         this.clearReadyChunks();
         this.chunkStatus.clear();
         for (Subscription subscription : this.subscriptions) {
             subscription.sealOrdinaryEvents();
         }
 
-        TerrainColumnsImpl columns = new TerrainColumnsImpl(source, radius);
         this.trackedColumns = columns;
         return columns;
     }
@@ -297,12 +297,14 @@ public class ChunkTracker implements ClientChunkEventListener {
 
     private final class TerrainColumnsImpl implements TerrainColumns {
         private final int radius;
+        private final boolean retainReadyCenter;
         private Long2ObjectOpenHashMap<Object> generations = new Long2ObjectOpenHashMap<>();
         private Source source;
 
         private TerrainColumnsImpl(Source source, int radius) {
             this.source = source;
             this.radius = radius;
+            this.retainReadyCenter = source.retainReadyCenter();
         }
 
         @Override
@@ -380,7 +382,8 @@ public class ChunkTracker implements ClientChunkEventListener {
 
         private void updateReady(int x, int z) {
             long key = PositionUtil.packChunk(x, z);
-            if (chunkStatus.get(key) == ChunkStatus.FLAG_ALL && this.neighborsReady(x, z)) {
+            if (chunkStatus.get(key) == ChunkStatus.FLAG_ALL
+                    && (this.retainReadyCenter && chunkReady.contains(key) || this.neighborsReady(x, z))) {
                 if (chunkReady.add(key)) {
                     publishOrderedEvent(key, true);
                 }

@@ -12,6 +12,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
 import java.util.Queue;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** The original job and a possible deferred finish share one admission and one terminal callback. */
 public final class TerrainTask {
@@ -27,6 +28,7 @@ public final class TerrainTask {
     private final long sourceGeometry;
     private final Queue<TerrainTask> abandoned;
     private volatile @Nullable CancellationToken token;
+    private volatile @Nullable AtomicBoolean captureCancellation;
     private @Nullable Throwable failure;
     private volatile boolean finished;
 
@@ -60,6 +62,20 @@ public final class TerrainTask {
     /** Queue publication precedes returning the token to the render thread. */
     void bind(CancellationToken token) {
         this.token = token;
+    }
+
+    /** Register before checking the token so cancellation racing the worker handoff cannot be missed. */
+    public void watchCaptureCancellation(@Nullable AtomicBoolean signal) {
+        captureCancellation = signal;
+        if (signal != null && (owner.retired || owner.build != serial || finished || token != null && token.isCancelled())) {
+            signal.set(true);
+        }
+    }
+
+    /** Only the render thread removes a capture or calls its release handlers. */
+    public void signalCaptureCancellation() {
+        var signal = captureCancellation;
+        if (signal != null) signal.set(true);
     }
 
     public boolean valid() {

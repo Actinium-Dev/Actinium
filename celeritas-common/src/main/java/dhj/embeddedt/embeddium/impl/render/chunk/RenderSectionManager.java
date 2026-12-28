@@ -1632,6 +1632,15 @@ public abstract class RenderSectionManager {
     }
 
     protected void scheduleSectionForRebuild(int x, int y, int z, boolean important) {
+        if (this.terrain != null) {
+            var section = this.getRenderSection(x, y, z);
+            if (section != null && !this.terrain.pipeline.needsRebuild(section, important)) return;
+        }
+        this.forceSectionRebuild(x, y, z, important);
+    }
+
+    /** Explicit requests and retries may need a new mesh even if the world input did not change. */
+    protected final void forceSectionRebuild(int x, int y, int z, boolean important) {
         this.invalidateCachedSectionData(x, y, z);
         RenderSection section = this.getRenderSection(x, y, z);
 

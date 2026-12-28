@@ -15,7 +15,7 @@ public interface TerrainAccess {
     /** Offer existing build demand for scheduling without marking the section visible. */
     void offer(RenderSection section);
 
-    /** Invalidate the snapshot and schedule new geometry for the current owner. */
+    /** Invalidate the snapshot and schedule new geometry regardless of {@link TerrainPipeline#needsRebuild}. */
     void rebuild(RenderSection section, boolean important);
 
     /** Invalidate a cached input, including a neighbor outside the active render window. */

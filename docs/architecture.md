@@ -794,11 +794,25 @@ buffers。worker 的 `ChunkBuilder` context 与捕获 context 分离，捕获不
 的下一个任务共享渲染状态。`DeferredSectionMesh.isObsolete()` 同时检查提交时的取消 token、
 `render.isDisposed()` 与 `render.getLastBuiltFrame() > buildTime`，捕获与收尾各检查一次。
 
-普通队列有界：每帧 `update()` 先释放队列里已 obsolete 的 mesh，再把队列修剪到 `minFree`（worker 数
-× 2，至少 2）个、保留最近的 priority；被修剪的 mesh 归还缓冲与快照后由 mesher 的 `retryLater` 取消
+普通队列超出 `minFree`（worker 数 × 2，至少 2）时，`update()` 先释放所有失效的 mesh，再按距离或
+地形策略保留容量内的有效任务。被修剪的 mesh 归还缓冲与快照后由 mesher 的 `retryLater` 取消
 原构建 token 并重新请求该 section 的重建，下一帧再走正常调度。worker 提交期间允许短暂超出容量。
 `runNext` 每次只捕获一个有效 mesh，捕获前先在同一轮把队首连续的 obsolete mesh 释放掉，避免它们
 占用当轮唯一的捕获名额。important 队列不参与修剪。
+
+订阅地形策略后，`ChunkJobQueue` 按原生优先级和入队序号维护 AVL 树。每个子树记录队首连续同组的范围。
+工作线程在队列锁内借用根节点，在锁外按 `TerrainOrder` 评分。没有线程借用时，插入、删除和旋转直接修改树。
+有线程正在评分时，写入只复制涉及的路径，其他子树可以复用
+同一 `rankKey()` 的评分。提交领取时再次核对任务归属和新到任务形成的分组边界。阻塞收集器需要重排时，
+按当前登记表建立独立索引。两边在同一把锁内移除已经领取的任务。只订阅领取通知时，工作线程直接取队首，
+收集器沿登记表向前取任务。未订阅地形策略的构建器沿用原生优先队列。
+
+显式取消会同时登记到所属队列及正在等待的收集器。每次重排领取还会沿原生顺序轮查一个任务的有效性，
+让未收到取消事件的低排名任务也能释放过期快照。普通延迟捕获由工作线程向优先队列提交，
+渲染线程批量接收新增网格，按原生距离和近期的排序依据维护索引。容量以内每次更新按接收顺序轮查一个
+网格，新到网格排在轮查队尾。收到已登记网格的取消通知时，当次更新检查整个普通队列并释放失效项。
+混合队列只重排跨过容量线的连续同组网格，先移除全部淘汰项，
+再按裁减顺序执行重试回调。实际取出时仍核对网格是否有效。
 
 退出顺序：`VintageRenderSectionManager.destroy()` 先 `markDestroyed` 停止新的捕获，再走基类
 `destroy`（关闭 `ChunkBuilder`、取消并 join 构建线程），随后 `runImportant` 处理仍排在 important

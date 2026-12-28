@@ -4,6 +4,8 @@ import dhj.embeddedt.embeddium.api.render.chunk.TerrainColumns;
 import it.unimi.dsi.fastutil.longs.LongCollection;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -76,6 +78,146 @@ class ChunkTrackerSubscriptionTest {
             columns.inputChanged(-1, 0);
             assertEquals(List.of("unload:0,0"), drain(subscription));
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void readyCenterRetentionRequiresAnInitialCompleteNeighborhood(boolean retain) {
+        var tracker = new ChunkTracker();
+        var subscription = tracker.subscribe();
+        var source = retain ? retainingSource() : (TerrainColumns.Source) () -> {};
+        try (var columns = tracker.track(source, 1)) {
+            registerCenterWithMissingWest(columns);
+            assertEquals(List.of(), drain(subscription));
+            assertTrue(tracker.getReadyChunks().isEmpty());
+
+            var west = new Object();
+            assertTrue(columns.replace(-1, 0, null, west, TerrainColumns.FLAG_ALL));
+            assertEquals(List.of("load:0,0"), drain(subscription));
+
+            assertTrue(columns.replace(-1, 0, west, west, TerrainColumns.FLAG_HAS_BLOCK_DATA));
+            assertEquals(retain ? List.of() : List.of("unload:0,0"), drain(subscription));
+            assertEquals(retain ? List.of("chunk:0,0") : List.of(), chunks(tracker.getReadyChunks()));
+            assertTrue(columns.replace(-1, 0, west, west, TerrainColumns.FLAG_ALL));
+            assertEquals(retain ? List.of() : List.of("load:0,0"), drain(subscription));
+
+            assertTrue(columns.replace(-1, 0, west, null, 0));
+            assertEquals(retain ? List.of() : List.of("unload:0,0"), drain(subscription));
+            assertTrue(columns.replace(-1, 0, null, new Object(), TerrainColumns.FLAG_ALL));
+            assertEquals(retain ? List.of() : List.of("load:0,0"), drain(subscription));
+            assertEquals(List.of("chunk:0,0"), chunks(tracker.getReadyChunks()));
+        }
+        assertEquals(List.of("unload:0,0"), drain(subscription));
+    }
+
+    @Test
+    void centerInputLossAndGenerationReplacementRetireEvenWithRetentionEnabled() {
+        var tracker = new ChunkTracker();
+        var first = tracker.subscribe();
+        var second = tracker.subscribe();
+        try (var columns = tracker.track(retainingSource(), 1)) {
+            var center = registerCenterWithMissingWest(columns);
+            var west = new Object();
+            assertTrue(columns.replace(-1, 0, null, west, TerrainColumns.FLAG_ALL));
+            assertEquals(List.of("load:0,0"), drain(first));
+            assertEquals(List.of("load:0,0"), drain(second));
+
+            assertTrue(columns.replace(-1, 0, west, null, 0));
+            assertEquals(List.of(), drain(first));
+            assertTrue(columns.replace(0, 0, center, center, TerrainColumns.FLAG_HAS_BLOCK_DATA));
+            assertEquals(List.of("unload:0,0"), drain(first));
+            assertTrue(columns.replace(0, 0, center, center, TerrainColumns.FLAG_ALL));
+            assertEquals(List.of(), drain(first));
+            assertTrue(tracker.getReadyChunks().isEmpty());
+
+            var nextWest = new Object();
+            assertTrue(columns.replace(-1, 0, null, nextWest, TerrainColumns.FLAG_ALL));
+            assertEquals(List.of("load:0,0"), drain(first));
+            var next = new Object();
+            assertTrue(columns.replace(0, 0, center, next, TerrainColumns.FLAG_ALL));
+            assertEquals(List.of("unload:0,0", "load:0,0"), drain(first));
+
+            assertTrue(columns.replace(-1, 0, nextWest, null, 0));
+            var third = new Object();
+            assertTrue(columns.replace(0, 0, next, third, TerrainColumns.FLAG_ALL));
+            assertEquals(List.of("unload:0,0"), drain(first));
+            assertFalse(columns.replace(0, 0, next, next, TerrainColumns.FLAG_ALL));
+            assertTrue(tracker.getReadyChunks().isEmpty());
+            assertTrue(columns.replace(-1, 0, null, new Object(), TerrainColumns.FLAG_ALL));
+            assertEquals(List.of("load:0,0"), drain(first));
+            assertEquals(List.of("unload:0,0", "load:0,0", "unload:0,0", "load:0,0", "unload:0,0", "load:0,0"),
+                    drain(second));
+            second.unsubscribe();
+        }
+        assertEquals(List.of("unload:0,0"), drain(first));
+        assertThrows(IllegalStateException.class, () -> drain(second));
+        assertTrue(tracker.getReadyChunks().isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void suppliedNeighborChangesRespectRetentionAfterTheFirstReadiness(boolean retain) {
+        var tracker = new ChunkTracker();
+        var subscription = tracker.subscribe();
+        class Inputs implements TerrainColumns.Source {
+            boolean available;
+
+            @Override
+            public void reconcile() {
+            }
+
+            @Override
+            public boolean supplies(int x, int z, int neighborX, int neighborZ) {
+                return available || neighborX != -1 || neighborZ != 0;
+            }
+
+            @Override
+            public boolean retainReadyCenter() {
+                return retain;
+            }
+        }
+        var source = new Inputs();
+        try (var columns = tracker.track(source, 1)) {
+            var center = new Object();
+            assertTrue(columns.replace(0, 0, null, center, TerrainColumns.FLAG_ALL));
+            assertEquals(List.of(), drain(subscription));
+            source.available = true;
+            columns.inputChanged(-1, 0);
+            assertEquals(List.of("load:0,0"), drain(subscription));
+            source.available = false;
+            columns.inputChanged(-1, 0);
+            assertEquals(retain ? List.of() : List.of("unload:0,0"), drain(subscription));
+            source.available = true;
+            columns.inputChanged(-1, 0);
+            assertEquals(retain ? List.of() : List.of("load:0,0"), drain(subscription));
+            assertEquals(List.of("chunk:0,0"), chunks(tracker.getReadyChunks()));
+        }
+        assertEquals(List.of("unload:0,0"), drain(subscription));
+    }
+
+    private static TerrainColumns.Source retainingSource() {
+        return new TerrainColumns.Source() {
+            @Override
+            public void reconcile() {
+            }
+
+            @Override
+            public boolean retainReadyCenter() {
+                return true;
+            }
+        };
+    }
+
+    private static Object registerCenterWithMissingWest(TerrainColumns columns) {
+        var center = new Object();
+        assertTrue(columns.replace(0, 0, null, center, TerrainColumns.FLAG_ALL));
+        for (int x = -1; x <= 1; x++) {
+            for (int z = -1; z <= 1; z++) {
+                if ((x == 0 && z == 0) || (x == -1 && z == 0)) continue;
+                assertTrue(columns.replace(x, z, null, new Object(), TerrainColumns.FLAG_ALL));
+            }
+        }
+        return center;
     }
 
     @Test

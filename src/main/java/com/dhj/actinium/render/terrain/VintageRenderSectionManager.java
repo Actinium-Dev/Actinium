@@ -235,7 +235,7 @@ public class VintageRenderSectionManager extends RenderSectionManager {
                 this.useRasterOcclusionCulling(), this.captureContext);
             task.bindScheduler(this.deferredScheduler,
                 Objects.requireNonNull(render.getPendingUpdate(), "Pending update").isImportant(),
-                () -> this.scheduleSectionForRebuild(render.getChunkX(), render.getChunkY(), render.getChunkZ(), false));
+                () -> this.forceSectionRebuild(render.getChunkX(), render.getChunkY(), render.getChunkZ(), false));
             return task;
         } catch (RuntimeException | Error failure) {
             context.release();

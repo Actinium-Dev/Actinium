@@ -21,6 +21,15 @@ public interface TerrainPipeline extends AutoCloseable {
     default void sectionRemoved(RenderSection section) {
     }
 
+    /**
+     * Whether a single-section world update requires a rebuild. Return false only if the notification is redundant.
+     * Called before invalidating cached data or cancelling work, with the original importance flag.
+     * Explicit rebuilds, retries, full rebuilds and render-only changes bypass this check.
+     */
+    default boolean needsRebuild(RenderSection section, boolean important) {
+        return true;
+    }
+
     /** A world or render-only change requested new geometry. */
     default void dirty(RenderSection section, boolean important, boolean renderOnly) {
     }
