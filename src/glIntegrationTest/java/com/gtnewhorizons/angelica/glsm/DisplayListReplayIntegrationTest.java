@@ -112,6 +112,44 @@ class DisplayListReplayIntegrationTest extends GLStateManagerIntegrationFixture 
     }
 
     @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void replayPreservesClearBetweenImmediateDraws(boolean nested) {
+        int child = nested ? GLSMDraws.glGenLists(1) : 0;
+        try {
+            if (nested) {
+                GLSMDraws.glNewList(child, GL11.GL_COMPILE);
+                GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT);
+                GLSMDraws.glEndList();
+            }
+
+            GLSMDraws.glNewList(list, GL11.GL_COMPILE);
+            drawTriangleAt(-0.5f);
+            if (nested) {
+                GLSMDraws.glCallList(child);
+            } else {
+                GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT);
+            }
+            drawTriangleAt(0.5f);
+            GLSMDraws.glEndList();
+
+            clear();
+            GLSMDraws.glCallList(list);
+            assertEquals(0x000000FF, pixel(WINDOW_WIDTH / 4, WINDOW_HEIGHT / 2), "first triangle must be cleared");
+            assertEquals(0xFFFFFFFF, pixel(3 * WINDOW_WIDTH / 4, WINDOW_HEIGHT / 2), "second triangle must remain");
+        } finally {
+            if (nested) GLSMDraws.glDeleteLists(child, 1);
+        }
+    }
+
+    private static void drawTriangleAt(float x) {
+        GLSMDraws.glBegin(GL11.GL_TRIANGLES);
+        GLSMDraws.glVertex2f(x - 0.5f, -1);
+        GLSMDraws.glVertex2f(x + 0.5f, -1);
+        GLSMDraws.glVertex2f(x, 1);
+        GLSMDraws.glEnd();
+    }
+
+    @ParameterizedTest
     @ValueSource(ints = { GL11.GL_TRIANGLES, GL11.GL_LINES })
     void immediateReplayRestoresCallerVertexArrayAndElementBuffer(int mode) {
         final boolean previousEmulation = GLStateManager.wideLineEmulationEnabled;

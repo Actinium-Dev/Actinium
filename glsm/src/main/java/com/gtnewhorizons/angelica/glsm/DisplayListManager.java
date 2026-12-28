@@ -226,8 +226,6 @@ public class DisplayListManager {
         currentRecorder.recordDisable(cap);
     }
 
-    // Clear commands don't affect subsequent draws, just clear buffers.
-
     public static void recordClear(int mask) {
         if (currentRecorder == null) return;
         currentRecorder.recordClear(mask);
@@ -1054,28 +1052,19 @@ public class DisplayListManager {
     }
 
     private static void addAccumulatedDraw(DirectTessellator tessellator, boolean copyLast) {
-
         matrixBarrier();
         final int cmdIndex = getCommandCount();
 
-        if (accumulatedDraws.isEmpty()) {
-            accumulatedDraws.add(
-                new AccumulatedDraw(
-                    tessellator, cmdIndex, stateGeneration, copyLast
-                )
-            );
-            return;
+        if (!accumulatedDraws.isEmpty()) {
+            final AccumulatedDraw previous = accumulatedDraws.get(accumulatedDraws.size() - 1);
+            if (previous.commandIndex == cmdIndex && previous.stateGeneration == stateGeneration
+                    && previous.format == tessellator.getVertexFormat()) {
+                previous.mergeDraw(tessellator, copyLast);
+                return;
+            }
         }
 
-        final AccumulatedDraw previous = accumulatedDraws.get(accumulatedDraws.size() - 1);
-        if (previous.format == tessellator.getVertexFormat() && previous.stateGeneration == stateGeneration) {
-            previous.mergeDraw(tessellator, copyLast);
-            return;
-        }
-
-        accumulatedDraws.add(
-            new AccumulatedDraw(tessellator, cmdIndex, stateGeneration, copyLast)
-        );
+        accumulatedDraws.add(new AccumulatedDraw(tessellator, cmdIndex, stateGeneration, copyLast));
     }
 
     public static void glCallList(int list) {
