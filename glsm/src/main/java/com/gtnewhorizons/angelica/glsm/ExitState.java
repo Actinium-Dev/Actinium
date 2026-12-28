@@ -30,6 +30,7 @@ public final class ExitState {
         final Color4 color = new Color4();
         final Vector3f normal = new Vector3f();
         final Vector4f texCoord = new Vector4f();
+        final Vector4f lightmap = new Vector4f();
         final Vector4f shaderColor = new Vector4f();
         final Vector4f overlayColor = new Vector4f();
         final BlendState blend = new BlendState();
@@ -40,6 +41,6 @@ public final class ExitState {
         int activeUnit, clientActiveUnit, matrixMode, texture, depthFunction, cullFace, frontFace, shadeModel;
         int materialFace, materialParameter;
         boolean depthMask, colorReset;
-        float lightmapX, lightmapY, offsetFactor, offsetUnits, offsetClamp;
+        float offsetFactor, offsetUnits, offsetClamp;
     }
 }

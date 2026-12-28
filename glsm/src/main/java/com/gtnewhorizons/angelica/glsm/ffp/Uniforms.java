@@ -8,7 +8,6 @@ import com.gtnewhorizons.angelica.glsm.states.LineState;
 import com.gtnewhorizons.angelica.glsm.states.MaterialState;
 import com.gtnewhorizons.angelica.glsm.states.TexGenState;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
-import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -127,11 +126,10 @@ public class Uniforms {
         }
 
         if (program.getVertexKey().lightmapEnabled() && !program.getVertexKey().hasVertexLightmap()) {
-            final float lightmapX = GLSMConfig.getLastBrightnessX();
-            final float lightmapY = GLSMConfig.getLastBrightnessY();
-            if (uploaded.needsLightmapUpload(lightmapX, lightmapY)) {
-                uploadCurrentLightmapCoord(program);
-                uploaded.markLightmapUploaded(lightmapX, lightmapY);
+            final Vector4f lightmap = ShaderManager.getCurrentTexCoord(1);
+            if (program.locCurrentLightmapCoord != -1 && uploaded.needsLightmapUpload(lightmap)) {
+                uploadVec4(program.locCurrentLightmapCoord, lightmap);
+                uploaded.markLightmapUploaded(lightmap);
             }
         }
 
@@ -365,12 +363,6 @@ public class Uniforms {
         if (unit3 && program.locCurrentTexCoord3 != -1) {
             uploadVec4(program.locCurrentTexCoord3, ShaderManager.getCurrentTexCoord(3));
         }
-    }
-
-    private void uploadCurrentLightmapCoord(Program program) {
-        if (program.locCurrentLightmapCoord == -1) return;
-        RENDER_BACKEND.uniform2f(program.locCurrentLightmapCoord,
-            GLSMConfig.getLastBrightnessX(), GLSMConfig.getLastBrightnessY());
     }
 
     private void uploadCurrentNormal(Program program) {

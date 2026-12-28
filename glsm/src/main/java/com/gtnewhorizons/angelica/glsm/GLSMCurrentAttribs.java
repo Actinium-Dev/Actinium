@@ -220,27 +220,35 @@ public final class GLSMCurrentAttribs {
     }
 
     public static void glMultiTexCoord2f(int target, float s, float t) {
+        glMultiTexCoord4f(target, s, t, 0.0f, 1.0f);
+    }
+
+    public static void glMultiTexCoord4f(int target, float s, float t, float r, float q) {
+        final boolean drawing = ImmediateModeRecorder.isDrawing();
+        final RecordMode mode = DisplayListManager.getRecordMode();
+        if (!drawing && mode != RecordMode.NONE) {
+            DisplayListManager.recordStateCommand(() -> glMultiTexCoord4f(target, s, t, r, q));
+            if (mode == RecordMode.COMPILE) return;
+        }
         if (target == GL13.GL_TEXTURE0) {
-            if (DisplayListManager.isRecording() || ImmediateModeRecorder.isDrawing()) {
+            if (drawing) {
                 ImmediateModeRecorder.setTexCoord(s, t);
                 return;
             }
-            ShaderManager.setCurrentTexCoord(s, t, 0.0f, 1.0f);
+            ShaderManager.setCurrentTexCoord(s, t, r, q);
             ctx().dirtyTexCoordAttrib = true;
         } else if (target == GL13.GL_TEXTURE1) {
-            if (DisplayListManager.isRecording() || ImmediateModeRecorder.isDrawing()) {
+            if (drawing) {
                 ImmediateModeRecorder.setLightmapCoord(s, t);
                 return;
             }
-            setLightmapTextureCoords(target, s, t);
+            setLightmapCoords(s, t, r, q);
         } else {
             final int unit = target - GL13.GL_TEXTURE0;
             if (unit >= 2 && unit < 4) {
-                if (DisplayListManager.isRecording() || ImmediateModeRecorder.isDrawing()) {
-                    ctx().unit23TexCoordSetDuringDraw = true;
-                }
+                if (drawing) ctx().unit23TexCoordSetDuringDraw = true;
                 beforeUncapturedStateChange();
-                ShaderManager.setCurrentTexCoord(unit, s, t, 0.0f, 1.0f);
+                ShaderManager.setCurrentTexCoord(unit, s, t, r, q);
             } else {
                 ctx().exitCapture.reject();
             }
@@ -298,7 +306,8 @@ public final class GLSMCurrentAttribs {
             final GLContextState glCtx = ctx();
             RENDER_BACKEND.vertexAttrib4f(Usage.COLOR.getAttributeLocation(), glCtx.color.getRed(), glCtx.color.getGreen(), glCtx.color.getBlue(), glCtx.color.getAlpha());
             glCtx.dirtyColorAttrib = false;
-            RENDER_BACKEND.vertexAttrib4f(Usage.SECONDARY_UV.getAttributeLocation(), glCtx.lastBrightnessX, glCtx.lastBrightnessY, 0.0f, 1.0f);
+            final var lightmap = glCtx.ffp.currentTexCoords[1];
+            RENDER_BACKEND.vertexAttrib4f(Usage.SECONDARY_UV.getAttributeLocation(), lightmap.x, lightmap.y, lightmap.z, lightmap.w);
             glCtx.dirtyLightmapAttrib = false;
             if (glCtx.dirtyNormalAttrib) {
                 final var n = ShaderManager.getCurrentNormal();
@@ -890,20 +899,26 @@ public final class GLSMCurrentAttribs {
         }
 
     public static void setLightmapTextureCoords(int unit, float x, float y) {
-            if (unit == GL13.GL_TEXTURE1) {
-                final GLContextState glCtx = ctx();
-                glCtx.exitCapture.write(ExitStateCapture.LIGHTMAP);
-                if (glCtx.lastBrightnessX != x || glCtx.lastBrightnessY != y) glCtx.invalidateModelDrawInputs();
-                glCtx.lastBrightnessX = x;
-                glCtx.lastBrightnessY = y;
-                glCtx.dirtyLightmapAttrib = true;
-                if (GLSMHooks.LIGHTMAP_COORDS.hasListeners()) {
-                    GLSMHooks.lightmapCoordsEvent.x = x;
-                    GLSMHooks.lightmapCoordsEvent.y = y;
-                    GLSMHooks.LIGHTMAP_COORDS.post(GLSMHooks.lightmapCoordsEvent);
-                }
-            }
+        if (unit == GL13.GL_TEXTURE1) setLightmapCoords(x, y, 0.0f, 1.0f);
+    }
+
+    // Minecraft exposes only the packed lightmap's first two components. Legacy GL also
+    // reads back R and Q when a renderer saves and restores the current texture coordinates.
+    static void setLightmapCoords(float x, float y, float r, float q) {
+        final GLContextState glCtx = ctx();
+        glCtx.exitCapture.write(ExitStateCapture.LIGHTMAP);
+        final var coord = glCtx.ffp.currentTexCoords[1];
+        if (coord.x != x || coord.y != y || coord.z != r || coord.w != q) glCtx.invalidateModelDrawInputs();
+        coord.set(x, y, r, q);
+        glCtx.lastBrightnessX = x;
+        glCtx.lastBrightnessY = y;
+        glCtx.dirtyLightmapAttrib = true;
+        if (GLSMHooks.LIGHTMAP_COORDS.hasListeners()) {
+            GLSMHooks.lightmapCoordsEvent.x = x;
+            GLSMHooks.lightmapCoordsEvent.y = y;
+            GLSMHooks.LIGHTMAP_COORDS.post(GLSMHooks.lightmapCoordsEvent);
         }
+    }
 
     public static float getOverlayR() {
             return ctx().overlayR;

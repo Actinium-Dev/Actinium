@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.glsm.ffp;
 
 import com.gtnewhorizons.angelica.glsm.states.GenerationTrackedState;
+import org.joml.Vector4f;
 
 /**
  * Records the FFP uniform state successfully uploaded to one linked program.
@@ -26,8 +27,7 @@ final class ProgramUniformState extends GenerationTrackedState {
     private static final int LINE_STIPPLE = 13;
     private static final int WEATHER_PARAMS = 14;
 
-    private float lightmapX;
-    private float lightmapY;
+    private final Vector4f lightmap = new Vector4f();
     private float lineWidth;
     private int viewportX;
     private int viewportY;
@@ -127,13 +127,12 @@ final class ProgramUniformState extends GenerationTrackedState {
         markUploaded(CLIP_PLANE, generation);
     }
 
-    boolean needsLightmapUpload(float x, float y) {
-        return !isInitialized(LIGHTMAP) || lightmapX != x || lightmapY != y;
+    boolean needsLightmapUpload(Vector4f coord) {
+        return !isInitialized(LIGHTMAP) || !lightmap.equals(coord);
     }
 
-    void markLightmapUploaded(float x, float y) {
-        lightmapX = x;
-        lightmapY = y;
+    void markLightmapUploaded(Vector4f coord) {
+        lightmap.set(coord);
         markUploaded(LIGHTMAP, 0);
     }
 

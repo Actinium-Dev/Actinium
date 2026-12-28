@@ -89,7 +89,7 @@ final class ExitStateCapture {
             case COLOR -> a.color.sameAs(b.color);
             case NORMAL -> a.normal.equals(b.normal);
             case TEXCOORD -> a.texCoord.equals(b.texCoord);
-            case LIGHTMAP -> a.lightmapX == b.lightmapX && a.lightmapY == b.lightmapY;
+            case LIGHTMAP -> a.lightmap.equals(b.lightmap);
             case OVERLAY_COLOR -> a.overlayColor.equals(b.overlayColor);
             case BLEND_FUNC -> a.blend.sameAs(b.blend);
             case ALPHA_FUNC -> a.alpha.sameAs(b.alpha);
@@ -498,10 +498,7 @@ final class ExitStateCapture {
         }
         if (has(fields, NORMAL)) out.normal.set(context.ffp.currentNormal);
         if (has(fields, TEXCOORD)) out.texCoord.set(context.ffp.currentTexCoords[0]);
-        if (has(fields, LIGHTMAP)) {
-            out.lightmapX = context.lastBrightnessX;
-            out.lightmapY = context.lastBrightnessY;
-        }
+        if (has(fields, LIGHTMAP)) out.lightmap.set(context.ffp.currentTexCoords[1]);
         if (has(fields, SHADER_COLOR)) out.shaderColor.set(context.shaderColorR, context.shaderColorG, context.shaderColorB, context.shaderColorA);
         if (has(fields, OVERLAY_COLOR)) out.overlayColor.set(context.overlayR, context.overlayG, context.overlayB, context.overlayA);
         if (has(fields, BLEND_FUNC)) context.blendState.readEffective(out.blend);
@@ -564,7 +561,9 @@ final class ExitStateCapture {
         }
         if (has(fields, NORMAL)) GLSMCurrentAttribs.glNormal3f(in.normal.x, in.normal.y, in.normal.z);
         if (has(fields, TEXCOORD)) GLSMCurrentAttribs.glTexCoord4f(in.texCoord.x, in.texCoord.y, in.texCoord.z, in.texCoord.w);
-        if (has(fields, LIGHTMAP)) GLSMCurrentAttribs.setLightmapTextureCoords(GL13.GL_TEXTURE1, in.lightmapX, in.lightmapY);
+        if (has(fields, LIGHTMAP)) {
+            GLSMCurrentAttribs.setLightmapCoords(in.lightmap.x, in.lightmap.y, in.lightmap.z, in.lightmap.w);
+        }
         if (has(fields, SHADER_COLOR)) GLSMCurrentAttribs.setShaderColor(in.shaderColor.x, in.shaderColor.y, in.shaderColor.z, in.shaderColor.w);
         if (has(fields, OVERLAY_COLOR)) GLSMCurrentAttribs.setOverlayColor(in.overlayColor.x, in.overlayColor.y, in.overlayColor.z, in.overlayColor.w);
         if (has(fields, BLEND_FUNC)) GLSMBlend.tryBlendFuncSeparate(in.blend.getSrcRgb(), in.blend.getDstRgb(), in.blend.getSrcAlpha(), in.blend.getDstAlpha());

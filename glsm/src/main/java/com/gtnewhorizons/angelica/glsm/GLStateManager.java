@@ -3875,6 +3875,10 @@ public class GLStateManager {
 
             public static void setActiveTexture(int textureUnit) { GLSMTextures.setActiveTexture(textureUnit); }
 
+    public static void glMultiTexCoord4f(int target, float s, float t, float r, float q) {
+        GLSMCurrentAttribs.glMultiTexCoord4f(target, s, t, r, q);
+    }
+
     public static void glMultiTexCoord2f(int target, float s, float t) { GLSMCurrentAttribs.glMultiTexCoord2f(target, s, t); }
 
             public static void glMultiTexCoord2d(int target, double s, double t) { GLSMCurrentAttribs.glMultiTexCoord2d(target, s, t); }

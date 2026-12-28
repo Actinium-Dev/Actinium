@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm.ffp;
 
+import org.joml.Vector4f;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -60,10 +61,16 @@ class ProgramUniformStateTest {
     void tracksNonGenerationUniformValuesPerProgram() {
         ProgramUniformState state = new ProgramUniformState();
 
-        assertTrue(state.needsLightmapUpload(16.0F, 32.0F));
-        state.markLightmapUploaded(16.0F, 32.0F);
-        assertFalse(state.needsLightmapUpload(16.0F, 32.0F));
-        assertTrue(state.needsLightmapUpload(16.0F, 48.0F));
+        Vector4f lightmap = new Vector4f(16.0F, 32.0F, 0.0F, 1.0F);
+        assertTrue(state.needsLightmapUpload(lightmap));
+        state.markLightmapUploaded(lightmap);
+        assertFalse(state.needsLightmapUpload(lightmap));
+        assertTrue(state.needsLightmapUpload(new Vector4f(16.0F, 48.0F, 0.0F, 1.0F)));
+        lightmap.w = 0.5F;
+        assertTrue(state.needsLightmapUpload(lightmap));
+        state.markLightmapUploaded(lightmap);
+        lightmap.z = 0.75F;
+        assertTrue(state.needsLightmapUpload(lightmap));
 
         assertTrue(state.needsLineWidthUpload(2.0F));
         state.markLineWidthUploaded(2.0F);

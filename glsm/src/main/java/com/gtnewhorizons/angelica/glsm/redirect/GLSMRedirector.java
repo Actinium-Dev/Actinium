@@ -352,7 +352,8 @@ public class GLSMRedirector {
             .add("glClientActiveTexture")
             .add("glMultiTexCoord2f")
             .add("glMultiTexCoord2d")
-            .add("glMultiTexCoord2s");
+            .add("glMultiTexCoord2s")
+            .add("glMultiTexCoord4f");
         Map<String, String> gl14 = RedirectMap.newMap()
             .add("glBlendFuncSeparate", "tryBlendFuncSeparate")
             .add("glBlendColor")
@@ -979,6 +980,7 @@ public class GLSMRedirector {
             .add("glActiveTextureARB")
             .add("glClientActiveTextureARB", "glClientActiveTexture")
             .add("glMultiTexCoord2fARB", "glMultiTexCoord2f")
+            .add("glMultiTexCoord4fARB", "glMultiTexCoord4f")
         );
         METHOD_REDIRECTS.put(ARB_MULTI_BIND, RedirectMap.newMap()
             .add("glBindVertexBuffers")

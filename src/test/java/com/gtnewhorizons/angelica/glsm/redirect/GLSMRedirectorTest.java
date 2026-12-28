@@ -443,6 +443,12 @@ class GLSMRedirectorTest {
         }
     }
 
+    @Test
+    void redirectsCirculationTextureCoordinateRestores() {
+        assertRedirectedToGlsm("org/lwjgl/opengl/GL13", "glMultiTexCoord4f", "(IFFFF)V", "glMultiTexCoord4f");
+        assertRedirectedToGlsm("org/lwjgl/opengl/ARBMultitexture", "glMultiTexCoord4fARB", "(IFFFF)V", "glMultiTexCoord4f");
+    }
+
     @ParameterizedTest(name = "GL11.{0} matrix buffer aliases")
     @CsvSource({"glLoadMatrix", "glMultMatrix"})
     void redirectsLwjglMatrixBuffers(String method) {

@@ -186,7 +186,7 @@ public final class VertexShaderGenerator {
         }
 
         if (key.lightmapEnabled() && !key.hasVertexLightmap()) {
-            sb.append("uniform vec2 u_CurrentLightmapCoord;\n");
+            sb.append("uniform vec4 u_CurrentLightmapCoord;\n");
         }
 
         if (key.lightmapEnabled()) {
@@ -581,7 +581,7 @@ public final class VertexShaderGenerator {
             } else if (key.hasVertexLightmap()) {
                 sb.append("  v_TexCoord1 = u_LightmapTextureMatrix * a_TexCoord1;\n");
             } else {
-                sb.append("  v_TexCoord1 = u_LightmapTextureMatrix * vec4(u_CurrentLightmapCoord, 0.0, 1.0);\n");
+                sb.append("  v_TexCoord1 = u_LightmapTextureMatrix * u_CurrentLightmapCoord;\n");
             }
         }
         for (int i = 2; i < VertexKey.MAX_UNITS; i++) {

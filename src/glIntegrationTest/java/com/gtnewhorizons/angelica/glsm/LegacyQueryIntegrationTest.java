@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement.Usage;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -16,6 +17,7 @@ import java.nio.DoubleBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -327,6 +329,74 @@ class LegacyQueryIntegrationTest extends GLStateManagerIntegrationFixture {
             GLSMFog.glFogi(GL11.GL_FOG_MODE, previousFogMode);
             GLSMRasterizer.glShadeModel(previousShadeModel);
             GLSMDepthStencilAlpha.glAlphaFunc(previousAlphaFunction, previousAlphaReference);
+        }
+    }
+
+    @Test
+    void multiTextureRestoreUsesItsExplicitTargetAndKeepsAllFourComponents() {
+        final float[][] saved = new float[4][4];
+        for (int unit = 0; unit < saved.length; unit++) {
+            GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + unit);
+            GLSMQueries.glGetFloat(GL11.GL_CURRENT_TEXTURE_COORDS, saved[unit]);
+        }
+        try {
+            for (int unit = 0; unit < saved.length; unit++) {
+                GLStateManager.glMultiTexCoord4f(GL13.GL_TEXTURE0 + unit, 12 + unit, 48, 0.5f, 0.75f);
+            }
+            assertEquals(GL13.GL_TEXTURE3, GLSMQueries.glGetInteger(GL13.GL_ACTIVE_TEXTURE));
+            assertEquals(13, GLStateManager.getLastBrightnessX());
+            assertEquals(48, GLStateManager.getLastBrightnessY());
+            GLStateManager.flushDeferredVertexAttribs();
+            final FloatBuffer lightmap = BufferUtils.createFloatBuffer(4);
+            GL20.glGetVertexAttribfv(Usage.SECONDARY_UV.getAttributeLocation(), GL20.GL_CURRENT_VERTEX_ATTRIB, lightmap);
+            assertEquals(13, lightmap.get(0));
+            assertEquals(48, lightmap.get(1));
+            assertEquals(0.5f, lightmap.get(2));
+            assertEquals(0.75f, lightmap.get(3));
+            for (int unit = 0; unit < saved.length; unit++) {
+                GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + unit);
+                float[] result = new float[4];
+                GLSMQueries.glGetFloat(GL11.GL_CURRENT_TEXTURE_COORDS, result);
+                assertArrayEquals(new float[] {12 + unit, 48, 0.5f, 0.75f}, result);
+                GLStateManager.glMultiTexCoord2f(GL13.GL_TEXTURE0 + unit, 16, 32);
+                GLSMQueries.glGetFloat(GL11.GL_CURRENT_TEXTURE_COORDS, result);
+                assertArrayEquals(new float[] {16, 32, 0, 1}, result);
+            }
+            assertDriverAcceptedLastCalls();
+        } finally {
+            for (int unit = 0; unit < saved.length; unit++) {
+                float[] coord = saved[unit];
+                GLStateManager.glMultiTexCoord4f(GL13.GL_TEXTURE0 + unit, coord[0], coord[1], coord[2], coord[3]);
+            }
+            GLStateManager.flushDeferredVertexAttribs();
+        }
+    }
+
+    @Test
+    void multiTextureCurrentStateReplaysOutsideThePrimitive() {
+        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+        float[] saved = new float[4];
+        GLSMQueries.glGetFloat(GL11.GL_CURRENT_TEXTURE_COORDS, saved);
+        final int list = GLStateManager.glGenLists(1);
+        try {
+            for (int mode : new int[] {GL11.GL_COMPILE, GL11.GL_COMPILE_AND_EXECUTE}) {
+                GLStateManager.glMultiTexCoord2f(GL13.GL_TEXTURE0, 16, 32);
+                GLStateManager.glNewList(list, mode);
+                GLStateManager.glMultiTexCoord4f(GL13.GL_TEXTURE0, 3, 5, 7, 9);
+                GLStateManager.glEndList();
+                float[] result = new float[4];
+                GLSMQueries.glGetFloat(GL11.GL_CURRENT_TEXTURE_COORDS, result);
+                float[] recorded = {3, 5, 7, 9};
+                assertArrayEquals(mode == GL11.GL_COMPILE ? new float[] {16, 32, 0, 1} : recorded, result);
+                GLStateManager.glMultiTexCoord2f(GL13.GL_TEXTURE0, 1, 2);
+                GLStateManager.glCallList(list);
+                GLSMQueries.glGetFloat(GL11.GL_CURRENT_TEXTURE_COORDS, result);
+                assertArrayEquals(recorded, result);
+            }
+            assertDriverAcceptedLastCalls();
+        } finally {
+            GLStateManager.glDeleteLists(list, 1);
+            GLStateManager.glMultiTexCoord4f(GL13.GL_TEXTURE0, saved[0], saved[1], saved[2], saved[3]);
         }
     }
 

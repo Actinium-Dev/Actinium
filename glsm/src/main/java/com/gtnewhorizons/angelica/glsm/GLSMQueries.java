@@ -519,17 +519,10 @@ public final class GLSMQueries {
                 params.put(pos + 2, normal.z);
             }
             case GL11.GL_CURRENT_TEXTURE_COORDS -> {
-                // Legacy GL reports the coordinates of the active texture unit; unit 1 is the
-                // lightmap slot, whose per-vertex value lives in the brightness fields.
                 final GLContextState glCtx = ctx();
                 final int unit = glCtx.activeTextureUnit.getValue();
                 final int pos = params.position();
-                if (unit == 1) {
-                    params.put(pos, glCtx.lastBrightnessX);
-                    params.put(pos + 1, glCtx.lastBrightnessY);
-                    params.put(pos + 2, 0.0f);
-                    params.put(pos + 3, 1.0f);
-                } else if (unit >= 0 && unit < glCtx.ffp.currentTexCoords.length) {
+                if (unit >= 0 && unit < glCtx.ffp.currentTexCoords.length) {
                     final Vector4f tc = glCtx.ffp.currentTexCoords[unit];
                     params.put(pos, tc.x);
                     params.put(pos + 1, tc.y);

@@ -82,6 +82,26 @@ class GLSM_ExitState_GLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void replayRestoresProjectiveLightmapEvenWhenBrightnessIsUnchanged() {
+        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE1);
+        GLSMCurrentAttribs.setLightmapTextureCoords(GL13.GL_TEXTURE1, 16, 32);
+        final ExitState state = new ExitState();
+        GLStateManager.beginExitCapture(state);
+        GLStateManager.glMultiTexCoord4f(GL13.GL_TEXTURE1, 16, 32, 0.25F, 0.5F);
+        assertTrue(GLStateManager.finishExitCapture(state));
+
+        GLSMCurrentAttribs.setLightmapTextureCoords(GL13.GL_TEXTURE1, 16, 32);
+        assertTrue(GLStateManager.canApplyExitState(state));
+        GLStateManager.applyExitState(state);
+        final float[] coord = new float[4];
+        GLSMQueries.glGetFloat(GL11.GL_CURRENT_TEXTURE_COORDS, coord);
+        assertEquals(16, coord[0]);
+        assertEquals(32, coord[1]);
+        assertEquals(0.25F, coord[2]);
+        assertEquals(0.5F, coord[3]);
+    }
+
+    @Test
     void unchangedWritesStillApplyAndLeaveOtherPolygonStateAlone() {
         final ExitState state = new ExitState();
         GLStateManager.beginExitCapture(state);
