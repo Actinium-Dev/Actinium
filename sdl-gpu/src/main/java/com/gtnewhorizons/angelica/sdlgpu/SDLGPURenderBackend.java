@@ -1490,7 +1490,11 @@ public class SDLGPURenderBackend extends RenderBackend {
             final int coverage = attachmentClear.coverage(st, target);
             if (coverage == AttachmentClear.EMPTY) return;
             final boolean partial = coverage == AttachmentClear.PARTIAL || colorPartial || (wantStencil && (st.pipeline.stencilWriteMask & 0xFF) != 0xFF);
-            if (partial && !(wantColor && attachmentClear.hasIntegerColorTarget(target)) && clearPartial(st, fbo, target, wantColor, wantDepth, wantStencil)) {
+            // A floating-point load operation rounds INT_MAX and UINT_MAX to the next power of two.
+            final boolean needsIntegerOutput = wantColor && !device.isVulkan()
+                && (st.clearR >= 0x1p31f || st.clearG >= 0x1p31f || st.clearB >= 0x1p31f || st.clearA >= 0x1p31f)
+                && attachmentClear.hasIntegerColorTarget(target);
+            if ((partial || needsIntegerOutput) && clearPartial(st, fbo, target, wantColor, wantDepth, wantStencil)) {
                 return;
             }
         }
@@ -1533,12 +1537,22 @@ public class SDLGPURenderBackend extends RenderBackend {
                 if (db < 0 || db >= ContextState.MAX_COLOR_ATTACHMENTS) continue;
                 final long tex = fbo.colorTextures[db];
                 if (tex == 0) continue;
-                final float alpha = fbo.hasImplicitAlpha(db) ? 1.0f : st.clearA;
+                float red = st.clearR, green = st.clearG, blue = st.clearB;
+                float alpha = fbo.hasImplicitAlpha(db) ? 1.0f : st.clearA;
+                int format = fbo.colorFormats[db];
+                if (PixelOps.isSdlFormatInteger(format)) {
+                    // SDL writes VkClearColorValue through float32 even for integer attachments.
+                    boolean unsigned = PixelOps.isSdlFormatUnsignedInteger(format);
+                    red = integerClearColor(red, unsigned);
+                    green = integerClearColor(green, unsigned);
+                    blue = integerClearColor(blue, unsigned);
+                    alpha = integerClearColor(alpha, unsigned);
+                }
                 if (fbo.colorLevels[db] != 0) {
-                    fboClearTracker.clearColorLevel(tex, fbo.colorLevels[db], st.clearR, st.clearG, st.clearB, alpha);
+                    fboClearTracker.clearColorLevel(tex, fbo.colorLevels[db], red, green, blue, alpha);
                     continue;
                 }
-                FBOClearTracker.recordPendingColorClear(st, tex, st.clearR, st.clearG, st.clearB, alpha);
+                FBOClearTracker.recordPendingColorClear(st, tex, red, green, blue, alpha);
                 if (passActive && tex == activeColor) affectsActivePass = true;
             }
         }
@@ -1569,6 +1583,12 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (affectsActivePass) {
             frameManager.endRenderPassIfActive(FrameManager.PASS_END_CLEAR);
         }
+    }
+
+    private float integerClearColor(float value, boolean unsigned) {
+        int component = unsigned ? unsignedClearValue(value) : (int) value;
+        if (device.isVulkan()) return Float.intBitsToFloat(component);
+        return unsigned ? Integer.toUnsignedLong(component) : component;
     }
 
     private boolean pendingCapturesUseCleared(FboState fbo, boolean color, boolean depthStencil) {

@@ -556,6 +556,17 @@ public abstract class RenderBackend {
     public abstract void clearDepth(double depth);
     public abstract void clearStencil(int s);
     public abstract void clear(int mask);
+
+    /** Clear the current color targets. Backends with typed attachments may infer their types from the bound framebuffer. */
+    public void clearColorBuffers(int[] types, float red, float green, float blue, float alpha) {
+        clearColor(red, green, blue, alpha);
+        clear(GL11.GL_COLOR_BUFFER_BIT);
+    }
+
+    public static int unsignedClearValue(float value) {
+        return (int) Math.min(Math.max((long) value, 0L), 0xffffffffL);
+    }
+
     public abstract void lineWidth(float width);
     public abstract void pointSize(float size);
     public abstract void logicOp(int opcode);

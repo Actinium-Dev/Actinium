@@ -325,6 +325,20 @@ public final class Lwjgl2GLRenderBackend extends RenderBackend {
     }
 
     @Override
+    public void clearColorBuffers(int[] types, float red, float green, float blue, float alpha) {
+        try (var stack = MemoryStack.stackPush()) {
+            for (int slot = 0; slot < types.length; slot++) {
+                switch (types[slot]) {
+                    case GL11.GL_INT -> GL30.glClearBuffer(GL11.GL_COLOR, slot, stack.ints((int) red, (int) green, (int) blue, (int) alpha));
+                    case GL11.GL_UNSIGNED_INT -> GL30.glClearBufferu(GL11.GL_COLOR, slot, stack.ints(
+                        unsignedClearValue(red), unsignedClearValue(green), unsignedClearValue(blue), unsignedClearValue(alpha)));
+                    default -> GL30.glClearBuffer(GL11.GL_COLOR, slot, stack.floats(red, green, blue, alpha));
+                }
+            }
+        }
+    }
+
+    @Override
     public void clear(int mask) {
         GL11.glClear(mask);
     }

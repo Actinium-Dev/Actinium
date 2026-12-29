@@ -208,13 +208,14 @@ public class RenderTargets {
             framebuffer.bind();
             GLSMRasterizer.disableScissorTest();
             GLSMBlend.glColorMask(true, true, true, true);
+            int type = target.getInternalFormat().getClearType();
+            int[] types = type == GL11.GL_FLOAT ? null : new int[]{type, type};
             if (color == null) {
                 var fog = GLStateManager.getFogColor();
-                GLSMBlend.glClearColor((float) fog.x, (float) fog.y, (float) fog.z, 1.0F);
+                GLSMFramebuffer.clearColorBuffers(types, (float) fog.x, (float) fog.y, (float) fog.z, 1.0F);
             } else {
-                GLSMBlend.glClearColor(color.x, color.y, color.z, color.w);
+                GLSMFramebuffer.clearColorBuffers(types, color.x, color.y, color.z, color.w);
             }
-            GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT);
         } finally {
             GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, draw);
             GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);

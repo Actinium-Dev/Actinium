@@ -17,15 +17,15 @@ import org.joml.Vector4f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.function.IntFunction;
 
 public class ClearPassCreator {
 	public static ImmutableList<ClearPass> createClearPasses(RenderTargets renderTargets, boolean fullClear,
 															 PackRenderTargetDirectives renderTargetDirectives) {
 		final int maxDrawBuffers = GLSMQueries.glGetInteger(GL20.GL_MAX_DRAW_BUFFERS);
-
-		// Sort buffers by their clear color so we can group up glClear calls.
         Map<Vector2i, Map<ClearPassInformation, IntList>> clearByColor = new Object2ObjectOpenHashMap<>();
 
         for (var iterator = FastutilIterators.fastIterator(renderTargetDirectives.getRenderTargetSettings()); iterator.hasNext(); ) {
@@ -47,9 +47,6 @@ public class ClearPassCreator {
 				int startIndex = 0;
 
 				while (startIndex < buffers.size()) {
-					// clear up to the maximum number of draw buffers per each clear pass.
-					// This allows us to handle having more than 8 buffers with the same clear color on systems with
-					// a max draw buffers of 8 (ie, most systems).
 					int[] clearBuffers = new int[Math.min(buffers.size() - startIndex, maxDrawBuffers)];
 
 					for (int i = 0; i < clearBuffers.length; i++) {
@@ -57,11 +54,11 @@ public class ClearPassCreator {
 						startIndex++;
 					}
 
-					// No need to clear the depth buffer, since we're using Minecraft's depth buffer.
+					int[] types = clearTypes(clearBuffers, renderTargets::get);
 					clearPasses.add(new ClearPass(clearInfo.getColor(), clearInfo::getWidth, clearInfo::getHeight,
-						renderTargets.createClearFramebuffer(true, clearBuffers), GL11.GL_COLOR_BUFFER_BIT));
-                    clearPasses.add(new ClearPass(clearInfo.getColor(), clearInfo::getWidth, clearInfo::getHeight,
-						renderTargets.createClearFramebuffer(false, clearBuffers), GL11.GL_COLOR_BUFFER_BIT));
+						renderTargets.createClearFramebuffer(true, clearBuffers), types));
+					clearPasses.add(new ClearPass(clearInfo.getColor(), clearInfo::getWidth, clearInfo::getHeight,
+						renderTargets.createClearFramebuffer(false, clearBuffers), types));
 				}
 			});
 		});
@@ -72,12 +69,9 @@ public class ClearPassCreator {
 	public static ImmutableList<ClearPass> createShadowClearPasses(ShadowRenderTargets renderTargets, boolean fullClear,
 																   PackShadowDirectives renderTargetDirectives) {
 		final int maxDrawBuffers = GLSMQueries.glGetInteger(GL20.GL_MAX_DRAW_BUFFERS);
-
-		// Sort buffers by their clear color so we can group up glClear calls.
         Map<Vector4f, IntList> clearByColor = new Object2ObjectOpenHashMap<>();
 
 		for (int i = 0; i < Math.min(renderTargetDirectives.getColorSamplingSettings().size(), renderTargets.getNumColorTextures()); i++) {
-			// unboxed
 			PackShadowDirectives.SamplingSettings settings = renderTargetDirectives.getColorSamplingSettings().get(i);
 
 			if (fullClear || settings.getClear()) {
@@ -88,14 +82,10 @@ public class ClearPassCreator {
 
         List<ClearPass> clearPasses = new ObjectArrayList<>();
 
-
 		clearByColor.forEach((clearColor, buffers) -> {
 			int startIndex = 0;
 
 			while (startIndex < buffers.size()) {
-				// clear up to the maximum number of draw buffers per each clear pass.
-				// This allows us to handle having more than 8 buffers with the same clear color on systems with
-				// a max draw buffers of 8 (ie, most systems).
 				int[] clearBuffers = new int[Math.min(buffers.size() - startIndex, maxDrawBuffers)];
 
 				for (int i = 0; i < clearBuffers.length; i++) {
@@ -103,15 +93,29 @@ public class ClearPassCreator {
 					startIndex++;
 				}
 
-				// No need to clear the depth buffer, since we're using Minecraft's depth buffer.
+				int[] types = clearTypes(clearBuffers, renderTargets::getOrCreate);
 				clearPasses.add(new ClearPass(clearColor, renderTargets::getResolution, renderTargets::getResolution,
-					renderTargets.createFramebufferWritingToAlt(clearBuffers), GL11.GL_COLOR_BUFFER_BIT));
+					renderTargets.createFramebufferWritingToAlt(clearBuffers), types));
 
 				clearPasses.add(new ClearPass(clearColor, renderTargets::getResolution, renderTargets::getResolution,
-					renderTargets.createFramebufferWritingToMain(clearBuffers), GL11.GL_COLOR_BUFFER_BIT));
+					renderTargets.createFramebufferWritingToMain(clearBuffers), types));
 			}
 		});
 
 		return ImmutableList.copyOf(clearPasses);
+	}
+
+	private static int[] clearTypes(int[] buffers, IntFunction<RenderTarget> targets) {
+		int[] types = null;
+		for (int slot = 0; slot < buffers.length; slot++) {
+			int type = targets.apply(buffers[slot]).getInternalFormat().getClearType();
+			if (type == GL11.GL_FLOAT) continue;
+			if (types == null) {
+				types = new int[buffers.length];
+				Arrays.fill(types, GL11.GL_FLOAT);
+			}
+			types[slot] = type;
+		}
+		return types;
 	}
 }
