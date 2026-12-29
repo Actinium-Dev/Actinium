@@ -6,6 +6,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
@@ -28,6 +29,7 @@ import net.coderbot.iris.shaderpack.ProgramSet;
 import net.coderbot.iris.shaderpack.ShaderPack;
 import net.coderbot.iris.shaderpack.ShaderProperties;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
+import org.joml.Vector4f;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,6 +43,8 @@ import org.lwjgl.opengl.GL30;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockMakers;
 
+import java.util.HashSet;
+import java.util.Set;
 import java.util.function.IntSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -77,6 +81,7 @@ class RenderTargetsAllocationGLTest extends GLStateManagerIntegrationFixture {
         var programs = new ProgramSet(AbsolutePackPath.fromAbsolutePath("/"), path -> switch (path.getPathString()) {
             case "/composite.vsh" -> "void main() {}";
             case "/composite.fsh" -> """
+                const int colortex5Format = RGBA8;
                 const int colortex31Format = RGBA16F;
                 const bool colortex31Clear = false;
                 const bool colortex17Clear = false;
@@ -164,6 +169,158 @@ class RenderTargetsAllocationGLTest extends GLStateManagerIntegrationFixture {
         var pixel = BufferUtils.createFloatBuffer(4);
         GLSMFramebuffer.glReadPixels(0, 0, 1, 1, GL11.GL_RGBA, GL11.GL_FLOAT, pixel);
         return pixel.get(0);
+    }
+
+    @Test
+    void samplingAndDrawingUseLessColorStorageAndFewerClearsThanEagerAllocation() {
+        int program = ProgramBuilder.compileGraphics("target_allocation", null, """
+            #version 150
+            void main() {
+                vec2 corner = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+                gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
+            }
+            """, null, null, null, """
+            #version 150
+            uniform sampler2D colortex0, gaux1;
+            out vec4 result;
+            void main() {
+                result = (texture(colortex0, vec2(0.5)) + 1.0 - texture(gaux1, vec2(0.5))) * 0.5;
+            }
+            """, GLSMPrograms::glShaderSource, ProgramCreator::bindDefaultAttributes);
+        int vao = GLSMVertexInput.glGenVertexArrays();
+        try {
+            GLSMPrograms.glUseProgram(program);
+            GLSMVertexInput.glBindVertexArray(vao);
+            // Actinium 44661ae04 allocated colortex0 through colortex15 when loading the pack.
+            var eager = measureLayout(program, 16);
+            var onDemand = measureLayout(program, 0);
+            onDemand.initial.assertSmallerThan(eager.initial);
+            onDemand.resized.assertSmallerThan(eager.resized);
+        } finally {
+            GLSMVertexInput.glBindVertexArray(0);
+            GLSMVertexInput.glDeleteVertexArrays(vao);
+            GLSMPrograms.glUseProgram(0);
+            GLSMPrograms.glDeleteProgram(program);
+        }
+    }
+
+    private record Layout(Usage initial, Usage resized) {}
+
+    private record Usage(Set<Integer> textures, long texels, long bytes, int fullClears, int frameClears) {
+        void assertSmallerThan(Usage eager) {
+            assertTrue(textures.size() < eager.textures.size());
+            assertTrue(texels < eager.texels);
+            assertTrue(bytes < eager.bytes);
+            assertTrue(fullClears < eager.fullClears);
+            assertTrue(frameClears < eager.frameClears);
+        }
+    }
+
+    private Layout measureLayout(int program, int preallocate) {
+        int width = 1280;
+        int height = 720;
+        String strategy = preallocate == 0 ? "onDemand" : "eager" + preallocate;
+        var scene = new DepthTexture(width, height, DepthBufferFormat.DEPTH24);
+        var buffers = new RenderTargets(scene, width, height, scene.getTextureId(), 0, DepthBufferFormat.DEPTH24, directives);
+        Layout layout;
+        try {
+            for (int index = 0; index < preallocate; index++) buffers.getOrCreate(index);
+            var builder = ProgramSamplers.builder(program, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
+            IrisSamplers.addRenderTargetSamplers(builder, () -> IntSets.EMPTY_SET, buffers, true, null);
+            var samplers = builder.build();
+            var output = buffers.createColorFramebuffer(IntSets.singleton(2), new int[]{2});
+            var initial = drawAndMeasure(strategy, buffers, output, samplers);
+            var active = Set.of(boundTexture(program, "colortex0"), boundTexture(program, "gaux1"), output.getColorAttachment(0));
+            assertTrue(initial.textures.containsAll(active));
+            assertEquals(Math.max(preallocate, active.size()), buffers.getAllocatedCount());
+
+            scene.resize(width / 2, height / 2, DepthBufferFormat.DEPTH24);
+            assertTrue(buffers.resizeIfNeeded(1, scene.getTextureId(), width / 2, height / 2, DepthBufferFormat.DEPTH24, directives));
+            var resized = drawAndMeasure(strategy, buffers, output, samplers);
+            assertEquals(initial.textures, resized.textures);
+            assertTrue(resized.bytes < initial.bytes);
+            layout = new Layout(initial, resized);
+        } finally {
+            ProgramSamplers.clearActiveSamplers();
+            GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+            buffers.destroy();
+            scene.destroy();
+        }
+
+        // The next texture allocation flushes GLSM's deferred deletes before binding a new name.
+        int next = GLSMTextures.glGenTextures();
+        try {
+            for (int texture : layout.resized.textures) assertFalse(GL11.glIsTexture(texture));
+            System.out.printf("[IrisRenderTargets] strategy=%s reusedOnResize=%d releasedOnSwitch=%d%n",
+                strategy, layout.initial.textures.size(), layout.resized.textures.size());
+        } finally {
+            GLSMTextures.glDeleteTextures(next);
+        }
+        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        return layout;
+    }
+
+    private Usage drawAndMeasure(String strategy, RenderTargets buffers, GlFramebuffer output, ProgramSamplers samplers) {
+        var textures = new HashSet<Integer>();
+        for (int index = 0; index < buffers.getRenderTargetCount(); index++) {
+            var target = buffers.get(index);
+            if (target == null) continue;
+            assertTrue(textures.add(target.getMainTexture()));
+            assertTrue(textures.add(target.getAltTexture()));
+        }
+        assertEquals(buffers.getAllocatedCount() * 2, textures.size());
+        long texels = 0;
+        long bytes = 0;
+        for (int texture : textures) {
+            assertTrue(GL11.glIsTexture(texture));
+            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, texture);
+            assertEquals(GL11.GL_RGBA8, levelParameter(GL11.GL_TEXTURE_INTERNAL_FORMAT));
+            int width = levelParameter(GL11.GL_TEXTURE_WIDTH);
+            int height = levelParameter(GL11.GL_TEXTURE_HEIGHT);
+            assertEquals(buffers.getCurrentWidth(), width);
+            assertEquals(buffers.getCurrentHeight(), height);
+            int bits = levelParameter(GL11.GL_TEXTURE_RED_SIZE) + levelParameter(GL11.GL_TEXTURE_GREEN_SIZE)
+                + levelParameter(GL11.GL_TEXTURE_BLUE_SIZE) + levelParameter(GL11.GL_TEXTURE_ALPHA_SIZE);
+            texels += (long) width * height;
+            bytes += (long) width * height * bits / Byte.SIZE;
+        }
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+        int fullClears = executeClears(buffers, true, textures);
+        buffers.onFullClear();
+        int frameClears = executeClears(buffers, false, textures);
+        output.bind();
+        samplers.update();
+        GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+        assertEquals(0.75f, readRed(output), 0.005f);
+        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        System.out.printf("[IrisRenderTargets] driver=%s strategy=%s world=%dx%d format=RGBA8 maxDrawBuffers=%d "
+                + "textures=%d level0Texels=%d level0Bytes=%d fullClearPasses=%d frameClearPasses=%d%n",
+            GL11.glGetString(GL11.GL_RENDERER), strategy, buffers.getCurrentWidth(), buffers.getCurrentHeight(),
+            GL11.glGetInteger(GL20.GL_MAX_DRAW_BUFFERS), textures.size(), texels, bytes, fullClears, frameClears);
+        return new Usage(textures, texels, bytes, fullClears, frameClears);
+    }
+
+    private static int levelParameter(int parameter) {
+        return GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, parameter);
+    }
+
+    private int executeClears(RenderTargets buffers, boolean full, Set<Integer> textures) {
+        var passes = ClearPassCreator.createClearPasses(buffers, full, directives.getRenderTargetDirectives());
+        var cleared = new HashSet<Integer>();
+        int limit = GL11.glGetInteger(GL20.GL_MAX_DRAW_BUFFERS);
+        for (var pass : passes) {
+            pass.execute(new Vector4f(0.5f, 0, 0, 1));
+            for (int slot = 0; slot < limit; slot++) {
+                int attachment = GL11.glGetInteger(GL20.GL_DRAW_BUFFER0 + slot);
+                if (attachment == GL11.GL_NONE) break;
+                assertTrue(cleared.add(GL30.glGetFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER,
+                    attachment, GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME)));
+            }
+            buffers.destroyFramebuffer(pass.getFramebuffer());
+        }
+        assertEquals(textures, cleared);
+        return passes.size();
     }
 
     @Test
