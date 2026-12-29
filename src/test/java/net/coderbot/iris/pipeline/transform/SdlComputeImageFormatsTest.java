@@ -59,12 +59,13 @@ class SdlComputeImageFormatsTest {
             layout(binding = 4) layout(rgba8) writeonly uniform image2D colorimg4;
             layout(binding = 5) writeonly uniform uimage2D colorimg5;
             writeonly uniform uimage2D colorimg6;
+            writeonly uniform uimage2D colorimg7;
             void main() {}
             """;
         String transformed = patchCompute(source, Map.of(
             "colorimg0", RGBA16F, "colorimg1", InternalTextureFormat.R32F, "colorimg2", RGBA16F,
             "colorimg4", RGBA16F, "colorimg5", InternalTextureFormat.R32UI, "colorimg6", RGBA16F,
-            "colorimg9", InternalTextureFormat.RGB9_E5
+            "colorimg7", InternalTextureFormat.RGB10_A2UI, "colorimg9", InternalTextureFormat.RGB9_E5
         ));
 
         assertEquals(Map.of(
@@ -75,7 +76,8 @@ class SdlComputeImageFormatsTest {
             "colorimg2", List.of("binding=3", "rgba32f", "writeonly", "uniform"),
             "colorimg4", List.of("binding=4", "rgba8", "writeonly", "uniform"),
             "colorimg5", List.of("r32ui", "binding=5", "writeonly", "uniform"),
-            "colorimg6", List.of("writeonly", "uniform")
+            "colorimg6", List.of("writeonly", "uniform"),
+            "colorimg7", List.of("rgb10_a2ui", "writeonly", "uniform")
         ), imageDeclarations(transformed));
     }
 

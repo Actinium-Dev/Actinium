@@ -28,6 +28,7 @@ public final class FboState {
 
     public int[] cachedColorFormats;
     public int opaqueDrawSlots;
+    public int rgb10A2uiDrawSlots;
     public boolean cachedFormatsDirty = true;
 
     public long primaryTarget;

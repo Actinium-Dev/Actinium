@@ -36,6 +36,7 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
+import org.lwjgl.opengl.GL33;
 import org.lwjgl.sdl.SDLError;
 import org.lwjgl.sdl.SDLProperties;
 import org.lwjgl.sdl.SDL_GPUBlitInfo;
@@ -3208,7 +3209,8 @@ public final class ResourceManager {
             case GL30.GL_RG16UI -> SDL_GPU_TEXTUREFORMAT_R16G16_UINT;
             case GL30.GL_RG32UI -> SDL_GPU_TEXTUREFORMAT_R32G32_UINT;
             case GL30.GL_RGBA8UI -> SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UINT;
-            case GL30.GL_RGBA16UI -> SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UINT;
+            // SDL exposes RGB10_A2 only as UNORM. Preserve integer sampling and clamp at the write sites.
+            case GL30.GL_RGBA16UI, GL33.GL_RGB10_A2UI -> SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UINT;
             case GL30.GL_RGBA32UI -> SDL_GPU_TEXTUREFORMAT_R32G32B32A32_UINT;
             case GL30.GL_R8I -> SDL_GPU_TEXTUREFORMAT_R8_INT;
             case GL30.GL_R16I -> SDL_GPU_TEXTUREFORMAT_R16_INT;

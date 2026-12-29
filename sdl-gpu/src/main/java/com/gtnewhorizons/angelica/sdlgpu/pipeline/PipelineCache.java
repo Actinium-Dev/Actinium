@@ -201,16 +201,18 @@ public final class PipelineCache {
 
     private int[] colorTargetFormats;
     private int opaqueDrawSlots;
+    private int rgb10A2uiDrawSlots;
     public int depthTargetFormat;
     public boolean hasDepthTarget;
 
     public void setColorTargetFormats(int[] formats) {
-        setColorTargetFormats(formats, 0);
+        setColorTargetFormats(formats, 0, 0);
     }
 
-    public void setColorTargetFormats(int[] formats, int opaqueDrawSlots) {
+    public void setColorTargetFormats(int[] formats, int opaqueDrawSlots, int rgb10A2uiDrawSlots) {
         this.colorTargetFormats = formats;
         this.opaqueDrawSlots = opaqueDrawSlots;
+        this.rgb10A2uiDrawSlots = rgb10A2uiDrawSlots;
     }
 
     private int[] colorTargetFormats() {
@@ -505,7 +507,7 @@ public final class PipelineCache {
         h = Hashing.fmix64(h, Hashing.packHiLo(stencilCompareMask, stencilWriteMask));
         h = Hashing.fmix64(h, Hashing.packHiLo(getEffectiveCullMode(), effectiveFrontFace()));
         h = Hashing.fmix64(h, fillMode);
-        h = Hashing.fmix64(h, opaqueDrawSlots);
+        h = Hashing.fmix64(h, Hashing.packHiLo(rgb10A2uiDrawSlots, opaqueDrawSlots));
         if (effectiveDepthBiasEnabled()) {
             h = Hashing.fmix64(h, Hashing.packHiLo(Float.floatToRawIntBits(depthBiasConstant), Float.floatToRawIntBits(depthBiasSlopeFactor)));
             h = Hashing.fmix64(h, Float.floatToRawIntBits(depthBiasClamp));
@@ -685,9 +687,11 @@ public final class PipelineCache {
                     .vertex_attributes(vi.attrs());
             }
 
+            final long fragment = rgb10A2uiDrawSlots == 0 ? fragmentShader
+                : store.packedOutputResolver().resolve(programId, cs.boundProgramObj, rgb10A2uiDrawSlots);
             final SDL_GPUGraphicsPipelineCreateInfo ci = SDL_GPUGraphicsPipelineCreateInfo.calloc(stack)
                 .vertex_shader(vi.vertexShaderOverride() != 0L ? vi.vertexShaderOverride() : vertexShader)
-                .fragment_shader(fragmentShader)
+                .fragment_shader(fragment)
                 .primitive_type(primitiveType)
                 .rasterizer_state(rasterizer)
                 .multisample_state(multisample)

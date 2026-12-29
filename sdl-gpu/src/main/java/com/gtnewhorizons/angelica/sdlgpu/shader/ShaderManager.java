@@ -821,10 +821,12 @@ public final class ShaderManager {
     private long createComputePipeline(ByteBuffer module, ComputeBindingMap bindings, boolean workgroupCount, int readers, int writers) {
         final int[] localSize = SpirvPatcher.parseLocalSize(module);
         int integerSamplers = IntegerSampledImages.bindings(module);
-        ByteBuffer split = IntegerSampledImages.split(module, integerSamplers, 0,
-            bindings.samplerNames().length + bindings.roStorageTextureNames().length);
+        final ByteBuffer images = PackedStorageImages.lower(module, bindings.rwStorageTextureFormats());
+        ByteBuffer split = images;
         CrossCompiled cc = null;
         try (var stack = stackPush()) {
+            split = IntegerSampledImages.split(images, integerSamplers, 0,
+                bindings.samplerNames().length + bindings.roStorageTextureNames().length);
             cc = crossCompile(split, GL43.GL_COMPUTE_SHADER, false);
             final SDL_GPUComputePipelineCreateInfo ci = SDL_GPUComputePipelineCreateInfo.calloc(stack)
                 .code(cc.code())
@@ -840,7 +842,8 @@ public final class ShaderManager {
             return SDL_CreateGPUComputePipeline(device.getDevice(), ci);
         } finally {
             if (cc != null && cc.ownsCode()) memFree(cc.code());
-            if (split != module) memFree(split);
+            if (split != images) memFree(split);
+            if (images != module) memFree(images);
         }
 
     }
@@ -948,23 +951,35 @@ public final class ShaderManager {
     }
 
     public LogicOpVariant getOrBuildLogicOpVariant(int program, ProgramObject prog, long key) {
+        return fragmentVariant(program, prog, key, 0);
+    }
+
+    public long packedOutputShader(int program, ProgramObject prog, int slots) {
+        // Logic operations occupy the low 36 bits, with zero reserved for an unmodified output.
+        return fragmentVariant(program, prog, 0L, slots).sdlShader;
+    }
+
+    private LogicOpVariant fragmentVariant(int program, ProgramObject prog, long logicOp, int packedSlots) {
         if (prog == null || !prog.linked || prog.fragmentSource.isEmpty()) {
-            throw new IllegalStateException("glLogicOp variant: program " + program + " is not a linked graphics program");
+            throw new IllegalStateException("Fragment variant: program " + program + " is not a linked graphics program");
         }
-        final LogicOpVariant hit = prog.logicOpVariants.get(key);
+        final long key = logicOp | (long) packedSlots << (4 + 4 * LogicOpLowering.MAX_LOCATIONS);
+        final LogicOpVariant hit = prog.fragmentVariants.get(key);
         if (hit != null) return hit;
-        final LogicOpVariant built = buildLogicOpVariant(program, prog, key);
-        prog.logicOpVariants.put(key, built);
+        final LogicOpVariant built = buildFragmentVariant(program, prog, key, packedSlots);
+        prog.fragmentVariants.put(key, built);
         return built;
     }
 
-    private LogicOpVariant buildLogicOpVariant(int program, ProgramObject prog, long key) {
-        final String preprocessed = SpirvCompiler.preprocess(prog.fragmentSource, Shaderc.shaderc_fragment_shader, "logicop" + program, TRANSFORM_OPTIONS.compileOptions());
-        if (preprocessed == null) throw new IllegalStateException("glLogicOp variant: program " + program + " fragment preprocessing failed");
-        final String src = LogicOpLowering.lower(preprocessed, key, program);
+    private LogicOpVariant buildFragmentVariant(int program, ProgramObject prog, long key, int packedSlots) {
+        final String label = (packedSlots == 0 ? "logicop" : "rgb10_a2ui") + program;
+        final String preprocessed = SpirvCompiler.preprocess(prog.fragmentSource, Shaderc.shaderc_fragment_shader, label, TRANSFORM_OPTIONS.compileOptions());
+        if (preprocessed == null) throw new IllegalStateException("Fragment variant: program " + program + " fragment preprocessing failed");
+        final String src = packedSlots == 0 ? LogicOpLowering.lower(preprocessed, key, program)
+            : LogicOpLowering.clampPackedOutputs(preprocessed, prog.fragment.reflection.outputs(), packedSlots);
         if (SystemProperties.dumpShaders()) dumpLogicOpSource(program, key, src);
-        final SpirvCompiler.Result r = SpirvCompiler.compile(src, Shaderc.shaderc_fragment_shader, "logicop" + program, TRANSFORM_OPTIONS.compileOptions());
-        if (r.spirv() == null) throw new IllegalStateException("glLogicOp variant: program " + program + " failed to compile: " + r.error());
+        final SpirvCompiler.Result r = SpirvCompiler.compile(src, Shaderc.shaderc_fragment_shader, label, TRANSFORM_OPTIONS.compileOptions());
+        if (r.spirv() == null) throw new IllegalStateException("Fragment variant: program " + program + " failed to compile: " + r.error());
         try {
             final GraphicsBindingMap bindingMap = remapSpirvForSDLGPU(r.spirv(), GL20.GL_FRAGMENT_SHADER);
             final StageReflection refl = reflectStage(r.spirv(), false);
@@ -973,13 +988,13 @@ public final class ShaderManager {
             if (counts.numUBOs() != base.numUBOs() || counts.numStorageBuffers() != base.numStorageBuffers() || counts.numStorageTextures() != base.numStorageTextures()
                     || !Arrays.equals(bindingMap.roStorageTextureGlSlots(), prog.fragmentGraphicsBindingMap.roStorageTextureGlSlots())
                     || !Arrays.equals(bindingMap.roSsboGlSlots(), prog.fragmentGraphicsBindingMap.roSsboGlSlots())) {
-                throw new IllegalStateException("glLogicOp variant: program " + program + " variant resources " + counts + " differ from base " + base);
+                throw new IllegalStateException("Fragment variant: program " + program + " variant resources " + counts + " differ from base " + base);
             }
             final List<String> names = refl.samplerNames();
             final List<String> baseNames = prog.fragmentSamplerNames;
             final int extra = names.size() - baseNames.size();
-            if (extra < 0 || !names.subList(0, baseNames.size()).equals(baseNames)) {
-                throw new IllegalStateException("glLogicOp variant: program " + program + " sampler order " + names + " does not extend base " + baseNames);
+            if (extra < 0 || (packedSlots != 0 && extra != 0) || !names.subList(0, baseNames.size()).equals(baseNames)) {
+                throw new IllegalStateException("Fragment variant: program " + program + " sampler order " + names + " does not extend base " + baseNames);
             }
             final byte[] dstLocation = new byte[extra];
             int prev = -1;
@@ -997,7 +1012,7 @@ public final class ShaderManager {
             }
             SpirvPatcher.applyVaryingMatch(r.spirv(), ProgramLinker.lastPreRasterStage(prog).reflection, refl);
             final long shader = createSDLShader(r.spirv(), prog.advancedD3DTextures, SDL_GPU_SHADERSTAGE_FRAGMENT, counts.numSamplers(), counts.numUBOs(), counts.numStorageBuffers(), counts.numStorageTextures());
-            if (shader == 0) throw new IllegalStateException("glLogicOp variant: program " + program + " shader creation failed: " + SDLError.SDL_GetError());
+            if (shader == 0) throw new IllegalStateException("Fragment variant: program " + program + " shader creation failed: " + SDLError.SDL_GetError());
             final LogicOpVariant v = new LogicOpVariant();
             v.sdlShader = shader;
             v.numSamplers = names.size();
@@ -1051,10 +1066,10 @@ public final class ShaderManager {
         }
         prog.vertexVariants.clear();
         prog.vertexVariantFailed.clear();
-        for (LogicOpVariant v : prog.logicOpVariants.values()) {
+        for (LogicOpVariant v : prog.fragmentVariants.values()) {
             if (v.sdlShader != 0) SDL_ReleaseGPUShader(device.getDevice(), v.sdlShader);
         }
-        prog.logicOpVariants.clear();
+        prog.fragmentVariants.clear();
         if (prog.sdlVertexShader   != 0) { SDL_ReleaseGPUShader(device.getDevice(), prog.sdlVertexShader);   prog.sdlVertexShader   = 0; }
         if (prog.sdlFragmentShader != 0) { SDL_ReleaseGPUShader(device.getDevice(), prog.sdlFragmentShader); prog.sdlFragmentShader = 0; }
         if (prog.sdlComputePipeline != 0) { SDL_ReleaseGPUComputePipeline(device.getDevice(), prog.sdlComputePipeline); prog.sdlComputePipeline = 0; }
@@ -1935,7 +1950,7 @@ public final class ShaderManager {
         public final Long2ObjectOpenHashMap<VertexVariant> vertexVariants = new Long2ObjectOpenHashMap<>();
         public final LongOpenHashSet vertexVariantFailed = new LongOpenHashSet();
         public String fragmentSource = "";
-        public final Long2ObjectOpenHashMap<LogicOpVariant> logicOpVariants = new Long2ObjectOpenHashMap<>();
+        private final Long2ObjectOpenHashMap<LogicOpVariant> fragmentVariants = new Long2ObjectOpenHashMap<>();
 
         public int[] vertexSamplerUnits = EMPTY_UNITS;
         public int[] fragmentSamplerUnits = EMPTY_UNITS;

@@ -47,6 +47,7 @@ public final class AttachmentClear {
         public int[] colorFormats;
         public int[] drawBuffers;
         public int opaqueDrawSlots;
+        public int rgb10A2uiDrawSlots;
         public int depthFormat;
         public long depthTexture;
         public int width;
@@ -103,6 +104,7 @@ public final class AttachmentClear {
         t.colorFormats = fbo.cachedColorFormats;
         t.drawBuffers = fbo.drawBuffers;
         t.opaqueDrawSlots = fbo.opaqueDrawSlots;
+        t.rgb10A2uiDrawSlots = fbo.rgb10A2uiDrawSlots;
         t.depthFormat = fbo.depthTexture != 0 ? fbo.depthFormat : 0;
         t.depthTexture = fbo.depthTexture;
         t.width = fbo.width;
@@ -231,7 +233,7 @@ public final class AttachmentClear {
         final int count = formats != null ? formats.length : 0;
         long key = KEY_SEED;
         key = Hashing.fmix64(key, count);
-        key = Hashing.fmix64(key, t.opaqueDrawSlots);
+        key = Hashing.fmix64(key, Hashing.packHiLo(t.rgb10A2uiDrawSlots, t.opaqueDrawSlots));
         for (int i = 0; i < count; i++) {
             key = Hashing.fmix64(key, formats[i]);
             key = Hashing.fmix64(key, enabled(t, i) ? 1 : 0);
@@ -268,13 +270,15 @@ public final class AttachmentClear {
             else if (PixelOps.isSdlFormatInteger(t.colorFormats[i])) signed |= 1 << i;
         }
         if ((signed | unsigned) == 0) return fragments[count].shader();
-        final int key = (count << (2 * MAX_COLOR_TARGETS)) | (unsigned << MAX_COLOR_TARGETS) | signed;
+        final int packed = t.rgb10A2uiDrawSlots;
+        final int key = (count << (3 * MAX_COLOR_TARGETS)) | (packed << (2 * MAX_COLOR_TARGETS))
+            | (unsigned << MAX_COLOR_TARGETS) | signed;
         FullscreenPass.Fragment fragment = integerFragments.get(key);
         if (fragment == null) {
             final int signedMask = signed;
             final int unsignedMask = unsigned;
             fragment = fullscreen.fragment(FRAGMENT_SOURCE + " INTEGER_OUTPUTS=" + key, 48,
-                () -> withColorOutputs(ShaderLoader.getShaderSource(FRAGMENT_SOURCE), count, signedMask, unsignedMask));
+                () -> withColorOutputs(ShaderLoader.getShaderSource(FRAGMENT_SOURCE), count, signedMask, unsignedMask, packed));
             integerFragments.put(key, fragment);
         }
         return fragment.shader();
@@ -322,10 +326,10 @@ public final class AttachmentClear {
     }
 
     static String withColorOutputs(String source, int count) {
-        return withColorOutputs(source, count, 0, 0);
+        return withColorOutputs(source, count, 0, 0, 0);
     }
 
-    private static String withColorOutputs(String source, int count, int signedMask, int unsignedMask) {
+    private static String withColorOutputs(String source, int count, int signedMask, int unsignedMask, int packedMask) {
         final ShaderParser.ParsedShader parsed = ShaderParser.parseShader(source);
         if (parsed.preParser().getNumberOfSyntaxErrors() != 0 || parsed.parser().getNumberOfSyntaxErrors() != 0) {
             throw new IllegalArgumentException("Invalid attachment clear shader");
@@ -339,7 +343,8 @@ public final class AttachmentClear {
             final boolean signed = (signedMask & (1 << i)) != 0;
             final boolean unsigned = (unsignedMask & (1 << i)) != 0;
             final String type = signed ? "ivec4" : unsigned ? "uvec4" : "vec4";
-            final String value = signed ? "ivec4(clearColor[1])" : unsigned ? "clearColor[2]"
+            final String value = (packedMask & (1 << i)) != 0 ? "min(clearColor[2], uvec4(1023u, 1023u, 1023u, 3u))"
+                : signed ? "ivec4(clearColor[1])" : unsigned ? "clearColor[2]"
                 : integer ? "uintBitsToFloat(clearColor[0])" : "clearColor";
             transformer.injectVariable("layout(location = " + i + ") out " + type + " angelica_ClearColor" + i + ";");
             main.append("angelica_ClearColor").append(i).append(" = ").append(value).append(';');

@@ -426,6 +426,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
         pipelineStore.setBufferHandleResolver(resourceManager::getBufferHandle);
         pipelineStore.setVertexVariantResolver(shaderManager::getOrBuildVertexVariant);
+        pipelineStore.setPackedOutputResolver(shaderManager::packedOutputShader);
         resourceManager.setBufferLivenessListener(this::markAllPipelineInputDirty);
         shaderManager.setUniformReleaseListener(this::releaseUniformStagingAllThreads);
         fenceTracker.setUnresolvedFenceFlush(this::midFrameFenceFlush);
@@ -1543,6 +1544,12 @@ public class SDLGPURenderBackend extends RenderBackend {
                 float alpha = fbo.hasImplicitAlpha(db) ? 1.0f : st.clearA;
                 int format = fbo.colorFormats[db];
                 if (PixelOps.isSdlFormatInteger(format)) {
+                    if (fbo.colorGlFormats[db] == GL33.GL_RGB10_A2UI) {
+                        red = Math.min(red, 1023f);
+                        green = Math.min(green, 1023f);
+                        blue = Math.min(blue, 1023f);
+                        alpha = Math.min(alpha, 3f);
+                    }
                     // SDL writes VkClearColorValue through float32 even for integer attachments.
                     boolean unsigned = PixelOps.isSdlFormatUnsignedInteger(format);
                     red = integerClearColor(red, unsigned);
@@ -2438,7 +2445,8 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int glId = boundTextureFor(s(), GL11.GL_TEXTURE_2D);
         if (glId == 0) return null;
         final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(glId);
-        if (meta == null || level >= meta.levels() || meta.glFormat() == GL30.GL_RGB16F || meta.glFormat() == GL30.GL_RG16) return null;
+        if (meta == null || level >= meta.levels() || meta.glFormat() == GL30.GL_RGB16F
+            || meta.glFormat() == GL30.GL_RG16 || meta.glFormat() == GL33.GL_RGB10_A2UI) return null;
         final long texHandle = resourceManager.getTextureHandle(glId);
         if (texHandle == 0 || frameManager.getCommandBuffer() == 0) return null;
         return resourceManager.beginTextureStaging(glId, texHandle, PixelOps.isBgraSdlFormat(meta.sdlFormat()), level, x, y, width, height);
@@ -3218,8 +3226,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             return colorPresent ? fbo.colorLevels[colorIdx] : depthPresent ? fbo.depthLevel : 0;
         }
         if (colorPresent) {
-            if (pname == GL30.GL_FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE && fbo.hasImplicitAlpha(colorIdx)) return 0;
-            return colorAttachmentSize(fbo.colorFormats[colorIdx], pname);
+            return colorAttachmentSize(fbo.colorGlFormats[colorIdx], fbo.colorFormats[colorIdx], pname);
         }
         if (depthPresent) return depthAttachmentSize(fbo.depthFormat, pname);
         return 0;
@@ -3237,16 +3244,16 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
         if (pname == GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE) return GL30.GL_FRAMEBUFFER_DEFAULT;
         if (pname == GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME) return 0;
-        return colorAttachmentSize(colorFormat, pname);
+        return colorAttachmentSize(0, colorFormat, pname);
     }
 
-    private static int colorAttachmentSize(int sdlFormat, int pname) {
+    private static int colorAttachmentSize(int glFormat, int sdlFormat, int pname) {
         return switch (pname) {
             case GL30.GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE -> PixelPack.colorComponentType(sdlFormat);
-            case GL30.GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE -> PixelOps.colorChannelBits(sdlFormat, 0);
-            case GL30.GL_FRAMEBUFFER_ATTACHMENT_GREEN_SIZE -> PixelOps.colorChannelBits(sdlFormat, 1);
-            case GL30.GL_FRAMEBUFFER_ATTACHMENT_BLUE_SIZE -> PixelOps.colorChannelBits(sdlFormat, 2);
-            case GL30.GL_FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE -> PixelOps.colorChannelBits(sdlFormat, 3);
+            case GL30.GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE -> PixelOps.colorChannelBits(glFormat, sdlFormat, 0);
+            case GL30.GL_FRAMEBUFFER_ATTACHMENT_GREEN_SIZE -> PixelOps.colorChannelBits(glFormat, sdlFormat, 1);
+            case GL30.GL_FRAMEBUFFER_ATTACHMENT_BLUE_SIZE -> PixelOps.colorChannelBits(glFormat, sdlFormat, 2);
+            case GL30.GL_FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE -> PixelOps.colorChannelBits(glFormat, sdlFormat, 3);
             default -> 0;
         };
     }
@@ -5515,10 +5522,10 @@ public class SDLGPURenderBackend extends RenderBackend {
                 CompressedTextureFormats.isCompressedSdl(meta.sdlFormat()) ? GL11.GL_TRUE : GL11.GL_FALSE;
             case GL13.GL_TEXTURE_COMPRESSED_IMAGE_SIZE -> CompressedTextureFormats.isCompressedSdl(meta.sdlFormat())
                 ? CompressedTextureFormats.byteSize(meta.glFormat(), PixelOps.mipLevelSize(meta.width(), level), TextureTransfers.mipHeight(meta, level), TextureTransfers.mipDepth(meta, level)) : 0;
-            case GL11.GL_TEXTURE_RED_SIZE -> PixelOps.colorChannelBits(meta.sdlFormat(), 0);
-            case GL11.GL_TEXTURE_GREEN_SIZE -> PixelOps.colorChannelBits(meta.sdlFormat(), 1);
-            case GL11.GL_TEXTURE_BLUE_SIZE -> PixelOps.colorChannelBits(meta.sdlFormat(), 2);
-            case GL11.GL_TEXTURE_ALPHA_SIZE -> meta.glFormat() == GL30.GL_RGB16F ? 0 : PixelOps.colorChannelBits(meta.sdlFormat(), 3);
+            case GL11.GL_TEXTURE_RED_SIZE -> PixelOps.colorChannelBits(meta.glFormat(), meta.sdlFormat(), 0);
+            case GL11.GL_TEXTURE_GREEN_SIZE -> PixelOps.colorChannelBits(meta.glFormat(), meta.sdlFormat(), 1);
+            case GL11.GL_TEXTURE_BLUE_SIZE -> PixelOps.colorChannelBits(meta.glFormat(), meta.sdlFormat(), 2);
+            case GL11.GL_TEXTURE_ALPHA_SIZE -> PixelOps.colorChannelBits(meta.glFormat(), meta.sdlFormat(), 3);
             case GL11.GL_TEXTURE_INTERNAL_FORMAT -> {
                 final int stored = meta.glFormat();
                 yield TextureInfoCache.isGenericCompressedInternalFormat(stored) ? GL11.GL_RGBA8 : stored;

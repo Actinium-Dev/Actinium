@@ -298,7 +298,7 @@ final class StorageImageLayouts {
                 R16F, RG16F, RGBA16F, R32F, RG32F, RGBA32F,
                 R8I, RG8I, RGBA8I, R16I, RG16I, RGBA16I, R32I, RG32I, RGBA32I,
                 R8UI, RG8UI, RGBA8UI, R16UI, RG16UI, RGBA16UI, R32UI, RG32UI, RGBA32UI,
-                RGB10_A2, R11F_G11F_B10F -> format.name().toLowerCase(Locale.ROOT);
+                RGB10_A2, RGB10_A2UI, R11F_G11F_B10F -> format.name().toLowerCase(Locale.ROOT);
             default -> null;
         };
     }

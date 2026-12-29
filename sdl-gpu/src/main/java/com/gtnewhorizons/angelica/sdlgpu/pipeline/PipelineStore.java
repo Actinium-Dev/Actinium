@@ -44,6 +44,17 @@ public final class PipelineStore {
     public void setVertexVariantResolver(VertexVariantResolver resolver) { this.vertexVariantResolver = resolver; }
     VertexVariantResolver vertexVariantResolver() { return vertexVariantResolver; }
 
+    /** Applies the logical bit widths of integer attachments when creating a graphics pipeline. */
+    public interface PackedOutputResolver {
+        /** Returns the fragment shader for the current program and RGB10_A2UI draw slots. */
+        long resolve(int program, ShaderManager.ProgramObject executable, int slots);
+    }
+
+    private volatile PackedOutputResolver packedOutputResolver;
+
+    public void setPackedOutputResolver(PackedOutputResolver resolver) { packedOutputResolver = resolver; }
+    PackedOutputResolver packedOutputResolver() { return packedOutputResolver; }
+
     public long getOrBuild(long key, LongSupplier builder) {
         synchronized (this) {
             final long hit = map.get(key);
