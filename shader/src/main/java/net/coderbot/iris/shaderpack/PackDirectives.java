@@ -127,6 +127,7 @@ public class PackDirectives {
 		frustumCulling = directives.frustumCulling;
 		occlusionCulling = directives.occlusionCulling;
 		oldLighting = directives.oldLighting;
+		supportsColorCorrection = directives.supportsColorCorrection;
 		concurrentCompute = directives.concurrentCompute;
 		explicitFlips = directives.explicitFlips;
 		scaleOverrides = directives.scaleOverrides;

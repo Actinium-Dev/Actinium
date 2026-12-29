@@ -4,6 +4,7 @@ import com.gtnewhorizons.angelica.glsm.shader.ProgramBinaryCache;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
 import net.coderbot.iris.PrecompileQueue;
 import net.coderbot.iris.config.IrisConfig;
+import net.coderbot.iris.gui.option.DisplayColorSpace;
 import net.coderbot.iris.gui.option.IrisVideoSettings;
 import dhj.embeddedt.embeddium.api.options.structure.ExternalPage;
 import dhj.embeddedt.embeddium.api.options.structure.Option;
@@ -70,6 +71,28 @@ class IrisConfigEntryPointTest {
         shadow.setValue(64);
         shadow.applyChanges();
         assertEquals(64, persisted.get());
+    }
+
+    @Test
+    void appliedDisplayColorSpaceSurvivesConfigReload(@TempDir Path root) throws IOException {
+        var previous = IrisVideoSettings.colorSpace;
+        try {
+            IrisVideoSettings.colorSpace = DisplayColorSpace.SRGB;
+            var page = new IrisConfigEntryPoint(value -> { }, () -> 32, ignored -> { }).createPages().get(0);
+            @SuppressWarnings("unchecked")
+            var option = (Option<DisplayColorSpace>) page.getOptions().stream()
+                    .filter(entry -> "color_space".equals(entry.getId().getPath())).findFirst().orElseThrow();
+            option.setValue(DisplayColorSpace.DISPLAY_P3);
+            assertEquals(DisplayColorSpace.SRGB, IrisVideoSettings.colorSpace);
+            option.applyChanges();
+            var config = new IrisConfig(root.resolve("shaders.properties"));
+            config.save();
+            IrisVideoSettings.colorSpace = DisplayColorSpace.ADOBE_RGB;
+            config.load();
+            assertEquals(DisplayColorSpace.DISPLAY_P3, IrisVideoSettings.colorSpace);
+        } finally {
+            IrisVideoSettings.colorSpace = previous;
+        }
     }
 
     @Test

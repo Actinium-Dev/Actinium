@@ -6,6 +6,7 @@ import net.coderbot.iris.block_rendering.BlockMaterialMapping;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
 import net.coderbot.iris.gl.uniform.UniformHolder;
 import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
+import net.coderbot.iris.gui.option.IrisVideoSettings;
 import net.minecraft.block.Block;
 import net.minecraft.block.material.Material;
 import net.minecraft.block.state.IBlockState;
@@ -55,8 +56,7 @@ public class IrisExclusiveUniforms {
 		WorldInfoUniforms.addWorldInfoUniforms(uniforms);
 		addWaterUniforms(uniforms, () -> Minecraft.getMinecraft().player);
 
-		// OpenGL presents in sRGB and SDL GPU uses an sRGB-encoded SDR swapchain.
-		uniforms.uniform1i(UniformUpdateFrequency.ONCE, "currentColorSpace", () -> 0);
+		addDisplayUniforms(uniforms);
 		uniforms.uniform1f(UniformUpdateFrequency.ONCE, "glintAlpha", () -> 1.0f);
 		uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "heavyFog", IrisExclusiveUniforms::isHeavyFog);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "thunderStrength", IrisExclusiveUniforms::getThunderStrength);
@@ -71,6 +71,11 @@ public class IrisExclusiveUniforms {
 		uniforms.uniform3d(UniformUpdateFrequency.PER_FRAME, "eyePosition", IrisExclusiveUniforms::getEyePosition);
 		uniforms.uniform3d(UniformUpdateFrequency.PER_FRAME, "relativeEyePosition", IrisExclusiveUniforms::getRelativeEyePosition);
 		uniforms.uniform4f(UniformUpdateFrequency.PER_TICK, "lightningBoltPosition", IrisExclusiveUniforms::getLightningBoltPosition);
+	}
+
+	static void addDisplayUniforms(UniformHolder uniforms) {
+		// The player can apply display settings while the world tick is paused.
+		uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "currentColorSpace", () -> IrisVideoSettings.colorSpace.ordinal());
 	}
 
 	static void addWaterUniforms(UniformHolder uniforms, Supplier<Entity> player) {

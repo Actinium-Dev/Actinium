@@ -11,6 +11,7 @@ public class IrisVideoSettings {
     public static final int DEFAULT_SHADOW_GRAPH_ANGLE_MILLI_DEGREES = 30;
     public static final int DEFAULT_SHADOW_GRAPH_HORIZON_PERCENT = 50;
 
+    public static DisplayColorSpace colorSpace = DisplayColorSpace.SRGB;
     public static int shadowDistance = 32;
     public static int shadowGraphAngleMilliDegrees = DEFAULT_SHADOW_GRAPH_ANGLE_MILLI_DEGREES;
     public static int shadowGraphHorizonPercent = DEFAULT_SHADOW_GRAPH_HORIZON_PERCENT;

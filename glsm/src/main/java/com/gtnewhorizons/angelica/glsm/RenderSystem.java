@@ -891,6 +891,11 @@ public class RenderSystem {
         return supportsSamplerObjects;
     }
 
+    /** Returns GLSM's tracked sampler so a temporary draw can restore it on every backend. */
+    public static int getBoundSampler(int unit) {
+        return samplers == null ? 0 : samplers[unit];
+    }
+
     public static boolean supportsProgramBinary() {
         return supportsProgramBinary;
     }

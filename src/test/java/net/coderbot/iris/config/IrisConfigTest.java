@@ -2,6 +2,7 @@ package net.coderbot.iris.config;
 
 import com.gtnewhorizons.angelica.glsm.shader.ProgramBinaryCache;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
+import net.coderbot.iris.gui.option.DisplayColorSpace;
 import net.coderbot.iris.gui.option.IrisVideoSettings;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -19,6 +20,22 @@ class IrisConfigTest {
 
     @TempDir
     Path tempDir;
+
+    @Test
+    void invalidDisplayColorSpaceKeepsOtherShaderPreferences() throws IOException {
+        var previous = IrisVideoSettings.colorSpace;
+        try {
+            Path properties = tempDir.resolve("shaders.properties");
+            Files.writeString(properties, "colorSpace=unsupported\nshaderPack=Example.zip\n");
+            IrisVideoSettings.colorSpace = DisplayColorSpace.REC2020;
+            IrisConfig config = new IrisConfig(properties);
+            config.load();
+            assertEquals(DisplayColorSpace.SRGB, IrisVideoSettings.colorSpace);
+            assertEquals("Example.zip", config.getShaderPackName().orElseThrow());
+        } finally {
+            IrisVideoSettings.colorSpace = previous;
+        }
+    }
 
     @Test
     void screenshotSettingsDefaultToEnabledAndBothPreferencesSurviveReload() throws IOException {

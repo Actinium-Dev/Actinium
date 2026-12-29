@@ -78,6 +78,7 @@ import net.coderbot.iris.gl.sampler.SamplerHolder;
 import net.coderbot.iris.gl.sampler.SamplerLimits;
 import net.coderbot.iris.gl.state.FogMode;
 import net.coderbot.iris.gl.texture.TextureType;
+import net.coderbot.iris.gui.option.IrisVideoSettings;
 import net.coderbot.iris.helpers.Tri;
 import net.coderbot.iris.layer.GbufferPrograms;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
@@ -85,6 +86,7 @@ import net.coderbot.iris.pipeline.transform.TransformPatcher;
 import net.coderbot.iris.pipeline.transform.parameter.AttributeParameters.LineMode;
 import net.coderbot.iris.postprocess.BufferFlipper;
 import net.coderbot.iris.postprocess.CenterDepthSampler;
+import net.coderbot.iris.postprocess.ColorSpaceConverter;
 import net.coderbot.iris.postprocess.CompositeRenderer;
 import net.coderbot.iris.postprocess.FinalPassRenderer;
 import net.coderbot.iris.postprocess.FullScreenQuadRenderer;
@@ -202,6 +204,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	private final CompositeRenderer deferredRenderer;
 	private final CompositeRenderer compositeRenderer;
 	private final FinalPassRenderer finalPassRenderer;
+	private final ColorSpaceConverter colorSpaceConverter;
+	private boolean displayImageReady;
 	private final CustomTextureManager customTextureManager;
 	private final AbstractTexture whitePixel;
 	private final FrameUpdateNotifier updateNotifier;
@@ -354,6 +358,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         this.updateNotifier = new FrameUpdateNotifier();
 
         this.packDirectives = programs.getPackDirectives();
+        this.colorSpaceConverter = new ColorSpaceConverter(packDirectives.isSupportsColorCorrection());
         this.activeFeatures = programs.getPack().getActiveFeatures();
 
         final Framebuffer main = WorldViewBridge.framebuffer();
@@ -1991,6 +1996,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		compositeRenderer.destroy();
 		deferredRenderer.destroy();
 		finalPassRenderer.destroy();
+		colorSpaceConverter.close();
 		centerDepthSampler.destroy();
 
         for (ComputeProgram compute : setup) {
@@ -2353,6 +2359,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 	@Override
 	public void addDebugText(List<String> messages) {
+		messages.add("[" + Iris.MODNAME + "] Color space: " + IrisVideoSettings.colorSpace.displayName());
 		if (shadowRenderer != null) {
 			shadowRenderer.addDebugText(messages);
 		} else {
@@ -2384,6 +2391,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	 */
 	@Override
 	public void abortLevelRendering() {
+		displayImageReady = false;
 		WorldRenderingPipeline.super.abortLevelRendering();
 		if (!isRenderingWorld && !isRenderingFullScreenPass) {
 			conditions.clear();
@@ -2525,6 +2533,14 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         if (isRenderingFullScreenPass) ModelDrawInputs.invalidateCurrent();
         isRenderingFullScreenPass = false;
         IrisGlDebug.check("level:finalized");
+        displayImageReady = true;
+    }
+
+    /** The display target has its native size again, even if the pack rendered into a smaller view. */
+    public void finalizeGameRendering(Framebuffer display) {
+        if (!displayImageReady) return;
+        displayImageReady = false;
+        colorSpaceConverter.process(display, IrisVideoSettings.colorSpace);
     }
 
 	@Override
@@ -2828,6 +2844,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
     @Override
     public void beginLevelRendering() {
+        displayImageReady = false;
         IrisGlDebug.markStage("level:begin");
         if (isRenderingFullScreenPass) {
             ModelDrawInputs.invalidateCurrent();

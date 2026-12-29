@@ -25,6 +25,7 @@ import net.coderbot.iris.gl.texture.PixelFormat;
 import net.coderbot.iris.gl.texture.PixelType;
 import net.coderbot.iris.gl.texture.TextureDefinition;
 import net.coderbot.iris.gl.texture.TextureType;
+import net.coderbot.iris.gui.option.DisplayColorSpace;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.pipeline.transform.SamplerToStorageImageRewriter;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
@@ -75,7 +76,6 @@ import java.util.stream.Collectors;
 
 public class ShaderPack {
 	private static final Gson GSON = new Gson();
-	private static final List<String> COLOR_SPACES = List.of("SRGB", "DCI_P3", "DISPLAY_P3", "REC2020", "ADOBE_RGB");
 	private static final Set<String> PINNED_DIMENSIONS = Set.of(
 		DimensionId.OVERWORLD.getCanonicalId(),
 		DimensionId.NETHER.getCanonicalId(),
@@ -283,8 +283,8 @@ public class ShaderPack {
             : new ShaderProperties(shaderPropertiesSource, shaderPackOptions, finalEnvironmentDefines, RenderSystem::supportsBufferBlending);
 
 		if (shaderProperties.getSupportsColorCorrection().orElse(false)) {
-			for (int i = 0; i < COLOR_SPACES.size(); i++) {
-				finalEnvironmentDefines.add(new StringPair("COLOR_SPACE_" + COLOR_SPACES.get(i), Integer.toString(i)));
+			for (var space : DisplayColorSpace.values()) {
+				finalEnvironmentDefines.add(new StringPair("COLOR_SPACE_" + space.name(), Integer.toString(space.ordinal())));
 			}
 		}
 

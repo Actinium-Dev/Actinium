@@ -2,6 +2,7 @@ package net.coderbot.iris.config;
 
 import com.gtnewhorizons.angelica.glsm.shader.ProgramBinaryCache;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.gui.option.DisplayColorSpace;
 import net.coderbot.iris.gui.option.IrisVideoSettings;
 
 import java.io.IOException;
@@ -180,6 +181,13 @@ public class IrisConfig {
 		saveCompiledShaders = "true".equals(properties.getProperty("saveCompiledShaders"));
 		shaderSettingsInScreenshots = !"false".equals(properties.getProperty("shaderSettingsInScreenshots"));
 		ProgramBinaryCache.setEnabled(saveCompiledShaders);
+		String colorSpace = properties.getProperty("colorSpace", DisplayColorSpace.SRGB.name());
+		try {
+			IrisVideoSettings.colorSpace = DisplayColorSpace.valueOf(colorSpace);
+		} catch (IllegalArgumentException invalid) {
+			Iris.logger.warn("Unknown display color space '{}', using sRGB", colorSpace);
+			IrisVideoSettings.colorSpace = DisplayColorSpace.SRGB;
+		}
 		IrisVideoSettings.shadowGraphAngleMilliDegrees = readShadowGraphSetting(properties,
 				"shadowGraphAngleMilliDegrees", IrisVideoSettings.DEFAULT_SHADOW_GRAPH_ANGLE_MILLI_DEGREES);
 		IrisVideoSettings.shadowGraphHorizonPercent = readShadowGraphSetting(properties,
@@ -229,6 +237,7 @@ public class IrisConfig {
 		properties.setProperty("disableUpdateMessage", disableUpdateMessage ? "true" : "false");
 		properties.setProperty("saveCompiledShaders", saveCompiledShaders ? "true" : "false");
 		properties.setProperty("shaderSettingsInScreenshots", Boolean.toString(shaderSettingsInScreenshots));
+		properties.setProperty("colorSpace", IrisVideoSettings.colorSpace.name());
 		properties.setProperty("maxShadowRenderDistance", String.valueOf(IrisVideoSettings.shadowDistance));
 		properties.setProperty("shadowGraphAngleMilliDegrees", String.valueOf(IrisVideoSettings.shadowGraphAngleMilliDegrees));
 		properties.setProperty("shadowGraphHorizonPercent", String.valueOf(IrisVideoSettings.shadowGraphHorizonPercent));
