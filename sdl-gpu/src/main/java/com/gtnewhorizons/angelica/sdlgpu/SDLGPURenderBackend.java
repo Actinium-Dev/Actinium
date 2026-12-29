@@ -749,13 +749,25 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override public boolean supportsSeparateVertexFormat() { return true; }
     @Override public boolean supportsIntegerTextureSampling() { return false; }
     @Override public boolean supportsTessellationShaders() { return false; }
+
+    // A glslang extension is usable only when SDL can also execute the resulting SPIR-V.
+    private static final List<String> VULKAN_PACK_MACROS = List.of(
+        "IS_ANGELICA_SDLGPU", "IRIS_VULKAN", "MC_GL_ARB_compute_shader", "MC_GL_ARB_draw_instanced",
+        "MC_GL_ARB_explicit_attrib_location", "MC_GL_ARB_shader_image_load_store", "MC_GL_ARB_shader_storage_buffer_object",
+        "MC_GL_ARB_uniform_buffer_object", "MC_GL_ARB_shader_bit_encoding", "MC_GL_ARB_shader_texture_lod",
+        "MC_GL_ARB_shading_language_420pack", "MC_GL_ARB_shading_language_packing", "MC_GL_ARB_derivative_control",
+        "MC_GL_ARB_texture_gather", "MC_GL_ARB_texture_query_lod");
+
     @Override
     public List<String> shaderPackMacros() {
         // SDL may have selected a different driver after the requested one failed.
-        return device.getDevice() != 0 && device.isVulkan() && device.supportsSpirv()
-            ? List.of("IS_ANGELICA_SDLGPU", "IRIS_VULKAN")
-            : List.of("IS_ANGELICA_SDLGPU");
+        if (device.getDevice() == 0 || !device.isVulkan() || !device.supportsSpirv()) return List.of("IS_ANGELICA_SDLGPU");
+        if (!device.hasShaderDrawParameters()) return VULKAN_PACK_MACROS;
+        var macros = new ObjectArrayList<>(VULKAN_PACK_MACROS);
+        macros.add("MC_GL_ARB_shader_draw_parameters");
+        return macros;
     }
+
     @Override public boolean hidesMacOsFromShaderPacks() { return true; }
     @Override public boolean prefersUnorderedBufferWrites() { return true; }
 

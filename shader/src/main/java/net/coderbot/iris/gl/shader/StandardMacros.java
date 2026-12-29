@@ -113,16 +113,8 @@ public class StandardMacros {
 
 		define(standardDefines, "MC_VERSION", getMcVersion());
 		define(standardDefines, "MC_MIPMAP_LEVEL", Integer.toString(Minecraft.getMinecraft().gameSettings.mipmapLevels));
-		define(standardDefines, "MC_GL_VERSION", getGlVersion(GL11.GL_VERSION));
-		define(standardDefines, "MC_GLSL_VERSION", Integer.toString(RenderSystem.getMaxGlslVersion()));
 		boolean defineIsIris = IrisDebugOptions.defineIsIris();
 		addBackendDefines(standardDefines, LWJGLUtil.getPlatform(), defineIsIris);
-		define(standardDefines, getVendor());
-		define(standardDefines, getRenderer());
-
-		for (String glExtension : getGlExtensions()) {
-			define(standardDefines, glExtension);
-		}
 
 		define(standardDefines, "MC_NORMAL_MAP");
 		define(standardDefines, "MC_SPECULAR_MAP");
@@ -248,18 +240,30 @@ public class StandardMacros {
 	}
 
     static void addBackendDefines(List<StringPair> defines, int platform, boolean defineIsIris) {
-        define(defines, getOsString(platform));
-        for (String macro : RenderSystem.shaderPackMacros()) {
-            if (!defineIsIris && "IRIS_VULKAN".equals(macro)) continue;
+        List<String> macros = RenderSystem.shaderPackMacros();
+        boolean vulkan = defineIsIris && macros.contains("IRIS_VULKAN");
+        // Iris exposes the GLSL dialect, independent of the GL API emulated for the game.
+        define(defines, "MC_GL_VERSION", vulkan ? "0" : getGlVersion(GL11.GL_VERSION));
+        define(defines, "MC_GLSL_VERSION", vulkan ? "450" : Integer.toString(RenderSystem.getMaxGlslVersion()));
+        define(defines, getOsString(platform, vulkan));
+        for (String macro : macros) {
+            if (!defineIsIris && ("IRIS_VULKAN".equals(macro) || macro.startsWith("MC_GL_"))) continue;
             define(defines, macro);
+        }
+        define(defines, getVendor());
+        define(defines, getRenderer());
+        if (!vulkan) {
+            for (String extension : getGlExtensions()) define(defines, extension);
         }
     }
 
     public static String getOsString() {
-        return getOsString(LWJGLUtil.getPlatform());
+        return getOsString(LWJGLUtil.getPlatform(), IrisDebugOptions.defineIsIris()
+            && RenderSystem.shaderPackMacros().contains("IRIS_VULKAN"));
     }
 
-    private static String getOsString(int platform) {
+    private static String getOsString(int platform, boolean vulkan) {
+        if (platform == LWJGLUtil.PLATFORM_MACOSX && vulkan) return "MC_OS_MAC_VK";
         return switch (platform) {
             case LWJGLUtil.PLATFORM_MACOSX -> RenderSystem.hidesMacOsFromShaderPacks() ? "MC_OS_LINUX" : "MC_OS_MAC";
             case LWJGLUtil.PLATFORM_LINUX -> "MC_OS_LINUX";
@@ -324,22 +328,12 @@ public class StandardMacros {
 		return "MC_GL_RENDERER_OTHER";
 	}
 
-	/**
-	 * Returns the list of currently enabled GL extensions
-	 * This is done by calling {@link GL11#glGetString} with the arg {@link GL11#GL_EXTENSIONS}
-	 *
-	 * @return list of activated extensions prefixed with "MC_"
-	 * @see <a href="https://github.com/sp614x/optifine/blob/9c6a5b5326558ccc57c6490b66b3be3b2dc8cbef/OptiFineDoc/doc/shaders.txt#L735-L738">Optifine Doc</a>
-	 */
 	public static Set<String> getGlExtensions() {
 		int numExtensions = GLSMQueries.glGetInteger(GL30.GL_NUM_EXTENSIONS);
 		String[] extensions = new String[numExtensions];
 		for (int i = 0; i < numExtensions; i++) {
 			extensions[i] = GLSMQueries.glGetStringi(GL11.GL_EXTENSIONS, i);
 		}
-
-		// TODO note that we do not add extensions based on if the shader uses them and if they are supported
-		// see https://github.com/sp614x/optifine/blob/master/OptiFineDoc/doc/shaders.txt#L738
 
 		// NB: Use Collectors.toSet(). In some cases, there are duplicate extensions in the extension list.
 		// RenderDoc is one example - it causes the GL_KHR_debug extension to appear twice:
