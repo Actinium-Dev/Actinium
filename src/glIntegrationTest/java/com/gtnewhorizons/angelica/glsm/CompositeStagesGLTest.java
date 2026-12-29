@@ -1,29 +1,127 @@
 package com.gtnewhorizons.angelica.glsm;
 
 import it.unimi.dsi.fastutil.ints.Int2BooleanMaps;
+import it.unimi.dsi.fastutil.ints.IntSets;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
+import net.coderbot.iris.gl.texture.TextureType;
+import net.coderbot.iris.gl.texture.TextureWrapper;
+import net.coderbot.iris.pipeline.PatchedShaderPrinter;
+import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.postprocess.BufferFlipper;
 import net.coderbot.iris.postprocess.CompositeRenderer;
+import net.coderbot.iris.rendertarget.WorldView;
+import net.coderbot.iris.rendertarget.WorldViewBridge;
+import net.coderbot.iris.samplers.IrisSamplers;
 import net.coderbot.iris.shaderpack.ProgramSet;
 import net.coderbot.iris.shaderpack.ShaderPack;
 import net.coderbot.iris.shaderpack.ShaderProperties;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
+import net.coderbot.iris.shadows.ShadowCompositeRenderer;
+import net.coderbot.iris.shadows.ShadowRenderTargets;
+import net.coderbot.iris.uniforms.FrameUpdateNotifier;
+import net.coderbot.iris.uniforms.custom.CustomUniforms;
+import net.minecraft.client.shader.Framebuffer;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL42;
+import org.lwjgl.opengl.GLCapabilitiesOverride;
 import org.mockito.MockMakers;
 
 import java.util.Map;
+import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
-class CompositeStagesGLTest extends GLStateManagerIntegrationFixture {
+class CompositeStagesGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
+    private static final int SIZE = 19;
+    private ShadowRenderTargets targets;
+    private ShadowCompositeRenderer renderer;
+
     @BeforeAll
     static void initialize() {
         GLStateManager.bindDisplayContext(new Object(), context);
         installDefaultGlsmConfig();
+        GLStateManager.registerClientRenderThread();
+        assumeTrue(GL.getCapabilities().OpenGL43);
+        var previous = GLCapabilitiesOverride.get();
+        GLCapabilitiesOverride.set(Set.of("OpenGL33", "OpenGL40", "OpenGL42", "OpenGL43"));
+        try {
+            GLStateManager.preInit(WINDOW_WIDTH, WINDOW_HEIGHT);
+        } finally {
+            GLCapabilitiesOverride.set(previous);
+        }
+        RenderSystem.initRenderer();
+        RenderSystem.initializeGlslCapabilityForTesting(430);
+        RenderSystem.initializeImageLoadStoreSupportForTesting(true);
         GLStateManager.markSplashComplete("CompositeStagesGLTest");
+        IrisSamplers.initRenderer();
+    }
+
+    private void setupShadow(ProgramSet pack) {
+        var pipeline = mock(WorldRenderingPipeline.class, withSettings().mockMaker(MockMakers.PROXY));
+        when(pipeline.getTextureMap()).thenReturn(Object2ObjectMaps.emptyMap());
+        var directives = pack.getPackDirectives();
+        targets = new ShadowRenderTargets(pipeline, SIZE, directives.getShadowDirectives());
+        try (var printer = mockStatic(PatchedShaderPrinter.class)) {
+            renderer = new ShadowCompositeRenderer(pipeline, directives, pack.getShadowComposite(), pack.getShadowCompCompute(),
+                targets, null, () -> IntSets.EMPTY_SET, null, new TextureWrapper(() -> 0, TextureType.TEXTURE_2D),
+                new FrameUpdateNotifier(), Object2ObjectMaps.emptyMap(), Set.of(), Int2BooleanMaps.EMPTY_MAP,
+                Object2ObjectMaps.emptyMap(), mock(CustomUniforms.class, withSettings().mockMaker(MockMakers.SUBCLASS)));
+        }
+    }
+
+    @AfterEach
+    void cleanup() {
+        GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+        if (renderer != null) renderer.destroy();
+        if (targets != null) targets.destroy();
+    }
+
+    @Test
+    void suffixedShadowComputeUsesShadowExtentForRelativeAndDefaultDispatch() {
+        String compute = """
+            #version 430
+            layout(local_size_x = 4, local_size_y = 2) in;
+            layout(rgba8) writeonly uniform image2D shadowcolorimg0;
+            %s
+            void main() {
+                if (all(equal(gl_GlobalInvocationID, uvec3(0))))
+                    imageStore(shadowcolorimg0, ivec2(%d, 0), vec4(vec2(gl_NumWorkGroups.xy) / 255., 0., 1.));
+            }
+            """;
+        setupShadow(programs(Map.of("/shadowcomp_a.csh", compute.formatted("", 0),
+            "/shadowcomp_b.csh", compute.formatted("const vec2 workGroupsRender = vec2(0.5, 0.25);", 1)), ShaderProperties.empty()));
+        var framebuffer = mock(Framebuffer.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        framebuffer.framebufferWidth = 32;
+        framebuffer.framebufferHeight = 12;
+        var view = mock(WorldView.class, withSettings().mockMaker(MockMakers.PROXY));
+        when(view.framebuffer()).thenReturn(framebuffer);
+        var previous = WorldViewBridge.setView(view);
+        try {
+            renderer.renderAll();
+        } finally {
+            WorldViewBridge.setView(previous);
+        }
+        GL42.glMemoryBarrier(GL42.GL_TEXTURE_UPDATE_BARRIER_BIT);
+        var pixels = BufferUtils.createByteBuffer(SIZE * SIZE * 4);
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, targets.get(0).getMainTexture());
+        GLSMTextures.glGetTexImage(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
+        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        assertEquals(5, pixels.get(0));
+        assertEquals(10, pixels.get(1));
+        assertEquals(3, pixels.get(4));
+        assertEquals(3, pixels.get(5));
     }
 
     @Test

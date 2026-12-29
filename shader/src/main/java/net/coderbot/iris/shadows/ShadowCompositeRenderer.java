@@ -37,7 +37,6 @@ import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
 import net.coderbot.iris.postprocess.FullScreenQuadRenderer;
 import net.coderbot.iris.rendertarget.RenderTargets;
-import net.coderbot.iris.rendertarget.WorldViewBridge;
 import net.coderbot.iris.samplers.IrisImages;
 import net.coderbot.iris.samplers.IrisSamplers;
 import net.coderbot.iris.shaderpack.ComputeSource;
@@ -49,7 +48,6 @@ import net.coderbot.iris.shaderpack.texture.TextureStage;
 import net.coderbot.iris.uniforms.CommonUniforms;
 import net.coderbot.iris.uniforms.FrameUpdateNotifier;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
-import net.minecraft.client.shader.Framebuffer;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
@@ -197,11 +195,10 @@ public class ShadowCompositeRenderer {
                     for (ComputeProgram computeProgram : renderPass.computes) {
                         if (computeProgram != null) {
                             ranCompute = true;
-                            final Framebuffer world = WorldViewBridge.framebuffer();
                             computeProgram.use();
                             ShaderRenderCaptures.program("compute", computeProgram.getProgramId());
                             this.customUniforms.push(computeProgram);
-                            computeProgram.dispatch(world.framebufferWidth, world.framebufferHeight);
+                            computeProgram.dispatch(renderTargets.getResolution(), renderTargets.getResolution());
                         }
                     }
 
@@ -267,7 +264,6 @@ public class ShadowCompositeRenderer {
         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
     }
 
-    // TODO: Don't just copy this from DeferredWorldRenderingPipeline
     private Program createProgram(ProgramSource source, Map<PatchShaderType, String> transformed, IntSet flipped, IntSet flippedAtLeastOnceSnapshot,
             ShadowRenderTargets targets) {
         String vertex = transformed.get(PatchShaderType.VERTEX);
@@ -283,7 +279,6 @@ public class ShadowCompositeRenderer {
         try {
             builder = ProgramBuilder.begin(source.getName(), vertex, geometry, tessControl, tessEval, fragment, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
         } catch (RuntimeException e) {
-            // TODO: Better error handling
             throw new RuntimeException("Shader compilation failed for shadow composite " + source.getName() + "!", e);
         }
 
@@ -357,7 +352,6 @@ public class ShadowCompositeRenderer {
                     PatchedShaderPrinter.debugPatchedShaders(source.getName() + "_compute", null, null, null, transformed);
                     builder = ProgramBuilder.beginCompute(source.getName(), transformed, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
                 } catch (RuntimeException e) {
-                    // TODO: Better error handling
                     throw new RuntimeException("Shader compilation failed for shadowcomp compute " + source.getName() + "!", e);
                 }
 
