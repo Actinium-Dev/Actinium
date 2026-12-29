@@ -16,18 +16,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class VulkanFeatureRequestTest {
     @ParameterizedTest
-    @CsvSource({"true, true", "true, false", "false, true"})
-    void sdlReceivesTheSameFeatureMaskWithAndWithoutVulkanBindings(boolean storageWrites, boolean drawParameters) {
+    @CsvSource({"true, true, true", "false, true, true", "true, true, false", "true, false, false", "false, true, false"})
+    void sdlReceivesTheSameFeatureMaskWithAndWithoutVulkanBindings(boolean storageWrites, boolean drawParameters, boolean multiDraw) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            SDL_GPUVulkanOptions options = VulkanFeatureRequest.create(stack, storageWrites, drawParameters);
-            SDL_GPUVulkanOptions raw = VulkanFeatureRequest.withoutBindings(stack, storageWrites, drawParameters);
+            Device.Attempt attempt = new Device.Attempt(storageWrites, false, drawParameters, multiDraw);
+            SDL_GPUVulkanOptions options = VulkanFeatureRequest.create(stack, attempt);
+            SDL_GPUVulkanOptions raw = VulkanFeatureRequest.withoutBindings(stack, attempt);
             assertEquals(drawParameters ? VK11.VK_API_VERSION_1_1 : VK10.VK_API_VERSION_1_0, options.vulkan_api_version());
             assertEquals(options.vulkan_api_version(), raw.vulkan_api_version());
-            if (storageWrites) {
+            if (storageWrites || multiDraw) {
                 VkPhysicalDeviceFeatures features = VkPhysicalDeviceFeatures.create(options.vulkan_10_physical_device_features());
-                assertTrue(features.vertexPipelineStoresAndAtomics());
-                assertTrue(features.fragmentStoresAndAtomics());
-                assertTrue(features.shaderStorageImageWriteWithoutFormat());
+                assertEquals(multiDraw, features.multiDrawIndirect());
+                assertEquals(storageWrites, features.vertexPipelineStoresAndAtomics());
+                assertEquals(storageWrites, features.fragmentStoresAndAtomics());
+                assertEquals(storageWrites, features.shaderStorageImageWriteWithoutFormat());
                 assertFalse(features.shaderClipDistance());
                 assertEquals(MemoryUtilities.memByteBuffer(features.address(), features.sizeof()),
                     MemoryUtilities.memByteBuffer(raw.vulkan_10_physical_device_features(), features.sizeof()));

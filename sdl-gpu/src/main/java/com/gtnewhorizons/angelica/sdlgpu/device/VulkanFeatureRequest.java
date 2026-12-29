@@ -17,22 +17,25 @@ final class VulkanFeatureRequest {
 
     private VulkanFeatureRequest() {}
 
-    static SDL_GPUVulkanOptions create(MemoryStack stack, boolean storageWrites, boolean drawParameters) {
-        return HAS_BINDINGS ? Lwjgl.create(stack, storageWrites, drawParameters) : withoutBindings(stack, storageWrites, drawParameters);
+    static SDL_GPUVulkanOptions create(MemoryStack stack, Device.Attempt attempt) {
+        return HAS_BINDINGS ? Lwjgl.create(stack, attempt) : withoutBindings(stack, attempt);
     }
 
-    static SDL_GPUVulkanOptions withoutBindings(MemoryStack stack, boolean storageWrites, boolean drawParameters) {
+    static SDL_GPUVulkanOptions withoutBindings(MemoryStack stack, Device.Attempt attempt) {
         final SDL_GPUVulkanOptions options = SDL_GPUVulkanOptions.calloc(stack)
-            .vulkan_api_version((1 << 22) | (drawParameters ? 1 << 12 : 0));
-        if (storageWrites) {
+            .vulkan_api_version((1 << 22) | (attempt.shaderDrawParameters() ? 1 << 12 : 0));
+        if (attempt.storageWrites() || attempt.multiDrawIndirect()) {
             // Vulkan 1.0 defines VkPhysicalDeviceFeatures as 55 consecutive VkBool32 fields.
             final IntBuffer features = stack.callocInt(55);
-            features.put(25, 1); // vertexPipelineStoresAndAtomics
-            features.put(26, 1); // fragmentStoresAndAtomics
-            features.put(32, 1); // shaderStorageImageWriteWithoutFormat
+            if (attempt.multiDrawIndirect()) features.put(9, 1);
+            if (attempt.storageWrites()) {
+                features.put(25, 1); // vertexPipelineStoresAndAtomics
+                features.put(26, 1); // fragmentStoresAndAtomics
+                features.put(32, 1); // shaderStorageImageWriteWithoutFormat
+            }
             options.vulkan_10_physical_device_features(MemoryUtilities.memAddress(features));
         }
-        if (drawParameters) {
+        if (attempt.shaderDrawParameters()) {
             // VkPhysicalDeviceShaderDrawParametersFeatures has an aligned pNext between sType and VkBool32.
             final long features = stack.ncalloc(Pointer.POINTER_SIZE, 3, Pointer.POINTER_SIZE);
             MemoryUtilities.memPutInt(features, 1000063000);
@@ -44,17 +47,18 @@ final class VulkanFeatureRequest {
 
     // Keep optional Vulkan classes out of the verifier's path on a standard SDL installation.
     private static final class Lwjgl {
-        static SDL_GPUVulkanOptions create(MemoryStack stack, boolean storageWrites, boolean drawParameters) {
+        static SDL_GPUVulkanOptions create(MemoryStack stack, Device.Attempt attempt) {
             final SDL_GPUVulkanOptions options = SDL_GPUVulkanOptions.calloc(stack)
-                .vulkan_api_version(drawParameters ? VK11.VK_API_VERSION_1_1 : VK10.VK_API_VERSION_1_0);
-            if (storageWrites) {
+                .vulkan_api_version(attempt.shaderDrawParameters() ? VK11.VK_API_VERSION_1_1 : VK10.VK_API_VERSION_1_0);
+            if (attempt.storageWrites() || attempt.multiDrawIndirect()) {
                 final VkPhysicalDeviceFeatures features = VkPhysicalDeviceFeatures.calloc(stack)
-                    .vertexPipelineStoresAndAtomics(true)
-                    .fragmentStoresAndAtomics(true)
-                    .shaderStorageImageWriteWithoutFormat(true);
+                    .multiDrawIndirect(attempt.multiDrawIndirect())
+                    .vertexPipelineStoresAndAtomics(attempt.storageWrites())
+                    .fragmentStoresAndAtomics(attempt.storageWrites())
+                    .shaderStorageImageWriteWithoutFormat(attempt.storageWrites());
                 options.vulkan_10_physical_device_features(features.address());
             }
-            if (drawParameters) {
+            if (attempt.shaderDrawParameters()) {
                 options.feature_list(VkPhysicalDeviceShaderDrawParametersFeatures.calloc(stack)
                     .sType$Default().shaderDrawParameters(true).address());
             }

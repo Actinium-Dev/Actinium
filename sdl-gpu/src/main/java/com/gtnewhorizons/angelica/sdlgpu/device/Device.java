@@ -91,6 +91,7 @@ public final class Device {
     private long claimedWindow;
     private boolean clipDistance;
     private boolean shaderDrawParameters;
+    private boolean multiDrawIndirect;
     private int supportedShaderFormats;
     private String driverName;
     private boolean fencePollEnabled;
@@ -151,29 +152,32 @@ public final class Device {
         return candidates.toArray(new String[0]);
     }
 
-    record Attempt(boolean storageWrites, boolean clipDistance, boolean shaderDrawParameters) {
+    record Attempt(boolean storageWrites, boolean clipDistance, boolean shaderDrawParameters, boolean multiDrawIndirect) {
         String description() {
             String features = storageWrites
                 ? "vertexPipelineStoresAndAtomics, fragmentStoresAndAtomics, shaderStorageImageWriteWithoutFormat"
                 : "no storage writes";
             if (shaderDrawParameters) features += " + shaderDrawParameters";
+            if (multiDrawIndirect) features += " + multiDrawIndirect";
             return features + (clipDistance ? " + shaderClipDistance" : " without shaderClipDistance");
         }
     }
 
     static List<Attempt> attempts(String driver, boolean requestClipDistance) {
-        if (!isVulkan(driver)) return List.of(new Attempt(false, requestClipDistance, false));
+        if (!isVulkan(driver)) return List.of(new Attempt(false, requestClipDistance, false, false));
         final List<Attempt> attempts = new ObjectArrayList<>();
         // Preserve storage writes and native clipping on devices limited to Vulkan 1.0.
         for (boolean storageWrites : new boolean[]{true, false}) {
-            if (requestClipDistance) {
-                attempts.add(new Attempt(storageWrites, true, true));
-                attempts.add(new Attempt(storageWrites, true, false));
-            }
-            attempts.add(new Attempt(storageWrites, false, true));
-            attempts.add(new Attempt(storageWrites, false, false));
+            if (requestClipDistance) addDrawAttempts(attempts, storageWrites, true);
+            addDrawAttempts(attempts, storageWrites, false);
         }
         return attempts;
+    }
+
+    private static void addDrawAttempts(List<Attempt> attempts, boolean storageWrites, boolean clipDistance) {
+        attempts.add(new Attempt(storageWrites, clipDistance, true, true));
+        attempts.add(new Attempt(storageWrites, clipDistance, true, false));
+        attempts.add(new Attempt(storageWrites, clipDistance, false, false));
     }
 
     static boolean isVulkan(String driverName) {
@@ -291,6 +295,7 @@ public final class Device {
                 if (dev != 0) {
                     clipDistance = attempt.clipDistance();
                     shaderDrawParameters = attempt.shaderDrawParameters();
+                    multiDrawIndirect = attempt.multiDrawIndirect();
                     return dev;
                 }
                 if (i + 1 < attempts.size()) {
@@ -319,7 +324,7 @@ public final class Device {
             SDLProperties.SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN, attempt.clipDistance());
             if (!attempt.storageWrites() && !attempt.shaderDrawParameters()) return SDL_CreateGPUDeviceWithProperties(props);
             try (MemoryStack stack = MemoryStack.stackPush()) {
-                final long options = VulkanFeatureRequest.create(stack, attempt.storageWrites(), attempt.shaderDrawParameters()).address();
+                final long options = VulkanFeatureRequest.create(stack, attempt).address();
                 if (!SDLProperties.SDL_SetPointerProperty(props, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, options)) return 0;
                 return SDL_CreateGPUDeviceWithProperties(props);
             }
@@ -423,9 +428,9 @@ public final class Device {
         driverVersion = SDLProperties.SDL_GetStringProperty(props, SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING, "");
         driverInfo = SDLProperties.SDL_GetStringProperty(props, SDL_PROP_GPU_DEVICE_DRIVER_INFO_STRING, "");
 
-        LOG.info("SDL GPU device created: gpu={}, driver={} {}, video={}, formats=0x{}, debug={}, requestedDriver={}, shaderDrawParameters={}",
+        LOG.info("SDL GPU device created: gpu={}, driver={} {}, video={}, formats=0x{}, debug={}, requestedDriver={}, shaderDrawParameters={}, multiDrawIndirect={}",
             deviceName, driverName, driverVersion, SDL_GetCurrentVideoDriver(), Integer.toHexString(supportedShaderFormats),
-            gpuDebug, requestedDriver, shaderDrawParameters);
+            gpuDebug, requestedDriver, shaderDrawParameters, multiDrawIndirect);
 
         if (metalNeedsNewerSdl(driverName, ver)) {
             LOG.error("SDL GPU on Metal requires SDL 3.4.6 or newer (have {}.{}.{}); falling back to OpenGL", SDLVersion.SDL_VERSIONNUM_MAJOR(ver), SDLVersion.SDL_VERSIONNUM_MINOR(ver), SDLVersion.SDL_VERSIONNUM_MICRO(ver));
@@ -467,6 +472,7 @@ public final class Device {
         supportedShaderFormats = 0;
         clipDistance = false;
         shaderDrawParameters = false;
+        multiDrawIndirect = false;
     }
 
     private void logWindowDiagnostics(long window) {
@@ -526,6 +532,10 @@ public final class Device {
 
     public boolean hasShaderDrawParameters() {
         return shaderDrawParameters;
+    }
+
+    public boolean hasMultiDrawIndirect() {
+        return multiDrawIndirect;
     }
 
     public String getDriverName() {
