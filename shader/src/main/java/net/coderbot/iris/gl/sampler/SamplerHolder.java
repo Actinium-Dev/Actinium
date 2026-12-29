@@ -19,13 +19,7 @@ public interface SamplerHolder {
 	void addExternalSampler(int textureUnit, String... names);
 	boolean hasSampler(String name);
 
-	/**
-	 * Like addDynamicSampler, but also ensures that any unrecognized / unbound samplers sample from this
-	 * sampler.
-	 *
-	 * Throws an exception if texture unit 0 is already allocated or reserved in some way. Do not call this
-	 * function after calls to addDynamicSampler, it must be called before any calls to addDynamicSampler.
-	 */
+	/** Supplies unassigned 2D samplers. Fullscreen programs allocate unit zero first, world programs reserve it for Minecraft. */
 	default boolean addDefaultSampler(IntSupplier texture, String... names) {
 		return addDefaultSampler(TextureType.TEXTURE_2D, texture, null, null, names);
 	}

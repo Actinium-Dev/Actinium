@@ -4,8 +4,11 @@ import com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
 import org.lwjgl.opengl.GL20;
+
+import java.util.List;
 
 /** Shared only while setting up one link. GL can reuse the same program id after deletion. */
 public final class LinkedUniforms {
@@ -31,6 +34,21 @@ public final class LinkedUniforms {
 
     public void inspect(Visitor visitor) {
         visit(visitor, true);
+    }
+
+    /** A world texture override can also supply unnamed bindings, including individual array elements. */
+    public List<String> sampler2DNames() {
+        List<String> names = new ObjectArrayList<>();
+        inspect((name, size, type) -> {
+            if (type != GL20.GL_SAMPLER_2D) return;
+            names.add(name);
+            int index = name.indexOf("[0]");
+            for (int element = 1; element < size; element++) {
+                names.add(index < 0 ? name + "[" + element + "]"
+                    : name.substring(0, index) + "[" + element + "]" + name.substring(index + 3));
+            }
+        });
+        return names;
     }
 
     /** Validation is the final reader. Most programs need no earlier sampler or image inspection. */

@@ -122,6 +122,7 @@ public class ProgramSamplers {
         private final ObjectArrayList<GlUniform1iCall> calls;
 		private int remainingUnits;
 		private int nextUnit;
+		private Runnable bindWorldDefault;
 
         private Builder(LinkedUniforms linked, IntSet reservedTextureUnits) {
 			this.linked = linked;
@@ -179,8 +180,19 @@ public class ProgramSamplers {
 
 		@Override
 		public boolean addDefaultSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, GlSampler sampler, String... names) {
+			if (reservedTextureUnits.contains(0)) {
+				// Minecraft keeps unit zero bound to the current draw texture. Explicit bindings take precedence.
+				var candidates = linked.sampler2DNames();
+				if (candidates.isEmpty()) return false;
+				bindWorldDefault = () -> {
+					var assigned = new IntLinkedOpenHashSet();
+					for (var call : calls) assigned.add(call.getLocation());
+					candidates.removeIf(name -> assigned.contains(RenderSystem.getUniformLocation(linked.program(), name)));
+					addDynamicSampler(type, texture, notifier, sampler, candidates.toArray(new String[0]));
+				};
+				return true;
+			}
 			if (nextUnit != 0) {
-				// TODO: Relax this restriction!
 				throw new IllegalStateException("Texture unit 0 is already used.");
 			}
 
@@ -232,6 +244,7 @@ public class ProgramSamplers {
 		}
 
 		public ProgramSamplers build() {
+			if (bindWorldDefault != null) bindWorldDefault.run();
 			return new ProgramSamplers(samplers.build(), calls);
 		}
 	}

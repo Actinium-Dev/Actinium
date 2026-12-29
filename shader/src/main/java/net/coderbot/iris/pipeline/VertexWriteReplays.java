@@ -68,6 +68,7 @@ final class VertexWriteReplays {
         }
         final ResourceCollector resources = new ResourceCollector(twin.getProgramId(), images, samplers);
         wireResources.accept(resources, resources);
+        if (resources.bindWorldDefault != null) resources.bindWorldDefault.run();
         for (int i = 0; i < resources.images.length; i++) {
             if (resources.images[i] == null) {
                 twin.destroy();
@@ -111,6 +112,7 @@ final class VertexWriteReplays {
         final int[] samplerUnits;
         final IntSupplier[] samplerTextures;
         final IntSupplier[] samplerObjects;
+        Runnable bindWorldDefault;
 
         ResourceCollector(int programId, List<String> imageNames, List<String> samplerNames) {
             this.linked = new LinkedUniforms(programId);
@@ -154,6 +156,7 @@ final class VertexWriteReplays {
 
         @Override
         public boolean addDefaultSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, GlSampler sampler, String... names) {
+            bindWorldDefault = () -> addDynamicSampler(type, texture, notifier, sampler, linked.sampler2DNames().toArray(new String[0]));
             return addDynamicSampler(type, texture, notifier, sampler, names);
         }
 

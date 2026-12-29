@@ -259,7 +259,7 @@ class ShadowSamplerGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
     }
 
     @Test
-    void levelSamplersUseWorldUnitsAndWhiteForMissingInputs() {
+    void levelSamplersRespectWorldUnitsMissingInputsAndPackOverrides() {
         setup("");
         var pipeline = mock(WorldRenderingPipeline.class, withSettings().mockMaker(MockMakers.PROXY));
         var white = mock(AbstractTexture.class, withSettings().mockMaker(MockMakers.SUBCLASS));
@@ -288,6 +288,27 @@ class ShadowSamplerGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
         assertArrayEquals(new float[]{1, 1, 1, 1},
             draw(fragment, world, Object2ObjectMaps.emptyMap(), samplers ->
                 IrisSamplers.addLevelSamplers(samplers, pipeline, white, InputAvailability.of(false, false)), null), 0.005f);
+        var custom = new TextureWrapper(white::getGlTextureId, TextureType.TEXTURE_2D);
+        assertArrayEquals(new float[]{1, 1, 0.75f, 0.75f},
+            draw(fragment, world, Object2ObjectMaps.singleton("gtexture", custom), textured, null), 0.005f);
+        assertEquals(target.getMainTexture(), GLSMTextures.getBoundTextureForServerState());
+        String unknown = """
+            uniform sampler2D packAlias[2], lightmap;
+            void main() {
+                vec2 uv = vec2(0.25);
+                result = vec4(texture(packAlias[0], uv).r, texture(packAlias[1], uv).r,
+                    texture(lightmap, uv).r, 1);
+            }
+            """;
+        assertArrayEquals(new float[]{1, 1, 0.75f, 1},
+            draw(unknown, world, Object2ObjectMaps.singleton("gtexture", custom), textured, null), 0.005f);
+        assertArrayEquals(new float[]{0.25f, 0.25f, 0.75f, 1},
+            draw(unknown, world, Object2ObjectMaps.emptyMap(), textured, null), 0.005f);
+        var unused = new TextureWrapper(() -> { throw new AssertionError("Unreferenced override"); }, TextureType.TEXTURE_2D);
+        assertArrayEquals(new float[]{0.75f, 0, 0, 1}, draw("""
+            uniform sampler2D lightmap;
+            void main() { result = texture(lightmap, vec2(0.25)); }
+            """, world, Object2ObjectMaps.singleton("gtexture", unused), textured, null), 0.005f);
     }
 
     private static final String VERTEX = """
