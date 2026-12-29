@@ -203,6 +203,8 @@ public class IrisSamplers {
 	}
 
 	public static void addLevelSamplers(SamplerHolder samplers, WorldRenderingPipeline pipeline, AbstractTexture whitePixel, InputAvailability availability) {
+		// Minecraft 1.12 has no water-mask attachment. Iris supplies white when the target is absent.
+		samplers.addDynamicSampler(whitePixel::getGlTextureId, "waterMaskSampler");
 		if (availability.texture) {
 			samplers.addExternalSampler(ALBEDO_TEXTURE_UNIT, "tex", "texture", "gtexture", "u_MainSampler", "Sampler0");
 		} else {

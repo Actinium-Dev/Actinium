@@ -604,6 +604,13 @@ class ShadowSamplerGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
             draw(unknown, world, Object2ObjectMaps.singleton("gtexture", custom), textured, null), 0.005f);
         assertArrayEquals(new float[]{0.25f, 0.25f, 0.75f, 1},
             draw(unknown, world, Object2ObjectMaps.emptyMap(), textured, null), 0.005f);
+        String water = """
+            uniform sampler2D waterMaskSampler;
+            void main() { result = texture(waterMaskSampler, vec2(0.25)); }
+            """;
+        assertEquals(1, draw(water, world, Object2ObjectMaps.emptyMap(), textured, null)[0], 0.005f);
+        var mask = new TextureWrapper(target::getAltTexture, TextureType.TEXTURE_2D);
+        assertEquals(0.75f, draw(water, world, Object2ObjectMaps.singleton("waterMaskSampler", mask), textured, null)[0], 0.005f);
         var unused = new TextureWrapper(() -> { throw new AssertionError("Unreferenced override"); }, TextureType.TEXTURE_2D);
         assertArrayEquals(new float[]{0.75f, 0, 0, 1}, draw("""
             uniform sampler2D lightmap;
