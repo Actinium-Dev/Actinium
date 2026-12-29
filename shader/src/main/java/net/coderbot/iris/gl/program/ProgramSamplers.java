@@ -141,6 +141,11 @@ public class ProgramSamplers {
 		}
 
 		@Override
+		public int getProgramId() {
+			return program;
+		}
+
+		@Override
 		public void addExternalSampler(int textureUnit, String... names) {
 			if (!reservedTextureUnits.contains(textureUnit)) {
 				throw new IllegalArgumentException("Cannot add an externally-managed sampler for texture unit " +
@@ -307,11 +312,9 @@ public class ProgramSamplers {
 			return samplerHolder.addDynamicSampler(type, texture, notifier, sampler, names);
 		}
 
-		private int getProgramId() {
-			if (samplerHolder instanceof Builder builder) {
-				return builder.program;
-			}
-			return -1;
+		@Override
+		public int getProgramId() {
+			return samplerHolder.getProgramId();
 		}
 	}
 }

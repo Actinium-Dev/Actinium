@@ -5,7 +5,11 @@ import net.coderbot.iris.gl.texture.TextureType;
 
 import java.util.function.IntSupplier;
 
+/** Registers texture bindings for one linked graphics or compute program. */
 public interface SamplerHolder {
+	/** The linked program determines whether a depth lookup requires a comparison sampler. */
+	int getProgramId();
+
 	void addExternalSampler(int textureUnit, String... names);
 	boolean hasSampler(String name);
 

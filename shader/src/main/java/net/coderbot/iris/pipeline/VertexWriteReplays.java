@@ -65,7 +65,7 @@ final class VertexWriteReplays {
         for (String sampler : RwImageStoreExtractor.parseVertexReplaySamplers(source)) {
             if (RenderSystem.getUniformLocation(twin.getProgramId(), sampler) != -1) samplers.add(sampler);
         }
-        final ResourceCollector resources = new ResourceCollector(images, samplers);
+        final ResourceCollector resources = new ResourceCollector(twin.getProgramId(), images, samplers);
         wireResources.accept(resources, resources);
         for (int i = 0; i < resources.images.length; i++) {
             if (resources.images[i] == null) {
@@ -103,6 +103,7 @@ final class VertexWriteReplays {
     }
 
     private static final class ResourceCollector implements SamplerHolder, ImageHolder {
+        final int programId;
         final List<String> imageNames;
         final IntSupplier[] images;
         final List<String> samplerNames;
@@ -110,7 +111,8 @@ final class VertexWriteReplays {
         final IntSupplier[] samplerTextures;
         final IntSupplier[] samplerObjects;
 
-        ResourceCollector(List<String> imageNames, List<String> samplerNames) {
+        ResourceCollector(int programId, List<String> imageNames, List<String> samplerNames) {
+            this.programId = programId;
             this.imageNames = imageNames;
             this.images = new IntSupplier[imageNames.size()];
             this.samplerNames = samplerNames;
@@ -129,6 +131,11 @@ final class VertexWriteReplays {
         public void addTextureImage(IntSupplier textureID, InternalTextureFormat internalFormat, String name) {
             final int index = imageNames.indexOf(name);
             if (index >= 0 && images[index] == null) images[index] = textureID;
+        }
+
+        @Override
+        public int getProgramId() {
+            return programId;
         }
 
         @Override

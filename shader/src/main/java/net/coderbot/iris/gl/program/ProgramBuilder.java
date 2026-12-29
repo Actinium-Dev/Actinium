@@ -219,6 +219,11 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
     }
 
 	@Override
+	public int getProgramId() {
+		return program;
+	}
+
+	@Override
 	public void addExternalSampler(int textureUnit, String... names) {
 		samplers.addExternalSampler(textureUnit, names);
 	}

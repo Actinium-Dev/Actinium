@@ -11,7 +11,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 
 public enum FeatureFlags {
-	SEPARATE_HARDWARE_SAMPLERS(() -> true, () -> true),
+	SEPARATE_HARDWARE_SAMPLERS(() -> true, RenderSystem::supportsSamplerObjects),
 	PER_BUFFER_BLENDING(() -> true, RenderSystem::supportsBufferBlending),
 	COMPUTE_SHADERS(() -> true, RenderSystem::supportsCompute),
 	ENTITY_TRANSLUCENT(() -> true, () -> true),

@@ -29,6 +29,7 @@ public class GlSampler extends GlObject {
 
 		if (hardwareShadow) {
 			RenderSystem.samplerParameteri(getId(), GL14.GL_TEXTURE_COMPARE_MODE, GL30.GL_COMPARE_REF_TO_TEXTURE);
+			RenderSystem.samplerParameteri(getId(), GL14.GL_TEXTURE_COMPARE_FUNC, GL11.GL_LEQUAL);
 		}
 	}
 
