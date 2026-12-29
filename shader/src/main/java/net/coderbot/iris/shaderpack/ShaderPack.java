@@ -316,42 +316,9 @@ public class ShaderPack {
 
 		Iris.logger.info(this.profileInfo);
 
-		IncludeProcessor includeProcessor = new IncludeProcessor(graph);
+		this.sourceProvider = createSourceProvider(graph, finalEnvironmentDefines, realtimeSettings, disabledPrograms);
 
-		this.sourceProvider = (path) -> {
-			String pathString = path.getPathString();
-			String programString = pathString.substring(pathString.indexOf("/") == 0 ? 1 : 0, pathString.lastIndexOf("."));
-
-			if (disabledPrograms.contains(programString)) {
-				return null;
-			}
-
-			final byte[] contentHash = includeProcessor.getIncludedFileHash(path);
-
-			if (contentHash == null) {
-				return null;
-			}
-
-			return JcppProcessor.glslPreprocessSource(contentHash, () -> {
-				final ImmutableList<String> lines = includeProcessor.getIncludedFile(path);
-
-				int length = 0;
-				for (String line : lines) {
-					length += line.length() + 1;
-				}
-
-				final StringBuilder builder = new StringBuilder(length);
-
-				for (String line : lines) {
-					builder.append(line);
-					builder.append('\n');
-				}
-
-				return ShaderPackWorkarounds.apply(builder.toString());
-			}, finalEnvironmentDefines, realtimeSettings);
-		};
-
-		this.base = new ProgramSet(AbsolutePackPath.fromAbsolutePath("/"), preprocessInParallel(AbsolutePackPath.fromAbsolutePath("/")), shaderProperties, this);
+		this.base = loadProgramSet(AbsolutePackPath.fromAbsolutePath("/"));
 
 		final CompletableFuture<IdMap> idMapFuture = AngelicaWorkers.submit(
 			() -> new IdMap(root, hasLegacySection, legacyBiomeMacros, shaderPackOptions, environmentDefines));
@@ -402,6 +369,36 @@ public class ShaderPack {
 
 		this.idMap = await(idMapFuture);
 		this.languageMap = await(languageMapFuture);
+	}
+
+	static Function<AbsolutePackPath, String> createSourceProvider(IncludeGraph graph, Iterable<StringPair> defines,
+			RealtimeSettings realtime, List<String> disabledPrograms) {
+		IncludeProcessor includes = new IncludeProcessor(graph);
+		return path -> {
+			String absolute = path.getPathString();
+			String program = absolute.substring(1, absolute.lastIndexOf('.'));
+			if (disabledPrograms.contains(program)) return null;
+			byte[] hash = includes.getIncludedFileHash(path);
+			if (hash == null) return null;
+			String file = absolute.substring(absolute.lastIndexOf('/') + 1);
+			boolean voxy = file.startsWith("voxy");
+			Supplier<String> source = () -> {
+				ImmutableList<String> lines = includes.getIncludedFile(path);
+				int length = 0;
+				for (String line : lines) length += line.length() + 1;
+				StringBuilder builder = new StringBuilder(length);
+				for (String line : lines) builder.append(line).append('\n');
+				return voxy ? builder.toString() : ShaderPackWorkarounds.apply(builder.toString());
+			};
+			return voxy
+				? JcppProcessor.voxyPreprocessSource(file, hash, source, defines, realtime)
+				: JcppProcessor.glslPreprocessSource(hash, source, defines, realtime);
+		};
+	}
+
+	/** Resolves a Voxy descriptor or shader in exactly the dimension folder used by the world pipeline. */
+	public Optional<String> getVoxySource(String dimensionName, String file) {
+		return getProgramSet(dimensionName).getVoxySource(file);
 	}
 
 	static boolean usesLegacyBiomeMacros(IncludeGraph graph, @Nullable String shaderPropertiesSource) {
@@ -863,10 +860,9 @@ public class ShaderPack {
         ProgramSet programSet = dimensionProgramSets.getAndMoveToLast(folderName);
 
 		if (programSet == null) {
-			// Create ProgramSet on-demand for dimension folder
 			try {
 				final AbsolutePackPath directory = AbsolutePackPath.fromAbsolutePath("/" + folderName);
-				programSet = new ProgramSet(directory, preprocessInParallel(directory), shaderProperties, this);
+				programSet = loadProgramSet(directory);
                 dimensionProgramSets.putAndMoveToLast(folderName, programSet);
 
 				evictOldDimensions();
@@ -942,15 +938,8 @@ public class ShaderPack {
         return folderNames;
 	}
 
-	/**
-	 * Wraps the pack source provider so every program of one folder is preprocessed before the folder is read.
-	 *
-	 * <p>Reading a folder's programs is independent work: include expansion, the shader pack workarounds and jcpp
-	 * all run per file. Doing it on the worker pool keeps a folder load from serializing them on the thread that
-	 * creates the {@link ProgramSet}. Only successful results are remembered; a program that fails or is disabled
-	 * falls through to the shared provider, so the error surfaces at the same point it would without this pass.
-	 */
-	private Function<AbsolutePackPath, String> preprocessInParallel(AbsolutePackPath directory) {
+	/** Preprocesses a directory in parallel and reports source failures at the corresponding read. */
+	private ProgramSet loadProgramSet(AbsolutePackPath directory) {
 		final String directoryPath = directory.getPathString();
 		final String prefix = directoryPath.endsWith("/") ? directoryPath : directoryPath + "/";
         final ObjectArrayList<AbsolutePackPath> files = new ObjectArrayList<>();
@@ -959,14 +948,12 @@ public class ShaderPack {
 		for (AbsolutePackPath file : sourceFiles) {
 			final String path = file.getPathString();
 
-			// Only the programs of this folder; includes live in other folders and are reached through the cache.
 			if (path.startsWith(prefix) && path.indexOf('/', prefix.length()) < 0) {
 				files.add(file);
 				tasks.add(() -> {
 					try {
 						return sourceProvider.apply(file);
 					} catch (RuntimeException e) {
-						// Leave the program to the shared provider so its failure is raised where it is read.
 						Iris.logger.debug("Deferring preprocessing of {} to its reader", file.getPathString(), e);
 						return null;
 					}
@@ -975,7 +962,7 @@ public class ShaderPack {
 		}
 
 		final List<String> sources = AngelicaWorkers.invokeAll(tasks);
-        final Map<AbsolutePackPath, String> preprocessed = new Object2ObjectOpenHashMap<>();
+        final Object2ObjectOpenHashMap<AbsolutePackPath, String> preprocessed = new Object2ObjectOpenHashMap<>();
 
         final var filesSize = files.size();
         final Object[] filesArray = files.elements();
@@ -987,14 +974,21 @@ public class ShaderPack {
 			}
 		}
 
-		return path -> {
-			if (preprocessed.containsKey(path)) return preprocessed.get(path);
+		ProgramSet programs = new ProgramSet(directory, path -> {
+			String cached = preprocessed.get(path);
+			if (cached != null) return cached;
 			try {
 				return sourceProvider.apply(path);
 			} catch (RuntimeException e) {
 				throw ShaderCompileException.wrap(path.getPathString(), e);
 			}
-		};
+		}, shaderProperties, this);
+		// Only companion files remain readable through the provider after program construction.
+		String voxyPrefix = prefix + "voxy";
+		preprocessed.keySet().removeIf(path -> !path.getPathString().startsWith(voxyPrefix));
+		preprocessed.trim();
+		Iris.logger.debug("Preprocessed {} sources in {}, retained {} Voxy sources", filesSize, directoryPath, preprocessed.size());
+		return programs;
 	}
 
     public Optional<CustomTextureData> getCustomNoiseTexture() {

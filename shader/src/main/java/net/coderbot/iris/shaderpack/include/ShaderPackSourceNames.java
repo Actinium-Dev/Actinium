@@ -11,9 +11,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-/**
- * Enumerates the possible program source file names to
- */
+/** Discovers shader entry points and companion files in one pack directory. */
 public class ShaderPackSourceNames {
 	public static final ImmutableList<String> POTENTIAL_STARTS = findPotentialStarts();
 
@@ -30,6 +28,7 @@ public class ShaderPackSourceNames {
 		Set<String> found;
 		try (Stream<Path> stream = Files.list(directoryPath)) {
 			found = stream
+					.filter(path -> !path.getFileName().toString().startsWith("voxy") || Files.isRegularFile(path))
 					.map(path -> path.getFileName().toString())
 					.collect(Collectors.toSet());
 		}
@@ -41,13 +40,21 @@ public class ShaderPackSourceNames {
 			}
 		}
 
+		// Companion files alone must not replace the base pack with an empty dimension program set.
+		found.stream().filter(ShaderPackSourceNames::isVoxySource).sorted()
+			.forEach(file -> starts.add(directory.resolve(file)));
 		return anyFound;
+	}
+
+	public static boolean isVoxySource(String file) {
+		if (!file.startsWith("voxy") || file.indexOf('/') >= 0 || file.indexOf('\\') >= 0) return false;
+		return file.equals("voxy.json") || file.endsWith(".glsl") || file.endsWith(".vsh") || file.endsWith(".fsh")
+			|| file.endsWith(".gsh") || file.endsWith(".tcs") || file.endsWith(".tes") || file.endsWith(".csh");
 	}
 
 	private static ImmutableList<String> findPotentialStarts() {
 		ImmutableList.Builder<String> potentialFileNames = ImmutableList.builder();
 
-		// TODO: Iterate over program groups for exact iteration order.
         for (ProgramArrayId programArrayId : ProgramArrayId.VALUES) {
 			for (int i = 0; i < programArrayId.getNumPrograms(); i++) {
 				String name = programArrayId.getSourcePrefix();

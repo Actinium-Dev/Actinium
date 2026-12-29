@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /** Maps pack options to live uniforms while preserving preprocessor decisions. */
 public class RealtimeSettings {
@@ -33,6 +34,8 @@ public class RealtimeSettings {
 	public static final String UNIFORM_PREFIX = "settingsUniform_";
 	public static final String ADJUSTING_UNIFORM = "isChangingRealtimeSetting";
 	public static final RealtimeSettings NONE = new RealtimeSettings(Map.of(), Map.of(), null);
+	private static final Pattern VOXY_UNIFORMS = Pattern.compile("\"uniforms\"\\s*:\\s*\\[(?=\\s*(\\S))");
+	private static final Pattern VOXY_SETTING = Pattern.compile("\\b" + UNIFORM_PREFIX + "(\\w+)");
 
 	private final Map<String, Type> types;
 	private final Map<String, String> macros;
@@ -253,6 +256,20 @@ public class RealtimeSettings {
 		}
 
 		return declarations.toString();
+	}
+
+	/** Voxy declares its own uniforms from the JSON list and exposes booleans as integers. */
+	@Nullable
+	public String forVoxy(String file, @Nullable String source) {
+		if (source == null || types.isEmpty()) return source;
+		if (file.equals("voxy.json")) {
+			String uniforms = types.keySet().stream().sorted().map(name -> '"' + uniformName(name) + '"')
+				.collect(Collectors.joining(","));
+			return VOXY_UNIFORMS.matcher(source).replaceFirst(list ->
+				list.group() + uniforms + (list.group(1).equals("]") ? "" : ","));
+		}
+		return VOXY_SETTING.matcher(source).replaceAll(use ->
+			types.get(use.group(1)) == Type.BOOL ? "(" + use.group() + " != 0)" : use.group());
 	}
 
 	public List<String> signature() {

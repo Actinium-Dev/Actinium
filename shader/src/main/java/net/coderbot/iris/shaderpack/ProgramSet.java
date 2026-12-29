@@ -10,6 +10,7 @@ import net.coderbot.iris.features.FeatureFlags;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
+import net.coderbot.iris.shaderpack.include.ShaderPackSourceNames;
 import net.coderbot.iris.shaderpack.loading.ProgramId;
 import org.antlr.v4.runtime.CommonTokenStream;
 import org.antlr.v4.runtime.Token;
@@ -87,12 +88,14 @@ public class ProgramSet {
 	private final ProgramSource dhShadow;
 
 	private final ShaderPack pack;
+	private final Function<String, String> voxySources;
 
 	public ProgramSet(AbsolutePackPath directory, Function<AbsolutePackPath, String> sourceProvider,
 					  ShaderProperties shaderProperties, ShaderPack pack) {
 		this.packDirectives = new PackDirectives(PackRenderTargetDirectives.BASELINE_SUPPORTED_RENDER_TARGETS, shaderProperties);
 		this.shaderProperties = shaderProperties;
 		this.pack = pack;
+		this.voxySources = sourceProvider.compose(directory::resolve);
 		Set<String> imageUniforms = new HashSet<>();
 		if (RenderSystem.isGLES()) {
 			var preprocessedSources = sourceProvider;
@@ -602,6 +605,12 @@ public class ProgramSet {
 
 	public PackDirectives getPackDirectives() {
 		return packDirectives;
+	}
+
+	/** Reads a preprocessed companion file from this program set without inheriting files from other dimensions. */
+	public Optional<String> getVoxySource(String file) {
+		if (!ShaderPackSourceNames.isVoxySource(file)) return Optional.empty();
+		return Optional.ofNullable(voxySources.apply(file));
 	}
 
 	public ShaderPack getPack() {
