@@ -267,30 +267,46 @@ public final class GeometryDispatcher implements AutoCloseable {
         } else {
             int length = count * arity;
             int records = scratch.records.reserve(length * stride);
-            gather(pass, pages, pageSize, stride, corners, first * arity, length, resources.getBufferHandle(records));
-            for (int i = 0; i < length; i++) staging.putInt(i);
+            int start = first * arity;
+            int base = gather(pass, pages, pageSize, stride, corners, start, length, resources.getBufferHandle(records));
+            for (int i = 0; i < length; i++) staging.putInt(base < 0 ? i : corners[start + i] - base);
         }
         resources.uploadToBuffer(pass, staging.flip(), resources.getBufferHandle(indices), 0, true);
     }
 
-    /** Gathers complete primitives from multiple VS pages in original corner order, including strip adjacency. */
-    private void gather(long pass, Buffer[] pages, int pageSize, int stride, int[] corners,
-                        int start, int count, long destination) {
+    /** Returns the first copied ordinal, or -1 when sparse corners were packed in draw order. */
+    private int gather(long pass, Buffer[] pages, int pageSize, int stride, int[] corners,
+                       int start, int count, long destination) {
+        int min = corners[start], max = min;
+        for (int i = 1; i < count; i++) {
+            min = Math.min(min, corners[start + i]);
+            max = Math.max(max, corners[start + i]);
+        }
+        // For strips and fans with a dense span, a page copy preserves shared vertices and their indices.
+        boolean dense = max - min < count;
+        int records = dense ? max - min + 1 : count;
+        int copies = 0;
         try (var stack = MemoryStack.stackPush()) {
             var src = SDL_GPUBufferLocation.calloc(stack);
             var dst = SDL_GPUBufferLocation.calloc(stack).buffer(destination);
-            for (int i = 0; i < count;) {
-                int corner = corners[start + i];
+            for (int i = 0; i < records;) {
+                int corner = dense ? min + i : corners[start + i];
                 int local = corner % pageSize;
-                int limit = Math.min(count - i, pageSize - local);
-                int run = 1;
+                int limit = Math.min(records - i, pageSize - local);
+                int run = dense ? limit : 1;
                 while (run < limit && corners[start + i + run] == corner + run) run++;
                 src.buffer(resources.getBufferHandle(pages[corner / pageSize].id)).offset(local * stride);
                 dst.offset(i * stride);
                 SDL_CopyGPUBufferToBuffer(pass, src, dst, run * stride, false);
+                copies++;
                 i += run;
             }
         }
+        if (GLSMDebug.isEnabled() && GLSMDebug.shouldLogDrawDiagnostics()) {
+            LOG.info("[IrisGeometry] firstCorner={} corners={} copiedRecords={} copyBytes={} copyCommands={} rangeBytes={}",
+                start, count, records, records * stride, copies, storageRange);
+        }
+        return dense ? min : -1;
     }
 
     private void tessellate(ContextState st, ProgramObject graphics, int graphicsId, Scratch scratch,
