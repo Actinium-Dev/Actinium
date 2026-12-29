@@ -14,13 +14,16 @@ final class TessellationBatch implements AutoCloseable {
     static final int LEVEL_BYTES = 6 * Float.BYTES;
     private static final int VERTEX_BYTES = 4 * Float.BYTES;
     private static final int HEADER_BYTES = 3 * VERTEX_BYTES;
-    // Vulkan guarantees at least 128 MiB per storage buffer. A single high-level patch may emit thousands of triangles.
-    private static final int MAX_RANGE = 128 << 20;
+    private final int storageRange;
     private ByteBuffer coordinates;
     private ByteBuffer indices;
     private int vertexCount;
     private int indexCount;
     private int generated;
+
+    TessellationBatch(int storageRange) {
+        this.storageRange = storageRange;
+    }
 
     ByteBuffer coordinates() { return coordinates; }
     ByteBuffer indices() { return indices; }
@@ -29,7 +32,7 @@ final class TessellationBatch implements AutoCloseable {
     int generated() { return generated; }
 
     int fill(ContextState state, TessellationDomain domain, @Nullable ByteBuffer levels, int first, int count,
-             int perInstance, int recordStride, long geometryBytes, boolean rotateProvoking) {
+             int perInstance, int firstPatch, int recordStride, long geometryBytes, boolean rotateProvoking) {
         coordinates = reserve(coordinates, HEADER_BYTES);
         coordinates.clear().position(HEADER_BYTES);
         if (indices != null) indices.clear();
@@ -50,8 +53,10 @@ final class TessellationBatch implements AutoCloseable {
             if (mesh.indices().length == 0) continue;
             int vertices = vertexCount + mesh.coordinates().length / 3;
             int corners = indexCount + mesh.indices().length;
-            if ((long) vertices * recordStride > MAX_RANGE || (long) vertices * VERTEX_BYTES + HEADER_BYTES > MAX_RANGE
-                || (long) corners * Integer.BYTES > MAX_RANGE || corners / arity * geometryBytes > MAX_RANGE) {
+            // One patch may require several GS draws. Its TES vertices must still be evaluated once.
+            if ((long) vertices * recordStride > storageRange || (long) vertices * VERTEX_BYTES + HEADER_BYTES > storageRange
+                || (long) corners * Integer.BYTES > storageRange
+                || indexCount != 0 && corners / arity * geometryBytes > storageRange) {
                 if (indexCount == 0) throw new IllegalArgumentException("A tessellated patch exceeds the storage buffer range");
                 break;
             }
@@ -79,7 +84,7 @@ final class TessellationBatch implements AutoCloseable {
                 .putInt(Math.min(groups, InvocationDispatch.MAX_GROUPS_PER_DISPATCH));
             for (float value : state.patchOuter) coordinates.putFloat(value);
             for (float value : state.patchInner) coordinates.putFloat(value);
-            coordinates.putLong(0).rewind();
+            coordinates.putInt(firstPatch).putInt(0).rewind();
             indices.flip();
         }
         return patch;
@@ -92,10 +97,10 @@ final class TessellationBatch implements AutoCloseable {
         return true;
     }
 
-    private static ByteBuffer reserve(ByteBuffer buffer, int bytes) {
+    private ByteBuffer reserve(ByteBuffer buffer, int bytes) {
         if (buffer == null) return MemoryUtilities.memAlloc(bytes);
         if (bytes <= buffer.capacity()) return buffer;
-        return MemoryUtilities.memRealloc(buffer, Math.min(MAX_RANGE, Math.max(bytes, buffer.capacity() + buffer.capacity() / 2)));
+        return MemoryUtilities.memRealloc(buffer, Math.min(storageRange, Math.max(bytes, buffer.capacity() + buffer.capacity() / 2)));
     }
 
     @Override

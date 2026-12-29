@@ -20,6 +20,8 @@ import com.gtnewhorizons.angelica.spirv.transform.SamplerOverflow;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.sdl.SDL_GPUBufferLocation;
+import org.lwjgl.system.MemoryStack;
 import org.lwjgl.util.spvc.Spv;
 
 import java.nio.ByteBuffer;
@@ -28,6 +30,7 @@ import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.function.IntConsumer;
 
+import static org.lwjgl.sdl.SDLGPU.SDL_CopyGPUBufferToBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
@@ -35,6 +38,10 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_INDEX;
 
 /** Runs vertex, tessellation and geometry shaders on the compute queue before rasterization. */
 public final class GeometryDispatcher implements AutoCloseable {
+    // SDL uses VK_WHOLE_SIZE for storage descriptors. Vulkan guarantees a 128 MiB range.
+    private static final int STORAGE_RANGE = 128 << 20;
+    private static final int PATCH_HEADER_BYTES = 4 * Integer.BYTES;
+    private static final int RECORD_USAGE = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
 
     /** Issues the raster draw while its vertex-stage SSBO is bound. */
@@ -51,6 +58,7 @@ public final class GeometryDispatcher implements AutoCloseable {
         void read(long handle, int offset, int size, ByteBuffer destination);
     }
 
+    private final int storageRange;
     private final FrameManager frames;
     private final ResourceManager resources;
     private final ShaderManager shaders;
@@ -64,6 +72,14 @@ public final class GeometryDispatcher implements AutoCloseable {
 
     public GeometryDispatcher(FrameManager frames, ResourceManager resources, ShaderManager shaders,
                               PipelineApplier uniforms, ComputeBinder compute) {
+        this(frames, resources, shaders, uniforms, compute, STORAGE_RANGE);
+    }
+
+    GeometryDispatcher(FrameManager frames, ResourceManager resources, ShaderManager shaders,
+                       PipelineApplier uniforms, ComputeBinder compute, int storageRange) {
+        if (storageRange < Metadata.byteSize(1) || storageRange > STORAGE_RANGE)
+            throw new IllegalArgumentException("Invalid geometry storage range " + storageRange);
+        this.storageRange = storageRange;
         this.frames = frames;
         this.resources = resources;
         this.shaders = shaders;
@@ -101,11 +117,21 @@ public final class GeometryDispatcher implements AutoCloseable {
         for (int corner : corners)
             if (corner < 0 || corner >= unique) throw new IllegalArgumentException("Invalid GS corner " + corner);
         int primitives = corners.length / arity;
-        int recordCount = Math.multiplyExact(unique, instances);
-        int recordBytes = Math.multiplyExact(recordCount, geometry.vertexRecord().stride());
-        int vertexGroups = Math.ceilDiv(recordCount, GeometryVertexCompiler.LOCAL_SIZE);
-        int groupsX = Math.min(vertexGroups, InvocationDispatch.MAX_GROUPS_PER_DISPATCH);
-        int indexBytes = Math.multiplyExact(Math.addExact(patches ? 3 : 0, Math.multiplyExact(corners.length, instances)), Integer.BYTES);
+        int stride = geometry.vertexRecord().stride();
+        int pageSize = Math.min(storageRange / stride, (storageRange - Metadata.byteSize(0)) / Integer.BYTES);
+        int primitiveLimit = (storageRange - (patches ? PATCH_HEADER_BYTES : 0)) / (arity * Integer.BYTES);
+        if (geometry.controlProgram() != 0) {
+            int controlBytes = Math.max(geometry.tessellation().controlRecord().stride(), TessellationBatch.LEVEL_BYTES);
+            primitiveLimit = Math.min(primitiveLimit, storageRange / controlBytes);
+        } else if (!patches) {
+            primitiveLimit = Math.min(primitiveLimit, geometryLimit(plan));
+        }
+        if (unique > pageSize) primitiveLimit = Math.min(primitiveLimit, pageSize / arity);
+        if (pageSize == 0 || primitiveLimit == 0)
+            throw new IllegalArgumentException("A geometry primitive exceeds the storage buffer range");
+        int instanceLimit = pageSize / unique;
+        if (primitives != 0) instanceLimit = Math.min(instanceLimit, primitiveLimit / primitives);
+        instanceLimit = Math.max(1, instanceLimit);
         ProgramObject graphics = st.boundProgramObj;
         int graphicsId = st.boundProgram;
         ProgramObject vs = internalProgram(geometry.vertexComputeProgram());
@@ -115,59 +141,163 @@ public final class GeometryDispatcher implements AutoCloseable {
         resources.flushUploadArena();
         uniforms.flushUniformBlocks(st);
         Scratch scratch = workspace(st);
-        int metadataBytes = Metadata.byteSize(unique);
-        ByteBuffer staging = scratch.staging(Math.max(metadataBytes, indexBytes)).clear();
-        Metadata metadata = new Metadata(staging, unique, instances, 0, baseVertex, baseInstance, drawId, groupsX, batch.vertexIds());
-        GeometryVertexInputs inputs = new GeometryVertexInputs(st, graphics, resources, metadata, batch.vertexIds(), instances, baseInstance);
-        int metadataBuffer = scratch.metadata.reserve(metadataBytes);
-        int fetch = scratch.fetch.reserve(inputs.bytes);
-        int records = scratch.records.reserve(recordBytes);
-        int indices = scratch.indices.reserve(Math.max(Integer.BYTES, indexBytes));
-        long copyPass = frames.ensureCopyPass();
-        if (copyPass == 0) throw new IllegalStateException("No copy pass for geometry inputs");
-        resources.uploadToBuffer(copyPass, metadata.bytes(), resources.getBufferHandle(metadataBuffer), 0, true);
-        inputs.copy(st, copyPass, resources.getBufferHandle(fetch));
-        if (indexBytes != 0) {
-            staging.clear().limit(indexBytes);
-            if (patches) staging.putInt(arity).putInt(Math.multiplyExact(primitives, instances)).putInt(primitives);
-            staging.asIntBuffer().put(corners);
-            staging.position(staging.position() + corners.length * Integer.BYTES);
-            for (int instance = 1; instance < instances; instance++) {
-                int first = instance * unique;
-                for (int corner : corners) staging.putInt(first + corner);
-            }
-            resources.uploadToBuffer(copyPass, staging.flip(), resources.getBufferHandle(indices), 0, true);
-        }
-        frames.endCopyPassIfActive();
+        // Pages retain VS results across strips, repeated indices and patch boundaries. Replaying a shared
+        // vertex for every primitive window would duplicate shader storage writes.
+        Buffer[] pages = unique > pageSize && primitives != 0 ? new Buffer[Math.ceilDiv(unique, pageSize)] : null;
         try {
+            for (int instance = 0; instance < instances;) {
+                int height = Math.min(instanceLimit, instances - instance);
+                if (pages == null && primitives != 0) {
+                    uploadIndices(scratch, batch, null, pageSize, stride, arity, patches, 0,
+                        Math.min(primitives, primitiveLimit), height);
+                }
+                for (int start = 0, page = 0; start < unique; page++) {
+                    int count = Math.min(pageSize, unique - start);
+                    if (pages != null && pages[page] == null) pages[page] = new Buffer(RECORD_USAGE);
+                    int records = (pages == null ? scratch.records : pages[page]).reserve(count * height * stride);
+                    replayVertices(st, graphics, vs, scratch, records, batch.vertexIds(), start, count,
+                        instance, height, baseVertex, baseInstance, drawId);
+                    start += count;
+                }
+                for (int first = 0; first < primitives;) {
+                    int count = Math.min(primitiveLimit, primitives - first);
+                    if (pages != null || first != 0) {
+                        uploadIndices(scratch, batch, pages, pageSize, stride, arity, patches, first, count, height);
+                        frames.endCopyPassIfActive();
+                    }
+                    if (patches) {
+                        tessellate(st, graphics, graphicsId, scratch, primitives, first, count * height, raster);
+                    } else {
+                        int slots = geometryStage(st, geometry, scratch, scratch.records.id, scratch.indices.id,
+                            first, count, height);
+                        st.boundProgram = graphicsId;
+                        st.boundProgramObj = graphics;
+                        draw(st, geometry, scratch.output.id, slots, 0, raster);
+                    }
+                    first += count;
+                }
+                instance += height;
+            }
+        } finally {
+            st.boundProgram = graphicsId;
+            st.boundProgramObj = graphics;
+            if (pages != null) {
+                for (Buffer page : pages) if (page != null) page.release();
+            }
+        }
+    }
+
+    private int geometryLimit(Plan plan) {
+        long bytes = geometryBytes(plan);
+        if (bytes > storageRange) throw new IllegalArgumentException("A GS primitive exceeds the storage buffer range");
+        return bytes == 0 ? Integer.MAX_VALUE : (int) (storageRange / bytes);
+    }
+
+    private static long geometryBytes(Plan plan) {
+        return Math.multiplyExact((long) plan.slotsPerPrimitive() * plan.invocations(), plan.outputRecord().stride());
+    }
+
+    private void replayVertices(ContextState st, ProgramObject graphics, ProgramObject vs, Scratch scratch, int records,
+                                int[] ids, int start, int vertices, int instance, int instances,
+                                int baseVertex, int baseInstance, int drawId) {
+        GeometryProgram geometry = graphics.geometry;
+        int vertexLimit = vertices;
+        for (int first = 0; first < vertices * instances;) {
+            int offset = first % vertices;
+            int count = Math.min(vertexLimit, vertices - offset);
+            int firstInstance = instance + first / vertices;
+            int height = count == vertices ? instances - first / vertices : 1;
+            int groups;
+            Metadata metadata;
+            GeometryVertexInputs inputs;
+            // Sparse indices or a wide interleaved VAO can exceed the binding limit before the VS result does.
+            while (true) {
+                groups = Math.ceilDiv(count * height, GeometryVertexCompiler.LOCAL_SIZE);
+                int width = Math.min(groups, InvocationDispatch.MAX_GROUPS_PER_DISPATCH);
+                metadata = new Metadata(scratch.staging(Metadata.byteSize(count)).clear(), count, height, 0,
+                    baseVertex, baseInstance, drawId, width, ids, start + offset, firstInstance, first);
+                inputs = new GeometryVertexInputs(st, graphics, resources, metadata, ids, start + offset,
+                    count, firstInstance, height, baseInstance, storageRange);
+                if (inputs.bytes <= storageRange) break;
+                if (height > 1) height /= 2;
+                else if (count > 1) count /= 2;
+                else throw new IllegalArgumentException("A vertex exceeds the storage buffer range");
+            }
+            ByteBuffer descriptors = metadata.bytes();
+            int metadataBuffer = scratch.metadata.reserve(descriptors.remaining());
+            int fetch = scratch.fetch.reserve(Math.toIntExact(inputs.bytes));
+            long pass = copyPass();
+            resources.uploadToBuffer(pass, descriptors, resources.getBufferHandle(metadataBuffer), 0, true);
+            inputs.copy(st, pass, resources.getBufferHandle(fetch));
+            frames.endCopyPassIfActive();
             try (var bindings = new GeometryStorageBindings(st, frames, resources, this::read)) {
                 bindings.bind(geometry.vertexBindings().metadataBinding(), metadataBuffer);
                 bindings.bind(geometry.vertexBindings().vertexBinding(), fetch);
                 bindings.bind(geometry.vertexBindings().outputBinding(), records);
                 beginStage(st, geometry, geometry.vertexComputeProgram(), vs, bindings);
-                dispatchGroups(st, bindings, vertexGroups);
+                dispatchGroups(st, bindings, groups);
             }
-            if (primitives == 0) return;
-            if (patches) {
-                tessellate(st, graphics, graphicsId, scratch, primitives, instances, raster);
-                return;
+            vertexLimit = Math.min(vertices, count * 2);
+            first += count * height;
+        }
+    }
+
+    private long copyPass() {
+        long pass = frames.ensureCopyPass();
+        if (pass == 0) throw new IllegalStateException("No copy pass for geometry inputs");
+        return pass;
+    }
+
+    private void uploadIndices(Scratch scratch, Batch batch, Buffer[] pages, int pageSize, int stride,
+                               int arity, boolean patches, int first, int count, int instances) {
+        int total = count * instances;
+        int indexBytes = (patches ? PATCH_HEADER_BYTES : 0) + total * arity * Integer.BYTES;
+        int indices = scratch.indices.reserve(indexBytes);
+        ByteBuffer staging = scratch.staging(indexBytes).clear().limit(indexBytes);
+        int[] corners = batch.corners();
+        if (patches) staging.putInt(arity).putInt(total).putInt(corners.length / arity).putInt(first);
+        long pass = copyPass();
+        if (pages == null) {
+            staging.asIntBuffer().put(corners, first * arity, count * arity);
+            staging.position(staging.position() + count * arity * Integer.BYTES);
+            for (int instance = 1; instance < instances; instance++) {
+                int base = instance * batch.vertexIds().length;
+                for (int corner : corners) staging.putInt(base + corner);
             }
-            int slots = geometryStage(st, geometry, scratch, records, indices, primitives, instances);
-            st.boundProgram = graphicsId;
-            st.boundProgramObj = graphics;
-            draw(st, geometry, scratch.output.id, slots, 0, raster);
-        } finally {
-            st.boundProgram = graphicsId;
-            st.boundProgramObj = graphics;
+        } else {
+            int length = count * arity;
+            int records = scratch.records.reserve(length * stride);
+            gather(pass, pages, pageSize, stride, corners, first * arity, length, resources.getBufferHandle(records));
+            for (int i = 0; i < length; i++) staging.putInt(i);
+        }
+        resources.uploadToBuffer(pass, staging.flip(), resources.getBufferHandle(indices), 0, true);
+    }
+
+    /** Gathers complete primitives from multiple VS pages in original corner order, including strip adjacency. */
+    private void gather(long pass, Buffer[] pages, int pageSize, int stride, int[] corners,
+                        int start, int count, long destination) {
+        try (var stack = MemoryStack.stackPush()) {
+            var src = SDL_GPUBufferLocation.calloc(stack);
+            var dst = SDL_GPUBufferLocation.calloc(stack).buffer(destination);
+            for (int i = 0; i < count;) {
+                int corner = corners[start + i];
+                int local = corner % pageSize;
+                int limit = Math.min(count - i, pageSize - local);
+                int run = 1;
+                while (run < limit && corners[start + i + run] == corner + run) run++;
+                src.buffer(resources.getBufferHandle(pages[corner / pageSize].id)).offset(local * stride);
+                dst.offset(i * stride);
+                SDL_CopyGPUBufferToBuffer(pass, src, dst, run * stride, false);
+                i += run;
+            }
         }
     }
 
     private void tessellate(ContextState st, ProgramObject graphics, int graphicsId, Scratch scratch,
-                            int perInstance, int instances, RasterDraw raster) {
+                            int perInstance, int firstPatch, int count, RasterDraw raster) {
         var geometry = graphics.geometry;
         var plan = geometry.tessellation();
         var slots = geometry.patchBindings();
-        int count = Math.multiplyExact(perInstance, instances);
         int records = scratch.records.id;
         int indices = scratch.indices.id;
         ByteBuffer levels = null;
@@ -199,17 +329,17 @@ public final class GeometryDispatcher implements AutoCloseable {
         Plan rasterPlan = geometry.plan();
         boolean hasGeometry = geometry.computeProgram() != 0;
         int stride = (hasGeometry ? rasterPlan.inputRecord() : rasterPlan.outputRecord()).stride();
-        long geometryBytes = hasGeometry ? (long) rasterPlan.slotsPerPrimitive() * rasterPlan.invocations()
-            * rasterPlan.outputRecord().stride() : 0;
+        long geometryBytes = hasGeometry ? geometryBytes(rasterPlan) : 0;
+        int geometryLimit = hasGeometry ? geometryLimit(rasterPlan) : 0;
         boolean rotate = !hasGeometry && !st.firstProvoking && graphics.fragment.reflection.hasFlatInputs();
         TessellationBatch batch = scratch.batch;
         for (int patch = 0; patch < count;) {
             int first = patch;
             long start = debug ? System.nanoTime() : 0;
-            patch = batch.fill(st, plan.domain(), levels, first, count, perInstance, stride, geometryBytes, rotate);
+            patch = batch.fill(st, plan.domain(), levels, first, count, perInstance, firstPatch, stride, geometryBytes, rotate);
             if (debug) {
-                LOG.info("[IrisTessellation] program={} domain={} patches={} generatedMeshes={} vertices={} indices={} "
-                        + "levelReadBytes={} levelReadNs={} meshNs={}", graphicsId, plan.domain(), patch - first,
+                LOG.info("[IrisTessellation] program={} domain={} firstPatch={} patches={} generatedMeshes={} vertices={} indices={} "
+                        + "levelReadBytes={} levelReadNs={} meshNs={}", graphicsId, plan.domain(), firstPatch + first, patch - first,
                     batch.generated(), batch.vertices(), batch.corners(), first == 0 && levels != null ? levels.remaining() : 0,
                     first == 0 ? readNs : 0, System.nanoTime() - start);
             }
@@ -235,11 +365,20 @@ public final class GeometryDispatcher implements AutoCloseable {
             int corners = batch.corners();
             if (hasGeometry) {
                 int primitives = corners / plan.domain().primitiveVertices();
-                corners = geometryStage(st, geometry, scratch, result, elements, primitives, 1);
+                for (int offset = 0; offset < primitives;) {
+                    int size = Math.min(geometryLimit, primitives - offset);
+                    frames.endRenderPassIfActive(FrameManager.PASS_END_COMPUTE);
+                    int output = geometryStage(st, geometry, scratch, result, elements, offset, size, 1);
+                    st.boundProgram = graphicsId;
+                    st.boundProgramObj = graphics;
+                    draw(st, geometry, scratch.output.id, output, 0, raster);
+                    offset += size;
+                }
+            } else {
+                st.boundProgram = graphicsId;
+                st.boundProgramObj = graphics;
+                draw(st, geometry, scratch.output.id, corners, resources.getBufferHandle(elements), raster);
             }
-            st.boundProgram = graphicsId;
-            st.boundProgramObj = graphics;
-            draw(st, geometry, scratch.output.id, corners, hasGeometry ? 0 : resources.getBufferHandle(elements), raster);
         }
     }
 
@@ -255,7 +394,7 @@ public final class GeometryDispatcher implements AutoCloseable {
     }
 
     private int geometryStage(ContextState st, GeometryProgram geometry, Scratch scratch, int records, int indices,
-                              int primitives, int instances) {
+                              int first, int primitives, int instances) {
         Plan plan = geometry.plan();
         int invocations = Math.multiplyExact(Math.multiplyExact(primitives, instances), plan.invocations());
         int slots = Math.multiplyExact(invocations, plan.slotsPerPrimitive());
@@ -266,7 +405,7 @@ public final class GeometryDispatcher implements AutoCloseable {
             bindings.bind(geometry.bindings().indexBinding(), indices);
             bindings.bind(geometry.bindings().outputBinding(), output);
             beginStage(st, geometry, geometry.computeProgram(), gs, bindings);
-            runGeometry(st, gs, plan, primitives, instances, bindings);
+            runGeometry(st, gs, plan, first, primitives, instances, bindings);
             bindings.writeBack(bufferWritten);
         }
         return slots;
@@ -337,10 +476,12 @@ public final class GeometryDispatcher implements AutoCloseable {
         return pass;
     }
 
-    private void runGeometry(ContextState st, ProgramObject gs, Plan plan, int count, int instances, GeometryStorageBindings bindings) {
+    private void runGeometry(ContextState st, ProgramObject gs, Plan plan, int first, int count, int instances,
+                             GeometryStorageBindings bindings) {
         if (plan.firstProvokingUniform() != null)
             integer(st, gs.nameToLocation.getInt(plan.firstProvokingUniform()), st.firstProvoking ? 1 : 0);
         integer(st, gs.nameToLocation.getInt(plan.primitiveCountUniform()), count);
+        integer(st, gs.nameToLocation.getInt(plan.primitiveOffsetUniform()), first);
         int primitiveBase = gs.nameToLocation.getInt(plan.primitiveBaseUniform());
         int instanceBase = gs.nameToLocation.getInt(plan.instanceBaseUniform());
         final int limit = InvocationDispatch.MAX_GROUPS_PER_DISPATCH;
@@ -377,11 +518,18 @@ public final class GeometryDispatcher implements AutoCloseable {
         Buffer(int usage) { this.usage = usage; }
 
         int reserve(int bytes) {
+            if (bytes <= 0 || bytes > storageRange)
+                throw new IllegalArgumentException("Invalid geometry storage buffer size " + bytes);
             if (id != 0 && capacity >= bytes) return id;
             int next = resources.genBuffer();
-            int nextCapacity = grow(capacity, bytes);
+            int desired = grow(capacity, bytes);
+            int nextCapacity = Math.min(storageRange, desired);
             if (resources.createBuffer(next, usage, nextCapacity) == 0)
                 throw new IllegalStateException("Could not allocate " + nextCapacity + " geometry buffer bytes");
+            if (desired > storageRange && GLSMDebug.isEnabled() && GLSMDebug.shouldLogDrawDiagnostics()) {
+                LOG.info("[IrisGeometry] requestedBytes={} previousBytes={} growthBytes={} capacityBytes={}",
+                    bytes, capacity, desired, nextCapacity);
+            }
             if (id != 0) resources.deleteBuffer(id);
             id = next;
             capacity = nextCapacity;
@@ -399,12 +547,12 @@ public final class GeometryDispatcher implements AutoCloseable {
         final Buffer metadata = new Buffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ);
         final Buffer fetch = new Buffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ);
         final Buffer indices = new Buffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ);
-        final Buffer records = new Buffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE);
-        final Buffer control = new Buffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE);
-        final Buffer factors = new Buffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE);
-        final Buffer evaluated = new Buffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE);
+        final Buffer records = new Buffer(RECORD_USAGE);
+        final Buffer control = new Buffer(RECORD_USAGE);
+        final Buffer factors = new Buffer(RECORD_USAGE);
+        final Buffer evaluated = new Buffer(RECORD_USAGE);
         final Buffer elements = new Buffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_INDEX);
-        final TessellationBatch batch = new TessellationBatch();
+        final TessellationBatch batch = new TessellationBatch(storageRange);
         final Buffer output = new Buffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE);
         ByteBuffer staging;
         ByteBuffer staging(int bytes) {

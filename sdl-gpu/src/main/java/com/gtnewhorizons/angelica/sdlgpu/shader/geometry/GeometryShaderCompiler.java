@@ -69,14 +69,15 @@ public final class GeometryShaderCompiler {
      * as one non-indexed list from vertex zero. Slots are per GS invocation. Both records store
      * GL clip coordinates. Apply the normal clip-space conversion once to the returned vertex shader.
      * Per dispatch, set primitiveBaseUniform and instanceBaseUniform to the chunk origin and
-     * primitiveCountUniform to the complete draw's primitive count per instance. Buffer bindings
-     * cover the whole draw. Set firstProvokingUniform to zero for LAST or one for FIRST.
+     * primitiveCountUniform to the window's primitive count per instance. Set primitiveOffsetUniform
+     * to the first primitive represented by the window. Set firstProvokingUniform to zero for LAST or one for FIRST.
      * If present, primitiveIdVarying is the flat integer FS input replacing gl_PrimitiveID.
      */
     public record Plan(String computeSource, String vertexSource, Topology inputTopology, Topology outputTopology,
                        int invocations, int maxVertices, int slotsPerPrimitive, RecordLayout inputRecord,
                        RecordLayout outputRecord, String primitiveIdVarying, String firstProvokingUniform,
-                       String primitiveBaseUniform, String instanceBaseUniform, String primitiveCountUniform) {}
+                       String primitiveBaseUniform, String instanceBaseUniform, String primitiveCountUniform,
+                       String primitiveOffsetUniform) {}
 
     public static Plan compile(String vertexSource, String geometrySource, Bindings bindings) {
         return GeometrySources.compile(vertexSource, geometrySource, null, bindings, null);

@@ -22,6 +22,7 @@ final class TessellationSources {
                 uint patchVertices;
                 uint patchCount;
                 uint patchesPerInstance;
+                uint firstPatch;
                 uint indices[];
             } @patches;
             """;
@@ -54,7 +55,7 @@ final class TessellationSources {
                 uint @patchIndex = gl_WorkGroupID.x + gl_NumWorkGroups.x * gl_WorkGroupID.y;
                 if (@patchIndex >= @patches.patchCount) return;
                 @PatchVerticesIn = int(@patches.patchVertices);
-                @PrimitiveID = int(@patchIndex % @patches.patchesPerInstance);
+                @PrimitiveID = int((@patches.firstPatch + @patchIndex) % @patches.patchesPerInstance);
                 @InvocationID = int(gl_LocalInvocationID.x);
             """);
         input.load(wrapper);
@@ -75,7 +76,8 @@ final class TessellationSources {
                     uint patchesPerInstance;
                     uint groupsX;
                     vec4 outer;
-                    vec4 inner;
+                    vec2 inner;
+                    uint firstPatch;
                     vec4 vertices[];
                 } @domain;
                 """)
@@ -93,7 +95,7 @@ final class TessellationSources {
                 if (@id >= @domain.vertexCount) return;
                 vec4 @vertex = @domain.vertices[@id];
                 uint @patchIndex = floatBitsToUint(@vertex.w);
-                @PrimitiveID = int(@patchIndex % @domain.patchesPerInstance);
+                @PrimitiveID = int((@domain.firstPatch + @patchIndex) % @domain.patchesPerInstance);
                 @TessCoord = @vertex.xyz;
             """);
         if (controlled) {

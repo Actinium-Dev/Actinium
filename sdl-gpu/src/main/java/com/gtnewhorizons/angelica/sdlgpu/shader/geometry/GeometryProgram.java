@@ -155,8 +155,9 @@ public final class GeometryProgram implements AutoCloseable {
     public int rasterProgram() { return rasterProgram; }
 
     public boolean isDispatchUniform(String name) {
-        return name.equals(plan.primitiveBaseUniform()) || name.equals(plan.instanceBaseUniform())
-            || name.equals(plan.primitiveCountUniform()) || name.equals(plan.firstProvokingUniform());
+        return name.equals(plan.primitiveBaseUniform()) || name.equals(plan.primitiveOffsetUniform())
+            || name.equals(plan.instanceBaseUniform()) || name.equals(plan.primitiveCountUniform())
+            || name.equals(plan.firstProvokingUniform());
     }
 
     /** Resolves public uniform locations once after linking all stages. */

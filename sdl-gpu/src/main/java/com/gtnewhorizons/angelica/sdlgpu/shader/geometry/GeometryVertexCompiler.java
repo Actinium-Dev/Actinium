@@ -25,7 +25,8 @@ public final class GeometryVertexCompiler {
     private static final int ATTRIBUTES = ContextState.MAX_VERTEX_ATTRIBS;
     private static final int VEC4_BYTES = 16;
     private static final int DRAW_BYTES = 2 * VEC4_BYTES;
-    private static final int IDS_OFFSET = DRAW_BYTES + ATTRIBUTES * (3 * VEC4_BYTES + Integer.BYTES);
+    private static final int ORIGIN_OFFSET = DRAW_BYTES + ATTRIBUTES * (3 * VEC4_BYTES + Integer.BYTES);
+    private static final int IDS_OFFSET = ORIGIN_OFFSET + 2 * Integer.BYTES;
     private static final int DOUBLE_FORMAT = 12;
     private static final String FETCH = ShaderLoader.getShaderSource("angelica:include/vertex_replay_fetch.glsl");
 
@@ -58,15 +59,23 @@ public final class GeometryVertexCompiler {
          */
         public Metadata(ByteBuffer destination, int vertexCount, int instanceCount, int first, int baseVertex,
                         int baseInstance, int drawId, int groupsX, int[] vertexIds) {
-            if (vertexCount < 0 || instanceCount < 0 || groupsX <= 0 || vertexIds != null && vertexIds.length != vertexCount)
+            this(destination, vertexCount, instanceCount, first, baseVertex, baseInstance, drawId, groupsX, vertexIds, 0, 0, 0);
+        }
+
+        /** A replay slice keeps draw built-ins independent of the destination page and the source ID slice. */
+        public Metadata(ByteBuffer destination, int vertexCount, int instanceCount, int first, int baseVertex,
+                        int baseInstance, int drawId, int groupsX, int[] vertexIds, int vertexOffset,
+                        int firstInstance, int firstRecord) {
+            if (vertexCount < 0 || instanceCount < 0 || groupsX <= 0 || firstInstance < 0 || firstRecord < 0)
                 throw new IllegalArgumentException("Invalid vertex compute draw dimensions");
-            Math.multiplyExact(vertexCount, instanceCount);
-            int size = byteSize(vertexIds == null ? 0 : vertexIds.length);
+            Math.addExact(firstRecord, Math.multiplyExact(vertexCount, instanceCount));
+            int size = byteSize(vertexIds == null ? 0 : vertexCount);
             bytes = destination.slice(destination.position(), size).order(ByteOrder.nativeOrder());
             bytes.putInt(vertexCount).putInt(instanceCount).putInt(first).putInt(baseVertex);
             bytes.putInt(baseInstance).putInt(drawId).putInt(vertexIds == null ? 0 : 1).putInt(groupsX);
-            while (bytes.position() < IDS_OFFSET) bytes.putInt(0);
-            if (vertexIds != null) bytes.asIntBuffer().put(vertexIds);
+            while (bytes.position() < ORIGIN_OFFSET) bytes.putInt(0);
+            bytes.putInt(firstInstance).putInt(firstRecord);
+            if (vertexIds != null) bytes.asIntBuffer().put(vertexIds, vertexOffset, vertexCount);
             bytes.position(0);
         }
 
@@ -100,7 +109,7 @@ public final class GeometryVertexCompiler {
             int d = descriptor(location);
             int format = VertexFetchFormat.enabled(type, count, normalized, integer) | (bgra ? 0x4000 : 0);
             bytes.putInt(d, format).putInt(d + 4, byteOffset).putInt(d + 8, stride).putInt(d + 12, -1);
-            bytes.putInt(IDS_OFFSET - (ATTRIBUTES - location) * Integer.BYTES, divisor);
+            bytes.putInt(ORIGIN_OFFSET - (ATTRIBUTES - location) * Integer.BYTES, divisor);
         }
 
         /** The four words are the current generic value in the linked input's scalar representation. */
@@ -175,6 +184,7 @@ public final class GeometryVertexCompiler {
                     uvec4 @draw, @parameters;
                     uvec4 @layout[%1$d], @constants[%1$d], @high[%1$d];
                     uint @divisors[%1$d];
+                    uint @firstInstance, @firstRecord;
                     int @ids[];
                 };
                 """.formatted(ATTRIBUTES))
@@ -226,7 +236,8 @@ public final class GeometryVertexCompiler {
                 if (@record >= @draw.x * @draw.y) return;
                 uint @slot = @record % @draw.x;
                 @VertexID = @parameters.z != 0u ? @ids[@slot] : int(@draw.z + @slot);
-                @InstanceID = int(@record / @draw.x);
+                @InstanceID = int(@firstInstance + @record / @draw.x);
+                @record += @firstRecord;
             """).append(fetches).append("    @Main();\n");
         for (var field : output.fields()) {
             String source = field.source();

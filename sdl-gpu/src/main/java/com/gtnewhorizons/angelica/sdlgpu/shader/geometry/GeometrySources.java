@@ -21,6 +21,7 @@ final class GeometrySources {
     private final String p;
     private final GeometryInterface gs;
     private final Bindings bindings;
+    private final boolean tessellated;
     private final int arity;
     private final int slots;
     private final List<Variable> consumers = new ArrayList<>();
@@ -43,7 +44,7 @@ final class GeometrySources {
         return new Plan(compute(firstProvoking), vertex(), gs.inputTopology, gs.outputTopology,
             gs.invocations, gs.maxVertices, slots, in, out, primitiveId,
             firstProvoking == null ? p + "FirstProvoking" : null, p + "PrimitiveBase",
-            p + "InstanceBase", p + "PrimitiveCount");
+            p + "InstanceBase", p + "PrimitiveCount", p + "PrimitiveOffset");
     }
 
     static Plan tessellated(GeometryInterface evaluation, Topology topology, String geometrySource,
@@ -52,7 +53,7 @@ final class GeometrySources {
         if (geometrySource == null) {
             var code = new GeometrySources(evaluation, evaluation, fragmentSource, bindings, prefix, topology);
             return new Plan(null, code.vertex(), topology, topology, 1, code.arity, code.slots,
-                null, code.out, code.primitiveId, null, null, null, null);
+                null, code.out, code.primitiveId, null, null, null, null, null);
         }
         var geometry = new GeometryInterface(geometrySource, true, prefix);
         if (geometry.inputTopology != topology)
@@ -65,6 +66,7 @@ final class GeometrySources {
         this.p = prefix;
         this.bindings = bindings;
         this.gs = gs;
+        tessellated = producer.evaluation;
         arity = (direct == null ? gs.outputTopology : direct).vertices();
         slots = direct == null ? Math.multiplyExact(arity, Math.max(0, gs.maxVertices - arity + 1)) : arity;
         in = direct == null ? linkInputs(producer) : null;
@@ -142,7 +144,7 @@ final class GeometrySources {
         var header = new StringBuilder("\nlayout(local_size_x=1, local_size_y=1, local_size_z=1) in;\n");
         if (first == null) header.append("uniform int ").append(p).append("FirstProvoking;\n");
         header.append("uniform uint ").append(p).append("PrimitiveBase, ").append(p).append("InstanceBase, ")
-            .append(p).append("PrimitiveCount;\n");
+            .append(p).append("PrimitiveCount, ").append(p).append("PrimitiveOffset;\n");
         header.append("struct ").append(p).append("PerVertex {\n");
         inBuiltins.forEach((name, type) -> header.append(type.name()).append(' ').append(renamed(name))
             .append(GeometryType.suffix(type.dimensions())).append(";\n"));
@@ -265,12 +267,13 @@ final class GeometrySources {
             void main() {
                 uint @id = @PrimitiveBase + gl_WorkGroupID.x;
                 uint @primitive = (@InstanceBase + gl_WorkGroupID.y) * @PrimitiveCount + @id;
-                @PrimitiveIDIn = int(@id);
+                @PrimitiveIDIn = int(@PrimitiveOffset + @id);
                 @InvocationID = int(gl_WorkGroupID.z);
             """).append("    @base = (@primitive * ").append(gs.invocations).append("u + gl_WorkGroupID.z) * ")
             .append(slots).append("u;\n    @written = 0u; @strip = 0; @emits = 0;\n")
             .append("    for (uint @corner = 0u; @corner < ").append(corners).append("u; ++@corner) {\n")
-            .append("        @Input @record = @Inputs[@Indices[@primitive * ").append(corners).append("u + @corner]];\n");
+            .append("        @Input @record = @Inputs[@Indices[")
+            .append(tessellated ? "(@primitive + @PrimitiveOffset)" : "@primitive").append(" * ").append(corners).append("u + @corner]];\n");
         for (int i = 0; i < consumers.size(); i++) {
             text.append("        ").append(consumers.get(i).expression().replace("$", "@corner")).append(" = @record.")
                 .append(in.fields().get(i).name()).append(";\n");
