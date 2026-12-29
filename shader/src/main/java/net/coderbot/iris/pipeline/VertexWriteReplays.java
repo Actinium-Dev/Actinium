@@ -166,7 +166,7 @@ final class VertexWriteReplays {
         }
 
         @Override
-        public boolean addDynamicSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, GlSampler sampler, String... names) {
+        public boolean addDynamicSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, IntSupplier sampler, String... names) {
             boolean used = false;
             for (String name : names) {
                 final int index = samplerNames.indexOf(name);
@@ -174,7 +174,7 @@ final class VertexWriteReplays {
                 used = true;
                 if (unassigned(index)) {
                     samplerTextures[index] = texture;
-                    samplerObjects[index] = () -> sampler == null ? 0 : sampler.getId();
+                    samplerObjects[index] = sampler == null ? () -> 0 : sampler;
                 }
             }
             return used;

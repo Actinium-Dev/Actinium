@@ -21,6 +21,7 @@ import net.coderbot.iris.rendertarget.RenderTargets;
 import net.coderbot.iris.shaderpack.PackRenderTargetDirectives;
 import net.coderbot.iris.shaderpack.PackShadowDirectives;
 import net.coderbot.iris.shadows.ShadowRenderTargets;
+import net.coderbot.iris.texture.pbr.PBRType;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import org.lwjgl.opengl.GL20;
 
@@ -214,8 +215,10 @@ public class IrisSamplers {
 			samplers.addDynamicSampler(whitePixel::getGlTextureId, "lightmap", "Sampler2");
 		}
 
-		samplers.addDynamicSampler(pipeline::getCurrentNormalTexture, StateUpdateNotifiers.normalTextureChangeNotifier, "normals");
-		samplers.addDynamicSampler(pipeline::getCurrentSpecularTexture, StateUpdateNotifiers.specularTextureChangeNotifier, "specular");
+		samplers.addDynamicSampler(TextureType.TEXTURE_2D, pipeline::getCurrentNormalTexture,
+			StateUpdateNotifiers.normalTextureChangeNotifier, () -> pipeline.getCurrentPbrSampler(PBRType.NORMAL), "normals");
+		samplers.addDynamicSampler(TextureType.TEXTURE_2D, pipeline::getCurrentSpecularTexture,
+			StateUpdateNotifiers.specularTextureChangeNotifier, () -> pipeline.getCurrentPbrSampler(PBRType.SPECULAR), "specular");
 	}
 
 	public static void addWorldDepthSamplers(SamplerHolder samplers, RenderTargets renderTargets) {

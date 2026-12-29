@@ -26,6 +26,7 @@ import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import com.gtnewhorizons.angelica.glsm.hooks.PendingProgramSelection;
 import com.gtnewhorizons.angelica.glsm.streaming.GpuModelDrawState;
 import com.gtnewhorizons.angelica.rendering.RenderingState;
+import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexFormat;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuStage;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
@@ -48,6 +49,7 @@ import net.coderbot.iris.Iris;
 import net.coderbot.iris.block_rendering.BlockMaterialMapping;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
 import net.coderbot.iris.celeritas.CeleritasTerrainPipeline;
+import net.coderbot.iris.celeritas.IrisCeleritasShaderProvider;
 import net.coderbot.iris.celeritas.IrisTerrainPass;
 import net.coderbot.iris.celeritas.vertices.ChunkVoxelizationLayout;
 import net.coderbot.iris.compat.dh.DHCompat;
@@ -100,6 +102,7 @@ import net.coderbot.iris.rendertarget.RenderTargets;
 import net.coderbot.iris.rendertarget.WorldViewBridge;
 import net.coderbot.iris.samplers.IrisImages;
 import net.coderbot.iris.samplers.IrisSamplers;
+import net.coderbot.iris.samplers.PbrSamplers;
 import net.coderbot.iris.shaderpack.CloudSetting;
 import net.coderbot.iris.shaderpack.ComputeSource;
 import net.coderbot.iris.shaderpack.IdMap;
@@ -119,9 +122,7 @@ import net.coderbot.iris.shaderpack.option.values.OptionValues;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
 import net.coderbot.iris.shadows.ShadowCompositeRenderer;
 import net.coderbot.iris.shadows.ShadowRenderTargets;
-import net.coderbot.iris.texture.format.TextureFormat;
 import net.coderbot.iris.texture.format.TextureFormatLoader;
-import net.coderbot.iris.texture.pbr.PBRTextureHolder;
 import net.coderbot.iris.texture.pbr.PBRTextureManager;
 import net.coderbot.iris.texture.pbr.PBRType;
 import net.coderbot.iris.uniforms.CommonUniforms;
@@ -286,8 +287,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	private boolean switchingClipProgram;
 
 	private boolean shouldBindPBR;
-	private int currentNormalTexture;
-	private int currentSpecularTexture;
+	private final PbrSamplers pbrSamplers = new PbrSamplers();
 	private PackDirectives packDirectives;
 	private final Set<FeatureFlags> activeFeatures;
 	private final ProgramFallbackResolver resolver;
@@ -1993,6 +1993,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     private void addLevelSamplers(ProgramSamplers.CustomTextureSamplerInterceptor samplers, InputAvailability availability) {
         if (!shouldBindPBR) {
             shouldBindPBR = IrisSamplers.hasPBRSamplers(samplers);
+            if (shouldBindPBR && isRenderingWorld) beginPbrFrame();
             if (GLSMPerfDebug.isEnabled() && (shouldBindPBR || samplers.hasSampler("normals") || samplers.hasSampler("specular"))) {
                 Iris.logger.info("[IrisPBR] program={} loadAlbedoMaps={} overrideNormals={} overrideSpecular={}",
                     samplers.getProgramId(), shouldBindPBR, samplers.hasOverride("normals"), samplers.hasOverride("specular"));
@@ -2123,9 +2124,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, 0);
 		GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
 
-		// Destroy our render targets
-		// While it's possible to just clear them instead and reuse them, we'd need to investigate whether or not this
-		// would help performance.
 		renderTargets.destroy();
 		dhCompat.clearPipeline();
 
@@ -2133,8 +2131,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 			shadowRenderTargets.destroy();
 		}
 
-		// Destroy custom textures and the static samplers (normals, specular, and noise)
 		customTextureManager.destroy();
+		pbrSamplers.destroy();
 		whitePixel.deleteGlTexture();
 
 		for (GlImage image : customImages) {
@@ -2716,27 +2714,32 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 	@Override
 	public int getCurrentNormalTexture() {
-		return currentNormalTexture;
+		return pbrSamplers.texture(PBRType.NORMAL);
 	}
 
 	@Override
 	public int getCurrentSpecularTexture() {
-		return currentSpecularTexture;
+		return pbrSamplers.texture(PBRType.SPECULAR);
 	}
+
+	@Override
+	public int getCurrentPbrSampler(PBRType type) {
+		return pbrSamplers.sampler(type);
+	}
+
+    private void beginPbrFrame() {
+        pbrSamplers.beginFrame(ShaderProviderHolder.getProvider() instanceof IrisCeleritasShaderProvider provider
+            ? provider.getTerrainQualityAnisotropy() : 1);
+        // Rebinding the same atlas can be elided by GLSM and generate no notification this frame.
+        int albedo = GLSMTextures.getBoundTextureForServerState(IrisSamplers.ALBEDO_TEXTURE_UNIT);
+        var textures = PBRTextureManager.INSTANCE;
+        pbrSamplers.bind(albedo > 0 ? textures.getOrLoadHolder(albedo) : textures.getHolder(albedo), TextureFormatLoader.getFormat());
+    }
 
 	@Override
 	public void onBindTexture(int id) {
 		if (shouldBindPBR && isRenderingWorld) {
-			final PBRTextureHolder pbrHolder = PBRTextureManager.INSTANCE.getOrLoadHolder(id);
-			currentNormalTexture = pbrHolder.getNormalTexture().getGlTextureId();
-			currentSpecularTexture = pbrHolder.getSpecularTexture().getGlTextureId();
-
-            final TextureFormat textureFormat = TextureFormatLoader.getFormat();
-			if (textureFormat != null) {
-				textureFormat.setupTextureParameters(PBRType.NORMAL, pbrHolder.getNormalTexture());
-				textureFormat.setupTextureParameters(PBRType.SPECULAR, pbrHolder.getSpecularTexture());
-			}
-
+			pbrSamplers.bind(PBRTextureManager.INSTANCE.getOrLoadHolder(id), TextureFormatLoader.getFormat());
 			PBRTextureManager.notifyPBRTexturesChanged();
 		}
 	}
@@ -2920,6 +2923,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             ModelDrawInputs.invalidateCurrent();
         }
         isRenderingWorld = true;
+        if (shouldBindPBR) beginPbrFrame();
         if (!isBeforeTranslucent) {
             ModelDrawInputs.invalidateCurrent();
         }

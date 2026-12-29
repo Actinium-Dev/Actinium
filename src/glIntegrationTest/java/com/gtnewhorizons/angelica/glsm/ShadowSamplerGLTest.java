@@ -18,11 +18,16 @@ import net.coderbot.iris.gl.texture.TextureWrapper;
 import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.samplers.IrisSamplers;
+import net.coderbot.iris.samplers.PbrSamplers;
 import net.coderbot.iris.shaderpack.ConstDirectiveParser;
 import net.coderbot.iris.shaderpack.DispatchingDirectiveHolder;
 import net.coderbot.iris.shaderpack.PackShadowDirectives;
 import net.coderbot.iris.shaderpack.ShaderProperties;
 import net.coderbot.iris.shadows.ShadowRenderTargets;
+import net.coderbot.iris.texture.format.LabPBRTextureFormat;
+import net.coderbot.iris.texture.pbr.PBRTextureHolder;
+import net.coderbot.iris.texture.pbr.PBRTextureManager;
+import net.coderbot.iris.texture.pbr.PBRType;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -30,11 +35,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.EXTTextureFilterAnisotropic;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL33;
 import org.lwjgl.opengl.GLCapabilitiesOverride;
 import org.mockito.MockMakers;
 
@@ -345,6 +353,154 @@ class ShadowSamplerGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
             assertTrue(IrisSamplers.hasPBRSamplers(samplers));
             IrisSamplers.addLevelSamplers(samplers, pipeline, white, availability);
         }, null), 0.005f);
+    }
+
+    @Test
+    void terrainNormalsUseTheAtlasAnisotropyWhileLabPbrSpecularStaysDiscrete() {
+        assumeTrue(GL.getCapabilities().GL_EXT_texture_filter_anisotropic);
+        int maxAnisotropy = (int) GL11.glGetFloat(EXTTextureFilterAnisotropic.GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT);
+        assumeTrue(maxAnisotropy > 1);
+        int anisotropy = Math.min(4, maxAnisotropy);
+        setup("");
+        int normal = targets.get(0).getMainTexture();
+        int specular = targets.get(0).getAltTexture();
+        int atlas = targets.getOrCreate(1).getMainTexture();
+        uploadPbrMipChain(normal);
+        uploadPbrMipChain(specular);
+        uploadPbrMipChain(atlas);
+        GLSMTextures.glTexParameterf(GL11.GL_TEXTURE_2D, EXTTextureFilterAnisotropic.GL_TEXTURE_MAX_ANISOTROPY_EXT, anisotropy);
+        var filters = new PbrSamplers();
+        var pipeline = pbrPipeline(filters);
+        var white = mock(AbstractTexture.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        var holder = pbrPair(normal, specular);
+        var format = new LabPBRTextureFormat("lab-pbr", "1.3");
+        filters.beginFrame(anisotropy);
+        filters.bind(holder, format);
+        PBRTextureManager.notifyPBRTexturesChanged();
+        try {
+            float[] color = draw("""
+                uniform sampler2D gtexture, normals, specular;
+                void main() {
+                    vec2 uv = vec2(0.375, 0.25);
+                    result = vec4(textureLod(gtexture, uv, 0.25).r, textureLod(normals, uv, 0.25).r,
+                        textureLod(specular, uv, 0.25).r, textureLod(specular, uv, 1.0).r);
+                }
+                """, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS, Object2ObjectMaps.emptyMap(), samplers ->
+                    IrisSamplers.addLevelSamplers(samplers, pipeline, white, InputAvailability.of(true, true)), () -> {
+                        float atlasFilter = effectiveAnisotropy("gtexture");
+                        float normalFilter = effectiveAnisotropy("normals");
+                        float specularFilter = effectiveAnisotropy("specular");
+                        System.out.printf("PBR anisotropy atlas=%.1f normal=%.1f specular=%.1f%n",
+                            atlasFilter, normalFilter, specularFilter);
+                        assertEquals(anisotropy, atlasFilter);
+                        assertEquals(atlasFilter, normalFilter);
+                        assertEquals(1, specularFilter);
+                    });
+            assertEquals(color[0], color[1], 0.005f);
+            assertEquals(0.25f, color[2], 0.005f);
+            assertEquals(1f, color[3], 0.005f);
+            filters.beginFrame(1);
+            assertEquals(1f, GL33.glGetSamplerParameterf(filters.sampler(PBRType.NORMAL),
+                EXTTextureFilterAnisotropic.GL_TEXTURE_MAX_ANISOTROPY_EXT));
+        } finally {
+            filters.destroy();
+        }
+    }
+
+    @Test
+    void albedoChangesSwitchBetweenMipmappedAndStandalonePbrFiltering() {
+        setup("");
+        int normal = targets.get(0).getMainTexture();
+        int specular = targets.get(0).getAltTexture();
+        int entity = targets.getOrCreate(1).getMainTexture();
+        uploadPbrMipChain(normal);
+        uploadPbrMipChain(specular);
+        uploadColor(entity, 0.75f, 0.25f);
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, entity);
+        // Selecting a mip filter here would make the texture incomplete.
+        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, 1);
+        var terrainMaps = pbrPair(normal, specular);
+        var entityMaps = pbrPair(entity, entity);
+        var format = new LabPBRTextureFormat("lab-pbr", "1.3");
+        var filters = new PbrSamplers();
+        var pipeline = pbrPipeline(filters);
+        var white = mock(AbstractTexture.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        filters.beginFrame(1);
+        filters.bind(terrainMaps, format);
+        PBRTextureManager.notifyPBRTexturesChanged();
+        try {
+            float[] color = draw("""
+                uniform sampler2D normals, specular;
+                void main() {
+                    vec2 uv = vec2(0.375, 0.25);
+                    result = vec4(textureLod(normals, uv, 0.25).r, textureLod(specular, uv, 0.25).r,
+                        textureLod(normals, uv, 1.0).r, textureLod(specular, uv, 1.0).r);
+                }
+                """, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS, Object2ObjectMaps.emptyMap(), samplers ->
+                    IrisSamplers.addLevelSamplers(samplers, pipeline, white, InputAvailability.of(true, true)), () -> {
+                        assertArrayEquals(new float[]{0.4375f, 0.25f, 1f, 1f}, drawPixel(), 0.005f);
+                        filters.bind(entityMaps, format);
+                        PBRTextureManager.notifyPBRTexturesChanged();
+                        assertArrayEquals(new float[]{0.625f, 0.75f, 0.625f, 0.75f}, drawPixel(), 0.005f);
+                        filters.bind(terrainMaps, null);
+                        PBRTextureManager.notifyPBRTexturesChanged();
+                    });
+            assertArrayEquals(new float[]{0.4375f, 0.4375f, 1f, 1f}, color, 0.005f);
+            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, specular);
+            assertEquals(GL11.GL_NEAREST_MIPMAP_LINEAR, GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER));
+            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, entity);
+            assertEquals(GL11.GL_LINEAR, GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER));
+            RenderSystem.bindSamplerToUnit(0, filters.sampler(PBRType.SPECULAR));
+        } finally {
+            filters.destroy();
+        }
+        assertEquals(0, GL11.glGetInteger(GL33.GL_SAMPLER_BINDING));
+    }
+
+    private void uploadPbrMipChain(int id) {
+        uploadColor(id, 0.25f, 0.75f);
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, id);
+        GLSMTextures.glTexImage2D(GL11.GL_TEXTURE_2D, 1, targets.getColorTextureFormat(0).getGlFormat(), 1, 1, 0,
+            GL11.GL_RGBA, GL11.GL_FLOAT, BufferUtils.createFloatBuffer(4).put(0, 1));
+        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, 1);
+        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST_MIPMAP_LINEAR);
+        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+    }
+
+    private static WorldRenderingPipeline pbrPipeline(PbrSamplers filters) {
+        var pipeline = mock(WorldRenderingPipeline.class, withSettings().mockMaker(MockMakers.PROXY));
+        when(pipeline.getCurrentNormalTexture()).thenAnswer(call -> filters.texture(PBRType.NORMAL));
+        when(pipeline.getCurrentSpecularTexture()).thenAnswer(call -> filters.texture(PBRType.SPECULAR));
+        for (var type : PBRType.values()) {
+            when(pipeline.getCurrentPbrSampler(type)).thenAnswer(call -> filters.sampler(type));
+        }
+        return pipeline;
+    }
+
+    private static PBRTextureHolder pbrPair(int normal, int specular) {
+        var holder = mock(PBRTextureHolder.class, withSettings().mockMaker(MockMakers.PROXY));
+        var normalMap = mock(AbstractTexture.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        var specularMap = mock(AbstractTexture.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        when(normalMap.getGlTextureId()).thenReturn(normal);
+        when(specularMap.getGlTextureId()).thenReturn(specular);
+        when(holder.getNormalTexture()).thenReturn(normalMap);
+        when(holder.getSpecularTexture()).thenReturn(specularMap);
+        return holder;
+    }
+
+    private static float effectiveAnisotropy(String name) {
+        int program = GLSMQueries.glGetInteger(GL20.GL_CURRENT_PROGRAM);
+        int unit = GLStateManager.glGetUniformi(program, GLSMPrograms.glGetUniformLocation(program, name));
+        int sampler = GLSMQueries.glGetIntegeri(GL33.GL_SAMPLER_BINDING, unit);
+        int parameter = EXTTextureFilterAnisotropic.GL_TEXTURE_MAX_ANISOTROPY_EXT;
+        if (sampler != 0) return GL33.glGetSamplerParameterf(sampler, parameter);
+        int active = GLSMTextures.getActiveTextureUnit();
+        try {
+            GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + unit);
+            return GL11.glGetTexParameterf(GL11.GL_TEXTURE_2D, parameter);
+        } finally {
+            GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + active);
+        }
     }
 
     @Test

@@ -40,5 +40,6 @@ public interface SamplerHolder {
 		return addDynamicSampler(TextureType.TEXTURE_2D, texture, notifier, null, names);
 	}
 
-	boolean addDynamicSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, GlSampler sampler, String... names);
+	/** The sampler object may change with the texture. A null supplier uses the texture's own parameters. */
+	boolean addDynamicSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, IntSupplier sampler, String... names);
 }

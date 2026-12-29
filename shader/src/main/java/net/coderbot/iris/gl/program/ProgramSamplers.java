@@ -205,11 +205,11 @@ public class ProgramSamplers {
 		}
 
 		@Override
-		public boolean addDynamicSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, GlSampler sampler, String... names) {
+		public boolean addDynamicSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, IntSupplier sampler, String... names) {
 			return addDynamicSampler(type, texture, sampler, false, notifier, names);
 		}
 
-		private boolean addDynamicSampler(TextureType type, IntSupplier texture, GlSampler sampler, boolean used, ValueUpdateNotifier notifier, String... names) {
+		private boolean addDynamicSampler(TextureType type, IntSupplier texture, IntSupplier sampler, boolean used, ValueUpdateNotifier notifier, String... names) {
 			for (String name : names) {
 				int location = RenderSystem.getUniformLocation(linked.program(), name);
 
@@ -327,7 +327,7 @@ public class ProgramSamplers {
 		}
 
 		@Override
-		public boolean addDynamicSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, GlSampler sampler, String... names) {
+		public boolean addDynamicSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, IntSupplier sampler, String... names) {
 			TextureAccess override = getOverride(names);
 			IrisGlDebug.logSamplerIntercept(getProgramId(), "dynamic-notified", -1, override != null, names);
 			if (override != null) return addOverride(override, false, names);

@@ -9,6 +9,7 @@ import com.mojang.authlib.properties.PropertyMap;
 import net.coderbot.iris.gl.sampler.SamplerBinding;
 import net.coderbot.iris.gl.state.StateUpdateNotifiers;
 import net.coderbot.iris.gl.texture.TextureType;
+import net.coderbot.iris.samplers.PbrSamplers;
 import net.coderbot.iris.texture.format.LabPBRTextureFormat;
 import net.coderbot.iris.texture.pbr.loader.PBRTextureLoaderRegistry;
 import net.minecraft.client.Minecraft;
@@ -177,6 +178,38 @@ class PBRTextureManagerGLTest extends GLStateManagerIntegrationFixture {
         } finally {
             binding.removeListener();
             GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+        }
+    }
+
+    @Test
+    void bindBasedPbrFilteringPreservesTheAlbedoAndTheNormalMap() {
+        var base = texture();
+        var normal = texture();
+        var specular = texture();
+        var format = new LabPBRTextureFormat("lab-pbr", "1.3");
+        PBRTextureLoaderRegistry.INSTANCE.register(TestTexture.class, (texture, resources, consumer) -> {
+            consumer.acceptNormalTexture(normal);
+            consumer.acceptSpecularTexture(specular);
+        });
+        for (TestTexture map : new TestTexture[]{normal, specular}) {
+            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, map.getGlTextureId());
+            GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR_MIPMAP_LINEAR);
+            GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+        }
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, base.getGlTextureId());
+        var filters = new PbrSamplers();
+        try {
+            filters.beginFrame(1);
+            filters.bind(manager.getOrLoadHolder(base.getGlTextureId()), format);
+            assertEquals(0, filters.sampler(PBRType.SPECULAR));
+            assertEquals(base.getGlTextureId(), GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
+            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, filters.texture(PBRType.NORMAL));
+            assertEquals(GL11.GL_LINEAR_MIPMAP_LINEAR, GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER));
+            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, filters.texture(PBRType.SPECULAR));
+            assertEquals(GL11.GL_NEAREST_MIPMAP_NEAREST, GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER));
+            assertEquals(GL11.GL_NEAREST, GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER));
+        } finally {
+            filters.destroy();
         }
     }
 

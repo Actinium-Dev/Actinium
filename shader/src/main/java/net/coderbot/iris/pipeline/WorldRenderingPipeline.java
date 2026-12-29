@@ -13,6 +13,7 @@ import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.helpers.Tri;
 import net.coderbot.iris.shaderpack.CloudSetting;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
+import net.coderbot.iris.texture.pbr.PBRType;
 import net.coderbot.iris.uniforms.FrameUpdateNotifier;
 import net.minecraft.client.renderer.EntityRenderer;
 import org.jetbrains.annotations.Nullable;
@@ -54,6 +55,11 @@ public interface WorldRenderingPipeline {
 
 	int getCurrentNormalTexture();
 	int getCurrentSpecularTexture();
+
+	/** Zero leaves filtering to the texture on pipelines without PBR sampler objects. */
+	default int getCurrentPbrSampler(PBRType type) {
+		return 0;
+	}
 
 	void onBindTexture(int id);
 
