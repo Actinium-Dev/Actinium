@@ -83,6 +83,7 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_VERTEX;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FILTER_LINEAR;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_LOADOP_DONT_CARE;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_D16_UNORM;
@@ -372,8 +373,22 @@ public final class ResourceManager {
         return sb.toString();
     }
 
+    // SDL 3.4 D3D12 creates each RTV and UAV using the base depth, exceeding the smaller volume mips.
+    private boolean needsVolumeViews(int target, int depth, int levels) {
+        return target == GL12.GL_TEXTURE_3D && depth > 1 && levels > 1 && "direct3d12".equals(device.getDriverName());
+    }
+
+    public boolean needsVolumeViews(TextureMeta meta) {
+        return needsVolumeViews(meta.glTarget, meta.depth, meta.levels);
+    }
+
     private long createTextureCore(int glId, int glTarget, int sdlFormat, int glFormat, int width, int height, int depth, int levels, int usage) {
         if (getTextureHandle(glId) != 0) beforeTextureReplaced();
+        if (needsVolumeViews(glTarget, depth, levels)) {
+            usage &= ~(SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE
+                | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE);
+            if (usage == 0) usage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;
+        }
         usage = reconcileUsageAndWarn(glId, usage);
         final int sdlType = mapTextureType(glTarget);
         if (!SDL_GPUTextureSupportsFormat(device.getDevice(), sdlFormat, sdlType, usage)) {
@@ -723,6 +738,11 @@ public final class ResourceManager {
 
     public long ensureTextureUsage(int glId, int requiredUsage) {
         final TextureMeta current = getTextureMeta(glId);
+        if (current != null && needsVolumeViews(current)) {
+            if ((requiredUsage & SDL_GPU_TEXTUREUSAGE_COLOR_TARGET) != 0)
+                throw new UnsupportedOperationException("SDL D3D12 cannot attach a mipmapped 3D texture as a color target");
+            requiredUsage &= ~(SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE);
+        }
         if (current != null && (current.usage & requiredUsage) != requiredUsage) beforeTextureReplaced();
         final TextureMeta meta;
         final long oldHandle;
@@ -874,6 +894,10 @@ public final class ResourceManager {
         final int height = TextureTransfers.mipHeight(meta, base);
         final int layers = TextureTransfers.mipDepth(meta, base);
         final int levels = last - base + 1;
+        if (needsVolumeViews(meta)) {
+            generateVolumeMips(texture, meta, base, levels, usage);
+            return true;
+        }
         final boolean array1D = meta.glTarget == GL30.GL_TEXTURE_1D_ARRAY;
         final long scratch = createMipScratch(type, meta.sdlFormat, width, height, layers, levels, usage);
         try {
@@ -889,6 +913,46 @@ public final class ResourceManager {
             releaseTextureHandle(scratch);
         }
         return true;
+    }
+
+    private void generateVolumeMips(long texture, TextureMeta meta, int base, int levels, int usage) {
+        final long[] images = new long[levels];
+        try (var stack = stackPush()) {
+            final var blit = SDL_GPUBlitInfo.calloc(stack).filter(SDL_GPU_FILTER_LINEAR).load_op(SDL_GPU_LOADOP_DONT_CARE);
+            int width = PixelOps.mipLevelSize(meta.width, base);
+            int height = TextureTransfers.mipHeight(meta, base);
+            int depth = TextureTransfers.mipDepth(meta, base);
+            images[0] = texture;
+            if (base != 0 || (meta.usage & SDL_GPU_TEXTUREUSAGE_SAMPLER) == 0) {
+                images[0] = createMipScratch(SDL_GPU_TEXTURETYPE_3D, meta.sdlFormat, width, height, depth, 1, usage);
+                copyMipRange(frameManager.ensureCopyPass(), texture, base, images[0], 0, meta.glTarget, width, height, depth, 1);
+                frameManager.endCopyPassIfActive();
+            }
+            for (int i = 1; i < levels; i++) {
+                final var src = blit.source().texture(images[i - 1]).w(width).h(height);
+                final int srcDepth = depth;
+                width = Math.max(1, width / 2);
+                height = Math.max(1, height / 2);
+                depth = Math.max(1, depth / 2);
+                images[i] = createMipScratch(SDL_GPU_TEXTURETYPE_3D, meta.sdlFormat, width, height, depth, 1, usage);
+                final var dst = blit.destination().texture(images[i]).w(width).h(height);
+                for (int z = 0; z < depth; z++) {
+                    // SDL divides the source plane by the full texture depth without adding a texel-center offset.
+                    src.layer_or_depth_plane((2 * z + 1) * srcDepth / (2 * depth));
+                    dst.layer_or_depth_plane(z);
+                    frameManager.noteBlit();
+                    SDL_BlitGPUTexture(frameManager.getCommandBuffer(), blit);
+                }
+            }
+            final long cp = frameManager.ensureCopyPass();
+            for (int i = 1; i < levels; i++) {
+                copyMipRange(cp, images[i], 0, texture, base + i, meta.glTarget, PixelOps.mipLevelSize(meta.width, base + i),
+                    TextureTransfers.mipHeight(meta, base + i), TextureTransfers.mipDepth(meta, base + i), 1);
+            }
+            frameManager.endCopyPassIfActive();
+        } finally {
+            for (long image : images) if (image != 0 && image != texture) releaseTextureHandle(image);
+        }
     }
 
     private void generateColorMipChain(long texture, int target, int width, int height, int depth, int levels) {

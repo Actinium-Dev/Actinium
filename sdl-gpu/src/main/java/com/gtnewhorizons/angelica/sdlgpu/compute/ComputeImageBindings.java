@@ -42,7 +42,7 @@ final class ComputeImageBindings {
     private final Int2IntOpenHashMap usage = new Int2IntOpenHashMap();
     private final View[] readers;
     private final View[] writers;
-    private final boolean[] sampled;
+    private final boolean[] copyWriter;
     final long[] readHandles;
     final long[] writeHandles;
     final int[] writeMips;
@@ -54,7 +54,7 @@ final class ComputeImageBindings {
         final var map = prog.computeBindingMap;
         readers = new View[map.roStorageTextureGlSlots().length];
         writers = new View[map.rwStorageTextureGlSlots().length];
-        sampled = new boolean[writers.length];
+        copyWriter = new boolean[writers.length];
         readHandles = new long[readers.length];
         writeHandles = new long[writers.length];
         writeMips = new int[writers.length];
@@ -74,12 +74,15 @@ final class ComputeImageBindings {
             int unit = unit(prog.imageTextureUnits, map.rwStorageTextureNames(), map.rwStorageTextureGlSlots(), i, ContextState.MAX_IMAGE_UNITS);
             writers[i] = view(st, unit, map.rwStorageTextureTargets()[i], prog.computeImageAccess.access(i));
             final View view = writers[i];
+            if (view == null) continue;
+            final var meta = resources.getTextureMeta(view.texture);
+            copyWriter[i] = resources.needsVolumeViews(meta);
             int flags = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
-            if (view != null && (prog.computeImageAccess.access(i) & ComputeImageAccess.READ) != 0
-                && (resources.getTextureMeta(view.texture).usage() & SDL_GPU_TEXTUREUSAGE_SAMPLER) == 0) {
+            if ((prog.computeImageAccess.access(i) & ComputeImageAccess.READ) != 0
+                && (meta.usage() & SDL_GPU_TEXTUREUSAGE_SAMPLER) == 0) {
                 flags |= SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE;
             }
-            require(view, flags);
+            require(view, copyWriter[i] ? 0 : flags);
         }
         for (int i = 0; i < map.samplerNames().length; i++) {
             final int unit = SamplerLookup.computeUnit(prog, map, i);
@@ -134,11 +137,11 @@ final class ComputeImageBindings {
         for (int i = 0; i < writers.length; i++) {
             final View view = writers[i];
             if (view == null) continue;
-            boolean separate = sampled[i] || (prog.computeImageAccess.access(i) & ComputeImageAccess.READ) != 0
-                && (resources.getTextureMeta(view.texture).usage() & SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE) == 0;
+            final var meta = resources.getTextureMeta(view.texture);
+            boolean separate = copyWriter[i] || (prog.computeImageAccess.access(i) & ComputeImageAccess.READ) != 0
+                && (meta.usage() & SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE) == 0;
             for (View reader : readers) if (reader != null && reader.texture == view.texture) separate = true;
-            if (separate || (view.target != resources.getTextureMeta(view.texture).glTarget()
-                && resources.getTextureMeta(view.texture).glTarget() == GL12.GL_TEXTURE_3D)) {
+            if (separate || (view.target != meta.glTarget() && meta.glTarget() == GL12.GL_TEXTURE_3D)) {
                 writeHandles[i] = copy(view, true);
             } else {
                 writeHandles[i] = resources.getTextureHandle(view.texture);
@@ -194,7 +197,7 @@ final class ComputeImageBindings {
         for (int j = 0; j < writers.length; j++) {
             final View writer = writers[j];
             if (writer == null || texture != writer.texture) continue;
-            sampled[j] = true;
+            copyWriter[j] = true;
             if ((access.access(j) & ComputeImageAccess.WRITE) == 0) continue;
             for (View other : writers) checkSampledOverlap(writer, other);
             for (View other : readers) checkSampledOverlap(writer, other);

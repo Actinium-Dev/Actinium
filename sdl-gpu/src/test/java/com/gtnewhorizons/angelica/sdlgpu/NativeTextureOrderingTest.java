@@ -260,6 +260,32 @@ class NativeTextureOrderingTest extends MipSamplingFixture {
         assertPixels(id, 1, RED);
     }
 
+    @Test
+    void computeWritesOnlyTheSelectedVolumeMipAndVoxel() {
+        int texture = texture(GL12.GL_TEXTURE_3D);
+        backend.texStorage3D(GL12.GL_TEXTURE_3D, 2, GL11.GL_RGBA8, 2, 1, 4);
+        backend.texSubImage3D(GL12.GL_TEXTURE_3D, 0, 0, 0, 0, 2, 1, 4, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE,
+            pixels(RED, WHITE, 0, RED, WHITE, RED, 0, RED));
+        backend.texSubImage3D(GL12.GL_TEXTURE_3D, 1, 0, 0, 0, 1, 1, 2, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels(RED, 0));
+        int program = backend.createProgram();
+        attach(program, GL43.GL_COMPUTE_SHADER, """
+            #version 430 core
+            layout(local_size_x = 1) in;
+            layout(binding = 0, rgba8) writeonly uniform image3D dst;
+            void main() { imageStore(dst, ivec3(0, 0, 1), vec4(1.0)); }
+            """);
+        use(program);
+        backend.bindImageTexture(0, texture, 1, true, 0, GL15.GL_WRITE_ONLY, GL11.GL_RGBA8);
+        try {
+            backend.dispatchCompute(1, 1, 1);
+            backend.memoryBarrier(GL42.GL_TEXTURE_UPDATE_BARRIER_BIT);
+        } finally {
+            backend.bindImageTexture(0, 0, 0, false, 0, GL15.GL_WRITE_ONLY, GL11.GL_RGBA8);
+        }
+        assertPixels(texture, 0, RED, WHITE, 0, RED, WHITE, RED, 0, RED);
+        assertPixels(texture, 1, RED, WHITE);
+    }
+
     private enum Write { SUB_IMAGE, STAGING, CLEAR_IMAGE, CLEAR_SUB_IMAGE, COMPUTE_STORE }
 
     @ParameterizedTest @EnumSource(Write.class)
