@@ -2,7 +2,9 @@ package net.coderbot.iris.gl.buffer;
 
 import com.gtnewhorizons.angelica.glsm.GLDebug;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import net.coderbot.iris.shaderpack.ShaderStorageInitializer;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GL44;
@@ -44,7 +46,6 @@ public class ShaderStorageBuffer {
 
 	protected void destroy() {
 		if (id == 0) return;
-		RenderSystem.bindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, index, 0);
 		RenderSystem.deleteBuffers(id);
 		id = 0;
 		size = 0;
@@ -52,6 +53,21 @@ public class ShaderStorageBuffer {
 
 	public void bind() {
 		RenderSystem.bindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, index, id);
+	}
+
+	/** Cached worlds share indexed slots. A range of the right buffer still needs a full binding. */
+	public static void bindForFrame(int index, int buffer) {
+		boolean bypass = GLStateManager.shouldBypassCache();
+		var state = GLStateManager.ctx();
+		if (!bypass && index < state.storageBufferBindings.length
+				&& state.storageBufferBindings[index] == buffer && state.storageBufferSizes[index] == 0) {
+			GLSMPerfDebug.count(GLSMPerfDebug.Source.SSBO_REUSED);
+			return;
+		}
+		int previous = bypass ? RENDER_BACKEND.getInteger(GL43.GL_SHADER_STORAGE_BUFFER_BINDING) : state.boundStorageBuffer;
+		RenderSystem.bindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, index, buffer);
+		if (previous != buffer) GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, previous);
+		GLSMPerfDebug.count(GLSMPerfDebug.Source.SSBO_REBOUND);
 	}
 
 	public void resizeIfRelative(int width, int height) {

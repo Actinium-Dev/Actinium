@@ -64,7 +64,7 @@ public class ShaderStorageBufferHolder {
 
 		for (ShaderStorageBuffer buffer : buffers) {
 			if (buffer != null) {
-				buffer.bind();
+				ShaderStorageBuffer.bindForFrame(buffer.getIndex(), buffer.getId());
 			}
 		}
 	}

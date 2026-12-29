@@ -2272,7 +2272,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
     private void prepareRenderTargets() {
         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
-        prepareFrameInputs(imagesToClear, shadowRenderTargets,
+        prepareFrameInputs(ssboHolder, imagesToClear, shadowRenderTargets,
             packDirectives.getShadowDirectives().isShadowEnabled() != OptionalBoolean.FALSE, shadowComputes, customUniforms);
         final Framebuffer main = WorldViewBridge.framebuffer();
 
@@ -2303,8 +2303,10 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             () -> runSetupPrograms(RealtimeSettings.NONE));
     }
 
-    static void prepareFrameInputs(GlImage[] imagesToClear, ShadowRenderTargets shadowRenderTargets, boolean shadowsEnabled,
+    static void prepareFrameInputs(@Nullable ShaderStorageBufferHolder buffers, GlImage[] imagesToClear,
+                                   ShadowRenderTargets shadowRenderTargets, boolean shadowsEnabled,
                                    ComputeProgram[] shadowComputes, CustomUniforms customUniforms) {
+        if (buffers != null) buffers.setupBuffers();
         if (imagesToClear.length != 0) {
             RenderSystem.imageMemoryBarrier(GL42.GL_TEXTURE_UPDATE_BARRIER_BIT);
             for (GlImage image : imagesToClear) image.clear();

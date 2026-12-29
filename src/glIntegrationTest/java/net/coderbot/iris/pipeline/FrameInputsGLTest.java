@@ -1,15 +1,20 @@
 package net.coderbot.iris.pipeline;
 
+import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMInitConfig;
+import it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap;
 import it.unimi.dsi.fastutil.ints.IntSets;
+import net.coderbot.iris.gl.buffer.ShaderStorageBufferHolder;
+import net.coderbot.iris.gl.buffer.ShaderStorageInfo;
 import net.coderbot.iris.gl.image.GlImage;
 import net.coderbot.iris.gl.program.ComputeProgram;
 import net.coderbot.iris.gl.program.ProgramBuilder;
+import net.coderbot.iris.gl.sampler.SamplerLimits;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.gl.texture.PixelFormat;
 import net.coderbot.iris.gl.texture.PixelType;
@@ -25,6 +30,7 @@ import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL42;
+import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GLCapabilitiesOverride;
 import org.mockito.MockMakers;
 
@@ -33,6 +39,8 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
 class FrameInputsGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
@@ -75,11 +83,11 @@ class FrameInputsGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
                 GlImage[] clear = {frame};
                 ComputeProgram[] computes = {program};
                 for (int i = 1; i <= 2; i++) {
-                    DeferredWorldRenderingPipeline.prepareFrameInputs(clear, shadows, true, computes, uniforms);
+                    DeferredWorldRenderingPipeline.prepareFrameInputs(null, clear, shadows, true, computes, uniforms);
                     assertEquals(1, read(frame));
                     assertEquals(i, read(history));
                 }
-                DeferredWorldRenderingPipeline.prepareFrameInputs(clear, null, false, computes, uniforms);
+                DeferredWorldRenderingPipeline.prepareFrameInputs(null, clear, null, false, computes, uniforms);
                 assertEquals(0, read(frame));
                 assertEquals(2, read(history));
             } finally {
@@ -91,6 +99,67 @@ class FrameInputsGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
             shadows.destroy();
             frame.destroy();
             history.destroy();
+        }
+        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+    }
+
+    @Test
+    void cachedWorldRestoresItsStorageBeforeShadowDispatchAndSurvivesAnotherWorldClosing() {
+        var limits = mock(SamplerLimits.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        when(limits.getMaxShaderStorageUnits()).thenReturn(GL11.glGetInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS));
+        var layout = new Int2ObjectArrayMap<ShaderStorageInfo>();
+        layout.put(1, new ShaderStorageInfo(2 * Integer.BYTES, false, 1, 1));
+        ShaderStorageBufferHolder first;
+        ShaderStorageBufferHolder second;
+        try (var samplerLimits = mockStatic(SamplerLimits.class)) {
+            samplerLimits.when(SamplerLimits::get).thenReturn(limits);
+            first = new ShaderStorageBufferHolder(layout, null, 1, 1);
+            second = new ShaderStorageBufferHolder(layout, null, 1, 1);
+        }
+        var pipeline = mock(WorldRenderingPipeline.class, withSettings().mockMaker(MockMakers.PROXY));
+        var uniforms = mock(CustomUniforms.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        var shadows = new ShadowRenderTargets(pipeline, 1, new PackShadowDirectives(ShaderProperties.empty()));
+        var result = image("result", true);
+        try (var builder = ProgramBuilder.beginCompute("shadow", """
+            #version 430
+            layout(local_size_x = 1) in;
+            layout(std430, binding = 1) buffer History { uint counts[]; };
+            layout(r32ui) uniform uimage2D result;
+            void main() {
+                uint count = atomicAdd(counts[0], 1u) + 1u;
+                imageStore(result, ivec2(0), uvec4(count * uint(counts.length())));
+            }
+            """, IntSets.EMPTY_SET)) {
+            builder.addTextureImage(result::getId, InternalTextureFormat.R32UI, result.getName());
+            ComputeProgram program = builder.buildCompute();
+            try {
+                GlImage[] clear = {result};
+                ComputeProgram[] computes = {program};
+                GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, second.getBufferIndex(1));
+                DeferredWorldRenderingPipeline.prepareFrameInputs(first, clear, shadows, true, computes, uniforms);
+                assertEquals(2, read(result));
+                assertEquals(second.getBufferIndex(1), GL11.glGetInteger(GL43.GL_SHADER_STORAGE_BUFFER_BINDING));
+                DeferredWorldRenderingPipeline.prepareFrameInputs(second, clear, shadows, true, computes, uniforms);
+                assertEquals(2, read(result));
+                DeferredWorldRenderingPipeline.prepareFrameInputs(first, clear, shadows, true, computes, uniforms);
+                assertEquals(4, read(result));
+                second.destroyBuffers();
+                assertEquals(first.getBufferIndex(1), GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING, 1));
+                GLSMBuffers.glBindBufferRange(GL43.GL_SHADER_STORAGE_BUFFER, 1, first.getBufferIndex(1), 0, Integer.BYTES);
+                DeferredWorldRenderingPipeline.prepareFrameInputs(first, clear, shadows, true, computes, uniforms);
+                assertEquals(6, read(result));
+                DeferredWorldRenderingPipeline.prepareFrameInputs(first, clear, shadows, true, computes, uniforms);
+                assertEquals(8, read(result));
+            } finally {
+                ComputeProgram.unbind();
+                program.destroy();
+            }
+        } finally {
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+            first.destroyBuffers();
+            second.destroyBuffers();
+            shadows.destroy();
+            result.destroy();
         }
         assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
     }
