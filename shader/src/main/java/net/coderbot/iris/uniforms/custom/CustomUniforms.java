@@ -339,6 +339,7 @@ public class CustomUniforms implements FunctionContext {
             for (CachedUniform uniform : uniformOrder) {
                 var dependencies = dependsOn.get(uniform);
                 if (uniform.getName().startsWith(RealtimeSettings.UNIFORM_PREFIX)
+                        || uniform.getName().equals(RealtimeSettings.ADJUSTING_UNIFORM)
                         || (dependencies != null && dependencies.stream().anyMatch(used::contains))) {
                     used.add(uniform);
                 }

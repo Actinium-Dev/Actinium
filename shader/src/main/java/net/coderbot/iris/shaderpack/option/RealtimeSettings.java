@@ -31,6 +31,7 @@ import java.util.regex.Pattern;
 public class RealtimeSettings {
 	public static final String FILE_NAME = "realtime.properties";
 	public static final String UNIFORM_PREFIX = "settingsUniform_";
+	public static final String ADJUSTING_UNIFORM = "isChangingRealtimeSetting";
 	public static final RealtimeSettings NONE = new RealtimeSettings(Map.of(), Map.of(), null);
 
 	private final Map<String, Type> types;
@@ -41,6 +42,8 @@ public class RealtimeSettings {
 	private final Set<String> reloadRequired = new HashSet<>();
 	private ProfileSet programProfiles;
 	private Set<String> disabledPrograms = Set.of();
+	private boolean previewing;
+	private boolean changed;
 
 	private RealtimeSettings(Map<String, Type> types, Map<String, String> macros, MutableOptionValues optionValues) {
 		this.types = types;
@@ -203,7 +206,8 @@ public class RealtimeSettings {
 			return false;
 		}
 
-		values.put(name, parsed);
+		double previous = values.put(name, parsed);
+		changed |= previous != parsed;
 		if (value.equals(option(name).getDefaultValue())) {
 			optionValues.getStringValues().remove(name);
 		} else {
@@ -257,7 +261,16 @@ public class RealtimeSettings {
 		return signature;
 	}
 
+	public void setPreviewing(boolean previewing) {
+		this.previewing = previewing;
+	}
+
 	public void registerUniforms(UniformHolder holder) {
+		holder.uniform1b(UniformUpdateFrequency.CUSTOM, ADJUSTING_UNIFORM, () -> {
+			boolean adjusting = previewing || changed;
+			changed = false;
+			return adjusting;
+		});
 		types.forEach((name, type) -> {
 			String uniform = uniformName(name);
 			int offset = compared.containsKey(name) ? (int) compared.get(name).loaded : 0;
