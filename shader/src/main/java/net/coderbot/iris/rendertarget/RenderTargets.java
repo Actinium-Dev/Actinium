@@ -15,6 +15,7 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.Getter;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.debug.IrisDebugOptions;
+import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.texture.DepthBufferFormat;
 import net.coderbot.iris.gl.texture.DepthCopyStrategy;
@@ -60,6 +61,8 @@ public class RenderTargets {
     private boolean fullClearRequired;
 	private boolean preTranslucentDepthCopied;
     private boolean preHandDepthCopied;
+    private boolean needsPreTranslucentDepth;
+    private boolean needsPreHandDepth;
     private int finalSceneIndex = -1;
     private int finalSceneTexture;
 
@@ -296,6 +299,32 @@ public class RenderTargets {
         framebuffer.noDrawBuffers();
         framebuffer.noReadBuffer();
         return framebuffer;
+    }
+
+    /** Programs can link at different times, including terrain and vertex replay variants. */
+    public void requireDepthCopies(boolean beforeTranslucents, boolean beforeHand) {
+        needsPreTranslucentDepth |= beforeTranslucents;
+        needsPreHandDepth |= beforeHand;
+    }
+
+    public void capturePreTranslucentDepth() {
+        if (preTranslucentDepthCopied) return;
+        if (needsPreTranslucentDepth || WorldViewBridge.temporalActive() || IrisGlDebug.isCapturingPixels()) {
+            copyPreTranslucentDepth();
+            GLSMPerfDebug.count(GLSMPerfDebug.Source.DEPTHTEX1_COPY);
+        } else {
+            GLSMPerfDebug.count(GLSMPerfDebug.Source.DEPTHTEX1_SKIPPED);
+        }
+    }
+
+    public void capturePreHandDepth() {
+        if (preHandDepthCopied) return;
+        if (needsPreHandDepth || WorldViewBridge.temporalActive()) {
+            copyPreHandDepth();
+            GLSMPerfDebug.count(GLSMPerfDebug.Source.DEPTHTEX2_COPY);
+        } else {
+            GLSMPerfDebug.count(GLSMPerfDebug.Source.DEPTHTEX2_SKIPPED);
+        }
     }
 
 	public void copyPreTranslucentDepth() {

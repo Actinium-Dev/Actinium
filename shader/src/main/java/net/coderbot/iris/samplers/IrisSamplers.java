@@ -213,8 +213,13 @@ public class IrisSamplers {
 	}
 
 	private static void addDepthCopySamplers(SamplerHolder samplers, RenderTargets renderTargets) {
-		samplers.addDynamicSampler(renderTargets.getDepthTextureNoTranslucents()::getTextureId, "depthtex1");
-		samplers.addDynamicSampler(renderTargets.getDepthTextureNoHand()::getTextureId, "depthtex2");
+		boolean water = samplers.addDynamicSampler(renderTargets.getDepthTextureNoTranslucents()::getTextureId, "depthtex1");
+		boolean hand = samplers.addDynamicSampler(renderTargets.getDepthTextureNoHand()::getTextureId, "depthtex2");
+		if (samplers instanceof ProgramSamplers.CustomTextureSamplerInterceptor custom) {
+			water = water && !custom.hasOverride("depthtex1");
+			hand = hand && !custom.hasOverride("depthtex2");
+		}
+		renderTargets.requireDepthCopies(water, hand);
 	}
 
 	public static void addCustomTextures(SamplerHolder samplers, Object2ObjectMap<String, TextureAccess> irisCustomTextures) {

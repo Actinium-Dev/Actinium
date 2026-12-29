@@ -282,9 +282,13 @@ public final class IrisGlDebug {
         pixels.captureFramebuffer(label, 1);
     }
 
+    public static boolean isCapturingPixels() {
+        return pixels != null && pixels.isEnabled();
+    }
+
     /** Copies all allocated pass textures only when pixel evidence is selected. */
     public static void capturePassPixels(String label, RenderTargets targets, int dhDepth, int dhDepthNoTranslucents) {
-        if (pixels == null || !pixels.isEnabled() || targets == null) return;
+        if (!isCapturingPixels() || targets == null) return;
         Map<String, Integer> textures = new LinkedHashMap<>();
         for (int index = 0; index < targets.getRenderTargetCount(); index++) {
             RenderTarget target = targets.get(index);

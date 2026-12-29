@@ -2338,9 +2338,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	@Override
 	public void beginHand() {
         IrisGlDebug.check("level:begin-hand:start");
-		// We need to copy the current depth texture so that depthtex2 can contain the depth values for
-		// all non-translucent content without the hand, as required.
-		renderTargets.copyPreHandDepth();
+        renderTargets.capturePreHandDepth();
         IrisGlDebug.check("level:begin-hand:copy-depth");
 	}
 
@@ -2352,13 +2350,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		}
 		isBeforeTranslucent = false;
 
-		// We need to copy the current depth texture so that depthtex1 can contain the depth values for
-		// all non-translucent content, as required.
-		renderTargets.copyPreTranslucentDepth();
+        renderTargets.capturePreTranslucentDepth();
         IrisGlDebug.check("level:begin-translucents:copy-depth");
 
-
-		// needed to remove blend mode overrides and similar
 		beginPass(null);
         IrisGlDebug.check("level:begin-translucents:begin-pass-null");
 

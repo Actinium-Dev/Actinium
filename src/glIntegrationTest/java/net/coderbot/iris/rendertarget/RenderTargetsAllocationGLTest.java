@@ -324,6 +324,50 @@ class RenderTargetsAllocationGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void depthCopiesFollowLinkedSamplersAndTheActiveTemporalView() {
+        int program = ProgramBuilder.compileGraphics("world_depth", null,
+            "#version 150\nvoid main() { gl_Position = vec4(0.0); }", null, null, null, """
+                #version 150
+                uniform sampler2D depthtex0, depthtex1, depthtex2;
+                out vec4 color;
+                void main() { color = texelFetch(depthtex1, ivec2(0), 0); }
+                """, GLSMPrograms::glShaderSource, ProgramCreator::bindDefaultAttributes);
+        var view = mock(WorldView.class, withSettings().mockMaker(MockMakers.PROXY));
+        var previous = WorldViewBridge.setView(view);
+        try {
+            var custom = mock(TextureAccess.class, withSettings().mockMaker(MockMakers.PROXY));
+            when(custom.getTextureId()).thenReturn(depth::getTextureId);
+            var overridden = ProgramSamplers.customTextureSamplerInterceptor(
+                ProgramSamplers.builder(program, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS),
+                Object2ObjectMaps.singleton("depthtex1", custom));
+            IrisSamplers.addWorldDepthSamplers(overridden, targets);
+            copyDepthForView();
+            assertEquals(0, targets.depthBeforeHand());
+            assertEquals(0, targets.depthBeforeTranslucents());
+
+            IrisSamplers.addCompositeSamplers(ProgramSamplers.builder(program, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS), targets);
+            copyDepthForView();
+            assertEquals(0, targets.depthBeforeHand());
+            assertEquals(targets.getDepthTextureNoTranslucents().getTextureId(), targets.depthBeforeTranslucents());
+
+            when(view.temporalActive()).thenReturn(true);
+            copyDepthForView();
+            assertEquals(targets.getDepthTextureNoHand().getTextureId(), targets.depthBeforeHand());
+            assertEquals(targets.getDepthTextureNoTranslucents().getTextureId(), targets.depthBeforeTranslucents());
+        } finally {
+            WorldViewBridge.setView(previous);
+            GLSMPrograms.glDeleteProgram(program);
+        }
+        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+    }
+
+    private void copyDepthForView() {
+        targets.onLevelRenderStart();
+        targets.capturePreHandDepth();
+        targets.capturePreTranslucentDepth();
+    }
+
+    @Test
     void linkedSamplersAndImagesAllocateOnlyTheTargetsTheyRead() {
         int program = ProgramBuilder.compileGraphics("sparse_targets", null,
             "#version 150\nvoid main() { gl_Position = vec4(0); }", null, null, null, """

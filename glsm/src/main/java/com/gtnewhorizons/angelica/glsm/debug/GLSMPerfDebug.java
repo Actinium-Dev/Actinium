@@ -153,7 +153,11 @@ public final class GLSMPerfDebug {
         STREAM_TESSELLATOR("source.streamTessellator"),
         DIRECT_LIVE_IMMEDIATE("source.directLiveImmediate"),
         DIRECT_COMPILE_EXECUTE("source.directCompileExecute"),
-        DIRECT_EXTERNAL("source.directExternal");
+        DIRECT_EXTERNAL("source.directExternal"),
+        DEPTHTEX1_COPY("iris.depthtex1.copied"),
+        DEPTHTEX1_SKIPPED("iris.depthtex1.skipped"),
+        DEPTHTEX2_COPY("iris.depthtex2.copied"),
+        DEPTHTEX2_SKIPPED("iris.depthtex2.skipped");
 
         /**
          * Shared declaration-order values; callers must not modify this array.
