@@ -34,38 +34,41 @@ final class GeometrySources {
     static Plan compile(String vs, String gs, String fs, Bindings bindings, Boolean firstProvoking) {
         String prefix = "sdlGeometry";
         while (gs.contains(prefix) || vs.contains(prefix)) prefix += "_";
-        var code = new GeometrySources(vs, gs, fs, bindings, prefix);
-        return new Plan(code.compute(firstProvoking), code.vertex(), code.gs.inputTopology, code.gs.outputTopology,
-            code.gs.invocations, code.gs.maxVertices, code.slots, code.in, code.out, code.primitiveId,
-            firstProvoking == null ? prefix + "FirstProvoking" : null, prefix + "PrimitiveBase",
-            prefix + "InstanceBase", prefix + "PrimitiveCount");
+        var code = new GeometrySources(new GeometryInterface(vs, false, prefix), new GeometryInterface(gs, true, prefix),
+            fs, bindings, prefix, null);
+        return code.plan(firstProvoking);
     }
 
-    private GeometrySources(String vertexSource, String geometrySource, String fragmentSource, Bindings bindings, String prefix) {
+    private Plan plan(Boolean firstProvoking) {
+        return new Plan(compute(firstProvoking), vertex(), gs.inputTopology, gs.outputTopology,
+            gs.invocations, gs.maxVertices, slots, in, out, primitiveId,
+            firstProvoking == null ? p + "FirstProvoking" : null, p + "PrimitiveBase",
+            p + "InstanceBase", p + "PrimitiveCount");
+    }
+
+    static Plan tessellated(GeometryInterface evaluation, Topology topology, String geometrySource,
+                            String fragmentSource, Bindings bindings) {
+        String prefix = evaluation.prefix;
+        if (geometrySource == null) {
+            var code = new GeometrySources(evaluation, evaluation, fragmentSource, bindings, prefix, topology);
+            return new Plan(null, code.vertex(), topology, topology, 1, code.arity, code.slots,
+                null, code.out, code.primitiveId, null, null, null, null);
+        }
+        var geometry = new GeometryInterface(geometrySource, true, prefix);
+        if (geometry.inputTopology != topology)
+            throw new IllegalArgumentException("TES output " + topology + " conflicts with GS input " + geometry.inputTopology);
+        return new GeometrySources(evaluation, geometry, fragmentSource, bindings, prefix, null).plan(null);
+    }
+
+    private GeometrySources(GeometryInterface producer, GeometryInterface gs, String fragmentSource, Bindings bindings,
+                            String prefix, Topology direct) {
         this.p = prefix;
         this.bindings = bindings;
-        gs = new GeometryInterface(geometrySource, true, p);
-        var vs = new GeometryInterface(vertexSource, false, p);
-        arity = gs.outputTopology.vertices();
-        slots = Math.multiplyExact(arity, Math.max(0, gs.maxVertices - arity + 1));
-        var producers = new ArrayList<Variable>();
-        gs.inputBuiltins.putIfAbsent("gl_Position", 0);
+        this.gs = gs;
+        arity = (direct == null ? gs.outputTopology : direct).vertices();
+        slots = direct == null ? Math.multiplyExact(arity, Math.max(0, gs.maxVertices - arity + 1)) : arity;
+        in = direct == null ? linkInputs(producer) : null;
         gs.outputBuiltins.putIfAbsent("gl_Position", 0);
-        for (var entry : gs.inputBuiltins.entrySet()) {
-            String name = entry.getKey();
-            int length = entry.getValue();
-            if (name.endsWith("Distance")) length = Math.max(length, vs.outputBuiltins.getOrDefault(name, -1));
-            var type = builtinType(name, length);
-            inBuiltins.put(name, type);
-            producers.add(builtin(name, name, type, false));
-            consumers.add(builtin(name, p + "in[$]." + renamed(name), type, false));
-        }
-        for (var variable : gs.inputs) {
-            if (!gs.reads(variable)) continue;
-            producers.add(vs.producer(variable));
-            consumers.add(variable);
-        }
-        in = RecordLayout.of(producers);
         results.add(builtin("$valid", "$valid", GeometryType.of("uint", List.of()), false));
         for (var entry : gs.outputBuiltins.entrySet()) {
             String name = entry.getKey();
@@ -76,6 +79,10 @@ final class GeometrySources {
             if (name.equals("gl_PrimitiveID")) primitiveId = renamed(name);
         }
         var fs = fragmentSource == null ? null : new GeometryInterface(fragmentSource, Shaderc.shaderc_fragment_shader, p);
+        if (gs.evaluation && fs != null && !fs.index.occurrences("gl_PrimitiveID").isEmpty()) {
+            primitiveId = renamed("gl_PrimitiveID");
+            results.add(builtin("gl_PrimitiveID", "gl_PrimitiveID", builtinType("gl_PrimitiveID", 0), true));
+        }
         for (var output : gs.outputs) {
             if (fs == null || fs.flatAtRaster(output) == output.flat()) results.add(output);
             else results.add(new Variable(output.key(), output.expression(), output.type(), output.location(), output.component(), !output.flat()));
@@ -83,17 +90,44 @@ final class GeometrySources {
         out = RecordLayout.of(results);
     }
 
+    private RecordLayout linkInputs(GeometryInterface producer) {
+        var producers = new ArrayList<Variable>();
+        gs.inputBuiltins.putIfAbsent("gl_Position", 0);
+        for (var entry : gs.inputBuiltins.entrySet()) {
+            String name = entry.getKey();
+            int length = entry.getValue();
+            if (name.endsWith("Distance")) length = Math.max(length, producer.outputBuiltins.getOrDefault(name, -1));
+            var type = builtinType(name, length);
+            inBuiltins.put(name, type);
+            producers.add(builtin(name, name, type, false));
+            consumers.add(builtin(name, p + "in[$]." + renamed(name), type, false));
+            if (producer.evaluation) producer.outputBuiltins.merge(name, length, Math::max);
+        }
+        for (var variable : gs.inputs) {
+            if (!gs.reads(variable)) continue;
+            producers.add(producer.producer(variable));
+            consumers.add(variable);
+        }
+        // Every corner of a tessellated primitive belongs to the same original patch.
+        if (producer.evaluation && !gs.index.occurrences("gl_PrimitiveIDIn").isEmpty()) {
+            var id = builtinType("gl_PrimitiveID", 0);
+            producers.add(builtin("gl_PrimitiveID", "gl_PrimitiveID", id, true));
+            consumers.add(builtin("gl_PrimitiveIDIn", p + "PrimitiveIDIn", id, true));
+        }
+        return RecordLayout.of(producers);
+    }
+
     private static Variable builtin(String key, String expression, GeometryType type, boolean flat) {
         return new Variable(key, expression, type, -1, 0, flat);
     }
 
-    private static GeometryType builtinType(String name, int length) {
+    static GeometryType builtinType(String name, int length) {
         return switch (name) {
             case "gl_Position" -> GeometryType.of("vec4", List.of());
             case "gl_PointSize" -> GeometryType.of("float", List.of());
             case "gl_ClipDistance", "gl_CullDistance" -> GeometryType.of("float", List.of(length));
             case "gl_PrimitiveID", "gl_Layer", "gl_ViewportIndex" -> GeometryType.of("int", List.of());
-            default -> throw new IllegalArgumentException("Unsupported GS built-in " + name);
+            default -> throw new IllegalArgumentException("Unsupported shader built-in " + name);
         };
     }
 

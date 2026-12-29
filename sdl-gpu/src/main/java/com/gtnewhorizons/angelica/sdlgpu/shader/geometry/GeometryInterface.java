@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader.geometry;
 
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
+import com.gtnewhorizons.angelica.glsm.shader.ConstantInts;
 import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.Edit;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
@@ -22,7 +23,11 @@ import static com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryShaderCo
 /** Reads the actual stage interface, retaining the user's block names at the raster interface. */
 final class GeometryInterface {
     private static final Pattern INVARIANT_NAMES = Pattern.compile("invariant\\s+\\w+(?:\\s*,\\s*\\w+)*\\s*;");
-    record Variable(String key, String expression, GeometryType type, int location, int component, boolean flat) {}
+    record Variable(String key, String expression, GeometryType type, int location, int component, boolean flat, boolean patch) {
+        Variable(String key, String expression, GeometryType type, int location, int component, boolean flat) {
+            this(key, expression, type, location, component, flat, false);
+        }
+    }
 
     final List<Variable> inputs = new ArrayList<>();
     final List<Variable> outputs = new ArrayList<>();
@@ -34,6 +39,10 @@ final class GeometryInterface {
     final String prefix;
     private final boolean geometry;
     private final boolean fragment;
+    final boolean control;
+    final boolean evaluation;
+    private final boolean compute;
+    final Map<String, Integer> tessellationModes = new LinkedHashMap<>();
     private final Set<String> references = new HashSet<>();
     private final Set<String> wholeReferences = new HashSet<>();
     private final Set<String> inputBuiltinUses = new HashSet<>();
@@ -44,6 +53,7 @@ final class GeometryInterface {
     Topology outputTopology;
     int invocations = 1;
     int maxVertices;
+    int controlVertices;
 
     GeometryInterface(String source, boolean geometry, String prefix) {
         this(source, geometry ? Shaderc.shaderc_geometry_shader : Shaderc.shaderc_vertex_shader, prefix);
@@ -52,9 +62,12 @@ final class GeometryInterface {
     GeometryInterface(String source, int stage, String prefix) {
         geometry = stage == Shaderc.shaderc_geometry_shader;
         fragment = stage == Shaderc.shaderc_fragment_shader;
+        control = stage == Shaderc.shaderc_tess_control_shader;
+        evaluation = stage == Shaderc.shaderc_tess_evaluation_shader;
+        compute = geometry || control || evaluation;
         this.prefix = prefix;
         String preprocessed = SpirvCompiler.preprocess(source, stage, "geometry interface", SpirvCompiler.Options.vulkanForced460Core());
-        if (preprocessed == null) throw new IllegalArgumentException("Preprocessing failed for " + (geometry ? "GS" : fragment ? "FS" : "VS"));
+        if (preprocessed == null) throw new IllegalArgumentException("Preprocessing failed for shader stage " + stage);
         index = new ShaderIndex(GlslTransformUtils.parseFullQuiet(preprocessed), preprocessed);
         for (var declaration : index.globalDeclarations()) {
             var list = declaration.init_declarator_list();
@@ -65,12 +78,14 @@ final class GeometryInterface {
                         if (name.initializer() != null) constants.definitions.put(name.IDENTIFIER().getText(), name.initializer());
                     }
                 }
-            } else if (geometry && declaration.type_qualifier() != null && declaration.LEFT_BRACE() == null) {
+            } else if (compute && declaration.type_qualifier() != null && declaration.LEFT_BRACE() == null) {
                 readMode(declaration);
             }
         }
         if (geometry && (inputTopology == null || outputTopology == null || maxVertices <= 0 || invocations <= 0))
             throw new IllegalArgumentException("Incomplete GS input/output topology, invocations or max_vertices");
+        if (control && (controlVertices < 1 || controlVertices > ConstantInts.MAX_PATCH_VERTICES))
+            throw new IllegalArgumentException("Invalid TCS output vertex count " + controlVertices);
         for (var declaration : index.globalDeclarations()) readInterface(declaration);
         collectUses(index.root(), Set.of(), false);
         inputBuiltins.entrySet().removeIf(e -> e.getValue() < 0 && !inputBuiltinUses.contains(e.getKey()));
@@ -94,6 +109,18 @@ final class GeometryInterface {
         boolean input = ShaderIndex.hasStorageQualifier(q, "in");
         if (!input && !ShaderIndex.hasStorageQualifier(q, "out")) return;
         for (var mode : layouts(q).entrySet()) {
+            if (control) {
+                int count = mode.getValue();
+                if (input || !mode.getKey().equals("vertices") || controlVertices != 0 && controlVertices != count)
+                    throw new IllegalArgumentException("Invalid TCS execution layout " + mode);
+                controlVertices = count;
+                continue;
+            }
+            if (evaluation) {
+                if (!input) throw new IllegalArgumentException("Invalid TES output layout " + mode);
+                tessellationModes.put(mode.getKey(), mode.getValue());
+                continue;
+            }
             switch (mode.getKey()) {
                 case "points" -> { if (input) inputTopology = Topology.POINTS; else outputTopology = Topology.POINTS; }
                 case "lines" -> inputTopology = Topology.LINES;
@@ -119,11 +146,14 @@ final class GeometryInterface {
         return result;
     }
 
-    private void stripCorner(List<Integer> dims) {
-        if (dims.isEmpty()) throw new IllegalArgumentException("GS input requires a per-vertex array dimension");
+    private int perVertexLength(boolean input, boolean patch, List<Integer> dims) {
+        if (!compute || patch || !input && !control) return 0;
+        if (dims.isEmpty()) throw new IllegalArgumentException("Missing per-vertex array dimension");
         int outer = dims.removeFirst();
-        if (outer != -1 && outer != inputTopology.vertices())
-            throw new IllegalArgumentException("GS input array length " + outer + " conflicts with " + inputTopology);
+        int expected = geometry ? inputTopology.vertices() : input ? ConstantInts.MAX_PATCH_VERTICES : controlVertices;
+        if (outer != -1 && outer != expected)
+            throw new IllegalArgumentException("Per-vertex array length " + outer + " conflicts with " + expected);
+        return expected;
     }
 
     private static void requireStreamZero(int stream) {
@@ -150,10 +180,10 @@ final class GeometryInterface {
     }
 
     private void readInterface(GLSLParser.DeclarationContext decl) {
-        if (geometry && "invariant".equals(decl.getStart().getText())) {
+        if (compute && "invariant".equals(decl.getStart().getText())) {
             String declaration = index.source().substring(decl.getStart().getStartIndex(), decl.getStop().getStopIndex() + 1);
             if (INVARIANT_NAMES.matcher(declaration).matches()) {
-                vertexDeclarations.append(declaration).append('\n');
+                if (!control) vertexDeclarations.append(declaration).append('\n');
                 edits.add(edit(decl, ""));
                 return;
             }
@@ -167,8 +197,9 @@ final class GeometryInterface {
         if (single == null || single.fully_specified_type() == null) return;
         var fst = single.fully_specified_type();
         var q = fst.type_qualifier();
-        boolean input = (geometry || fragment) && ShaderIndex.hasStorageQualifier(q, "in");
+        boolean input = (compute || fragment) && ShaderIndex.hasStorageQualifier(q, "in");
         if (!input && (fragment || !ShaderIndex.hasStorageQualifier(q, "out") && !ShaderIndex.hasStorageQualifier(q, "varying"))) return;
+        boolean patch = ShaderIndex.hasStorageQualifier(q, "patch");
         var spec = fst.type_specifier();
         var layout = layouts(q);
         int location = layout.getOrDefault("location", -1);
@@ -177,20 +208,21 @@ final class GeometryInterface {
             String name = nameDecl.IDENTIFIER().getText();
             var dims = dimensions(nameDecl.array_specifier());
             dims.addAll(dimensions(spec.array_specifier()));
-            if (geometry && input) stripCorner(dims);
             if (name.startsWith("gl_")) {
-                recordBuiltin(input, name, dims);
+                if (!tessellationBuiltin(name)) recordBuiltin(input, name, dims);
                 continue;
             }
+            int vertexLength = perVertexLength(input, patch, dims);
             var type = GeometryType.of(spec.type_specifier_nonarray().getText(), dims);
-            String expression = geometry && input ? name + "[$]" : name;
+            String expression = vertexLength != 0 ? name + "[$]" : name;
             (input ? inputs : outputs).add(new Variable(name, expression, type, location,
-                layout.getOrDefault("component", 0), hasFlat(q)));
-            if (geometry) {
+                layout.getOrDefault("component", 0), hasFlat(q), patch));
+            if (compute) {
+                if (control && !input) replacement.append("shared ");
                 replacement.append(privateQualifiers(q)).append(type.name()).append(' ').append(name);
-                if (input) replacement.append('[').append(inputTopology.vertices()).append(']');
+                if (vertexLength != 0) replacement.append('[').append(vertexLength).append(']');
                 replacement.append(GeometryType.suffix(dims)).append(";\n");
-                if (!input) {
+                if (!input && !control) {
                     String qualifiers = rasterQualifiers(q);
                     if (layout.containsKey("location"))
                         qualifiers = qualifiers.replace("layout(location=" + layout.get("location") + ")",
@@ -201,23 +233,27 @@ final class GeometryInterface {
             }
             if (location >= 0) location = Math.addExact(location, type.locations());
         }
-        if (geometry) edits.add(edit(decl, replacement.toString()));
+        if (compute) edits.add(edit(decl, replacement.toString()));
     }
 
     private void readBlock(GLSLParser.DeclarationContext decl) {
         var q = decl.type_qualifier();
-        boolean input = (geometry || fragment) && ShaderIndex.hasStorageQualifier(q, "in");
+        boolean input = (compute || fragment) && ShaderIndex.hasStorageQualifier(q, "in");
         if (!input && (fragment || !ShaderIndex.hasStorageQualifier(q, "out"))) return;
+        boolean patch = ShaderIndex.hasStorageQualifier(q, "patch");
+        boolean shared = control && !input;
+        boolean rasterOutput = compute && !control && !input;
         String block = decl.IDENTIFIER(0).getText();
         String instance = decl.IDENTIFIER().size() > 1 ? decl.IDENTIFIER(1).getText() : "";
         boolean builtin = block.equals("gl_PerVertex");
         var dims = dimensions(decl.array_specifier());
-        if (geometry && input) stripCorner(dims);
+        int vertexLength = perVertexLength(input, patch, dims);
         if (!dims.isEmpty()) throw new IllegalArgumentException("Unsupported array of geometry interface blocks " + block);
         var privateDecl = new StringBuilder();
         var raster = new StringBuilder();
-        if (!instance.isEmpty()) privateDecl.append("struct ").append(prefix).append("Block").append(blockNumber++).append(" {\n");
-        if (geometry && !input && !builtin) raster.append(rasterQualifiers(q)).append(block).append(" {\n");
+        String struct = prefix + "Block" + blockNumber++;
+        if (!instance.isEmpty()) privateDecl.append("struct ").append(struct).append(" {\n");
+        if (rasterOutput && !builtin) raster.append(rasterQualifiers(q)).append(block).append(" {\n");
         int location = layouts(q).getOrDefault("location", -1);
         for (var member : decl.struct_declaration_list().struct_declaration()) {
             var spec = member.type_specifier();
@@ -233,22 +269,33 @@ final class GeometryInterface {
                     continue;
                 }
                 var type = GeometryType.of(spec.type_specifier_nonarray().getText(), memberDims);
-                String expression = instance.isEmpty() ? name : instance + (geometry && input ? "[$]" : "") + "." + name;
+                String expression = instance.isEmpty() ? name : instance + (vertexLength != 0 ? "[$]" : "") + "." + name;
                 (input ? inputs : outputs).add(new Variable(block + "." + name, expression, type, location,
-                    layout.getOrDefault("component", 0), hasFlat(mq) || hasFlat(q)));
+                    layout.getOrDefault("component", 0), hasFlat(mq) || hasFlat(q), patch));
                 String field = type.name() + " " + name + GeometryType.suffix(memberDims) + ";\n";
+                if (shared && instance.isEmpty()) privateDecl.append("shared ");
                 privateDecl.append(privateQualifiers(mq)).append(field);
-                if (geometry && !input) raster.append(rasterQualifiers(mq)).append(field);
+                if (rasterOutput) raster.append(rasterQualifiers(mq)).append(field);
                 if (location >= 0) location = Math.addExact(location, type.locations());
             }
         }
         if (!instance.isEmpty()) {
-            privateDecl.append("} ").append(instance);
-            if (geometry && input) privateDecl.append('[').append(inputTopology.vertices()).append(']');
+            privateDecl.append("};\n");
+            if (shared) privateDecl.append("shared ");
+            privateDecl.append(struct).append(' ').append(instance);
+            if (vertexLength != 0) privateDecl.append('[').append(vertexLength).append(']');
             privateDecl.append(";\n");
         }
-        if (geometry && !input && !builtin) vertexDeclarations.append(raster).append("} ").append(instance).append(";\n");
-        if (geometry) edits.add(edit(decl, builtin ? "" : privateDecl.toString()));
+        if (rasterOutput && !builtin) vertexDeclarations.append(raster).append("} ").append(instance).append(";\n");
+        if (compute) edits.add(edit(decl, builtin ? "" : privateDecl.toString()));
+    }
+
+    private boolean tessellationBuiltin(String name) {
+        return (control || evaluation) && switch (name) {
+            case "gl_PrimitiveID", "gl_InvocationID", "gl_PatchVerticesIn", "gl_TessCoord",
+                 "gl_TessLevelOuter", "gl_TessLevelInner" -> true;
+            default -> false;
+        };
     }
 
     private static boolean hasFlat(GLSLParser.Type_qualifierContext q) {
@@ -284,7 +331,7 @@ final class GeometryInterface {
         if (node instanceof GLSLParser.Postfix_expressionContext p) {
             var field = p.field_selection();
             String name = field != null ? field.getText() : p.primary_expression() != null ? p.primary_expression().getText() : "";
-            if (geometry && p.primary_expression() != null && p.primary_expression().variable_identifier() != null
+            if (compute && p.primary_expression() != null && p.primary_expression().variable_identifier() != null
                 && !hidden.contains(name)) {
                 var access = p;
                 while (access.getParent() instanceof GLSLParser.Postfix_expressionContext next && next.LEFT_BRACKET() != null)
@@ -297,10 +344,11 @@ final class GeometryInterface {
                     else references.add(name + "." + member);
                 }
             }
-            if (name.equals("gl_PointSize") || name.equals("gl_Position") || name.equals("gl_ClipDistance")
+            if (!tessellationBuiltin(name) && (name.equals("gl_PointSize") || name.equals("gl_Position") || name.equals("gl_ClipDistance")
                 || name.equals("gl_CullDistance") || name.equals("gl_PrimitiveID") || name.equals("gl_Layer")
-                || name.equals("gl_ViewportIndex")) {
-                (field != null ? inputBuiltinUses : outputBuiltinUses).add(name);
+                || name.equals("gl_ViewportIndex"))) {
+                boolean input = field != null && !(control && p.getStart().getText().equals("gl_out"));
+                (input ? inputBuiltinUses : outputBuiltinUses).add(name);
                 int length = 0;
                 if (name.endsWith("Distance")) {
                     length = -1;
@@ -312,7 +360,7 @@ final class GeometryInterface {
                         }
                     }
                 }
-                (field != null ? inputBuiltins : outputBuiltins).merge(name, length, Math::max);
+                (input ? inputBuiltins : outputBuiltins).merge(name, length, Math::max);
             }
         }
         for (int i = 0; i < node.getChildCount(); i++) collectUses(node.getChild(i), hidden, local);
@@ -329,6 +377,7 @@ final class GeometryInterface {
     }
 
     private static boolean matches(Variable input, Variable output) {
+        if (input.patch() != output.patch()) return false;
         if (input.location() >= 0 && output.location() >= 0)
             return input.location() == output.location() && input.component() == output.component();
         return input.key().equals(output.key());
@@ -344,10 +393,10 @@ final class GeometryInterface {
         for (var output : outputs) {
             if (!matches(input, output)) continue;
             if (!input.type().equals(output.type()) || match != null)
-                throw new IllegalArgumentException("Incompatible VS output for GS input " + input.key());
+                throw new IllegalArgumentException("Incompatible producer for shader input " + input.key());
             match = output;
         }
-        if (match == null) throw new IllegalArgumentException("Missing VS output for GS input " + input.key());
+        if (match == null) throw new IllegalArgumentException("Missing producer for shader input " + input.key());
         return match;
     }
 }
