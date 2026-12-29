@@ -34,7 +34,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.entity.Entity;
-import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.init.Blocks;
 import net.minecraft.init.MobEffects;
 import net.minecraft.potion.PotionEffect;
@@ -144,7 +144,7 @@ public final class CommonUniforms {
 	public static void generalCommonUniforms(UniformHolder uniforms, FrameUpdateNotifier updateNotifier, PackDirectives directives) {
 		ExternallyManagedUniforms.addExternallyManagedUniforms116(uniforms);
 
-		final SmoothedVec2f eyeBrightnessSmooth = new SmoothedVec2f(directives.getEyeBrightnessHalfLife(), directives.getEyeBrightnessHalfLife(), CommonUniforms::getEyeBrightness, updateNotifier);
+		addViewUniforms(uniforms, client, updateNotifier, directives.getEyeBrightnessHalfLife());
 		// Keep volumetric cloud offsets stable across sleep/time-set jumps without changing raw worldTime.
 		final SmoothedFloat worldTimeSmooth = new SmoothedFloat(20, 20, WorldTimeUniforms::getContinuousWorldTime, updateNotifier);
 
@@ -154,8 +154,6 @@ public final class CommonUniforms {
             .uniform1f(ONCE, "darknessLightFactor", () -> 0.0F)
 			.uniform1b(PER_FRAME, "hideGUI", () -> client.gameSettings.hideGUI)
 			.uniform1i(PER_FRAME, "isEyeInWater", CommonUniforms::isEyeInWater)
-			.uniform1f(PER_FRAME, "blindness", CommonUniforms::getBlindness)
-			.uniform1f(PER_FRAME, "nightVision", CommonUniforms::getNightVision)
 			.uniform1f(PER_FRAME, "iris_worldTimeSmooth", () -> {
 				final float rawContinuous = WorldTimeUniforms.getContinuousWorldTime();
 				final float smoothContinuous = worldTimeSmooth.getAsFloat();
@@ -172,17 +170,11 @@ public final class CommonUniforms {
             .uniform1b(PER_FRAME, "is_sprinting", CommonUniforms::isSprinting)
             .uniform1b(PER_FRAME, "is_hurt", CommonUniforms::isHurt)
             .uniform1b(PER_FRAME, "is_invisible", CommonUniforms::isInvisible)
-            .uniform1b(PER_FRAME, "is_burning", CommonUniforms::isBurning)
             .uniform1b(PER_FRAME, "is_on_ground", CommonUniforms::isOnGround)
 			.uniform1f(PER_FRAME, "screenBrightness", () -> client.gameSettings.gammaSetting)
 			.uniform1f(ONCE, "pi", () -> PI)
             .uniform1f(PER_TICK, "playerMood", CommonUniforms::getPlayerMood)
             .uniform1f(PER_TICK, "constantMood", CommonUniforms::getPlayerMood)
-			.uniform2i(PER_FRAME, "eyeBrightness", CommonUniforms::getEyeBrightness)
-			.uniform2i(PER_FRAME, "eyeBrightnessSmooth", () -> {
-				final Vector2f smoothed = eyeBrightnessSmooth.get();
-				return new Vector2i((int) smoothed.x(),(int) smoothed.y());
-			})
 			.uniform1f(PER_TICK, "rainStrength", CommonUniforms::getRainStrength)
 			.uniform1f(PER_TICK, "wetness", new SmoothedFloat(directives.getWetnessHalfLife(), directives.getDrynessHalfLife(), CommonUniforms::getRainStrength, updateNotifier))
 			.uniform3d(PER_FRAME, "skyColor", CommonUniforms::getSkyColor)
@@ -224,10 +216,6 @@ public final class CommonUniforms {
         return (client.player != null &&  client.player.isInvisible());
     }
 
-    private static boolean isBurning() {
-        return client.player != null && client.player.fire > 0 && !client.player.isImmuneToFire();
-    }
-
     private static boolean isSneaking() {
         return (client.player != null && client.player.isSneaking());
     }
@@ -245,18 +233,23 @@ public final class CommonUniforms {
         return new Vector3d(skyColor.x, skyColor.y, skyColor.z);
 	}
 
-	static float getBlindness() {
-        final Entity cameraEntity = client.getRenderViewEntity();
+	/** Spectating changes the viewpoint and its effects while the fire flag still belongs to the player. */
+	static void addViewUniforms(UniformHolder uniforms, Minecraft game, FrameUpdateNotifier updates, float halfLife) {
+		var smooth = new SmoothedVec2f(halfLife, halfLife, () -> getEyeBrightness(game), updates);
+		uniforms.uniform1b(PER_FRAME, "is_burning", () -> game.player != null && game.player.isBurning());
+		uniforms.uniform1f(PER_FRAME, "blindness", () -> getBlindness(game.getRenderViewEntity()));
+		uniforms.uniform1f(PER_FRAME, "nightVision", () -> getNightVision(game.getRenderViewEntity()));
+		uniforms.uniform2i(PER_FRAME, "eyeBrightness", () -> getEyeBrightness(game));
+		uniforms.uniform2i(PER_FRAME, "eyeBrightnessSmooth", () -> {
+			Vector2f value = smooth.get();
+			return new Vector2i((int) value.x(), (int) value.y());
+		});
+	}
 
-        if (cameraEntity instanceof EntityPlayer livingEntity && livingEntity.isPotionActive(MobEffects.BLINDNESS)) {
-            final PotionEffect blindness = livingEntity.getActivePotionEffect(MobEffects.BLINDNESS);
-
-			if (blindness != null) {
-				return Math.clamp(0.0F, 1.0F, blindness.getDuration() / 20.0F);
-			}
-		}
-
-		return 0.0F;
+	static float getBlindness(@Nullable Entity camera) {
+		if (!(camera instanceof EntityLivingBase living)) return 0.0F;
+		PotionEffect effect = living.getActivePotionEffect(MobEffects.BLINDNESS);
+		return effect == null ? 0.0F : Math.clamp(0.0F, 1.0F, effect.getDuration() / 20.0F);
 	}
 
 	private static float getPlayerMood() {
@@ -274,35 +267,23 @@ public final class CommonUniforms {
 
 	}
 
-	private static Vector2i getEyeBrightness() {
-        Entity cameraEntity = client.getRenderViewEntity();
-        if (cameraEntity == null || client.world == null) {
-			return ZERO_VECTOR_2i;
-		}
-        final int eyeBrightness = cameraEntity.getBrightnessForRender();
-        return new Vector2i((eyeBrightness & 0xffff), (eyeBrightness >> 16));
-
+	/** A mob can render at full brightness even when the block containing its eyes is dark. */
+	static int getEyeLight(Minecraft game) {
+		Entity camera = game.getRenderViewEntity();
+		if (camera == null || game.world == null) return 0;
+		BlockPos eyes = new BlockPos(camera.posX, camera.posY + camera.getEyeHeight(), camera.posZ);
+		return game.world.getCombinedLight(eyes, 0);
 	}
 
-	private static float getNightVision() {
-        Entity cameraEntity = client.getRenderViewEntity();
+	private static Vector2i getEyeBrightness(Minecraft game) {
+		int light = getEyeLight(game);
+		return light == 0 ? ZERO_VECTOR_2i : new Vector2i(light & 0xFFFF, light >>> 16);
+	}
 
-        if (cameraEntity instanceof EntityPlayer entityPlayer) {
-            if (!entityPlayer.isPotionActive(MobEffects.NIGHT_VISION)) {
-                return 0.0F;
-            }
-            float nightVisionStrength = PostProcessingBridge.getNightVisionBrightness(entityPlayer, CapturedRenderingState.INSTANCE.getTickDelta());
-
-			try {
-				if (nightVisionStrength > 0) {
-					return Math.clamp(0.0F, 1.0F, nightVisionStrength);
-				}
-			} catch (NullPointerException e) {
-				return 0.0F;
-			}
-		}
-
-		return 0.0F;
+	private static float getNightVision(@Nullable Entity camera) {
+		if (!(camera instanceof EntityLivingBase living) || living.getActivePotionEffect(MobEffects.NIGHT_VISION) == null) return 0.0F;
+		float strength = PostProcessingBridge.getNightVisionBrightness(living, CapturedRenderingState.INSTANCE.getTickDelta());
+		return Math.clamp(0.0F, 1.0F, strength);
 	}
 
 	/** Samples the already captured main view before Iris programs update their uniforms. */

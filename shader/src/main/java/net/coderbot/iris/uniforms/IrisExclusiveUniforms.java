@@ -22,7 +22,6 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.RayTraceResult;
 import net.minecraft.util.math.Vec3d;
-import net.minecraft.world.DimensionType;
 import net.minecraft.world.World;
 import net.minecraft.world.WorldProvider;
 import org.jetbrains.annotations.Nullable;
@@ -58,7 +57,7 @@ public class IrisExclusiveUniforms {
 
 		addDisplayUniforms(uniforms);
         GlintUniforms.addStrength(uniforms);
-		uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "heavyFog", IrisExclusiveUniforms::isHeavyFog);
+		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "heavyFog", () -> isHeavyFog(Minecraft.getMinecraft()));
 		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "thunderStrength", IrisExclusiveUniforms::getThunderStrength);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cloudTime", IrisExclusiveUniforms::getCloudTime);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_TICK, "currentPlayerHealth", IrisExclusiveUniforms::getCurrentHealth);
@@ -159,12 +158,8 @@ public class IrisExclusiveUniforms {
 			&& y <= pos.getY() + block.getBlockLiquidHeight(world, pos, state, Material.WATER);
 	}
 
-	private static boolean isHeavyFog() {
-		final Minecraft client = Minecraft.getMinecraft();
-		return client.world != null
-			&& client.world.provider.getDimension() == DimensionType.THE_END.getId()
-			&& client.world.provider.getDimensionType() == DimensionType.THE_END
-			&& client.ingameGUI.getBossOverlay().shouldCreateFog();
+	static boolean isHeavyFog(Minecraft client) {
+		return client.world != null && client.ingameGUI.getBossOverlay().shouldCreateFog();
 	}
 
 	private static float getThunderStrength() {
