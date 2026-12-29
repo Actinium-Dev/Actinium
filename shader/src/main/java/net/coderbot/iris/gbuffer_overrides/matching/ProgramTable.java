@@ -1,11 +1,14 @@
 package net.coderbot.iris.gbuffer_overrides.matching;
 
+import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.coderbot.iris.Iris;
+
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
 public class ProgramTable<T> {
-    private final ObjectArrayList<T> table = new ObjectArrayList<>();
+    private final ObjectArrayList<T> table = new ObjectArrayList<>(RenderCondition.VALUES.length * InputAvailability.NUM_VALUES);
 
 	public ProgramTable(BiFunction<RenderCondition, InputAvailability, T> constructor) {
         for (RenderCondition condition : RenderCondition.VALUES) {
@@ -15,9 +18,12 @@ public class ProgramTable<T> {
 				table.add(constructor.apply(condition, availability));
 			}
 		}
+        if (GLSMPerfDebug.isEnabled()) {
+            Iris.logger.info("[IrisProgramTable] conditions={} inputs={} entries={}",
+                RenderCondition.VALUES.length, InputAvailability.NUM_VALUES, table.size());
+        }
 	}
 
-	// TODO: Remove InputAvailability allocations?
 	public T match(RenderCondition condition, InputAvailability availability) {
 		int index = (condition.ordinal() * InputAvailability.NUM_VALUES) + availability.pack();
 

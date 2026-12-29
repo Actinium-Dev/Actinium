@@ -85,6 +85,27 @@ class InstancedTransformSelectionTest {
     }
 
     @Test
+    void tableVisitsOnlyPassesReachableByLiveTextureState() {
+        final Set<String> created = new HashSet<>();
+        final ProgramTable<String> table = new ProgramTable<>((condition, availability) -> {
+            String pass = condition + "/" + availability;
+            assertTrue(created.add(pass), () -> "duplicate pass " + pass);
+            return pass;
+        });
+        for (RenderCondition condition : RenderCondition.values()) {
+            for (boolean texture : new boolean[] {false, true}) {
+                for (boolean lightmap : new boolean[] {false, true}) {
+                    var inputs = InputAvailability.of(texture, lightmap);
+                    String pass = table.match(condition, inputs);
+                    assertEquals(condition + "/" + inputs, pass);
+                    assertTrue(created.remove(pass));
+                }
+            }
+        }
+        assertTrue(created.isEmpty(), created::toString);
+    }
+
+    @Test
     void theVariantCompileVisitsEveryTableRowForEveryLayout() {
         final int rows = RenderCondition.values().length * InputAvailability.NUM_VALUES;
         final AtomicInteger next = new AtomicInteger();
