@@ -95,6 +95,7 @@ public class ShaderProperties {
 	@Getter private OptionalBoolean separateAo = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean voxelizeLightBlocks = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean separateEntityDraws = OptionalBoolean.DEFAULT;
+	@Getter private OptionalBoolean skipAllRendering = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean frustumCulling = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean occlusionCulling = OptionalBoolean.DEFAULT;
 	@Getter private ShadowCullState shadowCulling = ShadowCullState.DEFAULT;
@@ -253,6 +254,7 @@ public class ShaderProperties {
 			handleBooleanDirective(key, value, "separateAo", bool -> separateAo = bool);
 			handleBooleanDirective(key, value, "voxelizeLightBlocks", bool -> voxelizeLightBlocks = bool);
 			handleBooleanDirective(key, value, "separateEntityDraws", bool -> separateEntityDraws = bool);
+			handleBooleanDirective(key, value, "skipAllRendering", bool -> skipAllRendering = bool);
 			handleBooleanDirective(key, value, "frustum.culling", bool -> frustumCulling = bool);
 			handleBooleanDirective(key, value, "occlusion.culling", bool -> occlusionCulling = bool);
 			handleBooleanDirective(key, value, "shadow.enabled", bool -> shadowEnabled = bool);

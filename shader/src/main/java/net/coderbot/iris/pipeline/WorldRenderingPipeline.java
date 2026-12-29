@@ -78,6 +78,11 @@ public interface WorldRenderingPipeline {
 		return false;
 	}
 
+	/** Iris omits opaque terrain and visible entities from the main view for this directive. */
+	default boolean skipAllRendering() {
+		return false;
+	}
+
 	boolean shouldDisableVanillaEntityShadows();
 	boolean shouldDisableDirectionalShading();
 	CloudSetting getCloudSetting();

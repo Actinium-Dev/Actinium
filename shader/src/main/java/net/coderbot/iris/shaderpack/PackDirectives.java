@@ -50,6 +50,7 @@ public class PackDirectives {
 	private boolean voxelizeLightBlocks;
 	private boolean separateEntityDraws;
     @Getter private boolean endFlashShadows;
+	private boolean skipAllRendering;
 	private boolean frustumCulling;
 	private boolean occlusionCulling;
 	@Getter private boolean oldLighting;
@@ -100,6 +101,7 @@ public class PackDirectives {
 		voxelizeLightBlocks = properties.getVoxelizeLightBlocks().orElse(false);
 		separateEntityDraws = properties.getSeparateEntityDraws().orElse(false);
         endFlashShadows = properties.getEndFlashShadows().orElse(false);
+		skipAllRendering = properties.getSkipAllRendering().orElse(false);
 		frustumCulling = properties.getFrustumCulling().orElse(true);
 		occlusionCulling = properties.getOcclusionCulling().orElse(true);
 		oldLighting = properties.getOldLighting().orElse(false);
@@ -124,6 +126,7 @@ public class PackDirectives {
 		voxelizeLightBlocks = directives.voxelizeLightBlocks;
 		separateEntityDraws = directives.separateEntityDraws;
         endFlashShadows = directives.endFlashShadows;
+		skipAllRendering = directives.skipAllRendering;
 		frustumCulling = directives.frustumCulling;
 		occlusionCulling = directives.occlusionCulling;
 		oldLighting = directives.oldLighting;
@@ -189,6 +192,10 @@ public class PackDirectives {
 
 	public boolean shouldUseSeparateEntityDraws() {
 		return separateEntityDraws;
+	}
+
+	public boolean skipAllRendering() {
+		return skipAllRendering;
 	}
 
 	public boolean shouldUseFrustumCulling() {

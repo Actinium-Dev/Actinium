@@ -1134,6 +1134,11 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		matchPass();
 	}
 
+	@Override
+	public boolean skipAllRendering() {
+		return packDirectives.skipAllRendering();
+	}
+
 	/** Whether the pack requires one pass match per entity instead of a single match for the whole loop. */
 	public boolean shouldSeparateEntityDraws() {
 		return packDirectives.shouldUseSeparateEntityDraws();

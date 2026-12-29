@@ -191,7 +191,9 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
     @Overwrite
     public int renderBlockLayer(BlockRenderLayer blockLayerIn, double partialTicks, int pass, Entity entityIn) {
         WorldRenderingPipeline pipeline = Iris.enabled ? Iris.getPipelineManager().getPipelineNullable() : null;
-        if (blockLayerIn == BlockRenderLayer.TRANSLUCENT && !ShadowRenderingState.areShadowsCurrentlyBeingRendered()) {
+        boolean shadowPass = ShadowRenderingState.areShadowsCurrentlyBeingRendered();
+        WorldRenderingPhase phase = WorldRenderingPhase.forTerrainLayer(blockLayerIn);
+        if (blockLayerIn == BlockRenderLayer.TRANSLUCENT && !shadowPass) {
             if (pipeline != null && IrisApiV0Impl.INSTANCE.isShaderPackInUse()) {
                 this.actinium$beginIrisTranslucents(pipeline, (float) partialTicks);
             }
@@ -199,12 +201,7 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
                     new ActiniumWorldRenderer.TileEntityRenderContext(damagedBlocks, (float) partialTicks));
         }
         if (pipeline != null) {
-            switch (blockLayerIn) {
-                case SOLID -> pipeline.setPhase(WorldRenderingPhase.TERRAIN_SOLID);
-                case CUTOUT_MIPPED -> pipeline.setPhase(WorldRenderingPhase.TERRAIN_CUTOUT_MIPPED);
-                case CUTOUT -> pipeline.setPhase(WorldRenderingPhase.TERRAIN_CUTOUT);
-                case TRANSLUCENT -> pipeline.setPhase(WorldRenderingPhase.TERRAIN_TRANSLUCENT);
-            }
+            pipeline.setPhase(phase);
         }
         ManagedCodeBoundary.enter();
 
@@ -231,7 +228,9 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
 
         long drawStartNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
         try (CaptureScope ignored = TerrainPassCapture.open(blockLayerIn, pass)) {
-            this.renderer.drawChunkLayer(blockLayerIn, d3, d4, d5);
+            if (!phase.shouldSkip(pipeline, shadowPass)) {
+                this.renderer.drawChunkLayer(blockLayerIn, d3, d4, d5);
+            }
         } finally {
             String layerName = blockLayerIn.name().toLowerCase(Locale.ROOT);
             RenderDebugHooksHolder.recordRenderGlobalStageTiming("terrain-" + layerName, pass, drawStartNanos);
@@ -420,8 +419,6 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
 
     private final EntityGatherer celeritas$entityGatherer = new EntityGatherer();
 
-    private List<Entity>[] celeritas$collectedEntities;
-
     private final EntityRendererList actinium$outlineRenderers = EntityRendererList.create();
     private final EntityRendererList actinium$multipassRenderers = EntityRendererList.create();
     @Unique
@@ -453,16 +450,15 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
         double renderViewY = renderViewEntity.prevPosY + (renderViewEntity.posY - renderViewEntity.prevPosY) * partialTicks;
         double renderViewZ = renderViewEntity.prevPosZ + (renderViewEntity.posZ - renderViewEntity.prevPosZ) * partialTicks;
         long entityGatherStart = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
-        if (pass == 0 || celeritas$collectedEntities == null) {
-            celeritas$entityGatherer.clear();
-            celeritas$collectedEntities = celeritas$entityGatherer.getLoadedEntityList(world);
-        }
+        WorldRenderingPipeline pipeline = Iris.enabled ? Iris.getPipelineManager().getPipelineNullable() : null;
+        List<Entity>[] collectedEntities = celeritas$entityGatherer.forPass(world, pass,
+            WorldRenderingPhase.ENTITIES.shouldSkip(pipeline, shadowPass));
         RenderDebugHooksHolder.recordRenderGlobalStageTiming("entities-gather", pass, entityGatherStart);
         Entity.setRenderDistanceWeight(MathHelper.clamp((double)this.mc.gameSettings.renderDistanceChunks / 8.0D, 1.0D, 2.5D) * 1);
         final boolean isSleeping = renderViewEntity instanceof EntityLivingBase living && living.isPlayerSleeping();
         actinium$renderEntityPass(
             pass,
-            celeritas$collectedEntities[pass],
+            collectedEntities[pass],
             renderViewEntity,
             camera,
             partialTicks,
@@ -476,8 +472,8 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
         );
         if (pass == 0
             && !shadowPass
-            && celeritas$collectedEntities.length > 1
-            && !celeritas$collectedEntities[1].isEmpty()
+            && collectedEntities.length > 1
+            && !collectedEntities[1].isEmpty()
             && actinium$shouldRenderPassOneEntitiesBeforeDeferred()
             && actinium$entityPassOrder.claimEarlyPassOne(outerViewId)) {
             TileEntityGlStateGuard.push();
@@ -488,7 +484,7 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
                 GlStateManager.depthMask(true);
                 actinium$renderEntityPass(
                     1,
-                    celeritas$collectedEntities[1],
+                    collectedEntities[1],
                     renderViewEntity,
                     camera,
                     partialTicks,
