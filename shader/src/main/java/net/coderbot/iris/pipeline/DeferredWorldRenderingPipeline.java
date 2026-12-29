@@ -126,6 +126,7 @@ import net.coderbot.iris.shadows.ShadowRenderTargets;
 import net.coderbot.iris.texture.format.TextureFormatLoader;
 import net.coderbot.iris.texture.pbr.PBRTextureManager;
 import net.coderbot.iris.texture.pbr.PBRType;
+import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.coderbot.iris.uniforms.CommonUniforms;
 import net.coderbot.iris.uniforms.GlintUniforms;
 import net.coderbot.iris.uniforms.FrameUpdateNotifier;
@@ -2303,7 +2304,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
         if (changed || clearTargetCount != renderTargets.getAllocatedCount()) rebuildClearPasses();
 
-        final Vector3d fogColor3 = GLStateManager.getFogColor();
+        final Vector3d fogColor3 = CapturedRenderingState.INSTANCE.getFogColor();
         // Sildur's Vibrant Shaders needs opaque fog to avoid pink reflections.
         final Vector4f fogColor = new Vector4f((float) fogColor3.x, (float) fogColor3.y, (float) fogColor3.z, 1.0F);
         clearRenderTargets(renderTargets, clearPassesFull, clearPasses, fogColor,
@@ -3002,7 +3003,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             GLSMEnable.glDisable(GL11.GL_TEXTURE_2D);
             GLSMDepthStencilAlpha.glDepthMask(false);
 
-            final Vector3d fogColor = GLStateManager.getFogColor();
+            final Vector3d fogColor = CapturedRenderingState.INSTANCE.getFogColor();
             GLSMCurrentAttribs.glColor4f((float) fogColor.x, (float) fogColor.y, (float) fogColor.z, 1.0F);
 
             horizonRenderer.renderHorizon(RenderingState.INSTANCE.getModelViewBuffer());

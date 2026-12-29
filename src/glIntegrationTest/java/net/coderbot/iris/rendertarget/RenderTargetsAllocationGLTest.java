@@ -25,6 +25,7 @@ import net.coderbot.iris.gl.texture.TextureScaleOverride;
 import net.coderbot.iris.pipeline.ClearPassCreator;
 import net.coderbot.iris.samplers.IrisImages;
 import net.coderbot.iris.samplers.IrisSamplers;
+import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.coderbot.iris.shaderpack.PackDirectives;
 import net.coderbot.iris.shaderpack.ProgramSet;
 import net.coderbot.iris.shaderpack.ShaderPack;
@@ -163,6 +164,21 @@ class RenderTargetsAllocationGLTest extends GLStateManagerIntegrationFixture {
         assertEquals(0.75f, readRed(targets.createClearFramebuffer(true, new int[]{17})), 0.005f);
         assertEquals(0.75f, readRed(targets.createClearFramebuffer(false, new int[]{17})), 0.005f);
         assertEquals(2, targets.getAllocatedCount());
+    }
+
+    @Test
+    void latePrimaryColorUsesTheNewWorldFogBeforeLegacyFogSetup() {
+        var fog = CapturedRenderingState.INSTANCE.getFogColor();
+        double previous = fog.x;
+        try {
+            fog.x = GLStateManager.getFogColor().x > 0.5 ? 0.2 : 0.8;
+            targets.onFullClear();
+            targets.getOrCreate(0);
+            assertEquals(fog.x, readRed(targets.createClearFramebuffer(true, new int[]{0})), 0.005);
+            assertEquals(fog.x, readRed(targets.createClearFramebuffer(false, new int[]{0})), 0.005);
+        } finally {
+            fog.x = previous;
+        }
     }
 
     private static float readRed(GlFramebuffer framebuffer) {

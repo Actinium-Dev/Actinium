@@ -23,6 +23,7 @@ import net.minecraft.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
+import org.joml.Vector3d;
 import org.joml.Vector4f;
 
 /**
@@ -165,6 +166,10 @@ public class CapturedRenderingState {
 	@Nullable
 	private StateRecorder stateRecorder;
 	private final Matrix4f gbufferProjection = new Matrix4f();
+
+	/** The world clear runs before the first legacy setupFog call of the frame. */
+	@Getter
+	private final Vector3d fogColor = new Vector3d();
 
 	@Setter
     @Getter

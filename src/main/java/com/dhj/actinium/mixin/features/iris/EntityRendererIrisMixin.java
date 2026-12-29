@@ -1,6 +1,7 @@
 package com.dhj.actinium.mixin.features.iris;
 
 import com.dhj.actinium.compat.fluidlogged.FluidloggedCompat;
+import com.dhj.actinium.mixin.vintage.core.terrain.AccessorEntityRenderer;
 import com.dhj.actinium.render.CloudRenderSettings;
 import com.dhj.actinium.render.GuiGlStateBoundary;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
@@ -136,6 +137,9 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
             return;
         }
 
+        var renderer = (AccessorEntityRenderer) this.mc.entityRenderer;
+        CapturedRenderingState.INSTANCE.getFogColor().set(renderer.celeritas$getFogColorRed(),
+            renderer.celeritas$getFogColorGreen(), renderer.celeritas$getFogColorBlue());
         CapturedRenderingState.INSTANCE.setGbufferProjection(RenderingState.INSTANCE.getProjectionMatrix());
         CapturedRenderingState.INSTANCE.setTickDelta(partialTicks);
         CommonUniforms.captureCameraMaterial(this.mc.world, FluidloggedCompat.IS_LOADED ? FluidloggedCompat::getFluidOrReal : null);

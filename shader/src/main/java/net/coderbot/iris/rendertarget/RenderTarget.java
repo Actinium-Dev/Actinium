@@ -9,13 +9,13 @@ import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import lombok.Getter;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.gl.texture.PixelFormat;
 import net.coderbot.iris.gl.texture.PixelType;
+import net.coderbot.iris.uniforms.CapturedRenderingState;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector2i;
 import org.joml.Vector4f;
@@ -149,7 +149,7 @@ public class RenderTarget {
             int type = getInternalFormat().getClearType();
             int[] types = type == GL11.GL_FLOAT ? null : new int[]{type, type};
             if (color == null) {
-                var fog = GLStateManager.getFogColor();
+                var fog = CapturedRenderingState.INSTANCE.getFogColor();
                 GLSMFramebuffer.clearColorBuffers(types, (float) fog.x, (float) fog.y, (float) fog.z, 1.0F);
             } else {
                 GLSMFramebuffer.clearColorBuffers(types, color.x, color.y, color.z, color.w);
