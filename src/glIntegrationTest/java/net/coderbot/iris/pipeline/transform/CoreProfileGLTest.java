@@ -1,5 +1,7 @@
 package net.coderbot.iris.pipeline.transform;
 
+import com.gtnewhorizons.angelica.glsm.CompatUniformManager;
+import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
@@ -82,6 +84,54 @@ class CoreProfileGLTest extends GLStateManagerIntegrationFixture {
             setTranslation(program, "iris_ModelViewMatrix", 0.375f);
             setTranslation(program, "iris_TextureMatrix", 0.125f);
             draw(64, 128, 191);
+        });
+    }
+
+    @Test
+    void inverseMatricesFollowIndependentModelViewAndProjectionUpdates() {
+        String vertex = """
+            #version 330 core
+            uniform mat4 modelViewMatrixInverse, projectionMatrixInverse;
+            uniform mat4 actinium_ModelViewMatrixInverse, actinium_ProjectionMatrixInverse;
+            out vec4 tint;
+            void main() {
+                %s
+                vec4 source = vec4(1.0);
+                vec4 world = modelViewMatrixInverse * source;
+                vec4 view = projectionMatrixInverse * source;
+                vec4 reference = actinium_ModelViewMatrixInverse * actinium_ProjectionMatrixInverse * source;
+                tint = vec4(world.x, view.y, reference.x * reference.y, 1.0);
+            }
+            """.formatted(TRIANGLE);
+        withProgram(TransformPatcher.patchAttributes(vertex, null, FRAGMENT, TransformTestSupport.TEX_LM), program -> {
+            int mode = GLSMMatrices.getMatrixMode().getMode();
+            int active = GLSMPrograms.getActiveProgram();
+            GLSMMatrices.glMatrixMode(GL11.GL_PROJECTION);
+            GLSMMatrices.glPushMatrix();
+            GLSMMatrices.glLoadIdentity();
+            GLSMMatrices.glTranslatef(0, 0.25f, 0);
+            GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
+            GLSMMatrices.glPushMatrix();
+            try {
+                GLSMMatrices.glLoadIdentity();
+                GLSMMatrices.glTranslatef(0.5f, 0, 0);
+                GLSMPrograms.glUseProgram(program);
+                draw(128, 191, 96);
+                GLSMMatrices.glScalef(2, 1, 1);
+                CompatUniformManager.onUseProgram(program);
+                draw(64, 191, 48);
+                GLSMMatrices.glMatrixMode(GL11.GL_PROJECTION);
+                GLSMMatrices.glScalef(1, 2, 1);
+                CompatUniformManager.onUseProgram(program);
+                draw(64, 96, 24);
+            } finally {
+                GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
+                GLSMMatrices.glPopMatrix();
+                GLSMMatrices.glMatrixMode(GL11.GL_PROJECTION);
+                GLSMMatrices.glPopMatrix();
+                GLSMMatrices.glMatrixMode(mode);
+                GLSMPrograms.glUseProgram(active);
+            }
         });
     }
 

@@ -63,7 +63,9 @@ public class CompatUniformManager {
     static final int LOC_NORMAL_SCALE = LOC_CLIP_PLANE_MASK + 1;
     static final int LOC_CURRENT_TEX_COORD_2 = LOC_NORMAL_SCALE + 1;
     static final int LOC_CURRENT_TEX_COORD_3 = LOC_CURRENT_TEX_COORD_2 + 1;
-    static final int LOC_COUNT = LOC_CURRENT_TEX_COORD_3 + 1;
+    static final int LOC_IRIS_MODELVIEW_INVERSE = LOC_CURRENT_TEX_COORD_3 + 1;
+    static final int LOC_IRIS_PROJECTION_INVERSE = LOC_IRIS_MODELVIEW_INVERSE + 1;
+    static final int LOC_COUNT = LOC_IRIS_PROJECTION_INVERSE + 1;
 
     private static final String[] LIGHT_FIELD_NAMES = {
         "ambient", "diffuse", "specular", "position", "halfVector",
@@ -92,7 +94,9 @@ public class CompatUniformManager {
         UNIFORM_NAMES[LOC_FOG_END] = "actinium_FogEnd";
         UNIFORM_NAMES[LOC_FOG_COLOR] = "actinium_FogColor";
         UNIFORM_NAMES[LOC_IRIS_MODELVIEW] = "iris_ModelViewMatrix";
+        UNIFORM_NAMES[LOC_IRIS_MODELVIEW_INVERSE] = "iris_ModelViewMatrixInverse";
         UNIFORM_NAMES[LOC_IRIS_PROJECTION] = "iris_ProjectionMatrix";
+        UNIFORM_NAMES[LOC_IRIS_PROJECTION_INVERSE] = "iris_ProjectionMatrixInverse";
         UNIFORM_NAMES[LOC_IRIS_NORMAL] = "iris_NormalMatrix";
         UNIFORM_NAMES[LOC_IRIS_LIGHTMAP_TEXTURE_MATRIX] = "iris_LightmapTextureMatrix";
         UNIFORM_NAMES[LOC_IRIS_TEXTURE_MATRIX] = "iris_TextureMatrix";
@@ -250,11 +254,7 @@ public class CompatUniformManager {
                 }
             }
 
-            if (locs[LOC_MODELVIEW_INVERSE] != -1) {
-                mv.invert(buffers.scratchMatrix);
-                buffers.scratchMatrix.get(buffers.mat4Buf);
-                RENDER_BACKEND.uniformMatrix4(locs[LOC_MODELVIEW_INVERSE], false, buffers.mat4Buf);
-            }
+            uploadInverseMatrix(mv, buffers, locs[LOC_MODELVIEW_INVERSE], locs[LOC_IRIS_MODELVIEW_INVERSE]);
 
             // A shader may read gl_NormalScale without ever using gl_NormalMatrix.
             final boolean uploadNormalMatrix = locs[LOC_NORMAL] != -1 || locs[LOC_IRIS_NORMAL] != -1;
@@ -287,11 +287,7 @@ public class CompatUniformManager {
                 }
             }
 
-            if (locs[LOC_PROJECTION_INVERSE] != -1) {
-                proj.invert(buffers.scratchMatrix);
-                buffers.scratchMatrix.get(buffers.mat4Buf);
-                RENDER_BACKEND.uniformMatrix4(locs[LOC_PROJECTION_INVERSE], false, buffers.mat4Buf);
-            }
+            uploadInverseMatrix(proj, buffers, locs[LOC_PROJECTION_INVERSE], locs[LOC_IRIS_PROJECTION_INVERSE]);
         }
 
         if (texMatChanged) {
@@ -310,6 +306,13 @@ public class CompatUniformManager {
                 RENDER_BACKEND.uniformMatrix4(locs[LOC_IRIS_TEXTURE_MATRIX], false, buffers.mat4Buf);
             }
         }
+    }
+
+    private static void uploadInverseMatrix(Matrix4f matrix, UploadBuffers buffers, int legacyLocation, int irisLocation) {
+        if (legacyLocation == -1 && irisLocation == -1) return;
+        matrix.invert(buffers.scratchMatrix).get(buffers.mat4Buf);
+        if (legacyLocation != -1) RENDER_BACKEND.uniformMatrix4(legacyLocation, false, buffers.mat4Buf);
+        if (irisLocation != -1) RENDER_BACKEND.uniformMatrix4(irisLocation, false, buffers.mat4Buf);
     }
 
     private static void uploadFragmentUniforms(int[] locs) {
