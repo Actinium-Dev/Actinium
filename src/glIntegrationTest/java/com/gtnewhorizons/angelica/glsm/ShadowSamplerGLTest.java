@@ -8,8 +8,10 @@ import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
 import net.coderbot.iris.gl.program.Program;
 import net.coderbot.iris.gl.program.ProgramBuilder;
 import net.coderbot.iris.gl.program.ProgramSamplers;
+import net.coderbot.iris.gl.sampler.GlSampler;
 import net.coderbot.iris.gl.sampler.SamplerHolder;
 import net.coderbot.iris.gl.shader.ProgramCreator;
+import net.coderbot.iris.gl.state.MultiListenerNotifier;
 import net.coderbot.iris.gl.texture.TextureAccess;
 import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.gl.texture.TextureWrapper;
@@ -260,6 +262,39 @@ class ShadowSamplerGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
                 targets.flip(0);
             });
         assertArrayEquals(new float[]{0.625f, 0.25f, 0f, 1f}, color, 0.005f);
+    }
+
+    @Test
+    void packPbrOverrideKeepsItsFilterAndIgnoresAlbedoNotifications() {
+        setup("");
+        uploadColor(targets.get(0).getMainTexture(), 0.25f, 0.75f);
+        uploadColor(targets.get(0).getAltTexture(), 0.75f, 0.25f);
+        var custom = new TextureWrapper(() -> targets.getColorTextureId(0), TextureType.TEXTURE_2D);
+        var albedoChange = new MultiListenerNotifier();
+        var nearest = new GlSampler(false, false, false, false);
+        try {
+            float[] color = draw("""
+                uniform sampler2D normals, specular;
+                void main() {
+                    vec2 uv = vec2(0.375, 0.25);
+                    result = vec4(texture(normals, uv).r, texture(specular, uv).r, 0, 1);
+                }
+                """, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS, Object2ObjectMaps.singleton("specular", custom),
+                samplers -> {
+                    for (String name : new String[]{"normals", "specular"}) {
+                        samplers.addDynamicSampler(TextureType.TEXTURE_2D, () -> targets.getColorTextureId(0),
+                            albedoChange, nearest, name);
+                    }
+                }, () -> {
+                    assertArrayEquals(new float[]{0.25f, 0.375f, 0, 1}, drawPixel(), 0.005f);
+                    targets.flip(0);
+                    albedoChange.run();
+                    assertArrayEquals(new float[]{0.75f, 0.375f, 0, 1}, drawPixel(), 0.005f);
+                });
+            assertArrayEquals(new float[]{0.75f, 0.625f, 0, 1}, color, 0.005f);
+        } finally {
+            nearest.delete();
+        }
     }
 
     @Test

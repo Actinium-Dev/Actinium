@@ -271,37 +271,35 @@ public class ProgramSamplers {
 			this.deactivatedOverrides = deactivatedOverrides.build();
 		}
 
-		private IntSupplier getOverride(IntSupplier existing, String... names) {
+		private TextureAccess getOverride(String... names) {
 			for (String name : names) {
-				if (customTextureIds.containsKey(name) && !deactivatedOverrides.contains(name)) {
-					return customTextureIds.get(name).getTextureId();
+				TextureAccess override = customTextureIds.get(name);
+				if (override != null && !deactivatedOverrides.contains(name)) {
+					return override;
 				}
 			}
 
-			return existing;
+			return null;
 		}
 
 		public boolean hasOverride(String... names) {
-			for (String name : names) {
-				if (customTextureIds.containsKey(name) && !deactivatedOverrides.contains(name)) {
-					return true;
-				}
-			}
+			return getOverride(names) != null;
+		}
 
-			return false;
+		private boolean addOverride(TextureAccess override, boolean defaultSampler, String... names) {
+			// A pack texture owns its filtering and is independent of the replaced texture's updates.
+			return defaultSampler
+				? samplerHolder.addDefaultSampler(override.getType(), override.getTextureId(), null, null, names)
+				: samplerHolder.addDynamicSampler(override.getType(), override.getTextureId(), names);
 		}
 
 		@Override
 		public void addExternalSampler(int textureUnit, String... names) {
-			IntSupplier override = getOverride(null, names);
-			IrisGlDebug.logSamplerIntercept(getProgramId(), "external", textureUnit, hasOverride(names), names);
+			TextureAccess override = getOverride(names);
+			IrisGlDebug.logSamplerIntercept(getProgramId(), "external", textureUnit, override != null, names);
 
 			if (override != null) {
-				if (textureUnit == 0) {
-					samplerHolder.addDefaultSampler(override, names);
-				} else {
-					samplerHolder.addDynamicSampler(override, names);
-				}
+				addOverride(override, textureUnit == 0, names);
 			} else {
 				samplerHolder.addExternalSampler(textureUnit, names);
 			}
@@ -314,22 +312,25 @@ public class ProgramSamplers {
 
 		@Override
 		public boolean addDefaultSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, GlSampler sampler, String... names) {
-			texture = getOverride(texture, names);
-			IrisGlDebug.logSamplerIntercept(getProgramId(), "default", 0, hasOverride(names), names);
+			TextureAccess override = getOverride(names);
+			IrisGlDebug.logSamplerIntercept(getProgramId(), "default", 0, override != null, names);
+			if (override != null) return addOverride(override, true, names);
 			return samplerHolder.addDefaultSampler(type, texture, notifier, sampler, names);
 		}
 
 		@Override
 		public boolean addDynamicSampler(TextureType type, IntSupplier texture, GlSampler sampler, String... names) {
-			texture = getOverride(texture, names);
-			IrisGlDebug.logSamplerIntercept(getProgramId(), "dynamic", -1, hasOverride(names), names);
+			TextureAccess override = getOverride(names);
+			IrisGlDebug.logSamplerIntercept(getProgramId(), "dynamic", -1, override != null, names);
+			if (override != null) return addOverride(override, false, names);
 			return samplerHolder.addDynamicSampler(type, texture, sampler, names);
 		}
 
 		@Override
 		public boolean addDynamicSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, GlSampler sampler, String... names) {
-			texture = getOverride(texture, names);
-			IrisGlDebug.logSamplerIntercept(getProgramId(), "dynamic-notified", -1, hasOverride(names), names);
+			TextureAccess override = getOverride(names);
+			IrisGlDebug.logSamplerIntercept(getProgramId(), "dynamic-notified", -1, override != null, names);
+			if (override != null) return addOverride(override, false, names);
 			return samplerHolder.addDynamicSampler(type, texture, notifier, sampler, names);
 		}
 

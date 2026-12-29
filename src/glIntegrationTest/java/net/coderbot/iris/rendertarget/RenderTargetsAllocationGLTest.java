@@ -19,7 +19,8 @@ import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.shader.ProgramCreator;
 import net.coderbot.iris.gl.texture.DepthBufferFormat;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
-import net.coderbot.iris.gl.texture.TextureAccess;
+import net.coderbot.iris.gl.texture.TextureType;
+import net.coderbot.iris.gl.texture.TextureWrapper;
 import net.coderbot.iris.gl.texture.TextureScaleOverride;
 import net.coderbot.iris.pipeline.ClearPassCreator;
 import net.coderbot.iris.samplers.IrisImages;
@@ -335,8 +336,7 @@ class RenderTargetsAllocationGLTest extends GLStateManagerIntegrationFixture {
         var view = mock(WorldView.class, withSettings().mockMaker(MockMakers.PROXY));
         var previous = WorldViewBridge.setView(view);
         try {
-            var custom = mock(TextureAccess.class, withSettings().mockMaker(MockMakers.PROXY));
-            when(custom.getTextureId()).thenReturn(depth::getTextureId);
+            var custom = new TextureWrapper(depth::getTextureId, TextureType.TEXTURE_2D);
             var overridden = ProgramSamplers.customTextureSamplerInterceptor(
                 ProgramSamplers.builder(program, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS),
                 Object2ObjectMaps.singleton("depthtex1", custom));
@@ -379,8 +379,7 @@ class RenderTargetsAllocationGLTest extends GLStateManagerIntegrationFixture {
                 }
                 """, GLSMPrograms::glShaderSource, ProgramCreator::bindDefaultAttributes);
         try {
-            var custom = mock(TextureAccess.class, withSettings().mockMaker(MockMakers.PROXY));
-            when(custom.getTextureId()).thenReturn(depth::getTextureId);
+            var custom = new TextureWrapper(depth::getTextureId, TextureType.TEXTURE_2D);
             var builder = ProgramSamplers.builder(program, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
             var samplers = ProgramSamplers.customTextureSamplerInterceptor(builder, Object2ObjectMaps.singleton("colortex28", custom));
             IrisSamplers.addRenderTargetSamplers(samplers, () -> IntSets.singleton(30), targets, false, null);
