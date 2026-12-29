@@ -20,6 +20,7 @@ import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.DimensionType;
 import net.minecraft.world.World;
+import net.minecraft.world.WorldProvider;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Math;
 import org.joml.Vector3d;
@@ -267,44 +268,40 @@ public class IrisExclusiveUniforms {
 
 	public static class WorldInfoUniforms {
 		public static void addWorldInfoUniforms(UniformHolder uniforms) {
-			final WorldClient level = Minecraft.getMinecraft().world;
+			addWorldInfoUniforms(uniforms, Minecraft.getMinecraft());
+		}
+
+		static void addWorldInfoUniforms(UniformHolder uniforms, Minecraft client) {
 			uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "bedrockLevel", () -> 0);
-            uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cloudHeight", () -> {
-                if (level != null && level.provider != null) {
-                    return level.provider.getCloudHeight();
-                } else {
-                    return 192.0;
-                }
-            });
-			uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "heightLimit", () -> {
-                if (level != null && level.provider != null) {
-                    return level.provider.getHeight();
-				} else {
-					return 256;
-				}
+			uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "seaLevel",
+				() -> client.world == null ? 0 : client.world.getSeaLevel());
+			uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cloudHeight", () -> {
+				WorldProvider provider = provider(client);
+				return provider == null ? 192.0 : provider.getCloudHeight();
 			});
+			uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "heightLimit", () -> {
+				WorldProvider provider = provider(client);
+				return provider == null ? 256 : provider.getHeight();
+			});
+			uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "logicalHeightLimit",
+				() -> client.world == null ? 256 : client.world.getActualHeight());
 			uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "hasCeiling", () -> {
-				if (level != null && level.provider != null) {
-					return !level.provider.hasSkyLight();
-				} else {
-					return false;
-				}
+				WorldProvider provider = provider(client);
+				return provider != null && !provider.hasSkyLight();
 			});
 			uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "hasSkylight", () -> {
-				if (level != null && level.provider != null) {
-					return level.provider.hasSkyLight();
-				} else {
-					return true;
-				}
+				WorldProvider provider = provider(client);
+				return provider == null || provider.hasSkyLight();
 			});
 			uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "ambientLight", () -> {
-				if (level != null && level.provider != null) {
-                    return level.provider.getLightBrightnessTable()[0];
-				} else {
-					return 0f;
-				}
+				WorldProvider provider = provider(client);
+				return provider == null ? 0f : provider.getLightBrightnessTable()[0];
 			});
+		}
 
+		@Nullable
+		private static WorldProvider provider(Minecraft client) {
+			return client.world == null ? null : client.world.provider;
 		}
 	}
 }
