@@ -40,6 +40,14 @@ class ShaderPropertiesTest {
     }
 
     @Test
+    void keepsEndFlashShadowsWhenRestrictingRenderTargets() throws IOException {
+        var targets = PackRenderTargetDirectives.BASELINE_SUPPORTED_RENDER_TARGETS;
+        assertFalse(new PackDirectives(targets, parse("")).isEndFlashShadows());
+        var enabled = new PackDirectives(targets, parse("endFlashShadows=true"));
+        assertTrue(new PackDirectives(targets, enabled).isEndFlashShadows());
+    }
+
+    @Test
     void acceptsSparseStorageBindingsInTheShaderPackRange() throws IOException {
         var properties = parse("""
             bufferObject.-1=32

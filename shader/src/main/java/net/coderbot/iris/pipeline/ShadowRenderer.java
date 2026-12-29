@@ -64,6 +64,7 @@ import net.coderbot.iris.shadows.frustum.fallback.NonCullingFrustum;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.coderbot.iris.uniforms.CelestialUniforms;
 import net.coderbot.iris.uniforms.EntityIdHelper;
+import net.coderbot.iris.uniforms.WorldTimeUniforms;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.WorldClient;
@@ -147,6 +148,7 @@ public class ShadowRenderer {
 	private int renderedShadowTileEntities = 0;
 	private int celeritasShadowFrame = 0;
 	private final ShadowSearchTracker shadowSearchTracker = new ShadowSearchTracker();
+    private long searchedFlashCycle = Long.MIN_VALUE;
 	private Profiler profiler;
     private final ObjectArrayList<Entity> renderedEntitiesList = new ObjectArrayList<>(64);
 	private final MatrixStack shadowModelView = new MatrixStack();
@@ -1068,7 +1070,8 @@ public class ShadowRenderer {
 				try {
 					if (celeritasRenderer != null) {
 						final Viewport terrainViewport = ((ViewportProvider)terrainFrustumHolder.getFrustum()).sodium$createViewport();
-						if (!canReuseShadowGraph() || shadowSearchTracker.needsAngleUpdate(currentShadowAngle,
+                        long flashCycle = WorldTimeUniforms.getEndFlash().shadowCycle();
+                        if (!canReuseShadowGraph() || flashCycle != searchedFlashCycle || shadowSearchTracker.needsAngleUpdate(currentShadowAngle,
 								shadowLightVectorCache.y(), IrisVideoSettings.shadowGraphAngleMilliDegrees,
 								IrisVideoSettings.shadowGraphHorizonPercent)) {
 							celeritasRenderer.markShadowGraphDirty();
@@ -1095,7 +1098,9 @@ public class ShadowRenderer {
 								GLSMPerfDebug.end(GLSMPerfDebug.Stage.SHADOW_SETUP_TERRAIN, setupTerrainStart);
 							}
 						}
-						shadowSearchTracker.recordSubmissions(shadowSearchesBefore, celeritasRenderer.getShadowSearchSubmissions(), currentShadowAngle);
+                        int shadowSearchesAfter = celeritasRenderer.getShadowSearchSubmissions();
+                        if (shadowSearchesAfter > shadowSearchesBefore) searchedFlashCycle = flashCycle;
+                        shadowSearchTracker.recordSubmissions(shadowSearchesBefore, shadowSearchesAfter, currentShadowAngle);
 						celeritasRenderer.setCurrentViewport(terrainViewport);
 					}
 

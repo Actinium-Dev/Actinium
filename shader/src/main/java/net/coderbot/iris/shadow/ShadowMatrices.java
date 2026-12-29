@@ -1,6 +1,8 @@
 package net.coderbot.iris.shadow;
 
 import net.coderbot.iris.gl.MatrixStack;
+import net.coderbot.iris.uniforms.EndFlash;
+import net.coderbot.iris.uniforms.WorldTimeUniforms;
 import org.joml.Matrix4f;
 
 import static com.gtnewhorizons.angelica.compat.mojang.Constants.DEGREES_TO_RADIANS;
@@ -31,7 +33,6 @@ public class ShadowMatrices {
 	}
 
 	public static Matrix4f createPerspectiveMatrix(float fov) {
-		// This converts from degrees to radians.
 		final float yScale = (float) (1.0f / Math.tan(Math.toRadians(fov) * 0.5f));
 		return new Matrix4f(
 				// column 1
@@ -58,6 +59,11 @@ public class ShadowMatrices {
 		target.peek().getModel().identity();
 
 		target.peek().getModel().translate(0.0f, 0.0f, -SHADOW_CAMERA_OFFSET);
+        EndFlash flash = WorldTimeUniforms.getEndFlash();
+        if (flash.castsShadows()) {
+            flash.rotateShadowCamera(target);
+            return;
+        }
         target.rotateX(90F * DEGREES_TO_RADIANS);
         target.rotateZ(skyAngle * -360.0f * DEGREES_TO_RADIANS);
         target.rotateX(sunPathRotation * DEGREES_TO_RADIANS);

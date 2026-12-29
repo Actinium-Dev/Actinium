@@ -2862,7 +2862,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
         checkWorld();
 
-        WorldTimeUniforms.snapshot();
+        WorldTimeUniforms.snapshot(packDirectives.isEndFlashShadows());
 
         if (!isRenderingWorld) {
             Iris.logger.warn("beginWorldRender was called but we are not currently rendering a world?");
