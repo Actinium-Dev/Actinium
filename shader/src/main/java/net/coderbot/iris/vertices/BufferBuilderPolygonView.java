@@ -3,10 +3,19 @@ package net.coderbot.iris.vertices;
 import java.nio.ByteBuffer;
 
 public class BufferBuilderPolygonView implements IrisQuadView {
+    private final int textureOffset;
 	private ByteBuffer buffer;
 	private int writePointer;
 	private int stride = 48;
 	private int vertexAmount;
+
+    public BufferBuilderPolygonView() {
+        this(16);
+    }
+
+    BufferBuilderPolygonView(int textureOffset) {
+        this.textureOffset = textureOffset;
+    }
 
 	public void setup(ByteBuffer buffer, int writePointer, int stride, int vertexAmount) {
 		this.buffer = buffer;
@@ -32,11 +41,11 @@ public class BufferBuilderPolygonView implements IrisQuadView {
 
 	@Override
 	public float u(int index) {
-		return buffer.getFloat(writePointer + 16 - stride * (vertexAmount - index));
+        return buffer.getFloat(writePointer + textureOffset - stride * (vertexAmount - index));
 	}
 
 	@Override
 	public float v(int index) {
-		return buffer.getFloat(writePointer + 20 - stride * (vertexAmount - index));
+        return buffer.getFloat(writePointer + textureOffset + Float.BYTES - stride * (vertexAmount - index));
 	}
 }

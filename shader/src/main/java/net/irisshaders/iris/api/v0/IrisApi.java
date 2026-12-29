@@ -2,6 +2,9 @@ package net.irisshaders.iris.api.v0;
 
 import net.coderbot.iris.apiimpl.IrisApiV0Impl;
 
+import java.nio.ByteBuffer;
+import java.util.function.IntFunction;
+
 /** Client shader state and integration hooks for Minecraft 1.12.2 mods. */
 public interface IrisApi {
     /** Returns the active client implementation. */
@@ -35,4 +38,7 @@ public interface IrisApi {
 
     /** Returns persistent shader settings. */
     IrisApiConfig getConfig();
+
+    /** Requests storage for up to maxQuadCount glyphs from a provider accepting a byte count. */
+    IrisTextVertexSink createTextVertexSink(int maxQuadCount, IntFunction<ByteBuffer> bufferProvider);
 }

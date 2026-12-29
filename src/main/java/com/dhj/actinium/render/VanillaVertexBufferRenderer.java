@@ -18,6 +18,7 @@ import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2LongMap;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
+import net.coderbot.iris.vertices.IrisTextVertexSinkImpl.GlyphAttribute;
 import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.client.renderer.vertex.VertexFormatElement;
 import org.apache.logging.log4j.LogManager;
@@ -269,7 +270,7 @@ public final class VanillaVertexBufferRenderer {
             case COLOR -> 1;
             case UV -> Usage.uvAttributeLocation(element.getIndex());
             case NORMAL -> 4;
-            case GENERIC -> element.getIndex();
+            case GENERIC -> element instanceof GlyphAttribute glyph ? glyph.location : element.getIndex();
             default -> -1;
         };
     }
@@ -292,6 +293,7 @@ public final class VanillaVertexBufferRenderer {
     }
 
     private static boolean isNormalized(VertexFormatElement element) {
+        if (element instanceof GlyphAttribute glyph) return glyph.normalized;
         return element.getUsage() == VertexFormatElement.EnumUsage.COLOR
                 || element.getUsage() == VertexFormatElement.EnumUsage.NORMAL;
     }
