@@ -3,6 +3,7 @@ package net.coderbot.iris.apiimpl;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.gui.screen.ShaderPackScreen;
 import net.coderbot.iris.pipeline.FixedFunctionWorldRenderingPipeline;
+import net.coderbot.iris.pipeline.PipelineManager;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.shadows.ShadowRenderingState;
 import net.irisshaders.iris.api.v0.IrisApi;
@@ -20,6 +21,24 @@ public class IrisApiV0Impl implements IrisApi {
 	}
 
 	@Override
+    public boolean supportsMultiBackend() {
+        return true;
+    }
+
+    @Override
+    public boolean isReverseZDuringShaders() {
+        // OpenGL and SDL GPU both expose forward depth to 1.12.2 shader packs.
+        return false;
+    }
+
+    @Override
+    public float getSunPathRotation() {
+        PipelineManager manager = Iris.getPipelineManagerNullable();
+        WorldRenderingPipeline pipeline = manager == null ? null : manager.getPipelineNullable();
+        return pipeline == null ? 0.0f : pipeline.getSunPathRotation();
+    }
+
+    @Override
 	public boolean isShaderPackInUse() {
 		WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
 

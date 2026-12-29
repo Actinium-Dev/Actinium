@@ -12,6 +12,15 @@ public interface IrisApi {
     /** Returns the supported revision of the v0 API. */
     int getMinorApiRevision();
 
+    /** Returns whether packs can run on more than one graphics backend. */
+    boolean supportsMultiBackend();
+
+    /** Reports whether the current shader pass uses reversed depth. */
+    boolean isReverseZDuringShaders();
+
+    /** Returns the current pack's sun path rotation in degrees, or zero without an active pack. */
+    float getSunPathRotation();
+
     /** Reports whether the current pipeline uses a shader pack. */
     boolean isShaderPackInUse();
 
