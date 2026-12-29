@@ -32,8 +32,7 @@ abstract class MixinResourcePackElytra {
     private void actinium$elytraModel(ModelElytra model, Entity entity, float swing, float amount, float age,
                                       float yaw, float pitch, float scale, Operation<Void> original,
                                       @Local ItemStack stack, @Share("inlineGlint") LocalBooleanRef inline) {
-        inline.set(InlineGlintRendering.drawElytra(stack,
-            () -> original.call(model, entity, swing, amount, age, yaw, pitch, scale)));
+        inline.set(InlineGlintRendering.drawElytra(stack, model, entity, swing, amount, age, yaw, pitch, scale, original));
     }
 
     @WrapOperation(method = "doRenderLayer", at = @At(value = "INVOKE", target = "Lnet/minecraft/item/ItemStack;isItemEnchanted()Z"))

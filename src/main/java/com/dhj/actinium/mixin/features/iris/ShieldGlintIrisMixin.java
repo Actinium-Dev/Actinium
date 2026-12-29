@@ -15,6 +15,6 @@ abstract class ShieldGlintIrisMixin {
     @WrapOperation(method = "renderByItem(Lnet/minecraft/item/ItemStack;F)V", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/client/model/ModelShield;render()V"))
     private void actinium$shieldGlint(ModelShield model, Operation<Void> original, @Local(argsOnly = true) ItemStack stack) {
-        InlineGlintRendering.drawShield(stack, () -> original.call(model));
+        InlineGlintRendering.drawShield(stack, model, original);
     }
 }

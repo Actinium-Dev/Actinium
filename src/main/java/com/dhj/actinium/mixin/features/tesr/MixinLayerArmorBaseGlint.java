@@ -37,9 +37,10 @@ public abstract class MixinLayerArmorBaseGlint {
                                            @Share("armorBase") LocalRef<ArmorGlintBatching> base,
                                            @Share("inlineGlint") LocalBooleanRef inline) {
         boolean skip = skipRenderGlint || ItemPackRendering.overridesEquipmentGlint(stack);
-        Runnable draw = () -> original.call(model, entity, swing, amount, age, yaw, pitch, scale);
-        inline.set(InlineGlintRendering.drawArmor(stack, skip, draw));
-        if (!inline.get()) base.set(ArmorGlintBatching.captureBase(model, entity, stack, skip, draw));
+        inline.set(InlineGlintRendering.drawArmor(stack, skip, model, entity, swing, amount, age, yaw, pitch, scale, original));
+        if (!inline.get()) {
+            base.set(ArmorGlintBatching.captureBase(model, entity, stack, skip, swing, amount, age, yaw, pitch, scale, original));
+        }
     }
 
     @WrapOperation(method = "renderArmorLayer", at = @At(value = "INVOKE",
@@ -81,7 +82,7 @@ public abstract class MixinLayerArmorBaseGlint {
                                                      float yaw, float pitch, float scale, Operation<Void> original,
                                                      @Local(name = "i") int layer,
                                                      @Share("firstLayer") LocalRef<GlintCapture> firstLayer) {
-        firstLayer.set(ArmorGlintBatching.drawGlintLayer(model, entity,
-            () -> original.call(model, entity, swing, amount, age, yaw, pitch, scale), layer, firstLayer.get()));
+        firstLayer.set(ArmorGlintBatching.drawGlintLayer(model, entity, swing, amount, age, yaw, pitch, scale,
+            original, layer, firstLayer.get()));
     }
 }

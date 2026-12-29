@@ -68,7 +68,7 @@ abstract class MixinResourcePackRenderItem {
     private void actinium$renderPackQuads(RenderItem renderer, IBakedModel model, ItemStack stack, Operation<Void> original,
                                           @Share("inlineGlint") LocalBooleanRef inline) {
         IBakedModel selected = ItemPackRendering.drawModel(stack, ItemPackRendering.selectModelForDraw(stack, model));
-        inline.set(InlineGlintRendering.drawItem(stack, () -> original.call(renderer, selected, stack)));
+        inline.set(InlineGlintRendering.drawItem(renderer, selected, stack, original));
         ItemPackRendering.drawEmissive(renderer, stack, selected);
     }
 
