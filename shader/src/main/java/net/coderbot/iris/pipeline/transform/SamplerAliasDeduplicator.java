@@ -18,6 +18,7 @@ final class SamplerAliasDeduplicator {
 
     private static final List<List<String>> WORLD = List.of(
         List.of("tex", "gtexture", "texture", "u_MainSampler", "Sampler0"),
+        List.of("iris_overlay", "Sampler1"),
         List.of("lightmap", "Sampler2")
     );
     private static final List<List<String>> COMMON = List.of(

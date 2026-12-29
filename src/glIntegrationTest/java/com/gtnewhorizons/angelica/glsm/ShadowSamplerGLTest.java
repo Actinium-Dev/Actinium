@@ -17,6 +17,7 @@ import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.gl.texture.TextureWrapper;
 import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
+import net.coderbot.iris.samplers.EntityOverlayTexture;
 import net.coderbot.iris.samplers.IrisSamplers;
 import net.coderbot.iris.samplers.PbrSamplers;
 import net.coderbot.iris.shaderpack.ConstDirectiveParser;
@@ -604,18 +605,58 @@ class ShadowSamplerGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
             draw(unknown, world, Object2ObjectMaps.singleton("gtexture", custom), textured, null), 0.005f);
         assertArrayEquals(new float[]{0.25f, 0.25f, 0.75f, 1},
             draw(unknown, world, Object2ObjectMaps.emptyMap(), textured, null), 0.005f);
+        String overlay = """
+            uniform sampler2D iris_overlay, Sampler1;
+            void main() {
+                result = vec4(texelFetch(iris_overlay, ivec2(0), 0).r, texelFetch(Sampler1, ivec2(0), 0).r, 0, 1);
+            }
+            """;
+        assertArrayEquals(new float[]{1, 1, 0, 1},
+            draw(overlay, world, Object2ObjectMaps.emptyMap(), textured, null), 0.005f);
+        var replacement = new TextureWrapper(target::getAltTexture, TextureType.TEXTURE_2D);
+        assertArrayEquals(new float[]{0.75f, 0.75f, 0, 1},
+            draw(overlay, world, Object2ObjectMaps.singleton("Sampler1", replacement), textured, null), 0.005f);
         String water = """
             uniform sampler2D waterMaskSampler;
             void main() { result = texture(waterMaskSampler, vec2(0.25)); }
             """;
         assertEquals(1, draw(water, world, Object2ObjectMaps.emptyMap(), textured, null)[0], 0.005f);
-        var mask = new TextureWrapper(target::getAltTexture, TextureType.TEXTURE_2D);
-        assertEquals(0.75f, draw(water, world, Object2ObjectMaps.singleton("waterMaskSampler", mask), textured, null)[0], 0.005f);
+        assertEquals(0.75f, draw(water, world, Object2ObjectMaps.singleton("waterMaskSampler", replacement), textured, null)[0], 0.005f);
         var unused = new TextureWrapper(() -> { throw new AssertionError("Unreferenced override"); }, TextureType.TEXTURE_2D);
         assertArrayEquals(new float[]{0.75f, 0, 0, 1}, draw("""
             uniform sampler2D lightmap;
             void main() { result = texture(lightmap, vec2(0.25)); }
             """, world, Object2ObjectMaps.singleton("gtexture", unused), textured, null), 0.005f);
+    }
+
+    @Test
+    void overlayTexelsShareOneBindingAndLeaveTheAlbedoAndLightmapIntact() {
+        setup("");
+        var pipeline = mock(WorldRenderingPipeline.class, withSettings().mockMaker(MockMakers.PROXY));
+        var white = mock(AbstractTexture.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        var target = targets.get(0);
+        uploadColor(target.getMainTexture(), 0.25f, 0.25f);
+        uploadColor(target.getAltTexture(), 0.75f, 0.75f);
+        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE1);
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, target.getAltTexture());
+        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, target.getMainTexture());
+        try (var overlay = new EntityOverlayTexture()) {
+            Consumer<SamplerHolder> register = samplers ->
+                IrisSamplers.addLevelSamplers(samplers, pipeline, white, InputAvailability.of(true, true), overlay);
+            var world = IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS;
+            assertArrayEquals(new float[]{1, 0, 0, 178 / 255f}, draw("""
+                uniform sampler2D Sampler1;
+                void main() { result = texelFetch(Sampler1, ivec2(14, 3), 0); }
+                """, world, Object2ObjectMaps.emptyMap(), register, null), 0.005f);
+            assertArrayEquals(new float[]{0.25f, 0.75f, 1, 63 / 255f}, draw("""
+                uniform sampler2D Sampler0, Sampler1, Sampler2, iris_overlay;
+                void main() {
+                    result = vec4(texelFetch(Sampler0, ivec2(0), 0).r, texelFetch(Sampler2, ivec2(0), 0).r,
+                        texelFetch(iris_overlay, ivec2(0, 10), 0).a, texelFetch(Sampler1, ivec2(15, 10), 0).a);
+                }
+                """, world, Object2ObjectMaps.emptyMap(), register, null), 0.005f);
+        }
     }
 
     private static final String VERTEX = """

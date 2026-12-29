@@ -100,6 +100,7 @@ import net.coderbot.iris.postprocess.ProgramBuildContext;
 import net.coderbot.iris.rendertarget.NativeImageBackedSingleColorTexture;
 import net.coderbot.iris.rendertarget.RenderTargets;
 import net.coderbot.iris.rendertarget.WorldViewBridge;
+import net.coderbot.iris.samplers.EntityOverlayTexture;
 import net.coderbot.iris.samplers.IrisImages;
 import net.coderbot.iris.samplers.IrisSamplers;
 import net.coderbot.iris.samplers.PbrSamplers;
@@ -168,6 +169,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -288,6 +290,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 	private boolean shouldBindPBR;
 	private final PbrSamplers pbrSamplers = new PbrSamplers();
+    private final EntityOverlayTexture entityOverlay = new EntityOverlayTexture();
 	private PackDirectives packDirectives;
 	private final Set<FeatureFlags> activeFeatures;
 	private final ProgramFallbackResolver resolver;
@@ -625,7 +628,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(TextureStage.GBUFFERS_AND_SHADOW));
 
             IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, flipped, renderTargets, false, this);
-            addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(true, true));
+            addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(true, true), whitePixel::getGlTextureId);
             IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
             IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
 
@@ -656,7 +659,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(TextureStage.GBUFFERS_AND_SHADOW));
 
             IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, this::getFlippedDuringShadow, renderTargets, false, this);
-            addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(true, true));
+            addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(true, true), whitePixel::getGlTextureId);
             IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
             IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
 
@@ -1439,6 +1442,15 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             return getCondition(phase, shadow, special, declaredTranslucent);
         }
 
+        boolean hasOverlay(WorldRenderingPhase phase, boolean shadow) {
+            if (activeLayer == null && special == SpecialCondition.BEACON_BEAM) return false;
+            return switch (select(phase, shadow)) {
+                case ENTITIES, ENTITIES_TRANSLUCENT, ENTITY_EYES, BLOCK_ENTITIES, BLOCK_ENTITIES_TRANSLUCENT,
+                    HAND_OPAQUE, HAND_TRANSLUCENT, SHADOW_ENTITIES, SHADOW_BLOCK -> true;
+                default -> false;
+            };
+        }
+
         InputAvailability inputs(RenderCondition condition, InputAvailability liveInputs) {
             if (activeLayer != null) {
                 var binding = activeLayer.binding(condition.isShadow());
@@ -1990,7 +2002,13 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         return (shouldRenderPrepareBeforeShadow || hasRenderedPreparePass) ? flippedAfterPrepare : flippedBeforeShadow;
     }
 
-    private void addLevelSamplers(ProgramSamplers.CustomTextureSamplerInterceptor samplers, InputAvailability availability) {
+    private int currentOverlayTexture() {
+        // A fallback shader can be shared by passes with different vertex formats.
+        return conditions.hasOverlay(getPhase(), isRenderingShadow) ? entityOverlay.getAsInt() : whitePixel.getGlTextureId();
+    }
+
+    private void addLevelSamplers(ProgramSamplers.CustomTextureSamplerInterceptor samplers, InputAvailability availability,
+                                  IntSupplier overlay) {
         if (!shouldBindPBR) {
             shouldBindPBR = IrisSamplers.hasPBRSamplers(samplers);
             if (shouldBindPBR && isRenderingWorld) beginPbrFrame();
@@ -1999,7 +2017,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                     samplers.getProgramId(), shouldBindPBR, samplers.hasOverride("normals"), samplers.hasOverride("specular"));
             }
         }
-        IrisSamplers.addLevelSamplers(samplers, this, whitePixel, availability);
+        IrisSamplers.addLevelSamplers(samplers, this, whitePixel, availability, overlay);
     }
 
     private void wireGbufferResources(SamplerHolder samplers, ImageHolder images, InputAvailability availability, boolean shadow) {
@@ -2020,7 +2038,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, flipped, renderTargets, false, this);
         IrisImages.addRenderTargetImages(images, flipped, renderTargets);
 
-        addLevelSamplers(customTextureSamplerInterceptor, availability);
+        addLevelSamplers(customTextureSamplerInterceptor, availability, this::currentOverlayTexture);
         GlintUniforms.addSampler(customTextureSamplerInterceptor, shadow, whitePixel::getGlTextureId);
 
         IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
@@ -2133,6 +2151,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 		customTextureManager.destroy();
 		pbrSamplers.destroy();
+        entityOverlay.close();
 		whitePixel.deleteGlTexture();
 
 		for (GlImage image : customImages) {
@@ -2199,7 +2218,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, flipped, renderTargets, false, this);
         IrisImages.addRenderTargetImages(images, flipped, renderTargets);
 
-        addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(hasTexture, hasLightmap));
+        addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(hasTexture, hasLightmap),
+            hasOverlay ? entityOverlay : whitePixel::getGlTextureId);
         IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
         IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
         IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
@@ -2773,7 +2793,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(textureStage));
         IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, flipped, renderTargets, false, this);
         IrisImages.addRenderTargetImages(builder, flipped, renderTargets);
-        addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(true, true));
+        addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(true, true), whitePixel::getGlTextureId);
         IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
         IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
         IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
@@ -2831,7 +2851,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, flipped, renderTargets, false, this);
                 IrisImages.addRenderTargetImages(builder, flipped, renderTargets);
 
-                addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(true, true));
+                addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(true, true), whitePixel::getGlTextureId);
 
                 IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
 

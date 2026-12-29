@@ -64,6 +64,20 @@ class DeferredWorldRenderingPipelineInputTest {
     }
 
     @Test
+    void overlayFollowsTheDrawingPhaseWhenAnEntityShaderIsShared() {
+        var conditions = new DeferredWorldRenderingPipeline.PassConditions();
+        conditions.setDeclaredTranslucency(true);
+        assertTrue(conditions.hasOverlay(WorldRenderingPhase.ENTITIES, false));
+        assertTrue(conditions.hasOverlay(WorldRenderingPhase.HAND_SOLID, false));
+        assertFalse(conditions.hasOverlay(WorldRenderingPhase.TERRAIN_SOLID, false));
+        assertTrue(conditions.hasOverlay(WorldRenderingPhase.BLOCK_ENTITIES, true));
+        conditions.setSpecialCondition(SpecialCondition.BEACON_BEAM, true, 0);
+        assertFalse(conditions.hasOverlay(WorldRenderingPhase.BLOCK_ENTITIES, true));
+        conditions.clear();
+        assertTrue(conditions.hasOverlay(WorldRenderingPhase.ENTITIES, true));
+    }
+
+    @Test
     void trackerSnapshotsSurviveSubsequentTextureAndLightmapChanges() {
         StateTracker tracker = new StateTracker();
         InputAvailability[] snapshots = new InputAvailability[4];

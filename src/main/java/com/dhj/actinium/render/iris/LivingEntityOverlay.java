@@ -1,6 +1,7 @@
 package com.dhj.actinium.render.iris;
 
 import net.coderbot.iris.debug.ShaderRegressionDebug;
+import net.coderbot.iris.samplers.EntityOverlayTexture;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.minecraft.client.renderer.entity.RenderCreeper;
 import net.minecraft.client.renderer.entity.RenderLivingBase;
@@ -27,10 +28,9 @@ public final class LivingEntityOverlay {
         boolean red = (hurtTime > 0 || deathTime > 0) && (combineTextures || alpha != 0);
         int u = (int) (swelling * 10.0F) % 2 == 0 ? 0 : (int) (MathHelper.clamp(swelling, 0.5F, 1.0F) * 15.0F);
         if (red) {
-            state.setEntityOverlay(1, 0, 0, 1.0F - 178 / 255.0F, (3 << 4) | u);
+            state.setEntityOverlay(1, 0, 0, EntityOverlayTexture.opacity(u, true), (3 << 4) | u);
         } else if (u != 0) {
-            int opacity = (int) ((1.0F - u / 15.0F * 0.75F) * 255.0F);
-            state.setEntityOverlay(1, 1, 1, 1.0F - opacity / 255.0F, (10 << 4) | u);
+            state.setEntityOverlay(1, 1, 1, EntityOverlayTexture.opacity(u, false), (10 << 4) | u);
         } else if (alpha != 0) {
             state.setCurrentEntityColor(((multiplier >>> 16) & 255) / 255.0F, ((multiplier >>> 8) & 255) / 255.0F,
                 (multiplier & 255) / 255.0F, alpha / 255.0F);
