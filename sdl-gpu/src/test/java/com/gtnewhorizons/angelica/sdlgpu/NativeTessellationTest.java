@@ -175,6 +175,33 @@ class NativeTessellationTest extends MipSamplingFixture {
     }
 
     @Test
+    void queriesUseTheLinkedLayoutEvenWhenAnotherProgramIsBound() {
+        int quad = quadFromTriangle();
+        int points = backend.createProgram();
+        attach(points, GL20.GL_VERTEX_SHADER, VERTEX);
+        attach(points, GL40.GL_TESS_EVALUATION_SHADER, """
+            #version 430 core
+            layout(triangles, fractional_odd_spacing, cw, point_mode) in;
+            out vec4 evaluated;
+            void main() { gl_Position = gl_in[0].gl_Position; evaluated = vec4(gl_TessCoord, 1); }
+            """);
+        attach(points, GL20.GL_FRAGMENT_SHADER, FRAGMENT);
+        use(points);
+        assertEquals(4, backend.getProgrami(quad, GL40.GL_TESS_CONTROL_OUTPUT_VERTICES));
+        assertEquals(GL11.GL_QUADS, backend.getProgrami(quad, GL40.GL_TESS_GEN_MODE));
+        assertEquals(GL11.GL_TRIANGLES, backend.getProgrami(points, GL40.GL_TESS_GEN_MODE));
+        assertEquals(GL40.GL_FRACTIONAL_ODD, backend.getProgrami(points, GL40.GL_TESS_GEN_SPACING));
+        assertEquals(GL11.GL_CW, backend.getProgrami(points, GL40.GL_TESS_GEN_VERTEX_ORDER));
+        assertEquals(GL11.GL_TRUE, backend.getProgrami(points, GL40.GL_TESS_GEN_POINT_MODE));
+        var size = BufferUtils.createIntBuffer(2).position(1);
+        backend.getProgramiv(quad, GL40.GL_TESS_CONTROL_OUTPUT_VERTICES, size);
+        assertEquals(4, size.get(1));
+        backend.getProgramiv(points, GL40.GL_TESS_CONTROL_OUTPUT_VERTICES, size);
+        assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+        assertEquals(4, size.get(1));
+    }
+
+    @Test
     void controlCanChangePatchSizeAndIdenticalProgramsKeepTheirOwnUniforms() {
         colorTarget();
         int first = quadFromTriangle();

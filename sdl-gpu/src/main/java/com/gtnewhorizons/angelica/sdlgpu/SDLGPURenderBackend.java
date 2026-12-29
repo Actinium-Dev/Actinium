@@ -3504,6 +3504,11 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public int getProgrami(int program, int pname) {
+        return Math.max(0, programParameter(program, pname));
+    }
+
+    // A negative result leaves the caller's glGetProgramiv output untouched on error.
+    private int programParameter(int program, int pname) {
         return switch (pname) {
             case GL20.GL_LINK_STATUS, GL20.GL_VALIDATE_STATUS -> shaderManager.isLinked(program) ? 1 : 0;
             case GL20.GL_INFO_LOG_LENGTH -> glStringLength(shaderManager.getProgramInfoLog(program));
@@ -3512,6 +3517,32 @@ public class SDLGPURenderBackend extends RenderBackend {
                 yield prog != null && prog.deletePending ? 1 : 0;
             }
             case GL20.GL_ATTACHED_SHADERS -> shaderManager.getAttachedShaderCount(program);
+            case GL40.GL_TESS_CONTROL_OUTPUT_VERTICES, GL40.GL_TESS_GEN_MODE, GL40.GL_TESS_GEN_SPACING,
+                 GL40.GL_TESS_GEN_VERTEX_ORDER, GL40.GL_TESS_GEN_POINT_MODE -> {
+                var prog = shaderManager.getProgram(program);
+                var plan = prog != null && prog.linked && prog.geometry != null ? prog.geometry.tessellation() : null;
+                if (plan == null || (pname == GL40.GL_TESS_CONTROL_OUTPUT_VERTICES && plan.controlVertices() == 0)) {
+                    s().recordError(prog == null ? GL11.GL_INVALID_VALUE : GL11.GL_INVALID_OPERATION);
+                    yield -1;
+                }
+                var domain = plan.domain();
+                yield switch (pname) {
+                    case GL40.GL_TESS_CONTROL_OUTPUT_VERTICES -> plan.controlVertices();
+                    case GL40.GL_TESS_GEN_MODE -> switch (domain.primitive()) {
+                        case TRIANGLES -> GL11.GL_TRIANGLES;
+                        case QUADS -> GL11.GL_QUADS;
+                        case ISOLINES -> GL40.GL_ISOLINES;
+                    };
+                    case GL40.GL_TESS_GEN_SPACING -> switch (domain.spacing()) {
+                        case EQUAL -> GL11.GL_EQUAL;
+                        case FRACTIONAL_EVEN -> GL40.GL_FRACTIONAL_EVEN;
+                        case FRACTIONAL_ODD -> GL40.GL_FRACTIONAL_ODD;
+                    };
+                    case GL40.GL_TESS_GEN_VERTEX_ORDER -> domain.clockwise() ? GL11.GL_CW : GL11.GL_CCW;
+                    case GL40.GL_TESS_GEN_POINT_MODE -> domain.pointMode() ? GL11.GL_TRUE : GL11.GL_FALSE;
+                    default -> throw new AssertionError(pname);
+                };
+            }
             case GL20.GL_ACTIVE_UNIFORMS -> {
                 final var entries = getOrBuildUniformEntries(program);
                 yield entries != null ? entries.size() : 0;
@@ -3598,7 +3629,10 @@ public class SDLGPURenderBackend extends RenderBackend {
             params.duplicate().put(SpirvPatcher.parseLocalSize(prog.compute.spirv));
             return;
         }
-        if (params.remaining() > 0) params.put(params.position(), getProgrami(program, pname));
+        if (params.hasRemaining()) {
+            int value = programParameter(program, pname);
+            if (value >= 0) params.put(params.position(), value);
+        }
     }
 
     @Override
