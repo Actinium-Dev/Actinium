@@ -96,11 +96,21 @@ public final class ProgramLinker {
     }
 
     public static void applyUboMembers(LinkedProgram prog, StageReflection refl, ShaderType type) {
+        applyUboMembers(prog, refl, type, null);
+    }
+
+    /** Returns the byte offset of a backend-owned uniform without exposing it through the GL program API. */
+    public static int applyUboMembers(LinkedProgram prog, StageReflection refl, ShaderType type, String privateName) {
         final StageProgram stage = prog.stages[type.ordinal()];
         stage.uboSize = refl.uboSize();
         if (type == ShaderType.VERTEX) prog.vertexUboSize = stage.uboSize;
         if (type == ShaderType.FRAGMENT || type == ShaderType.COMPUTE) prog.fragmentUboSize = stage.uboSize;
+        int privateOffset = -1;
         for (UboMember m : refl.uboMembers()) {
+            if (m.name().equals(privateName)) {
+                privateOffset = m.offset();
+                continue;
+            }
             final int loc = ensureLocation(prog, m);
             final UniformMemberInfo info = new UniformMemberInfo(
                 m.offset(), m.size(), m.arrayStride(), type == ShaderType.VERTEX,
@@ -109,6 +119,7 @@ public final class ProgramLinker {
             prog.locationToMemberInfo.put(loc, info);
             stage.memberInfo.put(loc, info);
         }
+        return privateOffset;
     }
 
     public static void applyBlockMembers(LinkedProgram prog, StageReflection refl) {

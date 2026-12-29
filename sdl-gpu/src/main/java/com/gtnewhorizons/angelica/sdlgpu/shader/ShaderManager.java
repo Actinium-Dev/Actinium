@@ -51,6 +51,7 @@ import com.gtnewhorizons.angelica.spirv.transform.ShaderTransform;
 import com.gtnewhorizons.angelica.spirv.transform.ShaderTransform.Transformed;
 import com.gtnewhorizons.angelica.spirv.transform.TransformOptions;
 import com.gtnewhorizons.angelica.spirv.transform.UscaledRetype;
+import com.gtnewhorizons.angelica.spirv.transform.VertexDrawParameters;
 import it.unimi.dsi.fastutil.booleans.BooleanArrayList;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -204,7 +205,7 @@ public final class ShaderManager {
         key.str(inputs.source()).i(inputs.glShaderType());
         if (inputs.glShaderType() == GL20.GL_VERTEX_SHADER) {
             key.b(inputs.precisePosition());
-            if (inputs.relativeInstanceId()) key.b(true);
+            if (inputs.relativeInstanceId()) key.str("draw-parameters-v2");
         }
         appendBlock(key, inputs.perFrame());
         appendBlock(key, inputs.perPass());
@@ -1660,7 +1661,9 @@ public final class ShaderManager {
             return;
         }
         try {
-            ProgramLinker.applyUboMembers(prog, vs.reflection, ShaderType.VERTEX);
+            String drawUniform = device.hasShaderDrawParameters() && !vs.reflection.uboMembers().isEmpty()
+                ? VertexDrawParameters.uniformName(vs.compiledOriginalSource) : null;
+            prog.drawParametersOffset = ProgramLinker.applyUboMembers(prog, vs.reflection, ShaderType.VERTEX, drawUniform);
             ProgramLinker.applyUboMembers(prog, fs.reflection, ShaderType.FRAGMENT);
             ProgramLinker.applyBlockMembers(prog, vs.reflection);
             ProgramLinker.applyBlockMembers(prog, fs.reflection);
@@ -1924,6 +1927,7 @@ public final class ShaderManager {
         public ResourceCounts fragmentResources = ResourceCounts.EMPTY;
         public ResourceCounts vertexResources = ResourceCounts.EMPTY;
         public int externalUboBinding = -1;
+        public int drawParametersOffset = -1;
         public volatile boolean deletePending;
         public String vertexSource = "";
         public int maxFragOutputLocation = -1;
