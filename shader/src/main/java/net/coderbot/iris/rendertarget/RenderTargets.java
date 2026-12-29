@@ -20,6 +20,7 @@ import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.texture.DepthBufferFormat;
 import net.coderbot.iris.gl.texture.DepthCopyStrategy;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
+import net.coderbot.iris.pipeline.PipelineConstruction;
 import net.coderbot.iris.shaderpack.PackDirectives;
 import net.coderbot.iris.shaderpack.PackRenderTargetDirectives;
 import net.minecraft.client.shader.Framebuffer;
@@ -119,29 +120,33 @@ public class RenderTargets {
 		fullClearRequired = true;
 
 		// Depth copies use the full world extent even when colortex0 has a custom size.
-		this.depthSourceFb = createDepthFramebuffer(currentDepthTexture);
-		this.noTranslucents = new DepthTexture(width, height, currentDepthFormat);
-		this.noHand = new DepthTexture(width, height, currentDepthFormat);
-		this.noTranslucentsDestFb = createDepthFramebuffer(noTranslucents.getTextureId());
-		this.noHandDestFb = createDepthFramebuffer(noHand.getTextureId());
+		try {
+			this.depthSourceFb = createDepthFramebuffer(currentDepthTexture);
+			this.noTranslucents = new DepthTexture(width, height, currentDepthFormat);
+			this.noHand = new DepthTexture(width, height, currentDepthFormat);
+			this.noTranslucentsDestFb = createDepthFramebuffer(noTranslucents.getTextureId());
+			this.noHandDestFb = createDepthFramebuffer(noHand.getTextureId());
+		} catch (RuntimeException | Error failure) {
+			release(failure);
+			throw failure;
+		}
 	}
 
 	public void destroy() {
-        if (destroyed) return;
-        destroyed = true;
-        final var ownedFramebuffersSize = ownedFramebuffers.size();
-        final Object[] ownedFramebuffersArray = ownedFramebuffers.elements();
-        for (int ownedIndex = 0; ownedIndex < ownedFramebuffersSize; ownedIndex++) {
-            GlFramebuffer owned = (GlFramebuffer) ownedFramebuffersArray[ownedIndex];
-			owned.destroy();
-		}
+		if (destroyed) return;
+		destroyed = true;
+		release(null);
+	}
 
+	private void release(@Nullable Throwable failure) {
+		for (GlFramebuffer framebuffer : ownedFramebuffers) {
+			PipelineConstruction.cleanup(failure, framebuffer::destroy);
+		}
 		for (RenderTarget target : targets) {
-			if (target != null) target.destroy();
+			if (target != null) PipelineConstruction.cleanup(failure, target::destroy);
 		}
-
-		noTranslucents.destroy();
-		noHand.destroy();
+		if (noHand != null) PipelineConstruction.cleanup(failure, noHand::destroy);
+		if (noTranslucents != null) PipelineConstruction.cleanup(failure, noTranslucents::destroy);
 	}
 
 	public int getRenderTargetCount() {

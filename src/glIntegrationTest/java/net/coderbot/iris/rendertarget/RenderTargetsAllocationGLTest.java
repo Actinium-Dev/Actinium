@@ -1,5 +1,6 @@
 package net.coderbot.iris.rendertarget;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
@@ -10,6 +11,8 @@ import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResources;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntSets;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
@@ -56,7 +59,10 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
@@ -102,6 +108,42 @@ class RenderTargetsAllocationGLTest extends GLStateManagerIntegrationFixture {
         GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
         targets.destroy();
         depth.destroy();
+    }
+
+    @Test
+    void failedDepthCopySetupReleasesAttachmentsAndPreservesSceneDepth() {
+        int scene = depth.getTextureId();
+        var textures = new IntArrayList();
+        var framebuffers = new IntArrayList();
+        var stack = MemoryStack.stackGet();
+        var failure = new OutOfMemoryError("Depth framebuffer draw buffer allocation failed");
+        try (var capture = mockStatic(CaptureResources.class); var allocator = mockStatic(MemoryStack.class)) {
+            capture.when(() -> CaptureResources.created(anyString(), anyInt())).thenAnswer(call -> {
+                String type = call.getArgument(0);
+                int id = call.getArgument(1);
+                if (type.equals("texture")) textures.add(id);
+                if (type.equals("framebuffer")) framebuffers.add(id);
+                return id;
+            });
+            allocator.when(MemoryStack::stackPush).thenAnswer(call -> {
+                if (framebuffers.size() > 1) throw failure;
+                return stack.push();
+            });
+            assertSame(failure, assertThrows(OutOfMemoryError.class,
+                () -> new RenderTargets(depth, 8, 6, scene, 0, DepthBufferFormat.DEPTH24, directives)));
+        }
+        assertEquals(0, failure.getSuppressed().length);
+        int next = GLSMTextures.glGenTextures();
+        try {
+            System.out.printf("[IrisDepthCleanup] scene=%d textures=%s framebuffers=%s%n", scene, textures, framebuffers);
+            assertFalse(textures.isEmpty());
+            for (int id : framebuffers) assertFalse(GL30.glIsFramebuffer(id), "Leaked framebuffer " + id);
+            for (int id : textures) assertFalse(GL11.glIsTexture(id), "Leaked depth texture " + id);
+            assertTrue(GL11.glIsTexture(scene));
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        } finally {
+            GLSMTextures.glDeleteTextures(next);
+        }
     }
 
     @Test
