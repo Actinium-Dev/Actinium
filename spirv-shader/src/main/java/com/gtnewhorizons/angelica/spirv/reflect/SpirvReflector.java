@@ -171,8 +171,9 @@ public final class SpirvReflector {
         final int numStorageBuffers = roRwBuf[0] + roRwBuf[1];
         final int numStorageTextures = roRwImg[0] + roRwImg[1];
 
-        final List<String> samplerNames = sortedResourceNames(resources, compiler, stack, Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE);
-        final List<String> storageImageNames = sortedResourceNames(resources, compiler, stack,
+        final List<String> comparisonSamplers2D = new ObjectArrayList<>();
+        final List<String> samplerNames = sortedResourceNames(resources, compiler, stack, comparisonSamplers2D, Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE);
+        final List<String> storageImageNames = sortedResourceNames(resources, compiler, stack, null,
             Spvc.SPVC_RESOURCE_TYPE_SEPARATE_IMAGE, Spvc.SPVC_RESOURCE_TYPE_STORAGE_IMAGE);
         final List<String> extraNames = new ObjectArrayList<>();
         forEachResource(resources, Spvc.SPVC_RESOURCE_TYPE_SEPARATE_SAMPLERS, stack, (i, resource) -> {
@@ -248,6 +249,7 @@ public final class SpirvReflector {
         return new StageReflection(
             new ResourceCounts(samplerNames.size(), numUBOs, numStorageBuffers, numStorageTextures),
             samplerNames,
+            comparisonSamplers2D,
             unusedSamplerNames(compiler, resources, stack),
             extraNames,
             storageImageNames,
@@ -345,13 +347,22 @@ public final class SpirvReflector {
             (memberArrayStride > 0) ? Math.max(1, memberSize / memberArrayStride) : 1);
     }
 
-    private static List<String> sortedResourceNames(long resources, long compiler, MemoryStack stack, int... types) {
+    private static List<String> sortedResourceNames(long resources, long compiler, MemoryStack stack,
+                                                     List<String> comparisonSamplers2D, int... types) {
         final IntArrayList bindings = new IntArrayList();
         final List<String> names = new ObjectArrayList<>();
         for (int type : types) {
             forEachResource(resources, type, stack, (i, resource) -> {
-                final String name = Spvc.spvc_compiler_get_name(compiler, resource.id());
-                names.add(name != null ? name : "sampler_" + i);
+                String name = Spvc.spvc_compiler_get_name(compiler, resource.id());
+                if (name == null) name = "sampler_" + i;
+                names.add(name);
+                if (comparisonSamplers2D != null) {
+                    long image = Spvc.spvc_compiler_get_type_handle(compiler, resource.base_type_id());
+                    if (Spvc.spvc_type_get_image_is_depth(image) && Spvc.spvc_type_get_image_dimension(image) == Spv.SpvDim2D
+                        && !Spvc.spvc_type_get_image_arrayed(image)) {
+                        comparisonSamplers2D.add(name);
+                    }
+                }
                 bindings.add(Spvc.spvc_compiler_get_decoration(compiler, resource.id(), Spv.SpvDecorationBinding));
             });
         }

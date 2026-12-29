@@ -3430,6 +3430,12 @@ public class SDLGPURenderBackend extends RenderBackend {
             int arrayLen = 1;
             if (prog.allSamplerNames.contains(name)) {
                 glType = GL20.GL_SAMPLER_2D;
+                for (var stage : prog.stages) {
+                    if (stage.reflection.comparisonSamplers2D().contains(name)) {
+                        glType = GL20.GL_SAMPLER_2D_SHADOW;
+                        break;
+                    }
+                }
             } else {
                 UniformMemberInfo umi = prog.anyBlockMemberInfo(loc);
                 if (umi == null) umi = prog.locationToMemberInfo.get(loc);

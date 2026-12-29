@@ -35,7 +35,8 @@ import static com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO.writeStr;
 
 final class ShaderStageSerializer {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
-    private static final int FORMAT_VERSION = 4;
+    private static final int STAGE_VERSION = 5;
+    private static final int TRANSFORM_VERSION = 4;
 
     record Stage(byte[] spirv, StageReflection reflection, GraphicsBindingMap bindingMap, Set<String> boolUniforms,
                  Map<String, int[]> uniformDefaults, String source) {}
@@ -54,7 +55,7 @@ final class ShaderStageSerializer {
         final String source = stage.source();
         final ByteArrayOutputStream bytes = new ByteArrayOutputStream(stage.spirv().length + (source == null ? 0 : source.length()) + 4096);
         try (DataOutputStream out = new DataOutputStream(bytes)) {
-            out.writeInt(FORMAT_VERSION);
+            out.writeInt(STAGE_VERSION);
             writeBytes(out, stage.spirv());
             writeReflection(out, stage.reflection());
             final GraphicsBindingMap bindingMap = stage.bindingMap();
@@ -73,7 +74,7 @@ final class ShaderStageSerializer {
     static Stage decode(byte[] data) {
         try {
             final ByteBuffer in = ByteBuffer.wrap(data);
-            if (in.getInt() != FORMAT_VERSION) return null;
+            if (in.getInt() != STAGE_VERSION) return null;
             final byte[] spirv = readBytes(in);
             final StageReflection reflection = readReflection(in);
             final GraphicsBindingMap bindingMap = new GraphicsBindingMap(readInts(in), readInts(in), readInts(in));
@@ -88,7 +89,7 @@ final class ShaderStageSerializer {
     static byte[] encodeTransform(Transformed transform) {
         final ByteArrayOutputStream bytes = new ByteArrayOutputStream(transform.source().length() + 256);
         try (DataOutputStream out = new DataOutputStream(bytes)) {
-            out.writeInt(FORMAT_VERSION);
+            out.writeInt(TRANSFORM_VERSION);
             writeStr(out, transform.source());
             writeSortedStrs(out, transform.boolUniforms());
             writeIntsByName(out, transform.uniformDefaults());
@@ -102,7 +103,7 @@ final class ShaderStageSerializer {
     static Transformed decodeTransform(byte[] data) {
         try {
             final ByteBuffer in = ByteBuffer.wrap(data);
-            if (in.getInt() != FORMAT_VERSION) return null;
+            if (in.getInt() != TRANSFORM_VERSION) return null;
             final String source = readStr(in);
             final Set<String> bools = readStrSet(in);
             return new Transformed(source, bools, readIntsByName(in), readStrSet(in));
@@ -118,6 +119,7 @@ final class ShaderStageSerializer {
         out.writeInt(r.counts().numStorageBuffers());
         out.writeInt(r.counts().numStorageTextures());
         writeStrList(out, r.samplerNames());
+        writeStrList(out, r.comparisonSamplers2D());
         writeStrList(out, r.unusedSamplerNames());
         writeStrList(out, r.extraUniformNames());
         writeStrList(out, r.storageImageNames());
@@ -143,6 +145,7 @@ final class ShaderStageSerializer {
     private static StageReflection readReflection(ByteBuffer in) {
         final ResourceCounts counts = new ResourceCounts(in.getInt(), in.getInt(), in.getInt(), in.getInt());
         final List<String> samplerNames = readStrList(in);
+        final List<String> comparisonSamplers2D = readStrList(in);
         final List<String> unusedSamplerNames = readStrList(in);
         final List<String> extraNames = readStrList(in);
         final List<String> storageImageNames = readStrList(in);
@@ -161,7 +164,7 @@ final class ShaderStageSerializer {
         for (int b = 0; b < blockCount; b++) {
             blocks[b] = new BlockReflection(in.getInt(), in.getInt(), readList(in, ShaderStageSerializer::readMember), in.get() != 0);
         }
-        return new StageReflection(counts, samplerNames, unusedSamplerNames, extraNames, storageImageNames, uboSize, uboMembers, inputs, outputs,
+        return new StageReflection(counts, samplerNames, comparisonSamplers2D, unusedSamplerNames, extraNames, storageImageNames, uboSize, uboMembers, inputs, outputs,
             maxOutputLocation, roBuf, rwBuf, roTex, rwTex, blocks, hasFlatInputs);
     }
 

@@ -24,6 +24,8 @@ import org.lwjgl.sdl.SDLHints;
 import org.lwjgl.sdl.SDLInit;
 
 import java.nio.ByteBuffer;
+import java.util.HashMap;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -132,6 +134,15 @@ class NativeDepthMipmapTest {
             backend.linkProgram(program);
             assertEquals(1, backend.getProgrami(program, GL20.GL_LINK_STATUS), () -> backend.getProgramInfoLog(program, 4096));
             backend.useProgram(program);
+            var types = new HashMap<String, Integer>();
+            var sizeType = BufferUtils.createIntBuffer(2);
+            int maxLength = backend.getProgrami(program, GL20.GL_ACTIVE_UNIFORM_MAX_LENGTH);
+            int count = backend.getProgrami(program, GL20.GL_ACTIVE_UNIFORMS);
+            for (int index = 0; index < count; index++) {
+                String name = backend.getActiveUniform(program, index, maxLength, sizeType);
+                if (name.equals("ordinary") || name.equals("shadow")) types.put(name, sizeType.get(1));
+            }
+            assertEquals(Map.of("ordinary", GL20.GL_SAMPLER_2D, "shadow", GL20.GL_SAMPLER_2D_SHADOW), types);
             backend.uniform1i(backend.getUniformLocation(program, "ordinary"), 0);
             backend.uniform1i(backend.getUniformLocation(program, "shadow"), 1);
             backend.bindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, result);

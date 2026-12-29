@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.util.shaderc.Shaderc;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -19,6 +20,34 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 class ShaderStageSerializerTest {
+    @Test
+    void cachedStageDistinguishesComparisonSamplersFromOrdinaryDepthReads() {
+        String source = """
+            #version 460 core
+            layout(binding = 0) uniform sampler2D rawDepth;
+            layout(binding = 1) uniform sampler2DShadow filteredDepth;
+            layout(location = 0) out vec4 result;
+            void main() {
+                result = texture(rawDepth, vec2(0.5)) + texture(filteredDepth, vec3(0.5));
+            }
+            """;
+        var result = SpirvCompiler.compile(source, Shaderc.shaderc_fragment_shader, "cached_shadow",
+            SpirvCompiler.Options.vulkanForced460Core(), false);
+        var spirv = result.spirv();
+        assertNotNull(spirv, result.error());
+        try {
+            var bindings = ShaderManager.remapSpirvForSDLGPU(spirv, GL20.GL_FRAGMENT_SHADER);
+            var reflection = SpirvReflector.reflect(spirv, false, 0);
+            var stage = new ShaderStageSerializer.Stage(ShaderCacheIO.toHeap(spirv), reflection, bindings, Set.of(), Map.of(), source);
+            var cached = ShaderStageSerializer.decode(ShaderStageSerializer.encode(stage));
+            assertNotNull(cached);
+            assertEquals(Set.of("rawDepth", "filteredDepth"), Set.copyOf(cached.reflection().samplerNames()));
+            assertEquals(List.of("filteredDepth"), cached.reflection().comparisonSamplers2D());
+        } finally {
+            memFree(spirv);
+        }
+    }
+
     @Test
     void cachedVertexStagePreservesExplicitMatrixSlotsAndBlockLayout() {
         final String source = """

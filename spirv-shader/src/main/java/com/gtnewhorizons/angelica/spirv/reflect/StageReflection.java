@@ -5,6 +5,7 @@ import java.util.List;
 public record StageReflection(
     ResourceCounts counts,
     List<String> samplerNames,      // SAMPLED_IMAGE, sorted by binding (post-remap)
+    List<String> comparisonSamplers2D,
     List<String> unusedSamplerNames, // declared samplers the entry point never reads
     List<String> extraUniformNames, // SEPARATE_SAMPLERS - registered in nameToLocation only
     List<String> storageImageNames, // SEPARATE_IMAGE + STORAGE_IMAGE (RO + RW), sorted by binding (post-remap)
@@ -21,6 +22,6 @@ public record StageReflection(
     boolean hasFlatInputs
 ) {
     public static final StageReflection EMPTY = new StageReflection(
-        ResourceCounts.EMPTY, List.of(), List.of(), List.of(), List.of(), 0, List.of(), List.of(), List.of(),
+        ResourceCounts.EMPTY, List.of(), List.of(), List.of(), List.of(), List.of(), 0, List.of(), List.of(), List.of(),
         -1, 0, 0, 0, 0, BlockReflection.emptyBlocks(), false);
 }
