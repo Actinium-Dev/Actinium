@@ -186,6 +186,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
 
     private static final ProfilePoint Z_SDL_INDIRECT_DRAW = new ProfilePoint("sdlIndirectDraw", 256);
+    private static final ProfilePoint Z_SDL_REPLAY_COMMANDS = new ProfilePoint("sdlReplayCommandRead", 256);
 
     private final Device device = SDLGPUGate.device();
     private final FrameManager frameManager = new FrameManager(device);
@@ -1695,7 +1696,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             int bytes = Math.multiplyExact(count, FormatMap.indexElementSize(type));
             ByteBuffer data = MemoryUtilities.memAlloc(bytes);
             try {
-                readGeometryBuffer(st, GL15.GL_ELEMENT_ARRAY_BUFFER, indices, data);
+                readDrawBuffer(st, GL15.GL_ELEMENT_ARRAY_BUFFER, indices, data);
                 boolean fixed = st.fixedIndexRestart;
                 int sentinel = fixed ? switch (type) {
                     case GL11.GL_UNSIGNED_BYTE -> 0xff;
@@ -1740,16 +1741,16 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
     }
 
-    private void readGeometryBuffer(ContextState st, int target, long offset, ByteBuffer data) {
+    private void readDrawBuffer(ContextState st, int target, long offset, ByteBuffer data) {
         int buffer = st.getBoundBuffer(target);
         int size = data.remaining();
         if (buffer == 0) {
-            if (offset == 0) throw new IllegalArgumentException("Missing geometry draw buffer or client pointer");
+            if (offset == 0) throw new IllegalArgumentException("Missing draw buffer or client pointer");
             MemoryUtilities.memCopy(offset, MemoryUtilities.memAddress(data), size);
             return;
         }
         if (offset < 0 || offset > resourceManager.getBufferSize(buffer) - size)
-            throw new IllegalArgumentException("Geometry draw reads outside buffer " + buffer);
+            throw new IllegalArgumentException("Draw reads outside buffer " + buffer);
         drainMappedWrites(st, buffer);
         // A shader may have overwritten the indices or indirect commands since their upload.
         if ((resourceManager.getBufferUsage(buffer) & SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE) != 0) {
@@ -1757,7 +1758,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         } else {
             getBufferSubData(target, offset, data);
         }
-        if (data.position() != size) throw new IllegalStateException("Incomplete geometry draw buffer read for " + buffer);
+        if (data.position() != size) throw new IllegalStateException("Incomplete draw buffer read for " + buffer);
         data.flip();
     }
 
@@ -1803,7 +1804,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                 return;
             }
             drawCapture.draw(st, "arraysFan", mode, count, 0, first, 0, 1);
-            captureVertexWrites(st, first, count, 1, 0, 0, 0);
+            captureVertexWrites(st, first, count, 1, 0, 0, 0, 0, drawId);
             return;
         }
         drawDispatch.setPrimitiveTypeForDraw(st, FormatMap.mapPrimitiveType(mode));
@@ -1819,7 +1820,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
         drawCapture.draw(st, "arrays", mode, count, 0, first, 0, 1);
         SDL_DrawGPUPrimitives(f.renderPass, count, 1, first, 0);
-        captureVertexWrites(st, first, count, 1, 0, 0, 0);
+        captureVertexWrites(st, first, count, 1, 0, 0, 0, 0, drawId);
     }
 
     @Override
@@ -1867,7 +1868,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         drawCapture.draw(st, "elementsInstancedBaseVertexBaseInstance", mode, count, type, firstIndex, baseVertex, instances);
         pipelineApplier.bindInstancedConstants(st, pass, Math.addExact(instances, baseInstance));
         drawDispatch.issueIndexedDraw(st, pass, st.currentVao.elementBuffer, type, count, instances, firstIndex, baseVertex, baseInstance);
-        captureVertexWrites(st, 0, count, instances, type, indices, baseVertex);
+        captureVertexWrites(st, 0, count, instances, type, indices, baseVertex, baseInstance, 0);
     }
 
     @Override
@@ -1928,7 +1929,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             if (i > 0 && stageDrawParameters(st, i, false)) pipelineApplier.pushUniforms(rp, st);
             drawCapture.draw(st, "multiElementsBaseVertex", mode, count, type, firstIndex, baseVertex, 1);
             drawDispatch.issueIndexedDraw(st, rp, ebo, type, count, 1, firstIndex, baseVertex, 0);
-            captureVertexWrites(st, 0, count, 1, type, indices, baseVertex);
+            captureVertexWrites(st, 0, count, 1, type, indices, baseVertex, 0, i);
         }
     }
 
@@ -1945,10 +1946,9 @@ public class SDLGPURenderBackend extends RenderBackend {
             return;
         }
         long sdlIndirectDrawToken1 = RenderProfiling.beginCpu(Z_SDL_INDIRECT_DRAW);
+        ByteBuffer replayCommands = null;
         try {
             final ContextState st = cs;
-            final long rp = prepareIndexedDrawBind(st, mode, type, "multiDrawElementsIndirect");
-            if (rp == 0) return;
             final long indirectHandle = resourceManager.getBufferHandle(st.boundIndirectBuffer);
             if (indirectHandle == 0) {
                 LOG.warn("multiDrawElementsIndirect: indirect buffer {} has no GPU handle", st.boundIndirectBuffer);
@@ -1961,6 +1961,19 @@ public class SDLGPURenderBackend extends RenderBackend {
                 st.recordError(GL11.GL_INVALID_OPERATION);
                 return;
             }
+            if (st.boundProgramObj != null && st.boundProgramObj.vertexWriteReplay != null
+                && !st.rasterizerDiscard && frameManager.isFrameActive()) {
+                // Resolve command writes before opening a render pass. GPU-only stores can require a copy pass.
+                long token = RenderProfiling.beginCpu(Z_SDL_REPLAY_COMMANDS);
+                try {
+                    replayCommands = MemoryUtilities.memAlloc(Math.toIntExact(bytes));
+                    readDrawBuffer(st, GL40.GL_DRAW_INDIRECT_BUFFER, indirect, replayCommands);
+                } finally {
+                    RenderProfiling.endCpu(token);
+                }
+            }
+            final long rp = prepareIndexedDrawBind(st, mode, type, "multiDrawElementsIndirect");
+            if (rp == 0) return;
             if (cs.primitiveRestartEnabled) {
                 LOG.warn("multiDrawElementsIndirect with primitive restart is not supported on the SDL backend; "
                     + "sentinel indices in the EBO will be drawn as regular indices.");
@@ -1978,9 +1991,9 @@ public class SDLGPURenderBackend extends RenderBackend {
                 }
             }
             st.frameUses.add(indirectHandle);
-            if (st.boundProgramObj != null && st.boundProgramObj.vertexWriteReplay != null)
-                vertexWriteReplayer.noteIndirectDraw();
+            if (replayCommands != null) vertexWriteReplayer.captureIndexedIndirect(st, type, replayCommands, drawcount, spacing);
         } finally {
+            if (replayCommands != null) MemoryUtilities.memFree(replayCommands);
             RenderProfiling.endCpu(sdlIndirectDrawToken1);
         }
     }
@@ -6478,7 +6491,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         int size = Math.addExact(Math.multiplyExact(drawCount - 1, spacing), commandBytes);
         ByteBuffer commands = MemoryUtilities.memAlloc(size);
         try {
-            readGeometryBuffer(st, GL40.GL_DRAW_INDIRECT_BUFFER, indirect, commands);
+            readDrawBuffer(st, GL40.GL_DRAW_INDIRECT_BUFFER, indirect, commands);
             for (int i = 0; i < drawCount; i++) {
                 int offset = i * spacing;
                 int count = commands.getInt(offset);
@@ -6507,7 +6520,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         pipelineApplier.bindInstancedConstants(state, pass, Math.addExact(instances, baseInstance));
         drawCapture.draw(state, "arraysIndirect", mode, count, 0, first, 0, instances);
         SDL_DrawGPUPrimitives(pass, count, instances, first, baseInstance);
-        captureVertexWrites(state, first, count, instances, 0, 0L, 0);
+        captureVertexWrites(state, first, count, instances, 0, 0L, 0, baseInstance, drawId);
     }
 
     @Override
@@ -6784,9 +6797,14 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     private void captureVertexWrites(ContextState st, int first, int count, int instances, int indexType, long indexOffset, int baseVertex) {
+        captureVertexWrites(st, first, count, instances, indexType, indexOffset, baseVertex, 0, 0);
+    }
+
+    private void captureVertexWrites(ContextState st, int first, int count, int instances, int indexType, long indexOffset,
+                                     int baseVertex, int baseInstance, int drawId) {
         final ShaderManager.ProgramObject prog = st.boundProgramObj;
         if (prog != null && prog.vertexWriteReplay != null) {
-            vertexWriteReplayer.capture(st, first, count, instances, indexType, indexOffset, baseVertex);
+            vertexWriteReplayer.capture(st, first, count, instances, indexType, indexOffset, baseVertex, baseInstance, drawId);
             if (!frameManager.isRenderPassActive()) vertexWriteReplayer.flush();
         }
     }

@@ -2,10 +2,14 @@ package com.gtnewhorizons.angelica.sdlgpu.compute;
 
 import com.gtnewhorizons.angelica.glsm.backend.VertexFetchFormat;
 import com.gtnewhorizons.angelica.glsm.backend.VertexWriteReplaySetup;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import com.gtnewhorizons.angelica.glsm.texture.TextureTargets;
 import com.gtnewhorizons.angelica.sdlgpu.SDLGPURenderBackend;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineApplier;
+import com.gtnewhorizons.angelica.sdlgpu.resource.FormatMap;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerLookup;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
@@ -25,6 +29,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
@@ -227,12 +232,27 @@ public final class VertexWriteReplayer {
     }
 
     public void capture(ContextState st, int first, int count, int instances, int indexType, long indexOffset, int baseVertex) {
+        capture(st, first, count, instances, indexType, indexOffset, baseVertex, 0, 0);
+    }
+
+    public void captureIndexedIndirect(ContextState st, int type, ByteBuffer commands, int drawCount, int spacing) {
+        final int elementSize = FormatMap.indexElementSize(type);
+        for (int i = 0; i < drawCount; i++) {
+            int offset = i * spacing;
+            long indices = Integer.toUnsignedLong(commands.getInt(offset + 8)) * elementSize;
+            capture(st, 0, commands.getInt(offset), commands.getInt(offset + 4), type, indices, commands.getInt(offset + 12),
+                commands.getInt(offset + 16), i);
+        }
+    }
+
+    public void capture(ContextState st, int first, int count, int instances, int indexType, long indexOffset, int baseVertex,
+                        int baseInstance, int drawId) {
+        if (count <= 0 || instances <= 0) return;
         final ShaderManager.ProgramObject graphics = st.boundProgramObj;
         final Replay replay = graphics.vertexWriteReplay;
         final ShaderManager.ProgramObject twin = shaderManager.getProgram(replay.replayProgram);
         if (twin == null || !twin.linked || twin.sdlComputePipeline == 0) return;
         if (!replay.resolve(graphics, twin)) return;
-        if (count <= 0 || instances <= 0) return;
         if (pending == MAX_CAPTURES) {
             LOG.warn("More than " + MAX_CAPTURES + " draws to replay vertex image writes for in one render pass; the rest are dropped");
             return;
@@ -241,6 +261,8 @@ public final class VertexWriteReplayer {
         final IntSupplier[] images = replay.images();
         final Capture c = acquire();
         c.replay = replay;
+        c.baseInstance = baseInstance;
+        c.drawId = drawId;
         if (c.buffers.length != replay.setup.vertexBufferCount()) c.buffers = new long[replay.setup.vertexBufferCount()];
         c.bufferCount = 0;
         if (!captureInputs(st, replay, c)) return;
@@ -292,6 +314,12 @@ public final class VertexWriteReplayer {
 
         captureUniforms(st, graphics, replay);
         pending++;
+        if (RenderCaptures.wants(CaptureEvidence.STATE)) {
+            RenderCaptures.event(CaptureEvidence.STATE, "sdl_vertex_write_replay", Map.of(
+                "program", st.boundProgram, "replayProgram", replay.replayProgram, "drawId", drawId,
+                "first", first, "count", count, "instances", instances, "indexOffset", indexOffset,
+                "baseVertex", baseVertex, "baseInstance", baseInstance), CaptureStackSite.DETECTION);
+        }
     }
 
     private boolean captureInputs(ContextState st, Replay replay, Capture c) {
@@ -328,8 +356,10 @@ public final class VertexWriteReplayer {
                         final int size = type == PACKED_10F_11F_11F ? 3 : bgra ? 4 : vao.attribSize[loc];
                         final int elementBytes = type >= FIRST_PACKED_TYPE ? 4 : size * COMPONENT_SIZE[type];
                         final int stride = vao.bindingStride[binding];
-                        final long offset = vao.bindingOffset[binding] + vao.attribRelativeOffset[loc];
                         final int divisor = (int) Math.min(Integer.toUnsignedLong(vao.bindingDivisor[binding]), MAX_DIVISOR);
+                        // GL adds baseInstance after dividing the local instance number by the attribute divisor.
+                        final long offset = vao.bindingOffset[binding] + vao.attribRelativeOffset[loc]
+                            + (divisor == 0 ? 0L : Integer.toUnsignedLong(c.baseInstance) * stride);
                         final long bufferSize = resourceManager.getBufferSize(buffer);
                         final boolean noElement = bufferSize > 0 && bufferSize < offset + elementBytes;
                         x = slot | VertexFetchFormat.enabled(type, size, vao.attribNormalized[loc], vao.attribIsInteger[loc])
@@ -422,10 +452,6 @@ public final class VertexWriteReplayer {
         return false;
     }
 
-    public void noteIndirectDraw() {
-        LOG.warn("An indirect draw used a program whose vertex shader writes images; those writes are dropped");
-    }
-
     private Capture acquire() {
         if (pending == captures.size()) captures.add(new Capture());
         return captures.get(pending);
@@ -444,7 +470,7 @@ public final class VertexWriteReplayer {
         long[] packStorage = new long[0];
         long[] packRwStorage = new long[0];
         ByteBuffer[] uniformBlocks = new ByteBuffer[0];
-        int first, count, instances, baseVertex, indexSize, indexOffset, indexCount;
+        int first, count, instances, baseVertex, baseInstance, drawId, indexSize, indexOffset, indexCount;
         boolean restart;
         int restartIndex;
     }
@@ -462,7 +488,7 @@ public final class VertexWriteReplayer {
         int[] packRwStorageSlots;
         int[] uniformBlockIndices;
         int uniformBlockCount;
-        int locAttr, locAttrDefault, locDraw, locIndex, locRestart, locInvocationBase;
+        int locAttr, locAttrDefault, locDraw, locParameters, locIndex, locRestart, locInvocationBase;
         long[] lastHashes;
         boolean lastHashesApplied;
         private boolean resolved;
@@ -529,6 +555,7 @@ public final class VertexWriteReplayer {
             locAttr = replay.nameToLocation.getInt("_vg_attr");
             locAttrDefault = replay.nameToLocation.getInt("_vg_attrDefault");
             locDraw = replay.nameToLocation.getInt("_vg_draw");
+            locParameters = replay.nameToLocation.getInt("_vg_parameters");
             locIndex = replay.nameToLocation.getInt("_vg_index");
             locRestart = replay.nameToLocation.getInt("_vg_restart");
             locInvocationBase = replay.nameToLocation.getInt("_vg_invocationBase");
@@ -620,6 +647,7 @@ public final class VertexWriteReplayer {
         putFloats(st, replay.locAttr, c.attr, inputs * 4);
         putFloats(st, replay.locAttrDefault, c.attrDefault, inputs * 4);
         putIntVector(st, replay.locDraw, 4, c.first, c.count, c.instances, c.baseVertex);
+        putIntVector(st, replay.locParameters, 2, c.baseInstance, c.drawId, 0, 0);
         putIntVector(st, replay.locIndex, 3, c.indexSize, c.indexOffset, c.indexCount, 0);
         putIntVector(st, replay.locRestart, 2, c.restart ? 1 : 0, c.restartIndex, 0, 0);
         computeBinder.setUniformBlockOverrides(c.uniformBlocks);

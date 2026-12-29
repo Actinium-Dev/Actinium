@@ -1054,6 +1054,7 @@ public final class RwImageStoreExtractor {
         out.append("uniform uvec4 _vg_attr[").append(slots).append("];\n");
         out.append("uniform uvec4 _vg_attrDefault[").append(slots).append("];\n");
         out.append("uniform ivec4 _vg_draw;\n");
+        out.append("uniform ivec2 _vg_parameters;\n");
         out.append("uniform ivec3 _vg_index;\n");
         out.append("uniform uvec2 _vg_restart;\n");
         out.append("uniform int _vg_invocationBase;\n\n");
@@ -1068,11 +1069,11 @@ public final class RwImageStoreExtractor {
         out.append("#define gl_VertexID _vg_vertex_id\n");
         out.append("#define gl_VertexIndex _vg_vertex_id\n");
         out.append("#define gl_InstanceID _vg_instance_id\n");
-        out.append("#define gl_InstanceIndex _vg_instance_id\n");
+        out.append("#define gl_InstanceIndex int(uint(_vg_instance_id) + uint(_vg_parameters.x))\n");
         for (String suffix : new String[] { "", "ARB" }) {
             out.append("#define gl_BaseVertex").append(suffix).append(" _vg_draw.w\n");
-            out.append("#define gl_BaseInstance").append(suffix).append(" 0\n");
-            out.append("#define gl_DrawID").append(suffix).append(" 0\n");
+            out.append("#define gl_BaseInstance").append(suffix).append(" _vg_parameters.x\n");
+            out.append("#define gl_DrawID").append(suffix).append(" _vg_parameters.y\n");
         }
         out.append('\n');
         for (VertexInput input : inputs) out.append(input.glslType()).append(' ').append(input.name()).append(";\n");
