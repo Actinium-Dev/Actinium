@@ -179,6 +179,11 @@ public class TransformPatcher {
         return RenderSystem.isGLES() && programs != null ? programs.getPackDirectives().getGlesImageFormats() : Map.of();
     }
 
+    private static Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap(ProgramSource source) {
+        ProgramSet programs = source.getParent();
+        return programs == null ? null : programs.getPackDirectives().getTextureMap();
+    }
+
     private static Map<PatchShaderType, String> transform(@Nullable String name, String vertex, String geometry, String tessControl, String tessEval,
                                                          String fragment, Parameters parameters, Map<String, InternalTextureFormat> glesImageFormats) {
         if (vertex == null && geometry == null && tessControl == null && tessEval == null && fragment == null) {
@@ -312,9 +317,14 @@ public class TransformPatcher {
 
     public static Map<PatchShaderType, String> patchAttributes(ProgramSource source, InputAvailability inputs,
                                                                Instancing instancing, boolean clipDiscard) {
+        return patchAttributes(source, inputs, instancing, clipDiscard, AttributeParameters.LineMode.NONE);
+    }
+
+    private static Map<PatchShaderType, String> patchAttributes(ProgramSource source, InputAvailability inputs,
+                                                                Instancing instancing, boolean clipDiscard, AttributeParameters.LineMode mode) {
         return transform(source, new AttributeParameters(Patch.ATTRIBUTES, source.getGeometrySource().isPresent(),
             source.getTessControlSource().isPresent(), source.getTessEvalSource().isPresent(), inputs,
-            instancing, clipDiscard, AttributeParameters.LineMode.NONE));
+            instancing, clipDiscard, mode, textureMap(source)));
     }
 
     /**
@@ -333,9 +343,7 @@ public class TransformPatcher {
 
     public static Map<PatchShaderType, String> patchLine(ProgramSource source, InputAvailability inputs,
                                                         boolean clipDiscard, AttributeParameters.LineMode mode) {
-        return transform(source, new AttributeParameters(Patch.ATTRIBUTES, source.getGeometrySource().isPresent(),
-            source.getTessControlSource().isPresent(), source.getTessEvalSource().isPresent(), inputs,
-            Instancing.NONE, clipDiscard, mode));
+        return patchAttributes(source, inputs, Instancing.NONE, clipDiscard, mode);
     }
 
     public static Map<PatchShaderType, String> patchAttributes(String vertex, String geometry, String fragment, InputAvailability inputs) {
@@ -351,7 +359,7 @@ public class TransformPatcher {
     }
 
     public static Map<PatchShaderType, String> patchCeleritasTerrain(ProgramSource source, boolean chunkFade) {
-        return transform(source, new CeleritasTerrainParameters(Patch.CELERITAS_TERRAIN, chunkFade));
+        return transform(source, new CeleritasTerrainParameters(Patch.CELERITAS_TERRAIN, chunkFade, textureMap(source)));
     }
 
     public static Map<PatchShaderType, String> patchComposite(String vertex, String geometry, String fragment) {

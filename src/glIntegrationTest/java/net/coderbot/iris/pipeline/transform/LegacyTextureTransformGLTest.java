@@ -6,29 +6,42 @@ import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
+import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.shader.GlShader;
 import net.coderbot.iris.gl.shader.ProgramCreator;
 import net.coderbot.iris.gl.shader.ShaderType;
+import net.coderbot.iris.pipeline.CustomTextureManager;
+import net.coderbot.iris.pipeline.transform.parameter.AttributeParameters.LineMode;
+import net.coderbot.iris.samplers.IrisSamplers;
 import net.coderbot.iris.shaderpack.ProgramSet;
 import net.coderbot.iris.shaderpack.ShaderPack;
 import net.coderbot.iris.shaderpack.ShaderProperties;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.loading.ProgramId;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
+import net.minecraft.init.Bootstrap;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.ContextCapabilities;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GLContext;
 import org.mockito.MockMakers;
 
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -36,7 +49,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.withSettings;
 
-class LegacyTextureTransformGLTest extends GLStateManagerIntegrationFixture {
+class LegacyTextureTransformGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
     private static final String VERTEX_POSITION = """
         vec2 corner = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
         gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
@@ -48,17 +61,22 @@ class LegacyTextureTransformGLTest extends GLStateManagerIntegrationFixture {
         void main() { gl_FragColor = vertexColor; }
         """;
     private static int previousGlslVersion;
+    private static ContextCapabilities previousCapabilities;
 
     @BeforeAll
     static void initializeShaders() {
         installDefaultGlsmConfig();
         GLStateManager.bindDisplayContext(new Object(), context);
+        previousCapabilities = GLStateManager.capabilities;
+        GLStateManager.capabilities = GLContext.getCapabilities();
+        Bootstrap.register();
         previousGlslVersion = TransformTestSupport.pinGlslVersion(330);
     }
 
     @AfterAll
     static void restoreShaders() {
         TransformTestSupport.restoreGlslVersion(previousGlslVersion);
+        GLStateManager.capabilities = previousCapabilities;
     }
 
     @ParameterizedTest
@@ -250,6 +268,95 @@ class LegacyTextureTransformGLTest extends GLStateManagerIntegrationFixture {
         var stages = attributes("#version 120\nvoid main() { /* no shadow in this dimension */ }",
             "#version 120\nvoid main(void) {}");
         GLSMPrograms.glDeleteProgram(link(stages));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ProgramId.class, names = {"Basic", "Textured", "Entities", "Line", "Terrain", "Shadow", "ShadowSolid",
+        "DhGeneric", "DhTerrain", "DhShadow", "Final"})
+    void stageTextureOverridesTheSameNamedLutOnlyInItsOwnPass(ProgramId id, @TempDir Path root) throws IOException {
+        Files.writeString(root.resolve(id.getSourceName() + ".vsh"), VERTEX);
+        Files.writeString(root.resolve(id.getSourceName() + ".fsh"), """
+            #version 130
+            uniform sampler3D lut;
+            void main() { gl_FragColor = texelFetch(lut, ivec3(1, 0, 1), 0); }
+            """);
+        Files.write(root.resolve("lut.bin"), volumeWithSample(0xD95F29FF));
+        Files.write(root.resolve("default.bin"), volumeWithSample(0x213D79FF));
+        String global = """
+            texture.noise=minecraft:dynamic/lightmap_1
+            customTexture.lut=default.bin TEXTURE_3D RGBA8 2 2 2 RGBA UNSIGNED_BYTE
+            """;
+        Files.writeString(root.resolve("shaders.properties"), global);
+        assertLutPixel(root, id, 33, 61, 121);
+        Files.writeString(root.resolve("shaders.properties"), global
+            + "texture.gbuffers.lut=lut.bin TEXTURE_3D RGBA8 2 2 2 RGBA UNSIGNED_BYTE\n");
+        if (id == ProgramId.Final) {
+            assertLutPixel(root, id, 33, 61, 121);
+        } else {
+            assertLutPixel(root, id, 217, 95, 41);
+        }
+    }
+
+    private static byte[] volumeWithSample(int rgba) {
+        var volume = ByteBuffer.allocate(2 * 2 * 2 * Integer.BYTES);
+        volume.asIntBuffer().put(new int[] {
+            0xFF0000FF, 0x00FF00FF, 0x0000FFFF, 0xFFFF00FF,
+            0x00FFFFFF, rgba, 0x000000FF, 0xFFFFFFFF
+        });
+        return volume.array();
+    }
+
+    @Test
+    void volumeOverrideLeavesAnOrdinary2dSamplerWithTheSameNameAlone(@TempDir Path root) throws IOException {
+        Files.writeString(root.resolve("gbuffers_textured.vsh"), VERTEX);
+        Files.writeString(root.resolve("gbuffers_textured.fsh"), """
+            #version 130
+            uniform sampler2D lut;
+            void main() { gl_FragColor = texelFetch(lut, ivec2(0), 0); }
+            """);
+        Files.write(root.resolve("lut.bin"), volumeWithSample(0xD95F29FF));
+        Files.write(root.resolve("ordinary.bin"), new byte[]{23, 67, 91, -1});
+        Files.writeString(root.resolve("shaders.properties"), """
+            texture.noise=minecraft:dynamic/lightmap_1
+            texture.gbuffers.lut=lut.bin TEXTURE_3D RGBA8 2 2 2 RGBA UNSIGNED_BYTE
+            customTexture.lut=ordinary.bin TEXTURE_2D RGBA8 1 1 RGBA UNSIGNED_BYTE
+            """);
+        assertLutPixel(root, ProgramId.Textured, 23, 67, 91);
+    }
+
+    private static void assertLutPixel(Path root, ProgramId id, int red, int green, int blue) throws IOException {
+        var pack = new ShaderPack(root, List.of());
+        var programs = pack.getProgramSetForFolder(null);
+        var source = programs.get(id).orElseThrow();
+        var map = programs.getPackDirectives().getTextureMap();
+        var stages = switch (id) {
+            case Basic -> TransformPatcher.patchLine(source, TransformTestSupport.TEX_LM, false, LineMode.WIDE);
+            case Line -> TransformPatcher.patchLine(source, TransformTestSupport.TEX_LM, false, LineMode.PACK);
+            case Terrain, ShadowSolid -> TransformPatcher.patchCeleritasTerrain(source, id == ProgramId.Terrain);
+            case DhTerrain, DhShadow -> TransformPatcher.patchDHTerrain(source, map);
+            case DhGeneric -> TransformPatcher.patchDHGeneric(source, map);
+            case Final -> TransformPatcher.patchComposite(source, TextureStage.COMPOSITE_AND_FINAL, map);
+            default -> TransformPatcher.patchAttributes(source, TransformTestSupport.TEX_LM,
+                id == ProgramId.Entities ? Instancing.TEMPLATE : Instancing.NONE, id == ProgramId.Shadow);
+        };
+        var textures = new CustomTextureManager(programs.getPackDirectives(), pack.getCustomTextureDataMap(),
+            pack.getIrisCustomTextureDataMap(), pack.getCustomNoiseTexture());
+        try {
+            int program = link(stages);
+            try {
+                GL20.glUseProgram(program);
+                var builder = ProgramSamplers.builder(program, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
+                IrisSamplers.addCustomTextures(builder, textures.getIrisCustomTextures());
+                builder.build().update();
+                assertPixel(red, green, blue);
+            } finally {
+                ProgramSamplers.clearActiveSamplers();
+                GL20.glUseProgram(0);
+                GLSMPrograms.glDeleteProgram(program);
+            }
+        } finally {
+            textures.destroy();
+        }
     }
 
     private static ProgramSet programs(Map<String, String> files) {

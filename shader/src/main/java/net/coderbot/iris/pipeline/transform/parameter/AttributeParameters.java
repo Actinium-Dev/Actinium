@@ -1,7 +1,10 @@
 package net.coderbot.iris.pipeline.transform.parameter;
 
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
+import net.coderbot.iris.gl.texture.TextureType;
+import net.coderbot.iris.helpers.Tri;
 import net.coderbot.iris.pipeline.transform.Patch;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
 
@@ -15,11 +18,7 @@ public class AttributeParameters extends Parameters {
 	public final boolean hasTessellationControl;
 	public final boolean hasTesselation;
 	public final InputAvailability inputs;
-	/**
-	 * Per-instance attribute layout the vertex stage reads instead of the per-vertex ones. It is part
-	 * of {@link #hashCode()} and {@link #equals(Object)} so the transform cache keeps one result per
-	 * layout instead of returning the same shader for {@code NONE}, {@code TEMPLATE} and {@code CUBE}.
-	 */
+	/** Each instance layout needs its own transformed vertex inputs. */
 	public final Instancing instancing;
 	/** Selects a vertex/fragment pair that clips fragments against the enabled planes. */
 	public final boolean clipDiscard;
@@ -34,7 +33,13 @@ public class AttributeParameters extends Parameters {
 
 	public AttributeParameters(Patch patch, boolean hasGeometry, boolean hasTessellationControl, boolean hasTesselation,
 	                           InputAvailability inputs, Instancing instancing, boolean clipDiscard, LineMode lineMode) {
-		super(patch, null);
+		this(patch, hasGeometry, hasTessellationControl, hasTesselation, inputs, instancing, clipDiscard, lineMode, null);
+	}
+
+	public AttributeParameters(Patch patch, boolean hasGeometry, boolean hasTessellationControl, boolean hasTesselation,
+	                           InputAvailability inputs, Instancing instancing, boolean clipDiscard, LineMode lineMode,
+	                           Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap) {
+		super(patch, textureMap);
 		this.hasGeometry = hasGeometry;
 		this.hasTessellationControl = hasTessellationControl;
 		this.hasTesselation = hasTesselation;
