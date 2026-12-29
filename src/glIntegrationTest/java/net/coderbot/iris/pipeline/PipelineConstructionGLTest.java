@@ -453,6 +453,60 @@ class PipelineConstructionGLTest extends GLStateManagerIntegrationFixture.WithDi
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"none", "vsh", "tes", "fsh"})
+    void shadowTerrainImagesDisableGraphReuseAfterLink(String stage, @TempDir Path root) throws IOException {
+        boolean writes = !stage.equals("none");
+        Files.writeString(root.resolve("shaders.properties"), "shadow.enabled=true\n"
+            + (stage.equals("tes") ? "iris.features.required=TESSELLATION_SHADERS\n" : ""));
+        String header = """
+            #version 430 core
+            uniform vec3 chunkOffset;
+            layout(rgba8) writeonly uniform image2D colorimg0;
+            """;
+        String store = "if (chunkOffset.x != 0.0) imageStore(colorimg0, ivec2(0), vec4(1.0));";
+        Files.writeString(root.resolve("shadow_solid.vsh"), header + """
+            in vec3 vaPosition;
+            void main() { gl_Position = vec4(vaPosition, 1.0); %s }
+            """.formatted(stage.equals("vsh") ? store : ""));
+        if (stage.equals("tes")) {
+            Files.writeString(root.resolve("shadow_solid.tes"), header + """
+                layout(triangles, equal_spacing, ccw) in;
+                void main() { gl_Position = gl_in[0].gl_Position; %s }
+                """.formatted(store));
+        }
+        Files.writeString(root.resolve("shadow_solid.fsh"), header + """
+            const int shadowMapResolution = 16;
+            out vec4 outColor0;
+            void main() { outColor0 = vec4(1.0); %s }
+            """.formatted(stage.equals("fsh") ? store : ""));
+        var pack = new ShaderPack(root, List.of()).getProgramSetForFolder(null);
+        withWorld(scene -> {
+            var provider = new IrisCeleritasShaderProvider();
+            try (var debug = mockStatic(IrisGlDebug.class)) {
+                var links = captureTerrainLinks(debug);
+                var pipeline = new DeferredWorldRenderingPipeline(pack);
+                try {
+                    var shadows = pipeline.getShadowRenderer();
+                    boolean before = shadows.canReuseShadowGraph();
+                    provider.prepareTerrainPrograms(pipeline);
+                    assertEquals(1, links.size());
+                    int program = links.get(0).id();
+                    boolean active = GL20.glGetUniformLocation(program, "colorimg0") != -1;
+                    System.out.printf("[IrisShadowImages] stage=%s active=%s reuseBefore=%s reuseAfter=%s%n",
+                        stage, active, before, shadows.canReuseShadowGraph());
+                    assertEquals(writes, active);
+                    assertEquals(!writes, shadows.canReuseShadowGraph());
+                } finally {
+                    provider.deleteTerrainPrograms(pipeline);
+                    pipeline.destroy();
+                    RetainedPrograms.useConfiguration(null);
+                }
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            }
+        });
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"live", "destroy", "abort"})
     void prelinkedTerrainHasOneOwnerUntilRelease(String path, @TempDir Path root) throws IOException {
         if (path.equals("abort")) {

@@ -615,19 +615,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 return builder.build();
             };
 
-            Function<LinkedUniforms, ProgramImages> createTerrainImages = linked -> {
-                ProgramImages.Builder builder = ProgramImages.builder(linked);
-
-                IrisImages.addRenderTargetImages(builder, flipped, renderTargets);
-                IrisImages.addCustomImages(builder, customImages);
-
-                if (IrisImages.hasShadowImages(builder)) {
-                    IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
-                }
-
-                return builder.build();
-            };
-
             Function<LinkedUniforms, ProgramSamplers> createShadowTerrainSamplers = linked -> {
                 ProgramSamplers.Builder builder = ProgramSamplers.terrainBuilder(linked, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
                 ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(TextureStage.GBUFFERS_AND_SHADOW));
@@ -645,21 +632,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
                 return builder.build();
             };
-            Function<LinkedUniforms, ProgramImages> createShadowTerrainImages = linked -> {
-                ProgramImages.Builder builder = ProgramImages.builder(linked);
-
-                IrisImages.addRenderTargetImages(builder, this::getFlippedDuringShadow, renderTargets);
-                IrisImages.addCustomImages(builder, customImages);
-
-                if (IrisImages.hasShadowImages(builder)) {
-                    IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
-                }
-
-                return builder.build();
-            };
-            this.celeritasTerrainPipeline = new CeleritasTerrainPipeline(createTerrainSamplers,
-                createShadowTerrainSamplers, createTerrainImages, createShadowTerrainImages, this.customUniforms,
-                resolver, terrainTransforms, this::terrainFramebuffer);
+            this.celeritasTerrainPipeline = new CeleritasTerrainPipeline(createTerrainSamplers, createShadowTerrainSamplers,
+                linked -> terrainImages(linked, flipped), this::shadowTerrainImages,
+                this.customUniforms, resolver, terrainTransforms, this::terrainFramebuffer);
             if (shadowRenderTargets == null && shadowDirectives.isShadowEnabled() == OptionalBoolean.DEFAULT) {
                 celeritasTerrainPipeline.prepareGbuffers();
                 construction.onFailure(celeritasTerrainPipeline::discardPreparedGbuffers);
@@ -740,6 +715,23 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         } finally {
             construction = null;
         }
+    }
+
+    private ProgramImages terrainImages(LinkedUniforms linked, Supplier<IntSet> flipped) {
+        ProgramImages.Builder builder = ProgramImages.builder(linked);
+        IrisImages.addRenderTargetImages(builder, flipped, renderTargets);
+        IrisImages.addCustomImages(builder, customImages);
+        if (IrisImages.hasShadowImages(builder)) {
+            IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
+        }
+        return builder.build();
+    }
+
+    private ProgramImages shadowTerrainImages(LinkedUniforms linked) {
+        ProgramImages images = terrainImages(linked, this::getFlippedDuringShadow);
+        // The world variant can fold away image stores guarded by a nonzero chunkOffset.
+        shadowRenderer.setUsesImages(images.getActiveImages() > 0);
+        return images;
     }
 
     // Shadow terrain needs the original attachments before shadowcomp flips its outputs.
