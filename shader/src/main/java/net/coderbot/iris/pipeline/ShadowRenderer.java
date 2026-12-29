@@ -128,7 +128,7 @@ public class ShadowRenderer {
 	private final float entityShadowDistanceMultiplier;
 	private final int resolution;
 	private final float intervalSize;
-	private final Float fov;
+	private final PackShadowDirectives shadowDirectives;
 	private final ShadowRenderTargets targets;
 	private final ShadowCullState packCullingState;
 	private final ShadowCompositeRenderer compositeRenderer;
@@ -165,17 +165,13 @@ public class ShadowRenderer {
 	private double lastAdvancedBoxCullerDistance = -1;
 	private double lastTileEntityCullerDistance = -1;
 	private final boolean shouldRenderDH;
-	private final float nearPlane, farPlane;
 
 	public ShadowRenderer(ProgramSource shadow, PackDirectives directives, ShadowRenderTargets shadowRenderTargets, ShadowCompositeRenderer compositeRenderer) {
 
 		this.profiler = Minecraft.getMinecraft().profiler;
 		activeShadowAngle = Float.NaN;
 
-		final PackShadowDirectives shadowDirectives = directives.getShadowDirectives();
-		this.nearPlane = shadowDirectives.getNearPlane();
-		this.farPlane = shadowDirectives.getFarPlane();
-
+		this.shadowDirectives = directives.getShadowDirectives();
 		this.halfPlaneLength = shadowDirectives.getDistance();
 		this.voxelDistance = shadowDirectives.getVoxelDistance();
 		this.renderDistanceMultiplier = shadowDirectives.getDistanceRenderMul();
@@ -197,7 +193,6 @@ public class ShadowRenderer {
 		this.terrainFrustumHolder = new FrustumHolder();
 		this.entityFrustumHolder = new FrustumHolder();
 
-		this.fov = shadowDirectives.getFov();
 		this.targets = shadowRenderTargets;
 
 		if (shadow != null) {
@@ -212,7 +207,7 @@ public class ShadowRenderer {
 		this.sunPathRotation = directives.getSunPathRotation();
 		this.celestialUniforms = new CelestialUniforms(this.sunPathRotation);
 
-		configureSamplingSettings(shadowDirectives);
+		configureSamplingSettings();
 	}
 
 	public void setUsesImages(boolean usesImages) {
@@ -285,7 +280,7 @@ public class ShadowRenderer {
 		return shadowAngle;
 	}
 
-	private void configureSamplingSettings(PackShadowDirectives shadowDirectives) {
+	private void configureSamplingSettings() {
 		final ImmutableList<PackShadowDirectives.DepthSamplingSettings> depthSamplingSettings =
 			shadowDirectives.getDepthSamplingSettings();
 
@@ -1027,14 +1022,7 @@ public class ShadowRenderer {
 			final MatrixStack modelView = getShadowModelView(activeShadowAngle);
 			MODELVIEW.set(modelView.peek().getModel());
 
-			final Matrix4f shadowProjection;
-			if (this.fov != null) {
-				shadowProjection = ShadowMatrices.createPerspectiveMatrix(this.fov);
-			} else {
-				shadowProjection = ShadowMatrices.createOrthoMatrix(halfPlaneLength, nearPlane < 0 ? -DHCompat.getRenderDistance() : nearPlane, farPlane < 0 ? DHCompat.getRenderDistance() : farPlane);
-			}
-
-			PROJECTION.set(shadowProjection);
+			PROJECTION.set(ShadowMatrices.createProjection(shadowDirectives, DHCompat::getRenderDistance));
 			final boolean rendersBlockEntities = shouldRenderBlockEntities || shouldRenderLightBlockEntities;
 			InternalShadowRenderingState.begin(MODELVIEW, PROJECTION, shouldRenderEntities, shouldRenderPlayer, rendersBlockEntities);
 			IrisGlDebug.logShadowPassState(
@@ -1340,7 +1328,8 @@ public class ShadowRenderer {
 	}
 
 	private String getProjectionInfo() {
-		return "Near: " + nearPlane + " Far: " + farPlane + " distance " + halfPlaneLength;
+		if (shadowDirectives.getFov() != null) return "FOV: " + shadowDirectives.getFov();
+		return "Near: " + shadowDirectives.getNearPlane() + " Far: " + shadowDirectives.getFarPlane() + " distance " + halfPlaneLength;
 	}
 
 	private String getEntitiesDebugString() {
