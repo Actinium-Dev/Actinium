@@ -1,23 +1,38 @@
 package net.coderbot.iris.uniforms;
 
+import it.unimi.dsi.fastutil.ints.Int2IntMaps;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
 import kroppeb.stareval.function.FunctionReturn;
+import net.coderbot.iris.block_rendering.BlockRenderingSettings;
+import net.coderbot.iris.block_rendering.NbtConditionalIdMap;
+import net.coderbot.iris.shaderpack.materialmap.PropertiesTokenizer;
 import net.coderbot.iris.uniforms.custom.CustomUniformFixedInputUniformsHolder;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
+import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.multiplayer.PlayerControllerMP;
+import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.client.settings.GameSettings;
 import net.minecraft.entity.EntityLivingBase;
+import net.minecraft.init.Blocks;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.launchwrapper.Launch;
+import net.minecraft.tileentity.TileEntityFurnace;
+import net.minecraft.util.EnumFacing;
 import net.minecraft.util.EnumHandSide;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.RayTraceResult;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.border.WorldBorder;
+import org.joml.Vector3d;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockMakers;
 
 import java.util.HashMap;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -100,6 +115,88 @@ class PlayerUniformsTest {
         } finally {
             CapturedRenderingState.INSTANCE.setTickDelta(previousDelta);
         }
+    }
+
+    @Test
+    void selectedBlockPositionUsesTheCameraAndRespectsOutlineVisibility() {
+        var pos = new BlockPos(20_000_000, 64, -20_000_000);
+        var client = selecting(pos);
+        var builder = new CustomUniformFixedInputUniformsHolder.Builder();
+        IrisExclusiveUniforms.addPlayerUniforms(builder, client);
+        var uniforms = builder.build();
+        var camera = CameraUniforms.getUnshiftedCameraPosition();
+        var previous = new Vector3d(camera);
+        var state = CapturedRenderingState.INSTANCE;
+        boolean visible = state.isBlockOutlineVisible();
+        try {
+            state.setBlockOutlineVisible(true);
+            camera.set(20_000_000.25, 66.0, -20_000_000.75);
+            assertEquals(new Vector3f(0.25f, -1.5f, 1.25f), read(uniforms, "currentSelectedBlockPos").objectReturn);
+            camera.add(1, 0, 0);
+            assertEquals(new Vector3f(-0.75f, -1.5f, 1.25f), read(uniforms, "currentSelectedBlockPos").objectReturn);
+
+            state.setBlockOutlineVisible(false);
+            assertEquals(new Vector3f(-256f), read(uniforms, "currentSelectedBlockPos").objectReturn);
+            assertEquals(0, read(uniforms, "currentSelectedBlockId").intReturn);
+            state.setBlockOutlineVisible(true);
+            client.objectMouseOver = new RayTraceResult(RayTraceResult.Type.MISS, Vec3d.ZERO, EnumFacing.UP, pos);
+            assertEquals(new Vector3f(-256f), read(uniforms, "currentSelectedBlockPos").objectReturn);
+            assertEquals(0, read(uniforms, "currentSelectedBlockId").intReturn);
+        } finally {
+            camera.set(previous);
+            state.setBlockOutlineVisible(visible);
+        }
+    }
+
+    @Test
+    void selectedBlockIdUsesTerrainMaterialsAndTileEntityConditions() {
+        var pos = new BlockPos(32, 64, 64);
+        var client = selecting(pos);
+        var border = new WorldBorder();
+        when(client.world.getWorldBorder()).thenReturn(border);
+        when(client.world.getBlockState(pos)).thenReturn(Blocks.FURNACE.getStateFromMeta(2));
+        var furnace = new TileEntityFurnace();
+        furnace.setPos(pos);
+        furnace.setCustomInventoryName("Kiln");
+        when(client.world.getTileEntity(pos)).thenReturn(furnace);
+        var builder = new CustomUniformFixedInputUniformsHolder.Builder();
+        IrisExclusiveUniforms.addPlayerUniforms(builder, client);
+        var uniforms = builder.build();
+        var settings = BlockRenderingSettings.INSTANCE;
+        var previousMatches = settings.getBlockMetaMatches();
+        var previousNbt = settings.getBlockNbtMap();
+        boolean reload = settings.isReloadRequired();
+        var state = CapturedRenderingState.INSTANCE;
+        boolean visible = state.isBlockOutlineVisible();
+        try {
+            state.setBlockOutlineVisible(true);
+            settings.setBlockMetaMatches(Reference2ObjectMaps.singleton(Blocks.FURNACE, Int2IntMaps.singleton(2, 41)));
+            settings.setBlockNbtMap(null);
+            assertEquals(41, read(uniforms, "currentSelectedBlockId").intReturn);
+            var rules = new NbtConditionalIdMap<Block>();
+            rules.addCondition(Blocks.FURNACE, Map.of("CustomName", new PropertiesTokenizer.NbtValue("Kiln", true)), 42);
+            settings.setBlockNbtMap(rules);
+            assertEquals(42, read(uniforms, "currentSelectedBlockId").intReturn);
+
+            when(client.world.getBlockState(pos)).thenReturn(Blocks.AIR.getDefaultState());
+            assertEquals(0, read(uniforms, "currentSelectedBlockId").intReturn);
+            when(client.world.getBlockState(pos)).thenReturn(Blocks.STONE.getDefaultState());
+            assertEquals(-1, read(uniforms, "currentSelectedBlockId").intReturn);
+            border.setTransition(16);
+            assertEquals(0, read(uniforms, "currentSelectedBlockId").intReturn);
+        } finally {
+            state.setBlockOutlineVisible(visible);
+            settings.setBlockMetaMatches(previousMatches);
+            settings.setBlockNbtMap(previousNbt);
+            if (!reload) settings.clearReloadRequired();
+        }
+    }
+
+    private static Minecraft selecting(BlockPos pos) {
+        var client = survivalClient();
+        client.world = mock(WorldClient.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        client.objectMouseOver = new RayTraceResult(new Vec3d(pos), EnumFacing.UP, pos);
+        return client;
     }
 
     private static Minecraft survivalClient() {

@@ -101,6 +101,15 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         this.actinium$worldPass.render(this.mc, pass, partialTicks, () -> original.call(pass, partialTicks, finishTimeNano));
     }
 
+    @ModifyExpressionValue(method = "renderWorldPass(IFJ)V", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/renderer/EntityRenderer;isDrawBlockOutline()Z"))
+    private boolean actinium$captureBlockOutlineVisibility(boolean visible) {
+        if (Iris.enabled && !RenderWorldRecursionGuard.isNested()) {
+            CapturedRenderingState.INSTANCE.setBlockOutlineVisible(visible);
+        }
+        return visible;
+    }
+
     @WrapOperation(method = "renderWorldPass(IFJ)V", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/client/renderer/GlStateManager;viewport(IIII)V", ordinal = 0))
     private void actinium$bindWorldTargetBeforeClear(int x, int y, int width, int height, Operation<Void> original) {

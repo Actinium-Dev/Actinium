@@ -2,6 +2,8 @@ package net.coderbot.iris.uniforms;
 
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.gtnewhorizons.angelica.compat.mojang.GameModeUtil;
+import net.coderbot.iris.block_rendering.BlockMaterialMapping;
+import net.coderbot.iris.block_rendering.BlockRenderingSettings;
 import net.coderbot.iris.gl.uniform.UniformHolder;
 import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
 import net.minecraft.block.Block;
@@ -17,6 +19,7 @@ import net.minecraft.util.EnumHandSide;
 import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.RayTraceResult;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.DimensionType;
 import net.minecraft.world.World;
@@ -203,6 +206,15 @@ public class IrisExclusiveUniforms {
 		uniforms.uniform1f(UniformUpdateFrequency.PER_TICK, "maxPlayerAir",
 			() -> hasSurvivalStats(client) ? MAX_AIR : -1.0F);
 
+		uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "currentSelectedBlockId", () -> selectedBlockId(client));
+		Vector3f selected = new Vector3f();
+		uniforms.uniform3f(UniformUpdateFrequency.PER_FRAME, "currentSelectedBlockPos", () -> {
+			BlockPos pos = selectedBlock(client);
+			if (pos == null) return selected.set(-256.0f);
+			Vector3dc camera = CameraUniforms.getUnshiftedCameraPosition();
+			return selected.set(pos.getX() + 0.5 - camera.x(), pos.getY() + 0.5 - camera.y(), pos.getZ() + 0.5 - camera.z());
+		});
+
 		Vector3f look = new Vector3f();
 		uniforms.uniform3f(UniformUpdateFrequency.PER_FRAME, "playerLookVector", () -> {
 			if (!(client.getRenderViewEntity() instanceof EntityLivingBase camera)) return look.zero();
@@ -220,6 +232,34 @@ public class IrisExclusiveUniforms {
 
 	private static boolean hasSurvivalStats(Minecraft client) {
 		return client.player != null && client.playerController.gameIsSurvivalOrAdventure();
+	}
+
+	@Nullable
+	private static BlockPos selectedBlock(Minecraft client) {
+		RayTraceResult hit = client.objectMouseOver;
+		if (client.world == null || !CapturedRenderingState.INSTANCE.isBlockOutlineVisible()
+			|| hit == null || hit.typeOfHit != RayTraceResult.Type.BLOCK) {
+			return null;
+		}
+		return hit.getBlockPos();
+	}
+
+	private static int selectedBlockId(Minecraft client) {
+		BlockPos pos = selectedBlock(client);
+		if (pos == null) return 0;
+		WorldClient world = client.world;
+		IBlockState state = world.getBlockState(pos);
+		Block block = state.getBlock();
+		if (block.isAir(state, world, pos) || !world.getWorldBorder().contains(pos)) return 0;
+
+		BlockRenderingSettings settings = BlockRenderingSettings.INSTANCE;
+		int metadata = block.getMetaFromState(state);
+		var nbtMap = settings.getBlockNbtMap();
+		if (nbtMap != null && nbtMap.hasConditions(block) && block.hasTileEntity(state)) {
+			int id = settings.resolveBlockNbtId(block, metadata, world.getTileEntity(pos));
+			if (id != -1) return id;
+		}
+		return settings.getBlockStateId(block, BlockMaterialMapping.resolveShaderMetadata(state, pos, world, metadata));
 	}
 
 	private static float getMaxHealth() {

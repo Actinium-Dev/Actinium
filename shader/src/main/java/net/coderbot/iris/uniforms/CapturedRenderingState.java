@@ -167,6 +167,11 @@ public class CapturedRenderingState {
 	@Setter
     @Getter
     private float tickDelta;
+
+	@Getter
+	@Setter
+	private boolean blockOutlineVisible;
+
 	@Getter
     private int currentRenderedBlockEntity;
 	private final MultiListenerNotifier blockEntityIdListener = new MultiListenerNotifier();
