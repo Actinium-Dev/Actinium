@@ -21,6 +21,7 @@ import kroppeb.stareval.function.Type;
 import kroppeb.stareval.parser.Parser;
 import kroppeb.stareval.resolver.ExpressionResolver;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.gl.program.ProgramUniforms;
 import net.coderbot.iris.gl.uniform.LocationalUniformHolder;
 import net.coderbot.iris.gl.uniform.UniformHolder;
 import net.coderbot.iris.parsing.IrisFunctions;
@@ -233,28 +234,42 @@ public class CustomUniforms implements FunctionContext {
 		this.variablesExpressions.put(name, expression);
 	}
 
-	public void assignTo(LocationalUniformHolder targetHolder) {
-		Object2IntMap<CachedUniform> locations = new Object2IntOpenHashMap<>();
+    public void assignTo(LocationalUniformHolder targetHolder) {
+        register(targetHolder, collectLocations(targetHolder));
+    }
+
+    /** A failed terrain link must not retain the builder or advance newly used smooth inputs. */
+    public ProgramUniforms buildForPass(ProgramUniforms.Builder builder, Object pass) {
+        var locations = collectLocations(builder);
+        var uniforms = builder.buildUniforms();
+        register(pass, locations);
+        return uniforms;
+    }
+
+    private Object2IntMap<CachedUniform> collectLocations(LocationalUniformHolder targetHolder) {
+        Object2IntMap<CachedUniform> locations = new Object2IntOpenHashMap<>();
         final var uniformOrderSize = this.uniformOrder.size();
         final Object[] uniformOrderArray = this.uniformOrder.elements();
         for (int uniformIndex = 0; uniformIndex < uniformOrderSize; uniformIndex++) {
             CachedUniform uniform = (CachedUniform) uniformOrderArray[uniformIndex];
-			try {
-				OptionalInt location = targetHolder.location(uniform.getName(), Type.convert(uniform.getType()));
-				if (location.isPresent()) {
-					locations.put(uniform, location.getAsInt());
-				}
-			} catch (Exception e) {
-				throw new RuntimeException(uniform.getName(), e);
-			}
-		}
+            try {
+                OptionalInt location = targetHolder.location(uniform.getName(), Type.convert(uniform.getType()));
+                if (location.isPresent()) locations.put(uniform, location.getAsInt());
+            } catch (Exception e) {
+                throw new RuntimeException(uniform.getName(), e);
+            }
+        }
+        return locations;
+    }
+
+    private void register(Object pass, Object2IntMap<CachedUniform> locations) {
         if (active != null && !active.containsAll(locations.keySet())) {
             var used = new ObjectOpenHashSet<>(active);
             used.addAll(locations.keySet());
             selectInputs(used);
         }
-		this.locationMap.put(targetHolder, new ProgramBindings(locations));
-	}
+        locationMap.put(pass, new ProgramBindings(locations));
+    }
 
 	public void mapholderToPass(LocationalUniformHolder holder, Object pass) {
 		locationMap.put(pass, locationMap.remove(holder));

@@ -66,13 +66,11 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
     private final ChunkFadeUniform chunkFade;
     private long fadeDurationNanos;
 
-    // Iris program state
     private final ProgramUniforms irisProgramUniforms;
     private final ProgramSamplers irisProgramSamplers;
     private final ProgramImages irisProgramImages;
     private final CustomUniforms customUniforms;
 
-    // Rendering state
     @Nullable
     private final AlphaTestOverride alphaTestOverride;
     private final float alphaReference;
@@ -85,7 +83,6 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
     private boolean previousDepthMaskEnabled;
     private int previousDepthFunc;
 
-    // Stored matrices for inverse and normal matrix computation
     private final Matrix4f projectionMatrixInverse = new Matrix4f();
     private final Matrix4f modelViewMatrixInverse = new Matrix4f();
     private final Matrix3f normalMatrix = new Matrix3f();
@@ -114,8 +111,7 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
         var linked = builder.getLinkedUniforms();
         this.irisProgramSamplers = shadowPass ? pipeline.initShadowSamplers(linked) : pipeline.initTerrainSamplers(linked);
         this.irisProgramImages = shadowPass ? pipeline.initShadowImages(linked) : pipeline.initTerrainImages(linked);
-        this.irisProgramUniforms = builder.buildUniforms();
-        customUniforms.mapholderToPass(builder, this);
+        this.irisProgramUniforms = customUniforms.buildForPass(builder, this);
     }
 
     void deleteUniformBindings() {
@@ -189,12 +185,8 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
     }
 
     public static boolean shouldWriteDepth(TerrainRenderPass pass, boolean shadowPass) {
-        // The main translucent pass must never write depth: under shaders, block entities render
-        // after translucent terrain, so glass windows (EnderIO fluid tanks, issue #58) writing
-        // depth would occlude the TESR fluid behind them. The pass's writesDepth flag carries the
-        // shaderless (fixed-function) policy, where vanilla keeps the mask on and TESRs draw first;
-        // the Iris path therefore applies the per-semantic override itself instead of deferring to
-        // the flag. Water keeps writing depth so stacked water sorts correctly (#79).
+        // With shaders, block entities draw after glass, so glass depth would hide tank contents (#58).
+        // Water needs depth writes to sort stacked surfaces (#79).
         return shadowPass || (pass.writesDepth() && pass.semantic() != TerrainRenderPass.Semantic.TRANSLUCENT);
     }
 
@@ -292,7 +284,7 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
 
     @Override
     public void setTextureSlot(ChunkShaderTextureSlot slot, int val) {
-        // No-op - Iris manages texture state internally
+        // Iris binds terrain textures in setupState.
     }
 
     private void bindFramebuffer(TerrainRenderPass pass) {
@@ -310,7 +302,7 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
         }
     }
 
-    @org.jetbrains.annotations.Nullable
+    @Nullable
     private CeleritasTerrainPipeline getCeleritasTerrainPipeline() {
         final WorldRenderingPipeline pipeline = Iris.getPipelineManager().getPipelineNullable();
         return pipeline != null ? pipeline.getCeleritasTerrainPipeline() : null;

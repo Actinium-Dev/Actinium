@@ -188,10 +188,7 @@ public class CeleritasTerrainPipeline {
 
     public ProgramUniforms.Builder initUniforms(int programId) {
         final ProgramUniforms.Builder uniforms = ProgramUniforms.builder("<celeritas shaders>", programId);
-
         CommonUniforms.addDynamicUniforms(uniforms, FogMode.PER_VERTEX);
-        customUniforms.assignTo(uniforms);
-
         BuiltinReplacementUniforms.addBuiltinReplacementUniforms(uniforms);
         return uniforms;
     }
