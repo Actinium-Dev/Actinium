@@ -4,6 +4,7 @@ import com.google.common.collect.ImmutableList;
 import it.unimi.dsi.fastutil.ints.Int2BooleanMaps;
 import it.unimi.dsi.fastutil.ints.IntSets;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
+import net.coderbot.iris.features.FeatureFlags;
 import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.gl.texture.TextureWrapper;
 import net.coderbot.iris.pipeline.PatchedShaderPrinter;
@@ -43,6 +44,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -162,6 +164,47 @@ class CompositeStagesGLTest extends GLStateManagerIntegrationFixture.WithDisplay
         GLSMTextures.glGetTexImage(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
         assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
         return Byte.toUnsignedInt(pixels.get(0));
+    }
+
+    @Test
+    void clearingSparseShadowTargetsLeavesUnusedTexturesUnallocated() {
+        var pipeline = mock(WorldRenderingPipeline.class, withSettings().mockMaker(MockMakers.PROXY));
+        when(pipeline.hasFeature(FeatureFlags.HIGHER_SHADOWCOLOR)).thenReturn(true);
+        var settings = programs(Map.of("/final.fsh", """
+            #version 120
+            const bool shadowcolor0Clear = false;
+            const vec4 shadowcolor3ClearColor = vec4(0.2, 0.0, 0.0, 1.0);
+            const vec4 shadowcolor7ClearColor = vec4(0.4, 0.0, 0.0, 1.0);
+            void main() { gl_FragColor = vec4(1.0); }
+            """), ShaderProperties.empty()).getPackDirectives().getShadowDirectives();
+        targets = new ShadowRenderTargets(pipeline, SIZE, settings);
+        targets.createIfEmpty(7);
+        targets.clearColorBuffers();
+        int initialClear = GLSMFramebuffer.getDrawFramebuffer();
+        assertEquals(102, red(7));
+        for (int i = 1; i < 7; i++) assertNull(targets.get(i));
+
+        targets.createFramebufferWritingToMain(new int[]{0, 7}).bind();
+        GLSMBlend.glClearColor(0.6f, 0, 0, 1);
+        GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT);
+        int original = GLSMFramebuffer.getDrawFramebuffer();
+        targets.createIfEmpty(3);
+        assertEquals(original, GLSMFramebuffer.getDrawFramebuffer());
+        assertEquals(51, red(3));
+        targets.flip(3);
+        assertEquals(51, red(3));
+        targets.clearColorBuffers();
+        assertFalse(GL30.glIsFramebuffer(initialClear));
+        int frameClear = GLSMFramebuffer.getDrawFramebuffer();
+        assertEquals(153, red(0));
+        assertEquals(102, red(7));
+        targets.createFramebufferWritingToAlt(new int[]{3}).bind();
+        GLSMBlend.glClearColor(0.8f, 0, 0, 1);
+        GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT);
+        targets.clearColorBuffers();
+        assertEquals(frameClear, GLSMFramebuffer.getDrawFramebuffer());
+        assertEquals(51, red(3));
+        assertEquals(153, red(0));
     }
 
     @Test

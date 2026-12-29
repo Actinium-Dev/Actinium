@@ -1,24 +1,30 @@
 package net.coderbot.iris.shadows;
 
+import com.google.common.collect.ImmutableList;
 import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import com.gtnewhorizons.angelica.glsm.DeferredTextureBinding;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntList;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.ints.IntSets;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.coderbot.iris.Iris;
 import net.coderbot.iris.features.FeatureFlags;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.texture.DepthBufferFormat;
 import net.coderbot.iris.gl.texture.DepthCopyStrategy;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
+import net.coderbot.iris.pipeline.ClearPass;
+import net.coderbot.iris.pipeline.ClearPassCreator;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.rendertarget.DepthTexture;
 import net.coderbot.iris.rendertarget.RenderTarget;
 import net.coderbot.iris.shaderpack.PackShadowDirectives;
+import org.joml.Vector4f;
 import org.lwjgl.opengl.GL11;
 
 
@@ -34,7 +40,11 @@ public class ShadowRenderTargets {
     private final ObjectArrayList<GlFramebuffer> ownedFramebuffers;
 	private final int resolution;
 
-	private boolean fullClearRequired;
+	private final Vector4f defaultClearColor = new Vector4f(1.0F);
+	private ImmutableList<ClearPass> clearPasses = ImmutableList.of();
+	private int allocatedCount;
+	private boolean clearPassesDirty;
+	private boolean fullClearRequired = true;
 	private boolean translucentDepthDirty;
 	private final InternalTextureFormat[] formats;
 	private final IntList buffersToBeCleared;
@@ -53,8 +63,6 @@ public class ShadowRenderTargets {
 		this.noTranslucents = new DepthTexture(resolution, resolution, DepthBufferFormat.DEPTH);
 
         this.ownedFramebuffers = new ObjectArrayList<>();
-
-		fullClearRequired = true;
 
 		createIfEmpty(0);
 		if (RenderSystem.isGLES()) {
@@ -87,14 +95,15 @@ public class ShadowRenderTargets {
 			if (RenderSystem.isGLES()) format = format.getColorRenderableFallback();
 			target.setInternalFormat(format).setPixelFormat(format.getPixelFormat());
 		}
-		targets[index] = target.build();
+		targets[index] = fullClearRequired ? target.build() : target.buildCleared(settings.getClearColor());
 		formats[index] = targets[index].getInternalFormat();
 
 		if (settings.getClear()) {
 			buffersToBeCleared.add(index);
 		}
 
-		fullClearRequired = true;
+		allocatedCount++;
+		clearPassesDirty = true;
 	}
 
 	public void createIfEmpty(int index) {
@@ -136,7 +145,6 @@ public class ShadowRenderTargets {
 		}
 	}
 
-	// TODO: Actually flip. This is required for shadow composites!
 	public void flip(int target) {
 		flipped[target] = !flipped[target];
 	}
@@ -202,7 +210,24 @@ public class ShadowRenderTargets {
 		return fullClearRequired;
 	}
 
-	public void onFullClear() {
+	public void clearColorBuffers() {
+		if (clearPassesDirty) {
+			var nextPasses = ClearPassCreator.createShadowClearPasses(this, fullClearRequired, shadowDirectives);
+			for (ClearPass pass : clearPasses) {
+				GlFramebuffer framebuffer = pass.getFramebuffer();
+				ownedFramebuffers.remove(framebuffer);
+				framebuffer.destroy();
+			}
+			clearPasses = nextPasses;
+			if (GLSMPerfDebug.isEnabled()) {
+				Iris.logger.info("[IrisShadowTargets] resolution={} allocated={}/{} textures={} level0Texels={} full={} clearPasses={}",
+					resolution, allocatedCount, targets.length, 2 * allocatedCount, 2L * allocatedCount * resolution * resolution,
+					fullClearRequired, clearPasses.size());
+			}
+		}
+		for (ClearPass pass : clearPasses) pass.execute(defaultClearColor);
+		// Persistent attachments only participate in the initial clear.
+		clearPassesDirty = fullClearRequired && buffersToBeCleared.size() != allocatedCount;
 		fullClearRequired = false;
 	}
 
@@ -302,7 +327,6 @@ public class ShadowRenderTargets {
 			actualDrawBuffers[i] = i;
 
 			if (drawBuffers[i] >= getRenderTargetCount()) {
-				// TODO: This causes resource leaks, also we should really verify this in the shaderpack parser...
 				throw new IllegalStateException("Render target with index " + drawBuffers[i] + " is not supported, only "
 					+ getRenderTargetCount() + " render targets are supported.");
 			}

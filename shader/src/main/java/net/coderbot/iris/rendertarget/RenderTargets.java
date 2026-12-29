@@ -3,11 +3,7 @@ package net.coderbot.iris.rendertarget;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import com.gtnewhorizons.angelica.glsm.GLDebug;
-import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
-import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
-import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
@@ -28,7 +24,6 @@ import net.coderbot.iris.shaderpack.PackRenderTargetDirectives;
 import net.minecraft.client.shader.Framebuffer;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector2i;
-import org.joml.Vector4f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 
@@ -174,16 +169,8 @@ public class RenderTargets {
         } else {
             builder.setInternalFormat(format).setPixelFormat(format.getPixelFormat());
         }
-        var target = builder.build();
         var directives = settings.get(index);
-        if (!fullClearRequired) {
-            try {
-                initializeLateTarget(target, directives.getClearColor(index));
-            } catch (RuntimeException | Error failure) {
-                target.destroy();
-                throw failure;
-            }
-        }
+        var target = fullClearRequired ? builder.build() : builder.buildCleared(directives.getClearColor(index));
         targets[index] = target;
         allocatedCount++;
         if (format != directives.getInternalFormat()) {
@@ -193,35 +180,6 @@ public class RenderTargets {
             Iris.logger.info("[IrisRenderTargets] colortex{} format={} size={}x{} late={}", index, format, size.x, size.y, !fullClearRequired);
         }
         return target;
-    }
-
-    // Terrain programs can link after setup has already seeded persistent history.
-    private static void initializeLateTarget(RenderTarget target, @Nullable Vector4f color) {
-        int draw = GLSMFramebuffer.getDrawFramebuffer();
-        int read = GLSMFramebuffer.getReadFramebuffer();
-        GlFramebuffer framebuffer = new GlFramebuffer();
-        GLSMAttribStack.glPushAttrib(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_SCISSOR_BIT);
-        try {
-            framebuffer.addColorAttachment(0, target.getMainTexture());
-            framebuffer.addColorAttachment(1, target.getAltTexture());
-            framebuffer.drawBuffers(new int[]{0, 1});
-            framebuffer.bind();
-            GLSMRasterizer.disableScissorTest();
-            GLSMBlend.glColorMask(true, true, true, true);
-            int type = target.getInternalFormat().getClearType();
-            int[] types = type == GL11.GL_FLOAT ? null : new int[]{type, type};
-            if (color == null) {
-                var fog = GLStateManager.getFogColor();
-                GLSMFramebuffer.clearColorBuffers(types, (float) fog.x, (float) fog.y, (float) fog.z, 1.0F);
-            } else {
-                GLSMFramebuffer.clearColorBuffers(types, color.x, color.y, color.z, color.w);
-            }
-        } finally {
-            GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, draw);
-            GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
-            GLSMAttribStack.glPopAttrib();
-            framebuffer.destroy();
-        }
     }
 
     public void logAllocation(int fullClearPasses, int frameClearPasses) {

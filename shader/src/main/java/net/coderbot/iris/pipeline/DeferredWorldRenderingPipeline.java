@@ -191,8 +191,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	private ImmutableList<ClearPass> clearPassesFull = ImmutableList.of();
 	private ImmutableList<ClearPass> clearPasses = ImmutableList.of();
 	private int clearTargetCount;
-	private ImmutableList<ClearPass> shadowClearPasses;
-	private ImmutableList<ClearPass> shadowClearPassesFull;
 
 	private final ComputeProgram[] setup;
 	private final CompositeRenderer beginRenderer;
@@ -589,9 +587,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         }
 
         if (shadowRenderTargets != null) {
-            this.shadowClearPasses = ClearPassCreator.createShadowClearPasses(shadowRenderTargets, false, shadowDirectives);
-            this.shadowClearPassesFull = ClearPassCreator.createShadowClearPasses(shadowRenderTargets, true, shadowDirectives);
-
             this.shadowCompositeRenderer = new ShadowCompositeRenderer(this, programs.getPackDirectives(),
                 programs.getShadowComposite(), programs.getShadowCompCompute(), this.shadowRenderTargets,
                 renderTargets, this::getFlippedDuringShadow,
@@ -620,8 +615,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 shadowRenderer = null;
             }
         } else {
-            this.shadowClearPasses = ImmutableList.of();
-            this.shadowClearPassesFull = ImmutableList.of();
             this.shadowCompositeRenderer = null;
             this.shadowRenderer = null;
         }
@@ -2313,22 +2306,14 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     }
 
     private void prepareShadowTargets() {
-        final Vector4f emptyClearColor = new Vector4f(1.0F);
         if (packDirectives.getShadowDirectives().isShadowEnabled() == OptionalBoolean.FALSE) {
-            if (shadowRenderTargets.isFullClearRequired()) {
-                shadowRenderTargets.onFullClear();
-                for (ClearPass clearPass : shadowClearPassesFull) {
-                    clearPass.execute(emptyClearColor);
-                }
-            }
+            if (!shadowRenderTargets.isFullClearRequired()) return;
         } else {
             shadowRenderTargets.getDepthSourceFb().bind();
             GLSMFramebuffer.glClear(GL11.GL_DEPTH_BUFFER_BIT);
             if (Minecraft.IS_RUNNING_ON_MAC) {
                 GLSMQueries.glGetError();
             }
-
-            ImmutableList<ClearPass> passes;
 
             for (ComputeProgram computeProgram : shadowComputes) {
                 if (computeProgram != null) {
@@ -2337,18 +2322,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                     computeProgram.dispatch(shadowMapResolution, shadowMapResolution);
                 }
             }
-
-            if (shadowRenderTargets.isFullClearRequired()) {
-                passes = shadowClearPassesFull;
-                shadowRenderTargets.onFullClear();
-            } else {
-                passes = shadowClearPasses;
-            }
-
-            for (ClearPass clearPass : passes) {
-                clearPass.execute(emptyClearColor);
-            }
         }
+        shadowRenderTargets.clearColorBuffers();
     }
 
     public int getWhitePixelTextureId() {

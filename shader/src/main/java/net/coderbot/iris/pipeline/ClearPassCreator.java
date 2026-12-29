@@ -71,7 +71,8 @@ public class ClearPassCreator {
 		final int maxDrawBuffers = GLSMQueries.glGetInteger(GL20.GL_MAX_DRAW_BUFFERS);
         Map<Vector4f, IntList> clearByColor = new Object2ObjectOpenHashMap<>();
 
-		for (int i = 0; i < Math.min(renderTargetDirectives.getColorSamplingSettings().size(), renderTargets.getNumColorTextures()); i++) {
+		for (int i = 0; i < renderTargets.getRenderTargetCount(); i++) {
+			if (renderTargets.get(i) == null) continue;
 			PackShadowDirectives.SamplingSettings settings = renderTargetDirectives.getColorSamplingSettings().get(i);
 
 			if (fullClear || settings.getClear()) {
@@ -93,7 +94,7 @@ public class ClearPassCreator {
 					startIndex++;
 				}
 
-				int[] types = clearTypes(clearBuffers, renderTargets::getOrCreate);
+				int[] types = clearTypes(clearBuffers, renderTargets::get);
 				clearPasses.add(new ClearPass(clearColor, renderTargets::getResolution, renderTargets::getResolution,
 					renderTargets.createFramebufferWritingToAlt(clearBuffers), types));
 

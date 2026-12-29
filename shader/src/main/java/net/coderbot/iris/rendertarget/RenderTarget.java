@@ -4,16 +4,24 @@ import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack.*;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack;
 import com.gtnewhorizons.angelica.glsm.DeferredTextureBinding;
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
+import com.gtnewhorizons.angelica.glsm.GLSMBlend;
+import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
+import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import lombok.Getter;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.gl.texture.PixelFormat;
 import net.coderbot.iris.gl.texture.PixelType;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Vector2i;
+import org.joml.Vector4f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL30;
 
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
@@ -126,6 +134,34 @@ public class RenderTarget {
 		return altTexture;
 	}
 
+    private void clearBoth(@Nullable Vector4f color) {
+        int draw = GLSMFramebuffer.getDrawFramebuffer();
+        int read = GLSMFramebuffer.getReadFramebuffer();
+        GlFramebuffer framebuffer = new GlFramebuffer();
+        GLSMAttribStack.glPushAttrib(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_SCISSOR_BIT);
+        try {
+            framebuffer.addColorAttachment(0, getMainTexture());
+            framebuffer.addColorAttachment(1, getAltTexture());
+            framebuffer.drawBuffers(new int[]{0, 1});
+            framebuffer.bind();
+            GLSMRasterizer.disableScissorTest();
+            GLSMBlend.glColorMask(true, true, true, true);
+            int type = getInternalFormat().getClearType();
+            int[] types = type == GL11.GL_FLOAT ? null : new int[]{type, type};
+            if (color == null) {
+                var fog = GLStateManager.getFogColor();
+                GLSMFramebuffer.clearColorBuffers(types, (float) fog.x, (float) fog.y, (float) fog.z, 1.0F);
+            } else {
+                GLSMFramebuffer.clearColorBuffers(types, color.x, color.y, color.z, color.w);
+            }
+        } finally {
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, draw);
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
+            GLSMAttribStack.glPopAttrib();
+            framebuffer.destroy();
+        }
+    }
+
 	public void destroy() {
 		requireValid();
 		isValid = false;
@@ -198,6 +234,18 @@ public class RenderTarget {
 			this.nearestFiltering = nearestFiltering;
 			return this;
 		}
+
+        // Programs linked mid-frame need initialized textures without resetting other targets' history.
+        public RenderTarget buildCleared(@Nullable Vector4f color) {
+            var target = build();
+            try {
+                target.clearBoth(color);
+                return target;
+            } catch (RuntimeException | Error failure) {
+                target.destroy();
+                throw failure;
+            }
+        }
 
 		public RenderTarget build() {
 			return new RenderTarget(this);
