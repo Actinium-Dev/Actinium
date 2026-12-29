@@ -117,7 +117,6 @@ import net.coderbot.iris.shaderpack.ProgramSource;
 import net.coderbot.iris.shaderpack.loading.ProgramGroup;
 import net.coderbot.iris.shaderpack.loading.ProgramId;
 import net.coderbot.iris.shaderpack.materialmap.NamespacedId;
-import net.coderbot.iris.shaderpack.option.RealtimeSettings;
 import net.coderbot.iris.shaderpack.option.values.OptionValues;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
 import net.coderbot.iris.shadows.ShadowCompositeRenderer;
@@ -728,8 +727,10 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             compileVariants();
             if (setup.length != 0) {
                 rebuildClearPasses();
-                clearRenderTargets(renderTargets, clearPassesFull, clearPasses, new Vector4f(1.0F),
-                    () -> runSetupPrograms(realtimeSettings));
+                clearRenderTargets(renderTargets, clearPassesFull, clearPasses, new Vector4f(1.0F), () -> {
+                    customUniforms.initializeSetupInputs(Arrays.asList(setup), realtimeSettings);
+                    runSetupPrograms();
+                });
             }
             customUniforms.optimise(realtimeSettings);
         } catch (RuntimeException | Error failure) {
@@ -2291,13 +2292,10 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         }
 	}
 
-    private void runSetupPrograms(RealtimeSettings settings) {
+    private void runSetupPrograms() {
         if (setup.length == 0) return;
         try {
             for (ComputeProgram program : setup) {
-                if (!settings.isEmpty()) {
-                    customUniforms.initializeSetupInputs(program, settings);
-                }
                 program.use();
                 customUniforms.push(program);
                 program.dispatch(1, 1);
@@ -2363,8 +2361,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         final Vector3d fogColor3 = CapturedRenderingState.INSTANCE.getFogColor();
         // Sildur's Vibrant Shaders needs opaque fog to avoid pink reflections.
         final Vector4f fogColor = new Vector4f((float) fogColor3.x, (float) fogColor3.y, (float) fogColor3.z, 1.0F);
-        clearRenderTargets(renderTargets, clearPassesFull, clearPasses, fogColor,
-            () -> runSetupPrograms(RealtimeSettings.NONE));
+        clearRenderTargets(renderTargets, clearPassesFull, clearPasses, fogColor, this::runSetupPrograms);
     }
 
     static void prepareFrameInputs(@Nullable ShaderStorageBufferHolder buffers, GlImage[] imagesToClear,

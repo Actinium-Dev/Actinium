@@ -319,10 +319,15 @@ public class CustomUniforms implements FunctionContext {
         }
     }
 
-    /** Setup runs before the first frame and its output persists until the pipeline is rebuilt. */
     public void initializeSetupInputs(Object pass, RealtimeSettings settings) {
+        initializeSetupInputs(Collections.singleton(pass), settings);
+    }
+
+    /** Setup runs before the first frame. Shared inputs such as smooth() must advance once for the entire batch. */
+    public void initializeSetupInputs(Collection<?> passes, RealtimeSettings settings) {
         Set<CachedUniform> used = new ObjectOpenHashSet<>();
-        Collections.addAll(used, locationMap.get(pass).uniforms);
+        for (Object pass : passes) Collections.addAll(used, locationMap.get(pass).uniforms);
+        if (used.isEmpty()) return;
         includeDependencies(used);
         try {
             for (CachedUniform uniform : uniformOrder) {

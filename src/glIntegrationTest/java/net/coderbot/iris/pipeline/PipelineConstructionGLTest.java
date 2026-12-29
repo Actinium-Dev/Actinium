@@ -35,6 +35,8 @@ import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.program.RetainedPrograms;
 import net.coderbot.iris.gl.shader.ShaderCompileException;
 import net.coderbot.iris.gl.texture.DepthBufferFormat;
+import net.coderbot.iris.gl.uniform.UniformHolder;
+import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
 import net.coderbot.iris.rendertarget.DepthTexture;
 import net.coderbot.iris.rendertarget.IRenderTargetExt;
 import net.coderbot.iris.rendertarget.RenderTarget;
@@ -43,7 +45,11 @@ import net.coderbot.iris.rendertarget.WorldViewBridge;
 import net.coderbot.iris.shaderpack.ProgramSet;
 import net.coderbot.iris.shaderpack.ShaderPack;
 import net.coderbot.iris.shaderpack.materialmap.NamespacedId;
+import net.coderbot.iris.uniforms.CommonUniforms;
+import net.coderbot.iris.uniforms.SystemTimeUniforms;
+import net.coderbot.iris.uniforms.WorldTimeUniforms;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.client.settings.GameSettings;
 import net.minecraft.client.shader.Framebuffer;
 import net.minecraft.init.Blocks;
@@ -75,6 +81,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -87,6 +94,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -131,6 +139,119 @@ class PipelineConstructionGLTest extends GLStateManagerIntegrationFixture.WithDi
                 if (buffer != 0) buffers.add(buffer);
             }
         });
+    }
+
+    @Test
+    void setupReceivesCustomUniformsBeforeTheFirstFrame(@TempDir Path root) throws IOException {
+        Files.writeString(root.resolve("shaders.properties"), """
+            iris.features.required=SSBO
+            bufferObject.0=4096
+            shadow.enabled=false
+            uniform.float.setupGain=2.0 + 3.0
+            """);
+        Files.writeString(root.resolve("setup.csh"), """
+            #version 430
+            layout(local_size_x=1) in;
+            layout(std430, binding=0) buffer Result { float gain; };
+            uniform float setupGain;
+            void main() { gain = setupGain; }
+            """);
+        var pack = new ShaderPack(root, List.of()).getProgramSetForFolder(null);
+        withWorld(scene -> {
+            var pipeline = new DeferredWorldRenderingPipeline(pack);
+            try {
+                float gain = Float.intBitsToFloat(readCounter(buffers.firstInt()));
+                System.out.printf("[IrisSetup] initialGain=%s%n", gain);
+                assertEquals(5f, gain);
+            } finally {
+                pipeline.destroy();
+                RetainedPrograms.useConfiguration(null);
+            }
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void setupProgramsShareOnlyTheirDependenciesAndReuseTheResizeFrame(boolean realtime, @TempDir Path root) throws IOException {
+        if (realtime) Files.writeString(root.resolve("realtime.properties"), "GAIN=float\n");
+        Files.writeString(root.resolve("shaders.properties"), """
+            iris.features.required=SSBO
+            bufferObject.0=4096
+            shadow.enabled=false
+            sky=false
+            variable.float.smoothed=smooth(measurement, 1.0)
+            variable.float.adjusted=smoothed * %s
+            uniform.float.initial=adjusted + 1.0
+            uniform.float.next=adjusted * 3.0
+            """.formatted(realtime ? "GAIN" : "2.0"));
+        String source = """
+            #version 430
+            #define GAIN 2.0 // [1.0 2.0]
+            layout(local_size_x=1) in;
+            layout(std430, binding=0) buffer Result { float values[2]; };
+            uniform float %1$s;
+            void main() { values[%2$d] = %1$s; }
+            """;
+        Files.writeString(root.resolve("setup.csh"), source.formatted("initial", 0));
+        Files.writeString(root.resolve("setup1.csh"), source.formatted("next", 1));
+        Files.writeString(root.resolve("final.fsh"), """
+            #version 120
+            uniform float frameOnly;
+            void main() { gl_FragColor = vec4(frameOnly); }
+            """);
+        var pack = new ShaderPack(root, List.of());
+        var settings = pack.getShaderPackOptions().getRealtimeSettings();
+        assertEquals(realtime, settings.canApplyLive("GAIN", "1.0"));
+        withWorld(scene -> {
+            var samples = new AtomicInteger();
+            var frames = new AtomicInteger();
+            var timer = SystemTimeUniforms.TIMER;
+            timer.reset();
+            timer.beginFrame(0);
+            try (var inputs = mockStatic(CommonUniforms.class); var time = mockStatic(WorldTimeUniforms.class)) {
+                inputs.when(() -> CommonUniforms.addNonDynamicUniforms(any(), any(), any(), any())).thenAnswer(call -> {
+                    UniformHolder holder = call.getArgument(0);
+                    holder.uniform1f(UniformUpdateFrequency.PER_FRAME, "measurement", samples::incrementAndGet)
+                        .uniform1f(UniformUpdateFrequency.PER_FRAME, "frameOnly", frames::incrementAndGet);
+                    return null;
+                });
+                var pipeline = new DeferredWorldRenderingPipeline(pack.getProgramSetForFolder(null));
+                try {
+                    int buffer = buffers.firstInt();
+                    assertSetupValues(buffer, 3f, 6f);
+                    assertFalse(settings.canApplyLive("GAIN", "1.0"));
+                    assertEquals(1, samples.get());
+                    assertEquals(0, frames.get());
+                    Minecraft client = Minecraft.getMinecraft();
+                    client.world = mock(WorldClient.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+                    client.getFramebuffer().framebufferWidth = 1;
+                    timer.beginFrame(100_000_000L);
+                    pipeline.beginLevelRendering();
+                    assertSetupValues(buffer, 4f, 9f);
+                    assertEquals(2, samples.get());
+                    assertEquals(1, frames.get());
+                } finally {
+                    pipeline.abortLevelRendering();
+                    pipeline.destroy();
+                    RetainedPrograms.useConfiguration(null);
+                }
+            } finally {
+                timer.reset();
+            }
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        });
+    }
+
+    private static void assertSetupValues(int buffer, float first, float second) {
+        GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+        var result = BufferUtils.createFloatBuffer(2);
+        GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, buffer);
+        GL15.glGetBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, 0, result);
+        GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+        System.out.printf("[IrisSetup] initial=%s next=%s%n", result.get(0), result.get(1));
+        assertEquals(first, result.get(0), 1e-5f);
+        assertEquals(second, result.get(1), 1e-5f);
     }
 
     @ParameterizedTest
