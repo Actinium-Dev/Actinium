@@ -434,6 +434,15 @@ public class SDLGPURenderBackend extends RenderBackend {
         shaderManager.setUniformReleaseListener(this::releaseUniformStagingAllThreads);
         fenceTracker.setUnresolvedFenceFlush(this::midFrameFenceFlush);
         frameManager.setMainThread(GLStateManager.getMainThread());
+        if (device.isVulkan() && !hasWindow()) {
+            // Without a swapchain, SDL may defragment on any submit. Seeding a binding during
+            // a draw can move an attachment referenced by the still-recording render pass.
+            resourceManager.getOrCreateDummyVertexBuffer();
+            resourceManager.getOrCreateFallbackTexture();
+            resourceManager.getOrCreateFallbackStorageBuffer();
+            resourceManager.getOrCreateFallbackStorageTexture2D();
+            resourceManager.getOrCreateFallbackStorageTexture3D();
+        }
         if (GLSMConfig.sdlGpuPresenterThread) {
             presenter = new Presenter(frameManager, SDLHostHooks.windowExecutor(), Pump.INSTANCE, SDLHostHooks::isWindowThread);
             frameManager.setPresenter(presenter);
