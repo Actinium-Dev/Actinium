@@ -1,0 +1,250 @@
+package net.coderbot.iris.pipeline.transform;
+
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
+import net.coderbot.iris.gl.shader.GlShader;
+import net.coderbot.iris.gl.shader.ProgramCreator;
+import net.coderbot.iris.gl.shader.ShaderType;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
+
+import java.util.Map;
+import java.util.function.IntConsumer;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class CoreProfileGLTest extends GLStateManagerIntegrationFixture {
+    private static final String FRAGMENT = """
+        #version 330 core
+        in vec4 tint;
+        out vec4 outColor3, outColor0;
+        layout(location=2) out vec4 outColor1;
+        void main() { outColor0 = tint; outColor3 = tint.bgra; outColor1 = vec4(1.0); }
+        """;
+    private static final String TRIANGLE = """
+        vec2 corner = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+        gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
+        """;
+    private static int previous;
+
+    @BeforeAll
+    static void initialize() {
+        installDefaultGlsmConfig();
+        GLStateManager.bindDisplayContext(new Object(), context);
+        previous = TransformTestSupport.pinGlslVersion(330);
+    }
+
+    @AfterAll
+    static void restore() {
+        TransformTestSupport.restoreGlslVersion(previous);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"150", "330", "330 core"})
+    void bindsEntityColorLightAndMatricesWithoutCapturingLocalNames(String version) {
+        String vertex = """
+            #version %s
+            in vec4 vaColor;
+            in ivec2 vaUV1, vaUV2;
+            uniform mat4 modelViewMatrix, textureMatrix;
+            out vec4 tint;
+            float localWeight(float vaColor) { return vaColor; }
+            void main() {
+                %s
+                float factor = 0.0;
+                { float modelViewMatrix = 0.5; factor = modelViewMatrix; }
+                tint = vec4(vaColor.r, float(vaUV2.y) / 256.0 * float(vaUV1.y) / 10.0,
+                    modelViewMatrix[3].x + factor * localWeight(0.5) + textureMatrix[3].x, 1.0);
+            }
+            """.formatted(version, TRIANGLE);
+        withProgram(TransformPatcher.patchAttributes(vertex, null, FRAGMENT, TransformTestSupport.TEX_LM), program -> {
+            assertEquals(3, GL30.glGetFragDataLocation(program, "outColor3"));
+            assertEquals(2, GL30.glGetFragDataLocation(program, "outColor1"));
+            GL20.glVertexAttrib4f(1, 0.5f, 1, 1, 1);
+            GL20.glVertexAttrib2f(3, 64, 128);
+            GL20.glUniform4f(uniform(program, "iris_ColorModulator"), 0.5f, 1, 1, 1);
+            setTranslation(program, "iris_ModelViewMatrix", 0.375f);
+            setTranslation(program, "iris_TextureMatrix", 0.125f);
+            draw(64, 128, 191);
+        });
+    }
+
+    @Test
+    void templateAtlasRemapsCoordinatesBeforePackInitializersReadInstanceLight() {
+        String vertex = """
+            #version 330 core
+            layout(location=2) in vec2 vaUV0;
+            in ivec2 vaUV2;
+            out vec4 tint;
+            vec2 savedUv = vaUV0;
+            float readLight() { return float(vaUV2.y) / 256.0; }
+            vec3 saved = vec3(savedUv, readLight());
+            void main() {
+                %s
+                tint = vec4(saved, 1.0);
+            }
+            """.formatted(TRIANGLE);
+        var stages = TransformPatcher.patchAttributesInstanced(vertex, null, null, null, FRAGMENT,
+            TransformTestSupport.TEX_LM, Instancing.TEMPLATE_ATLAS);
+        withProgram(stages, program -> {
+            GL20.glVertexAttrib4f(attribute(program, "iris_TemplateTexCoord"), 0.5f, 0.25f, 0, 1);
+            GL20.glVertexAttrib4f(attribute(program, "iris_InstAtlasRect"), 0.125f, 0.375f, 0.25f, 0.5f);
+            GL20.glVertexAttrib2f(attribute(program, "iris_InstLightmap"), 64, 192);
+            draw(64, 128, 191);
+        });
+    }
+
+    @Test
+    void terrainCombinesSectionAndRegionOffsetsOnceAndDecodesPackedLight() {
+        String vertex = """
+            #version 330 core
+            in vec3 vaPosition, vaNormal;
+            in vec2 vaUV0;
+            in ivec2 vaUV2;
+            uniform vec3 chunkOffset;
+            out vec4 tint;
+            float regionX() { return vaPosition.x + chunkOffset.x; }
+            float savedX = regionX();
+            void main() {
+                %s
+                tint = vec4(savedX * vaUV0.x, float(vaUV2.y) / 64.0, vaNormal.z, 1.0);
+            }
+            """.formatted(TRIANGLE);
+        withProgram(TransformPatcher.patchCeleritasTerrain(vertex, null, FRAGMENT), program -> {
+            GL20.glVertexAttrib3f(attribute(program, "a_PosId"), 1, 2, 3);
+            GL20.glVertexAttrib2f(attribute(program, "a_TexCoord"), 0.25f, 0.75f);
+            GL20.glVertexAttrib3f(attribute(program, "iris_Normal"), 0, 0, 0.75f);
+            GL30.glVertexAttribI1ui(attribute(program, "a_LightCoord"), (32 << 24) | (16 << 16) | (32 << 8));
+            GL20.glUniform3f(uniform(program, "u_RegionOffset"), -16, 0, 0);
+            draw(64, 128, 191);
+        });
+    }
+
+    @Test
+    void projectsUnitQuadCoordinatesAndRecoversThemInTheFragmentShader() {
+        var stages = TransformPatcher.patchComposite("""
+            #version 330 core
+            in vec3 vaPosition;
+            in vec2 vaUV0;
+            uniform mat4 projectionMatrix, modelViewMatrix, textureMatrix;
+            out vec4 projected;
+            out vec2 uv;
+            void main() {
+                projected = projectionMatrix * modelViewMatrix * vec4(vaPosition, 1);
+                gl_Position = projected;
+                uv = (textureMatrix * vec4(vaUV0, 0, 1)).xy;
+            }
+            """, null, """
+            #version 330
+            in vec4 projected;
+            in vec2 uv;
+            uniform mat4 projectionMatrixInverse;
+            out vec4 outColor0;
+            void main() { outColor0 = vec4(uv, (projectionMatrixInverse * projected).x, 1); }
+            """);
+        withProgram(stages, program -> {
+            int buffer = GL15.glGenBuffers();
+            try {
+                GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, buffer);
+                GL15.glBufferData(GL15.GL_ARRAY_BUFFER, new float[]{0,0,0, 2,0,0, 0,2,0}, GL15.GL_STATIC_DRAW);
+                GL20.glVertexAttribPointer(0, 3, GL11.GL_FLOAT, false, 0, 0L);
+                GL20.glEnableVertexAttribArray(0);
+                GL20.glVertexAttrib2f(2, 0.25f, 0.75f);
+                draw(64, 191, Math.round(255f * (WINDOW_WIDTH / 2 + 0.5f) / WINDOW_WIDTH));
+            } finally {
+                GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+                GL15.glDeleteBuffers(buffer);
+            }
+        });
+    }
+
+    @Test
+    void compatibilityProfileKeepsPackOwnedInputsAndUniforms() {
+        String vertex = """
+            #version 330 compatibility
+            layout(location=7) in vec3 vaPosition;
+            uniform mat4 projectionMatrix;
+            out vec4 tint;
+            void main() {
+                %s
+                tint = projectionMatrix * vec4(vaPosition, 1.0);
+            }
+            """.formatted(TRIANGLE);
+        withProgram(TransformPatcher.patchAttributes(vertex, null, FRAGMENT, TransformTestSupport.TEX_LM), program -> {
+            assertEquals(7, attribute(program, "vaPosition"));
+            GL20.glVertexAttrib3f(7, 0.25f, 0.5f, 0.75f);
+            setTranslation(program, "projectionMatrix", 0.25f);
+            draw(128, 128, 191);
+        });
+    }
+
+    private static void setTranslation(int program, String name, float x) {
+        GL20.glUniformMatrix4fv(uniform(program, name), false,
+            new float[]{1,0,0,0, 0,1,0,0, 0,0,1,0, x,0,0,1});
+    }
+
+    private static int uniform(int program, String name) {
+        int location = GL20.glGetUniformLocation(program, name);
+        assertTrue(location >= 0, name);
+        return location;
+    }
+
+    private static int attribute(int program, String name) {
+        int location = GL20.glGetAttribLocation(program, name);
+        assertTrue(location >= 0, name);
+        return location;
+    }
+
+    private static void withProgram(Map<PatchShaderType, String> stages, IntConsumer test) {
+        var vertex = new GlShader(ShaderType.VERTEX, "core.vsh", stages.get(PatchShaderType.VERTEX));
+        try {
+            var fragment = new GlShader(ShaderType.FRAGMENT, "core.fsh", stages.get(PatchShaderType.FRAGMENT));
+            try {
+                int program = ProgramCreator.create("core", vertex, fragment);
+                int vao = GL30.glGenVertexArrays();
+                try {
+                    GL30.glBindVertexArray(vao);
+                    GL20.glUseProgram(program);
+                    assertEquals(0, GL30.glGetFragDataLocation(program, "outColor0"));
+                    test.accept(program);
+                } finally {
+                    GL20.glUseProgram(0);
+                    GL30.glBindVertexArray(0);
+                    GL30.glDeleteVertexArrays(vao);
+                    GLSMPrograms.glDeleteProgram(program);
+                }
+            } finally {
+                fragment.destroy();
+            }
+        } finally {
+            vertex.destroy();
+        }
+    }
+
+    private static void draw(int red, int green, int blue) {
+        GL11.glViewport(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
+        GL11.glDisable(GL11.GL_DEPTH_TEST);
+        GL11.glDisable(GL11.GL_BLEND);
+        GL11.glDisable(GL11.GL_CULL_FACE);
+        GL11.glClearColor(1, 0, 1, 0);
+        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+        GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+        var pixel = BufferUtils.createByteBuffer(4);
+        GL11.glReadPixels(WINDOW_WIDTH / 2, WINDOW_HEIGHT / 2, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixel);
+        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        assertEquals(red, Byte.toUnsignedInt(pixel.get(0)), 1);
+        assertEquals(green, Byte.toUnsignedInt(pixel.get(1)), 1);
+        assertEquals(blue, Byte.toUnsignedInt(pixel.get(2)), 1);
+    }
+}

@@ -21,7 +21,7 @@ class CeleritasTransformer {
     }
 
     public static void transformVertex(Transformer transformer, Parameters parameters) {
-        transformer.injectVariable("uniform vec3 u_RegionOffset;");
+        ShaderTransformer.addIfNotExists(transformer, "u_RegionOffset", "uniform vec3 u_RegionOffset;");
         transformer.injectVariable("vec4 iris_LightTexCoord;");
         final boolean readsFade = CoreTransformHelper.takeChunkFadeInput(transformer);
         final boolean fades = readsFade && ((CeleritasTerrainParameters) parameters).chunkFade;

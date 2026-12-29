@@ -47,7 +47,7 @@ import java.util.regex.Pattern;
 import static dhj.embeddedt.embeddium.impl.gl.shader.ShaderParser.parseShader;
 
 public class ShaderTransformer {
-    private static final Pattern versionPattern = Pattern.compile("#version\\s+(\\d+)(?:\\s+(\\w+))?");
+    private static final Pattern versionPattern = Pattern.compile("#version[ \\t]+(\\d+)(?:[ \\t]+(core|compatibility|es)\\b)?");
 
     // Track logged negotiations to avoid spam - cleared on shader pack reload
     private static final Set<String> loggedNegotiations = new ObjectOpenHashSet<>();
@@ -313,6 +313,7 @@ public class ShaderTransformer {
             }
 
             int versionInt = Integer.parseInt(versionString);
+            final boolean coreInputs = CoreProfileTransformer.applies(versionInt, matcher.group(2), parameters);
 
             // The terrain header contributes unsigned types before it is injected.
             String scanSource = (patchType == Patch.CELERITAS_TERRAIN && type == PatchShaderType.VERTEX) ? input + computeCeleritasHeader() : input;
@@ -357,6 +358,7 @@ public class ShaderTransformer {
             }
 
             final var parsedShader = ShaderParser.parseShader(input);
+            if (coreInputs) CoreProfileTransformer.transform(input, parsedShader.full(), parameters);
             final var transformer = new Transformer(parsedShader.full());
 
             boolean patchGlint = glint != null || GlintTransformer.mentionsGlint(input);
@@ -505,7 +507,7 @@ public class ShaderTransformer {
                     replaceMCEntity(transformer, parameters);
                     applyIntelHd4000Workaround(transformer);
                     if (transformer.findQualifiers(GLSLLexer.UNIFORM).containsKey("iris_ChunkFade")) {
-                        String initializers = takeFadeInitializers(transformer);
+                        String initializers = takeVertexInitializers(transformer, Set.of());
                         transformer.prependMain("{ _celeritas_init();\n" + initializers + "}");
                     }
                 }
@@ -714,13 +716,13 @@ public class ShaderTransformer {
         }
     }
 
-    private static String takeFadeInitializers(Transformer transformer) {
+    static String takeVertexInitializers(Transformer transformer, Set<String> inputs) {
         var aliases = new StringBuilder();
         var assignments = new StringBuilder();
         transformer.mutateTree(root -> {
             var pending = new ArrayList<TerrainInitializer>();
             Map<String, Set<String>> dependencies = new HashMap<>();
-            Set<String> late = new ObjectOpenHashSet<>();
+            Set<String> late = new ObjectOpenHashSet<>(inputs);
             Collections.addAll(late, "mc_chunkFade", "_vert_position", "_vert_tex_diffuse_coord", "_vert_tex_light_coord",
                     "_vert_color", "_vert_rdh_factor", "_draw_id", "_material_params", "iris_LightTexCoord",
                     "gl_VertexID", "gl_InstanceID");

@@ -35,9 +35,6 @@ class AttributeTransformer {
 		}
 		EntityPatcher.patchOverlayColor(transformer, parameters);
 
-		if (parameters.lineMode != LineMode.NONE) {
-			mapLineInputs(transformer, parameters.type == ShaderType.VERTEX);
-		}
 		transformCore(transformer, parameters);
 		if (parameters.lineMode == LineMode.WIDE && parameters.type == ShaderType.VERTEX) {
 			widenLines(transformer);
@@ -141,7 +138,7 @@ class AttributeTransformer {
 
 			if (instancedVertex) {
 				if (!particleVertex && !weatherVertex) {
-					foldConstantAttribute(transformer, "mc_Entity", "-1.0", "vec2(-1.0, -1.0)", "vec3(-1.0, -1.0, 0.0)", "vec4(-1.0, -1.0, 0.0, 1.0)");
+					foldEntityAttribute(transformer);
 				}
 
 				final StringBuilder init = new StringBuilder(256).append("{ ");
@@ -190,31 +187,6 @@ class AttributeTransformer {
 				transformer.prependMain(init.toString());
 			}
 		}
-	}
-
-	private static void mapLineInputs(Transformer transformer, boolean vertex) {
-		final var uniforms = transformer.findQualifiers(GLSLLexer.UNIFORM);
-		Map.of("modelViewMatrix", "gl_ModelViewMatrix", "modelViewMatrixInverse", "gl_ModelViewMatrixInverse",
-			"projectionMatrix", "gl_ProjectionMatrix", "projectionMatrixInverse", "gl_ProjectionMatrixInverse",
-			"normalMatrix", "gl_NormalMatrix", "textureMatrix", "gl_TextureMatrix[0]").forEach((name, builtin) -> {
-				if (uniforms.containsKey(name)) {
-					transformer.removeVariable(name);
-					transformer.replaceExpression(name, builtin);
-				}
-			});
-		if (!vertex) return;
-		final var inputs = transformer.findQualifiers(GLSLLexer.IN);
-		final var attributes = transformer.findQualifiers(GLSLLexer.ATTRIBUTE);
-		final String light = transformer.findType("vaUV2") == GLSLLexer.IVEC2
-			? "ivec2(gl_MultiTexCoord1.xy)" : "gl_MultiTexCoord1.xy";
-		final String overlay = transformer.findType("vaUV1") == GLSLLexer.IVEC2 ? "ivec2(0, 10)" : "vec2(0.0, 10.0)";
-		Map.of("vaPosition", "gl_Vertex.xyz", "vaColor", "gl_Color", "vaNormal", "gl_Normal",
-			"vaUV0", "gl_MultiTexCoord0.xy", "vaUV1", overlay, "vaUV2", light).forEach((name, builtin) -> {
-				if (inputs.containsKey(name) || attributes.containsKey(name)) {
-					transformer.removeVariable(name);
-					transformer.replaceExpression(name, builtin);
-				}
-			});
 	}
 
 	private static void widenLines(Transformer transformer) {
@@ -336,19 +308,23 @@ class AttributeTransformer {
 		};
 	}
 
-	private static void foldConstantAttribute(Transformer transformer, String name, String floatVal, String vec2Val, String vec3Val, String vec4Val) {
-		final int type = transformer.findType(name);
+	private static void foldEntityAttribute(Transformer transformer) {
+		final int type = transformer.findType("mc_Entity");
 		if (type == 0) {
 			return;
 		}
 		final String replacement = switch (type) {
-			case GLSLLexer.FLOAT -> floatVal;
-			case GLSLLexer.VEC2 -> vec2Val;
-			case GLSLLexer.VEC3 -> vec3Val;
-			case GLSLLexer.VEC4 -> vec4Val;
-			default -> throw new IllegalStateException("Unsupported " + name + " type token " + type + " for instanced variant");
+			case GLSLLexer.FLOAT -> "-1.0";
+			case GLSLLexer.VEC2 -> "vec2(-1.0, -1.0)";
+			case GLSLLexer.VEC3 -> "vec3(-1.0, -1.0, 0.0)";
+			case GLSLLexer.VEC4 -> "vec4(-1.0, -1.0, 0.0, 1.0)";
+			case GLSLLexer.INT -> "(-1)";
+			case GLSLLexer.IVEC2 -> "ivec2(-1, -1)";
+			case GLSLLexer.IVEC3 -> "ivec3(-1, -1, 0)";
+			case GLSLLexer.IVEC4 -> "ivec4(-1, -1, 0, 1)";
+			default -> throw new IllegalStateException("Unsupported mc_Entity type token " + type + " for instanced variant");
 		};
-		transformer.removeVariable(name);
-		transformer.replaceExpression(name, replacement);
+		transformer.removeVariable("mc_Entity");
+		transformer.replaceExpression("mc_Entity", replacement);
 	}
 }
