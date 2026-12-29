@@ -42,18 +42,21 @@ class DriverSelectionTest {
     @Test
     void vulkanRetriesWithoutClippingBeforeDroppingStorageWrites() {
         List<Attempt> all = attempts("Vulkan", true);
-        assertEquals(List.of(
-            new Attempt(true, true, true, true), new Attempt(true, true, true, false), new Attempt(true, true, false, false),
-            new Attempt(true, false, true, true), new Attempt(true, false, true, false), new Attempt(true, false, false, false),
-            new Attempt(false, true, true, true), new Attempt(false, true, true, false), new Attempt(false, true, false, false),
-            new Attempt(false, false, true, true), new Attempt(false, false, true, false), new Attempt(false, false, false, false)), all);
+        assertEquals(new Attempt(true, true, true, true, true), all.getFirst());
+        assertEquals(new Attempt(true, true, true, true, false),
+            all.stream().filter(a -> !a.zeroInitializeWorkgroupMemory()).findFirst().orElseThrow());
+        assertEquals(new Attempt(true, true, true, false, true),
+            all.stream().filter(a -> !a.multiDrawIndirect()).findFirst().orElseThrow());
+        assertEquals(List.of(new Attempt(true, true, false, false, false), new Attempt(true, false, false, false, false),
+            new Attempt(false, true, false, false, false), new Attempt(false, false, false, false, false)),
+            all.stream().filter(a -> !a.shaderDrawParameters()).toList());
         assertEquals(all.stream().filter(attempt -> !attempt.clipDistance()).toList(), attempts("vulkan", false));
     }
 
     @Test
     void nonVulkanDriversOnlyTryTheRequestedClipMode() {
-        assertEquals(List.of(new Attempt(false, true, false, false)), attempts("metal", true));
-        assertEquals(List.of(new Attempt(false, false, false, false)), attempts("direct3d12", false));
+        assertEquals(List.of(new Attempt(false, true, false, false, false)), attempts("metal", true));
+        assertEquals(List.of(new Attempt(false, false, false, false, false)), attempts("direct3d12", false));
     }
 
     @Test

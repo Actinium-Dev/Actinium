@@ -52,6 +52,7 @@ import com.gtnewhorizons.angelica.spirv.transform.ShaderTransform.Transformed;
 import com.gtnewhorizons.angelica.spirv.transform.TransformOptions;
 import com.gtnewhorizons.angelica.spirv.transform.UscaledRetype;
 import com.gtnewhorizons.angelica.spirv.transform.VertexDrawParameters;
+import com.gtnewhorizons.angelica.spirv.util.SpirvWords;
 import it.unimi.dsi.fastutil.booleans.BooleanArrayList;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -604,9 +605,27 @@ public final class ShaderManager {
         return null;
     }
 
+    // Workgroup OpVariable initializers require shaderZeroInitializeWorkgroupMemory even when shaderc accepts the syntax.
+    static boolean requiresWorkgroupInitialization(ByteBuffer module) {
+        IntBuffer words = module.asIntBuffer();
+        for (int i = SpirvWords.HEADER_WORDS; i < words.limit(); i = SpirvWords.next(words, i)) {
+            int opcode = SpirvWords.opcode(words, i);
+            if (opcode == Spv.SpvOpFunction) break;
+            if (opcode == Spv.SpvOpVariable && SpirvWords.length(words.get(i)) > 4
+                && words.get(i + 3) == Spv.SpvStorageClassWorkgroup) return true;
+        }
+        return false;
+    }
+
     private void linkComputeProgram(int program, ProgramObject prog, ShaderObject cs) {
         if (cs.compiledSource == null) {
             prog.infoLog = "Compute shader not compiled";
+            return;
+        }
+
+        if (device.isVulkan() && !device.hasZeroInitializeWorkgroupMemory() && requiresWorkgroupInitialization(cs.spirv)) {
+            prog.infoLog = "Shared initializers require Vulkan shaderZeroInitializeWorkgroupMemory";
+            LOG.error("Compute program {}: {}", program, prog.infoLog);
             return;
         }
 

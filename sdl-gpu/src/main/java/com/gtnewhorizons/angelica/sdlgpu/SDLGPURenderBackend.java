@@ -769,6 +769,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (!device.hasShaderDrawParameters()) return VULKAN_PACK_MACROS;
         var macros = new ObjectArrayList<>(VULKAN_PACK_MACROS);
         macros.add("MC_GL_ARB_shader_draw_parameters");
+        if (device.hasZeroInitializeWorkgroupMemory()) macros.add("MC_GL_EXT_null_initializer");
         return macros;
     }
 

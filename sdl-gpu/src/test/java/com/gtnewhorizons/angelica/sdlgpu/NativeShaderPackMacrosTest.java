@@ -6,6 +6,7 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL43;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERFORMAT_SPIRV;
@@ -17,6 +18,41 @@ class NativeShaderPackMacrosTest extends MipSamplingFixture {
         var header = new StringBuilder("#version 430 core\n");
         for (String macro : backend.shaderPackMacros()) header.append("#define ").append(macro).append('\n');
         return header.toString();
+    }
+
+    @Test
+    void sharedInitializersFollowTheEnabledVulkanFeatures() {
+        int program = backend.createProgram();
+        attach(program, GL43.GL_COMPUTE_SHADER, packHeader() + """
+            #ifdef MC_GL_EXT_null_initializer
+            #extension GL_EXT_null_initializer : require
+            layout(local_size_x=8) in;
+            struct Cell { vec4 color; int index[2]; };
+            shared Cell cells[8] = {};
+            Cell globalCell = {};
+            layout(std430, binding=0) buffer Result { vec4 result; };
+            vec4 lookup(int slot) {
+                Cell temp[2] = {};
+                temp[slot].color.w = 13.0;
+                return temp[slot].color + temp[1-slot].color;
+            }
+            void main() {
+                cells[gl_LocalInvocationIndex].color.x += 0.25;
+                cells[gl_LocalInvocationIndex].index[1] += 24;
+                barrier();
+                if (gl_LocalInvocationIndex == 0)
+                    result = cells[7].color + globalCell.color + lookup(1)
+                        + vec4(0, cells[5].index[0], cells[2].index[1], 0);
+            }
+            #else
+            layout(local_size_x=1) in;
+            layout(std430, binding=0) buffer Result { vec4 result; };
+            void main() { result = vec4(1); }
+            #endif
+            """);
+        use(program);
+        if (SDLGPUGate.device().hasZeroInitializeWorkgroupMemory()) assertSample(Stage.COMPUTE, .25f, 0, 24, 13);
+        else assertSample(Stage.COMPUTE, 1, 1, 1, 1);
     }
 
     @Test

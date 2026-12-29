@@ -6,14 +6,16 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.Pointer;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK11;
+import org.lwjgl.vulkan.VK13;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceShaderDrawParametersFeatures;
+import org.lwjgl.vulkan.VkPhysicalDeviceVulkan13Features;
 
 import java.nio.IntBuffer;
 
 /** SDL accepts a VkPhysicalDeviceFeatures pointer even on hosts that only ship the SDL bindings. */
 final class VulkanFeatureRequest {
-    private static final boolean HAS_BINDINGS = VulkanFeatureRequest.class.getResource("/org/lwjgl/vulkan/VkPhysicalDeviceFeatures.class") != null;
+    private static final boolean HAS_BINDINGS = VulkanFeatureRequest.class.getResource("/org/lwjgl/vulkan/VkPhysicalDeviceVulkan13Features.class") != null;
 
     private VulkanFeatureRequest() {}
 
@@ -22,8 +24,8 @@ final class VulkanFeatureRequest {
     }
 
     static SDL_GPUVulkanOptions withoutBindings(MemoryStack stack, Device.Attempt attempt) {
-        final SDL_GPUVulkanOptions options = SDL_GPUVulkanOptions.calloc(stack)
-            .vulkan_api_version((1 << 22) | (attempt.shaderDrawParameters() ? 1 << 12 : 0));
+        int minor = attempt.zeroInitializeWorkgroupMemory() ? 3 : attempt.shaderDrawParameters() ? 1 : 0;
+        final SDL_GPUVulkanOptions options = SDL_GPUVulkanOptions.calloc(stack).vulkan_api_version((1 << 22) | (minor << 12));
         if (attempt.storageWrites() || attempt.multiDrawIndirect()) {
             // Vulkan 1.0 defines VkPhysicalDeviceFeatures as 55 consecutive VkBool32 fields.
             final IntBuffer features = stack.callocInt(55);
@@ -42,14 +44,24 @@ final class VulkanFeatureRequest {
             MemoryUtilities.memPutInt(features + 2L * Pointer.POINTER_SIZE, 1);
             options.feature_list(features);
         }
+        if (attempt.zeroInitializeWorkgroupMemory()) {
+            // VkPhysicalDeviceVulkan13Features has fifteen VkBool32 fields after sType and pNext.
+            int header = 2 * Pointer.POINTER_SIZE;
+            long features = stack.ncalloc(Pointer.POINTER_SIZE, 1, header + 16 * Integer.BYTES);
+            MemoryUtilities.memPutInt(features, 53);
+            MemoryUtilities.memPutAddress(features + Pointer.POINTER_SIZE, options.feature_list());
+            MemoryUtilities.memPutInt(features + header + 11 * Integer.BYTES, 1);
+            options.feature_list(features);
+        }
         return options;
     }
 
     // Keep optional Vulkan classes out of the verifier's path on a standard SDL installation.
     private static final class Lwjgl {
         static SDL_GPUVulkanOptions create(MemoryStack stack, Device.Attempt attempt) {
-            final SDL_GPUVulkanOptions options = SDL_GPUVulkanOptions.calloc(stack)
-                .vulkan_api_version(attempt.shaderDrawParameters() ? VK11.VK_API_VERSION_1_1 : VK10.VK_API_VERSION_1_0);
+            int version = attempt.zeroInitializeWorkgroupMemory() ? VK13.VK_API_VERSION_1_3
+                : attempt.shaderDrawParameters() ? VK11.VK_API_VERSION_1_1 : VK10.VK_API_VERSION_1_0;
+            final SDL_GPUVulkanOptions options = SDL_GPUVulkanOptions.calloc(stack).vulkan_api_version(version);
             if (attempt.storageWrites() || attempt.multiDrawIndirect()) {
                 final VkPhysicalDeviceFeatures features = VkPhysicalDeviceFeatures.calloc(stack)
                     .multiDrawIndirect(attempt.multiDrawIndirect())
@@ -61,6 +73,10 @@ final class VulkanFeatureRequest {
             if (attempt.shaderDrawParameters()) {
                 options.feature_list(VkPhysicalDeviceShaderDrawParametersFeatures.calloc(stack)
                     .sType$Default().shaderDrawParameters(true).address());
+            }
+            if (attempt.zeroInitializeWorkgroupMemory()) {
+                options.feature_list(VkPhysicalDeviceVulkan13Features.calloc(stack)
+                    .sType$Default().shaderZeroInitializeWorkgroupMemory(true).pNext(options.feature_list()).address());
             }
             return options;
         }
