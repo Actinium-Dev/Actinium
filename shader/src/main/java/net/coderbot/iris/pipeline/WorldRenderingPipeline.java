@@ -29,6 +29,11 @@ public interface WorldRenderingPipeline {
 	}
 	void renderPreSkyPrepare();
 	void renderShadows(EntityRenderer levelRenderer, Camera camera);
+
+	/** Returns the current shadow pass target, using the depth target for a pass without a program. */
+	default int getShadowDrawFramebuffer(int depthTarget) {
+		return depthTarget;
+	}
 	void addDebugText(List<String> messages);
 	OptionalInt getForcedShadowRenderDistanceChunksForDisplay();
 
@@ -54,6 +59,11 @@ public interface WorldRenderingPipeline {
 
 	/** Reapplies the complete pass state after a temporary owned-program override. */
 	void restoreActivePass();
+
+	/** Restores the active pass and releases program overrides held by a foreign renderer. */
+	default void restorePassAfterForeignDraw() {
+		restoreActivePass();
+	}
 
 	/** Rebinds the active pass program and framebuffer after a batch restored foreign draw state. */
 	default void rebindCurrentPass() {

@@ -31,6 +31,15 @@ public interface IrisApi {
     boolean isRenderingShadowPass();
 
     /** Creates the shader selection screen with a GuiScreen parent, or null for no parent. */
+    /**
+     * Registers a renderer for every shadow pass, in registration order.
+     * Registrations made during a callback take effect on the next pass.
+     *
+     * @param callback shadow geometry submitted after the opaque terrain group
+     * @since API v0.4
+     */
+    void registerShadowRenderCallback(IrisShadowRenderCallback callback);
+
     Object openMainIrisScreenObj(Object parent);
 
     /** Returns the translation key for the shader pack button. */

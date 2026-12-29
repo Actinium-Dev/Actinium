@@ -1522,6 +1522,12 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         return p != null ? p.getProgramId() : -1;
     }
 
+    @Override
+    public int getShadowDrawFramebuffer(int depthTarget) {
+        final Pass pass = current != null ? current : overriddenPass;
+        return pass != null && pass.shadowViewport ? pass.framebufferBeforeTranslucents.getId() : depthTarget;
+    }
+
     /** A mod may redirect the draw target while retaining the current pass program. */
     public boolean isActivePassFramebufferBound() {
         final Pass pass = current;
@@ -1615,9 +1621,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         restorePassAfterForeignDraw();
     }
 
-    /**
-     * Reapplies the active Iris pass after a renderer that may have changed raw GL state.
-     */
+    @Override
     public void restorePassAfterForeignDraw() {
         if (refreshingPass || drivingProgram || isBindingProgramVariant()
             || !isRenderingWorld

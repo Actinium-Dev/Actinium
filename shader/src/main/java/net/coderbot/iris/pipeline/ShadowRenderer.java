@@ -1184,6 +1184,21 @@ public class ShadowRenderer {
 
 		GLSMRasterizer.glViewport(0, 0, resolution, resolution);
 
+		if (!ShadowRenderCallbacks.INSTANCE.isEmpty()) {
+			profiler.endStartSection("iris_shadow_callbacks");
+			pushShadowRenderingState(modelView);
+			try {
+				ShadowRenderCallbacks.INSTANCE.render(renderingPipeline, targets.getDepthSourceFb().getId(), resolution,
+					MODELVIEW, PROJECTION, entityX, entityY, entityZ, tickDelta);
+			} finally {
+				try {
+					popShadowRenderingState();
+				} finally {
+					renderingPipeline.restorePassAfterForeignDraw();
+				}
+			}
+		}
+
 		profiler.endStartSection("entities");
 
 		boolean hasEntityFrustum = false;
