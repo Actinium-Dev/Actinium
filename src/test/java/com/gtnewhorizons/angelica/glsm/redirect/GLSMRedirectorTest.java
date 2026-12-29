@@ -558,6 +558,14 @@ class GLSMRedirectorTest {
             "com/gtnewhorizons/angelica/glsm/" + glsmClass);
     }
 
+    @Test
+    void crashReportQueriesBypassStateManagerInitialization() {
+        String queries = "com/gtnewhorizons/angelica/glsm/GLSMQueries";
+        assertRedirectedToGlsm("org/lwjgl/opengl/GL11", "glGetError", "()I", "glGetError", queries);
+        assertRedirectedToGlsm("org/lwjgl/opengl/GL11C", "glGetString", "(I)Ljava/lang/String;", "glGetString", queries);
+        assertRedirectedToGlsm("org/lwjgl/opengl/GL30", "glGetStringi", "(II)Ljava/lang/String;", "glGetStringi", queries);
+    }
+
     private static void assertRedirectedToGlsm(String owner, String name, String desc, String expectedName) {
         assertRedirectedToGlsm(owner, name, desc, expectedName, GLSM_GL_STATE_MANAGER);
     }
