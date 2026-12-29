@@ -1,6 +1,7 @@
 package net.coderbot.iris.shaderpack.include;
 
 import com.google.common.collect.ImmutableList;
+import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.shaderpack.ProgramFallbackResolver;
 import net.coderbot.iris.shaderpack.ProgramSet;
 import net.coderbot.iris.shaderpack.ShaderPack;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.MockMakers;
 
 import java.io.IOException;
@@ -66,6 +68,39 @@ class ShaderPackSourceNamesTest {
         var dedicated = new ProgramFallbackResolver(loadPrograms());
         assertEquals("gbuffers_lightning", dedicated.resolve(ProgramId.Lightning).orElseThrow().getName());
         assertEquals("shadow_lightning", dedicated.resolve(ProgramId.ShadowLightning).orElseThrow().getName());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ProgramId.class, names = {"Line", "Particles", "ParticlesTrans", "Item", "ShadowWater", "Final"})
+    void readsPackSettingsFromTheDeclaringProgram(ProgramId id) throws IOException {
+        writeProgram(id.getSourceName());
+        Files.writeString(packRoot.resolve(id.getSourceName() + ".fsh"), """
+            #version 120
+            const int shadowMapResolution = 1536;
+            const int colortex31Format = RGBA32I;
+            void main() { gl_FragColor = vec4(1.0); }
+            """);
+        var programs = loadPrograms();
+        var settings = programs.getPackDirectives();
+        assertEquals(1536, settings.getShadowDirectives().getResolution());
+        assertEquals(InternalTextureFormat.RGBA32I,
+            settings.getRenderTargetDirectives().getRenderTargetSettings().get(31).getInternalFormat());
+        assertEquals(id.getSourceName(), new ProgramFallbackResolver(programs).resolve(id).orElseThrow().getName());
+    }
+
+    @Test
+    void compositeDirectivesTakePrecedenceOverDeferredAndFinal() throws IOException {
+        int angle = 10;
+        for (String name : List.of("final", "deferred", "composite")) {
+            writeProgram(name);
+            Files.writeString(packRoot.resolve(name + ".fsh"), """
+                #version 120
+                const float sunPathRotation = %d.0;
+                void main() { gl_FragColor = vec4(1.0); }
+                """.formatted(angle));
+            angle += 10;
+        }
+        assertEquals(30.0f, loadPrograms().getPackDirectives().getSunPathRotation());
     }
 
     private ProgramSet loadPrograms() throws IOException {
