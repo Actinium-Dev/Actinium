@@ -9,8 +9,8 @@ import net.minecraft.block.material.Material;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.WorldClient;
-import net.minecraft.world.DimensionType;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.effect.EntityLightningBolt;
 import net.minecraft.entity.item.EntityBoat;
 import net.minecraft.util.EnumHandSide;
@@ -18,11 +18,13 @@ import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.DimensionType;
 import net.minecraft.world.World;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Math;
 import org.joml.Vector3d;
 import org.joml.Vector3dc;
+import org.joml.Vector3f;
 import org.joml.Vector4f;
 
 import java.util.List;
@@ -32,6 +34,8 @@ import java.util.function.Supplier;
 public class IrisExclusiveUniforms {
 	// EntityLivingBase restores this amount when the player leaves water in 1.12.2.
 	private static final float MAX_AIR = 300.0F;
+	// Iris normalizes armor against 50 even when a mod changes the attribute cap.
+	private static final float MAX_ARMOR = 50.0F;
 	private static final Vector3d relativeEyePositionCache = new Vector3d();
 	private static final Vector4f lightningBoltPositionCache = new Vector4f();
 	private static final Vector4f ZERO_VECTOR_4f = new Vector4f(0, 0, 0, 0);
@@ -188,10 +192,29 @@ public class IrisExclusiveUniforms {
 	static void addPlayerUniforms(UniformHolder uniforms, Minecraft client) {
 		uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "isRightHanded",
 			() -> client.gameSettings.mainHand == EnumHandSide.RIGHT);
+		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "isElytraFlying",
+			() -> client.player != null && client.player.isElytraFlying());
+		uniforms.uniform1f(UniformUpdateFrequency.PER_TICK, "currentPlayerArmor",
+			() -> hasSurvivalStats(client) ? client.player.getTotalArmorValue() / MAX_ARMOR : -1.0F);
+		uniforms.uniform1f(UniformUpdateFrequency.PER_TICK, "maxPlayerArmor", () -> MAX_ARMOR);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_TICK, "currentPlayerAir",
 			() -> hasSurvivalStats(client) ? client.player.getAir() / MAX_AIR : -1.0F);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_TICK, "maxPlayerAir",
 			() -> hasSurvivalStats(client) ? MAX_AIR : -1.0F);
+
+		Vector3f look = new Vector3f();
+		uniforms.uniform3f(UniformUpdateFrequency.PER_FRAME, "playerLookVector", () -> {
+			if (!(client.getRenderViewEntity() instanceof EntityLivingBase camera)) return look.zero();
+			Vec3d direction = camera.getLook(CapturedRenderingState.INSTANCE.getTickDelta());
+			return look.set(direction.x, direction.y, direction.z);
+		});
+		Vector3f body = new Vector3f();
+		uniforms.uniform3f(UniformUpdateFrequency.PER_FRAME, "playerBodyVector", () -> {
+			Entity camera = client.getRenderViewEntity();
+			if (camera == null) return body.zero();
+			Vec3d direction = camera.getForward();
+			return body.set(direction.x, direction.y, direction.z);
+		});
 	}
 
 	private static boolean hasSurvivalStats(Minecraft client) {
