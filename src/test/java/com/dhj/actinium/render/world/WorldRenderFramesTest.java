@@ -7,6 +7,7 @@ import com.dhj.actinium.api.render.upscaling.HistoryResetReason;
 import com.dhj.actinium.api.render.upscaling.ProjectionJitter;
 import com.dhj.actinium.api.render.upscaling.Registration;
 import com.dhj.actinium.api.render.upscaling.RenderCapability;
+import com.dhj.actinium.api.render.upscaling.SolidTerrainSession;
 import com.dhj.actinium.api.render.upscaling.TemporalSession;
 import com.dhj.actinium.api.render.upscaling.UpscalingSession;
 import com.dhj.actinium.api.render.upscaling.WorldRenderProvider;
@@ -29,6 +30,8 @@ import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -87,9 +90,29 @@ final class WorldRenderFramesTest {
 
         dispatch.begin(0.5f);
 
+        assertNull(dispatch.solidTerrainSession());
         assertTrue(dispatch.finish());
         assertFalse(dispatch.finish());
         verify(algorithm).upscale(any());
+    }
+
+    @Test
+    void exposesSolidCallbacksOnlyWhileProcessingTheSelectedFrame() {
+        SolidTerrainSession session = stub(SolidTerrainSession.class);
+        register("terrain", session, Set.of());
+        registrations.activate("terrain");
+        when(session.plan(any())).thenReturn(FramePlan.process(INPUT), FramePlan.bypass());
+
+        assertNull(dispatch.solidTerrainSession());
+        dispatch.begin(0.5f);
+        assertSame(session, dispatch.solidTerrainSession());
+        assertTrue(dispatch.finish());
+        assertNull(dispatch.solidTerrainSession());
+
+        dispatch.begin(0.5f);
+        assertNull(dispatch.solidTerrainSession());
+        assertFalse(dispatch.finish());
+        verify(session, times(2)).plan(any());
     }
 
     @Test

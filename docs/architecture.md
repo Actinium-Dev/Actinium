@@ -393,7 +393,12 @@ GUI 在同一帧共用 scale 计算结果。格式码移除与倒置名称匹配
 Iris 通过 `WorldViewBridge` 读取当前世界目标。普通光影包在 final 后执行超分。光影包声明
 `actinium.temporal.scene` 且 provider 接受格式和颜色空间时，Actinium 在 final 前执行一次重建，
 Iris 用原生分辨率完成 final。原始 composite 附件仍用于下帧历史。原版后处理、Forge 世界叠加和
-界面使用原生目标。回调失败时记录错误、关闭失败会话，并尽可能用已有场景颜色完成本帧。
+界面使用原生目标。超分失败时记录错误、关闭失败会话，并尽可能用已有场景颜色完成本帧。
+
+已激活的超分会话实现 `SolidTerrainSession` 且本帧选择 `FramePlan.process(...)` 时，Actinium
+在主视图实际绘制光影包的非阴影 `SOLID` 地形前后提供同一份 `SolidTerrainPass` 附件快照。
+Actinium 恢复 GLSM 属性栈及 FBO、program、VAO、VBO 绑定。插件负责分配目标、准备初始内容、
+解析、回写原附件和失败回退。
 
 ### 运动矢量与帧生成
 

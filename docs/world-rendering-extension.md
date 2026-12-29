@@ -3,7 +3,7 @@
 Actinium 在 Minecraft 1.12.2 的主世界视图中提供场景重建、运动矢量、界面分离和多帧呈现。
 Addon 负责具体的超分与插帧算法、厂商 SDK、原生库及 OpenGL 和 Vulkan 间的共享图像。
 注册入口位于 `com.dhj.actinium.api.render` 的 `upscaling`、`world`、`framegeneration` 和
-`interop` 子包。[渲染管线概览](architecture.md#世界渲染扩展) 说明这些接口与 Iris、Forge 的关系。
+`interop` 子包。地形附件快照位于 `terrain` 子包。[渲染管线概览](architecture.md#世界渲染扩展) 说明这些接口与 Iris、Forge 的关系。
 
 ## 注册与选择
 
@@ -61,11 +61,55 @@ OpenGL 时可以启用扩展。能力检查失败会写入日志并取消对应�
 视角变化、传送、切换世界、光影重载以及渲染中断会触发历史重置。生成器在重置帧仍收到
 `prepare()` 和 `generate()`，可据此重建内部状态。Actinium 跳过该帧返回的插值图像。
 
+## 光影地形 SOLID 回调
+
+让已激活的超分会话实现 `SolidTerrainSession`。当 `plan()` 返回 `FramePlan.process(...)` 时，
+渲染线程在主视图实际绘制光影包的 `SOLID` 地形时调用以下方法。阴影、嵌套视图、无光影、
+跳过绘制和 `FramePlan.bypass()` 都跳过回调。示例中的 `targets` 由插件管理。
+
+```java
+@Override
+public boolean beforeSolid(SolidTerrainPass pass) {
+    return targets.prepareAndBind(pass);
+}
+
+@Override
+public void afterSolid(SolidTerrainPass pass, boolean completed) {
+    try {
+        if (completed) {
+            targets.writeBack(pass);
+        }
+    } finally {
+        targets.releaseDrawResources();
+    }
+}
+```
+
+`pass.colors().get(i)` 对应 `GL_COLOR_ATTACHMENTi`。例如，`DRAWBUFFERS:02` 将 `colortex2` 绑定到
+`GL_COLOR_ATTACHMENT1`，因此 `pass.colors().get(1).targetIndex() == 2`，
+`pass.colors().get(1).attachment().texture()` 返回本次绘制使用的 `colortex2` 纹理 ID。
+颜色列表只读，空列表表示只写深度。`pass.depth()` 始终有效。每个附件提供纹理 ID、内部格式和尺寸。
+原 FBO 和纹理仅供本次绘制借用，禁止删除或重新配置。插件自行分配目标、准备初始内容、解析并回写
+原附件，处理各阶段的失败和回退。
+
+`beforeSolid` 返回 `false` 或抛出非致命异常时，Actinium 恢复状态后照常绘制，跳过 `afterSolid`。
+插件须在返回 `false` 或抛错前清理准备阶段的资源。
+
+返回 `true` 时，地形使用插件绑定的目标绘制。如果准备阶段临时改动了地形 program、采样器绑定等
+绘制所需的状态，插件必须在 `beforeSolid` 返回 `true` 前恢复这些状态。
+Actinium 在 `finally` 中将同一份快照传给 `afterSolid`，绘制抛错时 `completed` 为 `false`，清理后继续抛出绘制异常。
+Actinium 记录回调异常，重抛致命错误。`afterSolid` 失败时，后续绘制直接使用原附件的现有内容。
+
+Actinium 在 `beforeSolid` 拒绝参与或 `afterSolid` 退出时恢复 GLSM 属性栈及 FBO、program、VAO、VBO 绑定。
+常规绘制状态必须通过 GLSM 或重定向到 GLSM 的调用修改。每次回调返回或抛错前，插件必须恢复
+直接调用 OpenGL 修改的状态、GLSM 未跟踪的状态和临时修改的对象内容。
+
 ## 回调和纹理归属
 
 | 回调 | 可读数据 | 可写目标与有效期 |
 |---|---|---|
 | `TemporalInputSource.provide` | 当前世界输入、相机和光影包声明 | 返回的纹理由数据源持有，必须保持到世界处理结束 |
+| `SolidTerrainSession.beforeSolid` / `afterSolid` | 本次 SOLID 绘制的原 FBO、颜色和深度附件 | 仅本次绘制可借用，使用自有目标时须在 `afterSolid` 返回前将成功绘制的结果写回原附件 |
 | `FrameGenerationSession.prepare` | 世界颜色、原始深度、运动、遮罩、当前和上一帧矩阵 | 必须在回调内复制后续需要的内容，禁止改写输入和输出 |
 | `UpscalingSession.upscale` | `frame.source()` 描述的场景及 `frame.openGl()` 的输入纹理 | 必须写满 `outputColorTexture()` 或 `outputFramebuffer()`，返回前提交写入可见性屏障 |
 | `FrameGenerationSession.generate` | 无 HUD 画面、完整画面、预乘 alpha 的 UI、可选原生手部、时间和重置原因 | 返回按时间升序排列的 `List<GeneratedFrame>`，允许空列表 |
@@ -83,8 +127,10 @@ OpenGL 时可以启用扩展。能力检查失败会写入日志并取消对应�
 以便在采样前检查纹理目标。
 禁止返回借用的完整画面、无 HUD 画面、UI 或手部附件。所有生成图像都必须保持到本帧
 `displayed()`、下一次 `prepare()` 或 `close()` 中最先到达的回调。跨 API 同步完成后才能复用存储。
-算法抛出异常时会记录失败阶段并关闭对应会话。超分失败时 Actinium 将已有场景放大到原生目标。
-帧生成失败时保留 Minecraft 的真实帧和窗口更新。
+
+执行 `upscale()`、帧生成的 `prepare()` 或 `generate()` 时抛出异常，Actinium 会记录失败阶段并关闭对应会话。
+超分失败时，Actinium 将已有场景放大到原生目标。帧生成失败时保留 Minecraft 的真实帧和窗口更新。
+`beforeSolid` 或 `afterSolid` 抛出非致命异常时，Actinium 记录错误并继续使用当前会话。
 
 ## 运动矢量、曝光和遮罩
 

@@ -36,6 +36,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuCulling;
 import dhj.embeddedt.embeddium.impl.render.culling.GpuTerrainCuller;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderInterface;
+import dhj.embeddedt.embeddium.impl.render.chunk.shader.TerrainVertexBufferBinding;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderTextureSlot;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkFogMode;
 import dhj.embeddedt.embeddium.impl.render.chunk.sprite.GenericSectionSpriteTicker;
@@ -66,6 +67,8 @@ import com.dhj.actinium.render.terrain.deferred.DeferredMeshScheduler;
 import com.dhj.actinium.render.terrain.fog.GLStateManagerFogService;
 import com.dhj.actinium.render.terrain.sprite.SpriteUtil;
 import com.dhj.actinium.render.terrain.voxelization.ShadowVoxelizer;
+import com.dhj.actinium.render.world.SolidTerrainDraw;
+import com.dhj.actinium.render.world.WorldRenderFrames;
 
 import java.util.List;
 import java.util.Objects;
@@ -429,6 +432,21 @@ public class VintageRenderSectionManager extends RenderSectionManager {
                 if (this.culler != null) {
                     this.culler.endPass();
                 }
+            }
+        }
+
+        @Override
+        protected void drawPass(ChunkRenderMatrices matrices, CommandList commandList, ChunkRenderListIterable renderLists,
+                                TerrainRenderPass renderPass, CameraTransform occlusionCamera, CameraTransform camera,
+                                TerrainVertexBufferBinding binding) {
+            SolidTerrainDraw draw = usingActiniumProgram && renderPass.semantic() == TerrainRenderPass.Semantic.SOLID
+                && !ShaderProviderHolder.isShadowPass() ? WorldRenderFrames.beginSolidTerrain() : null;
+            boolean completed = false;
+            try {
+                super.drawPass(matrices, commandList, renderLists, renderPass, occlusionCamera, camera, binding);
+                completed = true;
+            } finally {
+                if (draw != null) draw.finish(completed);
             }
         }
 

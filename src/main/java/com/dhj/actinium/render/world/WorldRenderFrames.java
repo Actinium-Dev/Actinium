@@ -2,11 +2,15 @@ package com.dhj.actinium.render.world;
 
 import com.dhj.actinium.api.render.framegeneration.FrameGenerationProvider;
 import com.dhj.actinium.api.render.upscaling.Registration;
+import com.dhj.actinium.api.render.upscaling.SolidTerrainSession;
 import com.dhj.actinium.api.render.upscaling.WorldRenderProvider;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
 import com.gtnewhorizons.angelica.glsm.DisplaySwap;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.apiimpl.IrisApiV0Impl;
+import net.coderbot.iris.celeritas.CeleritasTerrainPipeline;
+import net.coderbot.iris.celeritas.IrisTerrainPass;
+import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.rendertarget.ShaderFrame;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.shader.Framebuffer;
@@ -124,6 +128,17 @@ public final class WorldRenderFrames {
 
     static boolean acceptsShaderInputs() {
         return active() && DISPATCH.acceptsShaderInputs();
+    }
+
+    /** Called after the shader terrain program and its draw target have been bound. */
+    public static SolidTerrainDraw beginSolidTerrain() {
+        SolidTerrainSession session = DISPATCH.solidTerrainSession();
+        if (session == null || !RenderWorldRecursionGuard.isMainView()) return null;
+
+        WorldRenderingPipeline world = Iris.getPipelineManager().getPipelineNullable();
+        CeleritasTerrainPipeline terrain = world == null ? null : world.getCeleritasTerrainPipeline();
+        if (terrain == null) return null;
+        return SolidTerrainDraw.begin(session, Iris.getCurrentPackName(), terrain.getPassInfo(IrisTerrainPass.GBUFFER_SOLID));
     }
 
     static int processShaderFrame(ShaderFrame frame) {

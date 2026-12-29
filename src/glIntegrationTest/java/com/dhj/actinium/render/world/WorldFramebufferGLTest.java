@@ -1,9 +1,14 @@
 package com.dhj.actinium.render.world;
 
 import com.dhj.actinium.api.render.interop.OpenGlFrame;
+import com.dhj.actinium.api.render.terrain.SolidTerrainPass;
+import com.dhj.actinium.api.render.terrain.SolidTerrainPass.Attachment;
+import com.dhj.actinium.api.render.terrain.SolidTerrainPass.ColorAttachment;
+import com.dhj.actinium.api.render.upscaling.SolidTerrainSession;
 import com.dhj.actinium.api.render.world.RenderSize;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
+import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
@@ -11,27 +16,57 @@ import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import it.unimi.dsi.fastutil.ints.IntSets;
+import net.coderbot.iris.celeritas.CeleritasTerrainPipeline;
+import net.coderbot.iris.celeritas.IrisTerrainPass;
 import net.coderbot.iris.rendertarget.IRenderTargetExt;
+import net.coderbot.iris.rendertarget.RenderTargets;
+import net.coderbot.iris.shaderpack.ProgramSet;
+import net.coderbot.iris.shaderpack.ShaderPack;
+import net.coderbot.iris.shaderpack.ShaderProperties;
+import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.minecraft.client.shader.Framebuffer;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
+import org.mockito.ArgumentCaptor;
+import org.mockito.MockMakers;
 
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
+import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.same;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
 class WorldFramebufferGLTest extends GLStateManagerIntegrationFixture {
     private static final RenderSize INPUT = new RenderSize(3, 2);
@@ -225,6 +260,164 @@ class WorldFramebufferGLTest extends GLStateManagerIntegrationFixture {
             assertFalse(GL30.glIsFramebuffer(last.outputFramebuffer()));
             assertTrue(GL11.glIsTexture(main.framebufferTexture));
             assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        }
+    }
+
+    private enum SolidCase { ACCEPT, DECLINE, BEFORE_ERROR, DRAW_ERROR, AFTER_ERROR, DRAW_ERROR_FATAL_AFTER }
+
+    private static void disturbSolidState() {
+        GLSMPrograms.glUseProgram(0);
+        GLSMVertexInput.glBindVertexArray(0);
+        GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+        GLSMRasterizer.enableScissorTest();
+        GLSMRasterizer.glScissor(0, 0, 0, 0);
+    }
+
+    @ParameterizedTest
+    @EnumSource(SolidCase.class)
+    void solidCallbacksRestoreBindingsAndOnlyPublishAddonWrites(SolidCase scenario) {
+        RenderSystem.initializeGlslCapabilityForTesting(150);
+        RenderSystem.initializeFormatFallbackSupportForTesting(GL.getCapabilities().OpenGL31, GL.getCapabilities().OpenGL30);
+        var pack = new ProgramSet(AbsolutePackPath.fromAbsolutePath("/"), path -> switch (path.getPathString()) {
+            case "/gbuffers_terrain.vsh" -> "void main() {}";
+            case "/gbuffers_terrain.fsh" -> "/* DRAWBUFFERS:02 */\nvoid main() {}";
+            default -> null;
+        }, ShaderProperties.empty(), mock(ShaderPack.class, withSettings().mockMaker(MockMakers.SUBCLASS)));
+        try (NativeTarget scene = new NativeTarget(INPUT); NativeTarget addon = new NativeTarget(INPUT)) {
+            RenderTargets targets = new RenderTargets(scene, pack.getPackDirectives());
+            int program = linkProbeProgram();
+            int vao = GLSMVertexInput.glGenVertexArrays();
+            int buffer = GLSMBuffers.glGenBuffers();
+            try {
+                var pipeline = new CeleritasTerrainPipeline(null, null, null, null, null,
+                    pack.getGbuffersTerrain(), Optional.empty(), Optional.empty(), Optional.empty(),
+                    null, null, null, null, targets, IntSets.singleton(2), IntSets.EMPTY_SET, null);
+                var info = pipeline.getPassInfo(IrisTerrainPass.GBUFFER_SOLID);
+                var fbo = info.framebuffer();
+                int replacement = targets.get(0).getAltTexture();
+                fbo.replaceColorAttachment(targets.get(0).getMainTexture(), replacement);
+                primeMain(scene);
+                paintWorld();
+                WorldFramebuffer.bindNative(addon, true);
+                clearColor(RED);
+                assertTrue(fbo.isComplete());
+                clearColor(RED);
+                GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, scene.framebufferObject);
+                GLSMPrograms.glUseProgram(program);
+                bindTexture(GL13.GL_TEXTURE1, scene.framebufferTexture);
+                bindTexture(GL13.GL_TEXTURE2, scene.depthTexture);
+                GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+                GL20.glUniform1i(GL20.glGetUniformLocation(program, "sceneColor"), 1);
+                GL20.glUniform1i(GL20.glGetUniformLocation(program, "sceneDepth"), 2);
+                GLSMDepthStencilAlpha.disableDepthTest();
+                GLSMBlend.disableBlend();
+                GLSMRasterizer.glViewport(0, 0, INPUT.width(), INPUT.height());
+                GLSMVertexInput.glBindVertexArray(vao);
+                GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, buffer);
+                SolidTerrainSession session = mock(SolidTerrainSession.class, withSettings().mockMaker(MockMakers.PROXY));
+                boolean accepted = scenario != SolidCase.DECLINE && scenario != SolidCase.BEFORE_ERROR;
+                boolean drawFails = scenario == SolidCase.DRAW_ERROR || scenario == SolidCase.DRAW_ERROR_FATAL_AFTER;
+                StackOverflowError fatal = new StackOverflowError("after");
+                when(session.beforeSolid(any())).thenAnswer(call -> {
+                    GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, addon.framebufferObject);
+                    if (accepted) return true;
+                    disturbSolidState();
+                    if (scenario == SolidCase.BEFORE_ERROR) throw new IllegalStateException("before");
+                    return false;
+                });
+                doAnswer(call -> {
+                    SolidTerrainPass pass = call.getArgument(0);
+                    GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, pass.framebuffer());
+                    if (call.<Boolean>getArgument(1) && scenario != SolidCase.AFTER_ERROR) {
+                        GLSMFramebuffer.glBlitFramebuffer(0, 0, INPUT.width(), INPUT.height(),
+                            0, 0, INPUT.width(), INPUT.height(), GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
+                    }
+                    disturbSolidState();
+                    if (scenario == SolidCase.DRAW_ERROR_FATAL_AFTER) throw fatal;
+                    if (scenario == SolidCase.AFTER_ERROR) throw new IllegalStateException("after");
+                    return null;
+                }).when(session).afterSolid(any(), anyBoolean());
+
+                IllegalStateException failure = new IllegalStateException("draw");
+                Runnable render = () -> {
+                    var draw = SolidTerrainDraw.begin(session, "test", info);
+                    boolean completed = false;
+                    try {
+                        if (accepted) assertNotNull(draw);
+                        else assertNull(draw);
+                        assertEquals(accepted ? addon.framebufferObject : fbo.getId(),
+                            GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
+                        assertEquals(program, GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM));
+                        assertEquals(vao, GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING));
+                        assertEquals(buffer, GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING));
+                        assertFalse(GL11.glIsEnabled(GL11.GL_SCISSOR_TEST));
+                        if (drawFails) throw failure;
+                        if (accepted) {
+                            GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+                        } else {
+                            clearColor(GREEN);
+                        }
+                        completed = true;
+                    } finally {
+                        if (draw != null) draw.finish(completed);
+                    }
+                };
+                if (scenario == SolidCase.DRAW_ERROR_FATAL_AFTER) {
+                    assertSame(fatal, assertThrows(StackOverflowError.class, render::run));
+                } else if (drawFails) {
+                    assertSame(failure, assertThrows(IllegalStateException.class, render::run));
+                } else {
+                    render.run();
+                }
+                var snapshot = ArgumentCaptor.forClass(SolidTerrainPass.class);
+                verify(session).beforeSolid(snapshot.capture());
+                var pass = snapshot.getValue();
+                assertEquals("test", pass.shaderPack());
+                assertEquals("gbuffers_terrain", pass.program());
+                assertEquals(fbo.getId(), pass.framebuffer());
+                assertEquals(List.of(new ColorAttachment(0, new Attachment(replacement, GL11.GL_RGBA8, INPUT)),
+                    new ColorAttachment(2, new Attachment(targets.get(2).getAltTexture(), GL11.GL_RGBA8, INPUT))), pass.colors());
+                assertEquals(new Attachment(scene.depthTexture, GL30.GL_DEPTH24_STENCIL8, INPUT), pass.depth());
+                if (accepted) verify(session).afterSolid(same(pass), eq(!drawFails));
+                else verify(session, never()).afterSolid(any(), anyBoolean());
+                assertEquals(fbo.getId(), GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
+                assertEquals(scene.framebufferObject, GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));
+                assertEquals(program, GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM));
+                assertEquals(vao, GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING));
+                assertEquals(buffer, GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING));
+                assertFalse(GL11.glIsEnabled(GL11.GL_SCISSOR_TEST));
+                fbo.bindAsReadBuffer();
+                assertArrayEquals(switch (scenario) {
+                    case ACCEPT -> BLUE;
+                    case DECLINE, BEFORE_ERROR -> GREEN;
+                    case DRAW_ERROR, AFTER_ERROR, DRAW_ERROR_FATAL_AFTER -> RED;
+                }, readColor(0, 0));
+
+                if (scenario == SolidCase.ACCEPT) {
+                    SolidTerrainSession next = mock(SolidTerrainSession.class, withSettings().mockMaker(MockMakers.PROXY));
+                    GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, addon.framebufferObject);
+                    assertNull(SolidTerrainDraw.begin(next, "test", info));
+                    verifyNoInteractions(next);
+
+                    fbo.addDepthAttachment(addon.depthTexture);
+                    assertTrue(fbo.isComplete());
+                    assertNull(SolidTerrainDraw.begin(next, "test", info));
+                    verify(next).beforeSolid(snapshot.capture());
+                    assertEquals(addon.depthTexture, snapshot.getValue().depth().texture());
+                    assertEquals(scene.depthTexture, pass.depth().texture());
+                }
+            } finally {
+                GLSMPrograms.glUseProgram(0);
+                GLSMPrograms.glDeleteProgram(program);
+                GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+                GLSMBuffers.glDeleteBuffers(buffer);
+                GLSMVertexInput.glBindVertexArray(0);
+                GLSMVertexInput.glDeleteVertexArrays(vao);
+                bindTexture(GL13.GL_TEXTURE2, 0);
+                bindTexture(GL13.GL_TEXTURE1, 0);
+                GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+                targets.destroy();
+            }
         }
     }
 

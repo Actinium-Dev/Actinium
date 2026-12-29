@@ -20,7 +20,7 @@ public class GlFramebuffer extends GlResource {
 	private final Int2IntMap attachments;
 	private final int maxDrawBuffers;
 	private final int maxColorAttachments;
-	private boolean hasDepthAttachment;
+	private int depthAttachment;
 	private boolean combinedStencil;
 	private boolean depthAttachmentManagedExternally;
 
@@ -30,18 +30,17 @@ public class GlFramebuffer extends GlResource {
 		this.attachments = new Int2IntArrayMap();
 		this.maxDrawBuffers = GLSMQueries.glGetInteger(GL20.GL_MAX_DRAW_BUFFERS);
 		this.maxColorAttachments = GLSMQueries.glGetInteger(GL30.GL_MAX_COLOR_ATTACHMENTS);
-		this.hasDepthAttachment = false;
 	}
 
 	public void addDepthAttachment(int texture) {
-		final int internalFormat = TextureInfoCache.INSTANCE.getInfo(texture).getInternalFormat();
-		if (!DepthBufferFormat.fromGlEnumOrDefault(internalFormat).isCombinedStencil()) {
+		if (texture == 0 || !DepthBufferFormat.fromGlEnumOrDefault(
+				TextureInfoCache.INSTANCE.getInfo(texture).getInternalFormat()).isCombinedStencil()) {
 			addDepthAttachmentBypass(texture);
 			return;
 		}
 		RenderSystem.framebufferTexture2D(getGlId(), GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_STENCIL_ATTACHMENT, GL11.GL_TEXTURE_2D, texture, 0);
 		combinedStencil = true;
-		hasDepthAttachment = true;
+		depthAttachment = texture;
 	}
 
 	public void addDepthAttachmentBypass(int texture) {
@@ -51,7 +50,7 @@ public class GlFramebuffer extends GlResource {
 			combinedStencil = false;
 		}
 		RenderSystem.framebufferTexture2D(fb, GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, texture, 0);
-		hasDepthAttachment = texture != 0;
+		depthAttachment = texture;
 	}
 
 	public void addColorAttachment(int index, int texture) {
@@ -106,8 +105,12 @@ public class GlFramebuffer extends GlResource {
 		return attachments.get(index);
 	}
 
+	public int getDepthAttachment() {
+		return depthAttachment;
+	}
+
 	public boolean hasDepthAttachment() {
-		return hasDepthAttachment;
+		return depthAttachment != 0;
 	}
 
 	public void setDepthAttachmentManagedExternally(boolean managedExternally) {
