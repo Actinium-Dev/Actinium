@@ -1,7 +1,6 @@
 package com.gtnewhorizons.angelica.spirv.prewarm;
 
 import com.gtnewhorizons.angelica.glsm.backend.BackendOptions;
-import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.PerFrameUniformBlock;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
@@ -31,9 +30,8 @@ public final class PrewarmCache<M> {
 
     /** Keeps the disk format and binding map specific to the backend. */
     public interface Store<M> {
-        /** Identifies the source, uniform layouts, toolchain and position mode used to compile a stage. */
-        ShaderDiskCache.Key prewarmKey(String source, int glShaderType, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass,
-                                      boolean positionChain);
+        /** Identifies all source transforms and the toolchain used to compile a stage. */
+        ShaderDiskCache.Key prewarmKey(SourceKey key);
 
         /** Returns a decoded stage or null when the backend needs to compile it. */
         Stage<M> load(ShaderDiskCache.Key key, int glShaderType);
@@ -43,10 +41,11 @@ public final class PrewarmCache<M> {
     }
 
     public record SourceKey(String source, int glShaderType, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass,
-                            boolean precisePosition, boolean positionChain) {
+                            boolean precisePosition, boolean positionChain, boolean relativeInstanceId) {
         public SourceKey(String source, int glShaderType, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass,
-                         boolean positionChain) {
-            this(source, glShaderType, perFrame, perPass, glShaderType == GL20.GL_VERTEX_SHADER && BackendOptions.precisePosition(), positionChain);
+                         boolean positionChain, boolean relativeInstanceId) {
+            this(source, glShaderType, perFrame, perPass, glShaderType == GL20.GL_VERTEX_SHADER && BackendOptions.precisePosition(),
+                positionChain, relativeInstanceId);
         }
     }
 
@@ -76,22 +75,17 @@ public final class PrewarmCache<M> {
         }
     }
 
-    public void prewarm(String source, GLSLParser.Translation_unitContext bodyTree, int headerLen, int glShaderType,
-                        boolean positionChain) {
+    public void prewarm(SourceKey key, GLSLParser.Translation_unitContext bodyTree, int headerLen) {
+        final int glShaderType = key.glShaderType();
         final ShaderType shaderType = ShaderTransform.shaderTypeFor(glShaderType);
         if (!options.prewarmedStages().contains(shaderType)) return;
         final boolean reflected = options.reflectedStages().contains(shaderType);
 
-        final PerFrameUniformBlock perFrame = GLSMHooks.perFrameUniformBlock;
-        final PerFrameUniformBlock perPass = GLSMHooks.perPassUniformBlock;
-        final SourceKey key = new SourceKey(source, glShaderType, perFrame, perPass,
-            shaderType == options.clipZStage() && options.clipZRemap() && BackendOptions.precisePosition(), positionChain);
         synchronized (cache) {
             if (cache.containsKey(key)) return;
         }
 
-        final ShaderDiskCache.Key diskKey = ShaderDiskCache.isEnabled()
-            ? store.prewarmKey(source, glShaderType, perFrame, perPass, positionChain) : null;
+        final ShaderDiskCache.Key diskKey = ShaderDiskCache.isEnabled() ? store.prewarmKey(key) : null;
         if (diskKey != null) {
             final Stage<M> cached = store.load(diskKey, glShaderType);
             if (cached != null) {
@@ -102,11 +96,10 @@ public final class PrewarmCache<M> {
             }
         }
 
-        final ShaderTransform.Transformed transformed = bodyTree != null
-            ? ShaderTransform.applyPrewarmTransformsFull(options, source, bodyTree, headerLen, glShaderType, perFrame, perPass)
-            : ShaderTransform.applyPrewarmTransformsFull(options, source, glShaderType, perFrame, perPass);
+        final ShaderTransform.Transformed transformed = ShaderTransform.applyPrewarmTransformsFull(options, key.source(), bodyTree,
+            headerLen, glShaderType, key.perFrame(), key.perPass(), key.relativeInstanceId());
         final SpirvCompiler.Result result = PrecisePositionChain.apply(SpirvCompiler.compile(transformed.source(),
-            ShaderTransform.shaderKindFor(glShaderType), "prewarm", options.compileOptions(), diskKey == null), positionChain);
+            ShaderTransform.shaderKindFor(glShaderType), "prewarm", options.compileOptions(), diskKey == null), key.positionChain());
         final ByteBuffer spirv = result.spirv();
         if (spirv == null) return;
 

@@ -15,6 +15,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL43;
+import org.lwjgl.util.spvc.Spv;
 
 import java.nio.ByteBuffer;
 import java.util.List;
@@ -27,6 +28,39 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ShaderTransformTest {
     private static final String HEADER = "#version 460 core\n";
+
+    @ParameterizedTest
+    @CsvSource({"true, ID, true", "false, ID, false", "true, Index, false"})
+    void onlyGlInstanceIdRequiresDrawParametersOnVulkan(boolean relativeId, String suffix, boolean requiresDrawParameters) {
+        final TransformOptions options = new TransformOptions(true, true, true, 1, 1, true, SpirvCompiler.Options.vulkanForced460Core());
+        final String header = HEADER + "#define INSTANCE(suffix) gl_Instance ## suffix\n";
+        final String macro = "void main() { gl_Position = vec4(float(INSTANCE(" + suffix + "))); }";
+        final String body = "void main() { gl_Position = vec4(float(gl_Instance" + suffix + ")); }";
+        final int type = GL20.GL_VERTEX_SHADER;
+        final var full = ShaderTransform.applyPrewarmTransformsFull(options, header + macro, null, 0, type, null, null, relativeId);
+        final var handoff = ShaderTransform.applyPrewarmTransformsFull(options, HEADER + body,
+            GlslTransformUtils.parseFullQuiet(body), HEADER.length(), type, null, null, relativeId);
+        final int kind = ShaderTransform.shaderKindFor(type);
+        final ByteBuffer expected = compileOrFail(full.source(), kind);
+        try {
+            final ByteBuffer actual = compileOrFail(handoff.source(), kind);
+            try {
+                assertEquals(expected, actual);
+                final var words = actual.asIntBuffer();
+                boolean drawParameters = false;
+                for (int i = 5; i < words.limit(); i += words.get(i) >>> 16) {
+                    if ((words.get(i) & 0xffff) == Spv.SpvOpCapability && words.get(i + 1) == Spv.SpvCapabilityDrawParameters) {
+                        drawParameters = true;
+                    }
+                }
+                assertEquals(requiresDrawParameters, drawParameters);
+            } finally {
+                memFree(actual);
+            }
+        } finally {
+            memFree(expected);
+        }
+    }
 
     @Test
     void treeHandoffPreservesVertexMetadataAndBothUniformBlocks() {

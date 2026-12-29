@@ -172,30 +172,42 @@ public final class ShaderManager {
 
     static ShaderDiskCache.Key prewarmKey(String source, int glShaderType, PerFrameUniformBlock perFrame,
                                           PerFrameUniformBlock perPass, boolean positionChain) {
-        final String namespace = switch (glShaderType) {
+        return prewarmKey(new SourceKey(source, glShaderType, perFrame, perPass, positionChain,
+            relativeInstanceId(SDLGPUGate.device(), glShaderType)));
+    }
+
+    static ShaderDiskCache.Key prewarmKey(SourceKey inputs) {
+        final String namespace = switch (inputs.glShaderType()) {
             case GL20.GL_VERTEX_SHADER, GL20.GL_FRAGMENT_SHADER -> "sdl-prewarm-v3";
             default -> "sdl-prewarm-v2";
         };
         final ShaderDiskCache.Key key = ShaderDiskCache.key(namespace).str(SpirvCompiler.toolchainId()).str(CrossCompileUtil.spvcId());
-        appendTransformInputs(key, source, glShaderType, perFrame, perPass);
-        return glShaderType == GL20.GL_VERTEX_SHADER ? key.b(positionChain) : key;
+        appendTransformInputs(key, inputs);
+        return inputs.glShaderType() == GL20.GL_VERTEX_SHADER ? key.b(inputs.positionChain()) : key;
     }
 
     static ShaderDiskCache.Key transformDiskKey(String source, int glShaderType, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass) {
-        final String namespace = switch (glShaderType) {
+        return transformDiskKey(new SourceKey(source, glShaderType, perFrame, perPass, false,
+            relativeInstanceId(SDLGPUGate.device(), glShaderType)));
+    }
+
+    static ShaderDiskCache.Key transformDiskKey(SourceKey inputs) {
+        final String namespace = switch (inputs.glShaderType()) {
             case GL20.GL_VERTEX_SHADER -> "sdl-vertex-transform-v4";
             case GL43.GL_COMPUTE_SHADER -> "sdl-compute-transform-v3";
             default -> "sdl-transform-v2";
         };
-        return appendTransformInputs(ShaderDiskCache.key(namespace), source, glShaderType, perFrame, perPass);
+        return appendTransformInputs(ShaderDiskCache.key(namespace), inputs);
     }
 
-    private static ShaderDiskCache.Key appendTransformInputs(ShaderDiskCache.Key key, String source, int glShaderType,
-                                                              PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass) {
-        key.str(source).i(glShaderType);
-        if (glShaderType == GL20.GL_VERTEX_SHADER) key.b(BackendOptions.precisePosition());
-        appendBlock(key, perFrame);
-        appendBlock(key, perPass);
+    private static ShaderDiskCache.Key appendTransformInputs(ShaderDiskCache.Key key, SourceKey inputs) {
+        key.str(inputs.source()).i(inputs.glShaderType());
+        if (inputs.glShaderType() == GL20.GL_VERTEX_SHADER) {
+            key.b(inputs.precisePosition());
+            if (inputs.relativeInstanceId()) key.b(true);
+        }
+        appendBlock(key, inputs.perFrame());
+        appendBlock(key, inputs.perPass());
         return key;
     }
 
@@ -210,6 +222,15 @@ public final class ShaderManager {
 
     private static boolean positionChain(Device device, int glShaderType) {
         return glShaderType == GL20.GL_VERTEX_SHADER && BackendOptions.precisePosition() && device.isVulkan();
+    }
+
+    private static boolean relativeInstanceId(Device device, int glShaderType) {
+        return glShaderType == GL20.GL_VERTEX_SHADER && device.hasShaderDrawParameters();
+    }
+
+    private static SourceKey sourceKey(Device device, String source, int glShaderType) {
+        return new SourceKey(source, glShaderType, GLSMHooks.perFrameUniformBlock, GLSMHooks.perPassUniformBlock,
+            positionChain(device, glShaderType), relativeInstanceId(device, glShaderType));
     }
 
     private static ShaderStageSerializer.Stage loadStage(ShaderDiskCache.Key key) {
@@ -230,9 +251,8 @@ public final class ShaderManager {
 
     private static final class PrewarmStore implements PrewarmCache.Store<GraphicsBindingMap> {
         @Override
-        public ShaderDiskCache.Key prewarmKey(String source, int glShaderType, PerFrameUniformBlock perFrame,
-                                              PerFrameUniformBlock perPass, boolean positionChain) {
-            return ShaderManager.prewarmKey(source, glShaderType, perFrame, perPass, positionChain);
+        public ShaderDiskCache.Key prewarmKey(SourceKey key) {
+            return ShaderManager.prewarmKey(key);
         }
 
         @Override
@@ -270,7 +290,7 @@ public final class ShaderManager {
 
         String raw = source.toString();
         if (raw.endsWith("\0")) raw = raw.substring(0, raw.length() - 1);
-        final SourceKey key = new SourceKey(raw, type, GLSMHooks.perFrameUniformBlock, GLSMHooks.perPassUniformBlock, positionChain(device, type));
+        final SourceKey key = sourceKey(device, raw, type);
         final PrewarmCache.Stage<GraphicsBindingMap> hit = PREWARM_CACHE.lookup(key);
         final Transformed transformed;
         if (hit != null) {
@@ -304,11 +324,11 @@ public final class ShaderManager {
         }
         if (transformed != null) return transformed;
 
-        final ShaderDiskCache.Key diskKey = ShaderDiskCache.isEnabled()
-            ? transformDiskKey(key.source(), key.glShaderType(), key.perFrame(), key.perPass()) : null;
+        final ShaderDiskCache.Key diskKey = ShaderDiskCache.isEnabled() ? transformDiskKey(key) : null;
         if (diskKey != null) transformed = loadTransform(diskKey);
         if (transformed == null) {
-            transformed = ShaderTransform.transformOrNull(TRANSFORM_OPTIONS, key.source(), key.glShaderType(), "shader" + shader, key.perFrame(), key.perPass());
+            transformed = ShaderTransform.transformOrNull(TRANSFORM_OPTIONS, key.source(), key.glShaderType(), "shader" + shader,
+                key.perFrame(), key.perPass(), key.relativeInstanceId());
             if (transformed == null) transformed = new Transformed(key.source(), Set.of(), Map.of(), Set.of());
             else if (diskKey != null) ShaderDiskCache.put(diskKey, ShaderStageSerializer.encodeTransform(transformed));
         }
@@ -393,12 +413,13 @@ public final class ShaderManager {
 
     public static Transformed applyPrewarmTransformsFull(String source, int glShaderType,
                                                          PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass) {
-        return ShaderTransform.applyPrewarmTransformsFull(TRANSFORM_OPTIONS, source, glShaderType, perFrame, perPass);
+        return applyPrewarmTransformsFull(source, null, 0, glShaderType, perFrame, perPass);
     }
 
     public static Transformed applyPrewarmTransformsFull(String source, GLSLParser.Translation_unitContext bodyTree, int headerLen,
                                                          int glShaderType, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass) {
-        return ShaderTransform.applyPrewarmTransformsFull(TRANSFORM_OPTIONS, source, bodyTree, headerLen, glShaderType, perFrame, perPass);
+        return ShaderTransform.applyPrewarmTransformsFull(TRANSFORM_OPTIONS, source, bodyTree, headerLen, glShaderType, perFrame,
+            perPass, relativeInstanceId(SDLGPUGate.device(), glShaderType));
     }
 
     private static String preprocessed(String source, int glShaderType) {
@@ -410,7 +431,7 @@ public final class ShaderManager {
     }
 
     public static void prewarmSpirv(String source, GLSLParser.Translation_unitContext bodyTree, int headerLen, int glShaderType) {
-        PREWARM_CACHE.prewarm(source, bodyTree, headerLen, glShaderType, positionChain(SDLGPUGate.device(), glShaderType));
+        PREWARM_CACHE.prewarm(sourceKey(SDLGPUGate.device(), source, glShaderType), bodyTree, headerLen);
     }
 
     public static ComputeBindingMap remapSpirvForComputeSDLGPU(ByteBuffer spirv) {

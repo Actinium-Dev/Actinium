@@ -59,18 +59,28 @@ public final class ShaderTransform {
 
     public static Transformed applyPrewarmTransformsFull(TransformOptions options, String source, int glShaderType,
                                                         PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass) {
-        final Transformed result = transformOrNull(options, source, glShaderType, "prewarm", perFrame, perPass);
-        return result != null ? result : new Transformed(source, Set.of(), Map.of(), Set.of());
+        return applyPrewarmTransformsFull(options, source, null, 0, glShaderType, perFrame, perPass, false);
     }
 
     public static Transformed applyPrewarmTransformsFull(TransformOptions options, String source,
                                                         GLSLParser.Translation_unitContext bodyTree, int headerLen,
                                                         int glShaderType, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass) {
-        return transform(options, source, headerLen, bodyTree, glShaderType, "prewarm", perFrame, perPass);
+        return applyPrewarmTransformsFull(options, source, bodyTree, headerLen, glShaderType, perFrame, perPass, false);
+    }
+
+    public static Transformed applyPrewarmTransformsFull(TransformOptions options, String source,
+                                                        GLSLParser.Translation_unitContext bodyTree, int headerLen,
+                                                        int glShaderType, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass,
+                                                        boolean relativeInstanceId) {
+        if (bodyTree != null) {
+            return transform(options, source, headerLen, bodyTree, glShaderType, "prewarm", perFrame, perPass, relativeInstanceId);
+        }
+        final Transformed result = transformOrNull(options, source, glShaderType, "prewarm", perFrame, perPass, relativeInstanceId);
+        return result != null ? result : new Transformed(source, Set.of(), Map.of(), Set.of());
     }
 
     public static Transformed transformOrNull(TransformOptions options, String source, int glShaderType, String debugName,
-                                              PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass) {
+                                              PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass, boolean relativeInstanceId) {
         final String preprocessed = preprocessed(options, source, glShaderType);
         final GLSLParser.Translation_unitContext root;
         try {
@@ -79,7 +89,7 @@ public final class ShaderTransform {
             LOG.warn("glsl-transformation-lib parse failed for '{}': {}", debugName, e.getMessage());
             return null;
         }
-        return transform(options, preprocessed, 0, root, glShaderType, debugName, perFrame, perPass);
+        return transform(options, preprocessed, 0, root, glShaderType, debugName, perFrame, perPass, relativeInstanceId);
     }
 
     public static String preprocessed(TransformOptions options, String source, int glShaderType) {
@@ -88,7 +98,8 @@ public final class ShaderTransform {
     }
 
     private static Transformed transform(TransformOptions options, String source, int headerLen, GLSLParser.Translation_unitContext tree,
-                                         int glShaderType, String debugName, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass) {
+                                         int glShaderType, String debugName, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass,
+                                         boolean relativeInstanceId) {
         final String body = source.substring(headerLen);
         final ShaderIndex index = new ShaderIndex(tree, body);
         final List<Edit> edits = new ObjectArrayList<>();
@@ -97,8 +108,8 @@ public final class ShaderTransform {
         if (injected) {
             PerFrameBlockInjector.collectEdits(index, perFrame, perPass, edits);
         }
-        final GlslVulkanPreprocess.Metadata meta = GlslVulkanPreprocess.collectEdits(index, glShaderType, debugName,
-            options.samplerlessReadonlyImages(), edits);
+        final GlslVulkanPreprocess.Metadata meta = GlslVulkanPreprocess.collectEdits(index, glShaderType,
+            options.samplerlessReadonlyImages(), relativeInstanceId, edits);
         if (stage == options.clipZStage()) {
             // At the same insertion point, gl_PerVertex must precede precise gl_Position.
             if (stage == ShaderType.VERTEX) ClipDistanceDeclaration.collectEdits(index, edits);

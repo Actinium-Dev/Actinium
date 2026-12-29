@@ -138,15 +138,20 @@ public final class GlslVulkanPreprocess {
     }
 
     public static Metadata collectEdits(ShaderIndex index, int glShaderType, String debugName, boolean separateReadOnlyImages, List<Edit> edits) {
-        return collectEdits(index, glShaderType, separateReadOnlyImages, edits, true);
+        return collectEdits(index, glShaderType, separateReadOnlyImages, false, edits);
+    }
+
+    public static Metadata collectEdits(ShaderIndex index, int glShaderType, boolean separateReadOnlyImages,
+                                        boolean relativeInstanceId, List<Edit> edits) {
+        return collectEdits(index, glShaderType, separateReadOnlyImages, edits, true, relativeInstanceId);
     }
 
     static Map<String, int[]> collectOpenGlInitializers(ShaderIndex index, int glShaderType, List<Edit> edits) {
-        return collectEdits(index, glShaderType, false, edits, false).uniformDefaults();
+        return collectEdits(index, glShaderType, false, edits, false, false).uniformDefaults();
     }
 
     private static Metadata collectEdits(ShaderIndex index, int glShaderType, boolean separateReadOnlyImages,
-                                         List<Edit> edits, boolean renameIdentifiers) {
+                                         List<Edit> edits, boolean renameIdentifiers, boolean relativeInstanceId) {
         final boolean isVertex = glShaderType == GL20.GL_VERTEX_SHADER;
         final Set<String> bools = new ObjectOpenHashSet<>();
         Map<String, int[]> defaults = Map.of();
@@ -245,7 +250,10 @@ public final class GlslVulkanPreprocess {
         if (renameIdentifiers) {
             for (var it = FastutilIterators.fastIterator(IDENTIFIER_RENAMES); it.hasNext(); ) {
                 final var rename = it.next();
-                rename(index, rename.getKey(), rename.getValue(), edits);
+                // Vulkan's InstanceIndex includes firstInstance. GL applies it only to instanced attributes.
+                final String replacement = relativeInstanceId && isVertex && "gl_InstanceID".equals(rename.getKey())
+                    ? "(gl_InstanceIndex - gl_BaseInstance)" : rename.getValue();
+                rename(index, rename.getKey(), replacement, edits);
             }
         }
 

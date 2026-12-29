@@ -7,6 +7,7 @@ import com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
 import com.gtnewhorizons.angelica.glsm.shader.UniformType;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
+import com.gtnewhorizons.angelica.spirv.prewarm.PrewarmCache.SourceKey;
 import com.gtnewhorizons.angelica.spirv.transform.PerFrameBlockInjector;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -85,6 +86,15 @@ class StageDiskCacheTest {
             ShaderManager.prewarmKey(SOURCE, VERTEX, FRAME, null, true).hex());
         assertNotEquals(ShaderManager.variantKey(SOURCE, List.of(), false).hex(),
             ShaderManager.variantKey(SOURCE, List.of(), true).hex());
+    }
+
+    @Test
+    void instanceNumberingSeparatesTransformAndPrewarmEntries() {
+        final String source = "#version 430 core\nvoid main() { gl_Position = vec4(float(gl_InstanceID)); }";
+        final var nativeId = new SourceKey(source, VERTEX, null, null, false, false);
+        final var relativeId = new SourceKey(source, VERTEX, null, null, false, true);
+        assertNotEquals(ShaderManager.transformDiskKey(nativeId).hex(), ShaderManager.transformDiskKey(relativeId).hex());
+        assertNotEquals(ShaderManager.prewarmKey(nativeId).hex(), ShaderManager.prewarmKey(relativeId).hex());
     }
 
     @Test

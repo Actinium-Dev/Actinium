@@ -2,10 +2,12 @@ package com.gtnewhorizons.angelica.sdlgpu;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
+import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackendCandidates;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.streaming.InstanceUploadBuffer;
+import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -730,6 +732,68 @@ class NativeBufferOrderTest {
         half(WIDTH / 2);
         backend.drawArrays(GL11.GL_TRIANGLES, 4, 3);
         assertHalves(GREEN, BLUE);
+    }
+
+    private enum InstanceDraw { DIRECT, ARRAYS_INDIRECT, ELEMENTS_INDIRECT }
+
+    @ParameterizedTest
+    @EnumSource(InstanceDraw.class)
+    void baseInstanceAdvancesAttributesButKeepsLocalInstanceIds(InstanceDraw draw) {
+        int program = backend.createProgram();
+        ShaderManager.clearPrewarmCache();
+        try {
+            String vertex = """
+                #version 430 core
+                layout(location=0) in uint side;
+                layout(location=1) in uint material;
+                out vec4 color;
+                void main() {
+                    vec2 p = vec2(gl_VertexID & 1, gl_VertexID & 2);
+                    gl_Position = vec4(p.x + float(side) - 1.0, p.y - 1.0, 0, 1);
+                    color = vec4(float(gl_InstanceID) / 255.0, float(material), float(side), 1);
+                }
+                """;
+            if (draw == InstanceDraw.ARRAYS_INDIRECT) {
+                ShaderManager.prewarmSpirv(vertex, GL20.GL_VERTEX_SHADER);
+            } else if (draw == InstanceDraw.ELEMENTS_INDIRECT) {
+                int header = vertex.indexOf('\n') + 1;
+                var body = GlslTransformUtils.parseFullQuiet(vertex.substring(header));
+                ShaderManager.prewarmSpirv(vertex, body, header, GL20.GL_VERTEX_SHADER);
+            }
+            attach(program, GL20.GL_VERTEX_SHADER, vertex);
+            attach(program, GL20.GL_FRAGMENT_SHADER, FRAGMENT);
+            link(program);
+            backend.useProgram(program);
+            backend.disable(GL11.GL_SCISSOR_TEST);
+            int attributes = store(VBO, words(0, 0, 1, 0, 0, 1, 1, 1));
+            backend.bindVertexBuffer(0, attributes, 0, 2 * Integer.BYTES);
+            backend.vertexBindingDivisor(0, 1);
+            for (int i = 0; i < 2; i++) {
+                backend.vertexAttribIFormat(i, 1, GL11.GL_UNSIGNED_INT, i * Integer.BYTES);
+                backend.vertexAttribBinding(i, 0);
+                backend.enableVertexAttribArray(i);
+            }
+            store(EBO, words(0, 1, 2, 3));
+            switch (draw) {
+                case DIRECT -> backend.drawElementsInstancedBaseVertexBaseInstance(
+                    GL11.GL_TRIANGLE_STRIP, 4, GL11.GL_UNSIGNED_INT, 0, 2, 0, 2);
+                case ARRAYS_INDIRECT -> {
+                    store(GL40.GL_DRAW_INDIRECT_BUFFER, words(4, 2, 0, 2));
+                    backend.multiDrawArraysIndirect(GL11.GL_TRIANGLE_STRIP, 0, 1, 0);
+                }
+                case ELEMENTS_INDIRECT -> {
+                    store(GL40.GL_DRAW_INDIRECT_BUFFER, words(4, 2, 0, 0, 2));
+                    backend.multiDrawElementsIndirect(GL11.GL_TRIANGLE_STRIP, GL11.GL_UNSIGNED_INT, 0, 1, 0);
+                }
+            }
+            assertHalves(GREEN, 0x01ffffff);
+            backend.drawElementsInstanced(GL11.GL_TRIANGLE_STRIP, 4, GL11.GL_UNSIGNED_INT, 0, 2);
+            assertHalves(BLACK, 0x0100ffff);
+        } finally {
+            backend.useProgram(0);
+            backend.deleteProgram(program);
+            ShaderManager.clearPrewarmCache();
+        }
     }
 
     @Test
