@@ -17,6 +17,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
@@ -147,7 +148,6 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
-import org.taumc.glsl.ShaderParser;
 import org.taumc.glsl.Transformer;
 
 import java.util.Arrays;
@@ -3247,7 +3247,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 			return false;
 		}
 		try {
-			final Transformer transformer = new Transformer(ShaderParser.parseShader(source).full());
+			final Transformer transformer = new Transformer(GlslTransformUtils.parseShader(source).full());
 			for (String builtin : MV_BUILTINS) {
 				if (transformer.containsCall(builtin)) {
 					return true;

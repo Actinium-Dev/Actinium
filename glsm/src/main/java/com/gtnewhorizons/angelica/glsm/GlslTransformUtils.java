@@ -5,6 +5,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import org.antlr.v4.runtime.BailErrorStrategy;
+import org.antlr.v4.runtime.BufferedTokenStream;
 import org.antlr.v4.runtime.CharStreams;
 import org.antlr.v4.runtime.CommonToken;
 import org.antlr.v4.runtime.CommonTokenStream;
@@ -16,6 +17,7 @@ import org.antlr.v4.runtime.atn.PredictionMode;
 import org.antlr.v4.runtime.misc.ParseCancellationException;
 import org.antlr.v4.runtime.tree.ParseTree;
 import org.antlr.v4.runtime.tree.TerminalNode;
+import org.taumc.glsl.ShaderParser;
 import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLLexer;
 import org.taumc.glsl.grammar.GLSLParser;
@@ -29,6 +31,7 @@ import java.util.regex.Pattern;
 
 public class GlslTransformUtils {
     private static final String RENAMED_PREFIX = "actinium_renamed_";
+    private static final String NULL_INITIALIZER = "GL_EXT_null_initializer";
 
     public static final Map<String, String> TEXTURE_RENAMES = Map.ofEntries(
         Map.entry("texture2D", "texture"),
@@ -206,8 +209,54 @@ public class GlslTransformUtils {
         }
     }
 
+    public static ShaderParser.ParsedShader parseShader(String source) {
+        if (!source.contains(NULL_INITIALIZER)) return ShaderParser.parseShader(source);
+        final var lexer = new GLSLLexer(CharStreams.fromString(source));
+        final var directives = new GLSLPreParser(new BufferedTokenStream(lexer));
+        final var pre = directives.translation_unit();
+        lexer.reset();
+        final var parser = new GLSLParser(initializerTokens(lexer));
+        return new ShaderParser.ParsedShader(directives, parser, pre, parser.translation_unit());
+    }
+
     public static GLSLParser.Translation_unitContext parseFullQuiet(String source) {
-        return parseQuiet(new GLSLParser(new CommonTokenStream(quietLexer(source))), GLSLParser::translation_unit);
+        final var lexer = quietLexer(source);
+        final var tokens = source.contains(NULL_INITIALIZER) ? initializerTokens(lexer) : new CommonTokenStream(lexer);
+        return parseQuiet(new GLSLParser(tokens), GLSLParser::translation_unit);
+    }
+
+    // The grammar requires nonempty initializer lists. Preserve {} as one expression token with its original source range.
+    private static CommonTokenStream initializerTokens(GLSLLexer lexer) {
+        var tokens = new CommonTokenStream(lexer);
+        tokens.fill();
+        String extension = null;
+        boolean enabled = false;
+        int aggregateDepth = 0;
+        CommonToken previous = null;
+        for (Token token : tokens.getTokens()) {
+            if (token.getType() == GLSLLexer.EXTENSION_NAME) {
+                extension = token.getText();
+            } else if (token.getType() == GLSLLexer.BEHAVIOR) {
+                boolean disabled = "disable".equals(token.getText());
+                if (NULL_INITIALIZER.equals(extension)) enabled = !disabled;
+                else if ("all".equals(extension) && disabled) enabled = false;
+            }
+            if (!enabled || token.getChannel() != Token.DEFAULT_CHANNEL) continue;
+            if (token.getType() == GLSLLexer.LEFT_BRACE
+                && (aggregateDepth > 0 || previous != null && previous.getType() == GLSLLexer.EQUAL)) {
+                aggregateDepth++;
+            } else if (token.getType() == GLSLLexer.RIGHT_BRACE && aggregateDepth > 0) {
+                aggregateDepth--;
+                if (previous.getType() == GLSLLexer.LEFT_BRACE) {
+                    previous.setType(GLSLLexer.IDENTIFIER);
+                    previous.setText("{}");
+                    previous.setStopIndex(token.getStopIndex());
+                    ((CommonToken) token).setChannel(Token.HIDDEN_CHANNEL);
+                }
+            }
+            previous = (CommonToken) token;
+        }
+        return tokens;
     }
 
     private static <P extends Parser, T> T parseQuiet(P parser, Function<P, T> rule) {

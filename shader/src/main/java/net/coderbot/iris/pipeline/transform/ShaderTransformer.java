@@ -259,7 +259,7 @@ public class ShaderTransformer {
         String input = GlslTransformUtils.replaceTexture(compute);
         input = GlslTransformUtils.renameReservedWords(input, versionInt);
 
-        final var parsedShader = ShaderParser.parseShader(input);
+        final var parsedShader = GlslTransformUtils.parseShader(input);
         prepareMainBody(parsedShader.full());
         final var transformer = new Transformer(parsedShader.full());
 
@@ -375,7 +375,7 @@ public class ShaderTransformer {
                 input = CompatibilityTransformer.patchCloudMovementTime(input);
             }
 
-            final var parsedShader = ShaderParser.parseShader(input);
+            final var parsedShader = GlslTransformUtils.parseShader(input);
             prepareMainBody(parsedShader.full());
             CoreProfileTransformer.transform(input, parsedShader.full(), parameters, coreInputs);
             final var transformer = new Transformer(parsedShader.full());
@@ -697,7 +697,7 @@ public class ShaderTransformer {
         if (headerStart < 0) {
             throw new IllegalStateException("Celeritas terrain source is missing its vertex header");
         }
-        var parsed = ShaderParser.parseShader(source.substring(0, headerStart)
+        var parsed = GlslTransformUtils.parseShader(source.substring(0, headerStart)
                 + "\n" + source.substring(headerStart + attributeHeader.length()));
         var transformer = new Transformer(parsed.full());
         var inputs = new HashMap<>(transformer.findQualifiers(GLSLLexer.IN));

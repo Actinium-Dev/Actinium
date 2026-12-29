@@ -71,7 +71,7 @@ final class SolidPassAlphaDiscardTransformer {
 
     /** A recovered parse tree can drop tokens when printed back to GLSL. */
     private static ShaderParser.ParsedShader parse(IrisTerrainPass pass, String source) {
-        final ShaderParser.ParsedShader parsed = ShaderParser.parseShader(source);
+        final ShaderParser.ParsedShader parsed = GlslTransformUtils.parseShader(source);
         final int directiveErrors = parsed.preParser().getNumberOfSyntaxErrors();
         final int syntaxErrors = parsed.parser().getNumberOfSyntaxErrors();
         if (directiveErrors != 0 || syntaxErrors != 0) {

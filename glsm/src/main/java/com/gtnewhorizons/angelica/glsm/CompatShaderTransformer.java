@@ -221,7 +221,7 @@ public class CompatShaderTransformer {
         source = GlslTransformUtils.renameParseBreakingTextureFunctions(source);
         source = GlslTransformUtils.renameReservedWords(source, targetVersion);
 
-        final ShaderParser.ParsedShader parsedShader = ShaderParser.parseShader(source);
+        final ShaderParser.ParsedShader parsedShader = GlslTransformUtils.parseShader(source);
         if (parsedShader.preParser().getNumberOfSyntaxErrors() > 0
                 || parsedShader.parser().getNumberOfSyntaxErrors() > 0) {
             // ANTLR recovers from syntax errors silently; transforming the recovered tree emits

@@ -115,7 +115,7 @@ public final class RwImageStoreExtractor {
         if (stage == PatchShaderType.VERTEX && vertexMode == RwExtractMode.CHUNK) {
             source = JcppProcessor.glslPreprocessSource(source, List.of());
         }
-        final ShaderParser.ParsedShader parsed = ShaderParser.parseShader(source);
+        final ShaderParser.ParsedShader parsed = GlslTransformUtils.parseShader(source);
         final GLSLParser.Translation_unitContext root = parsed.full();
 
         final ObjectArrayList<GLSLParser.Single_declarationContext> decls = new ObjectArrayList<>();
@@ -151,7 +151,7 @@ public final class RwImageStoreExtractor {
             ShaderTransformer.addIfNotExists(tc, "iris_ProjectionMatrix", "uniform mat4 iris_ProjectionMatrix;");
             tc.injectFunction("vec4 iris_ftransform() { return iris_ProjectionMatrix * iris_ModelViewMatrix * gl_Vertex; }");
         }
-        final String compute = buildComputeOutput(root, mode, writtenImages, nonWriteonlyImages, declared, inputs, quadInputs, null);
+        final String compute = buildComputeOutput(parsed, mode, writtenImages, nonWriteonlyImages, declared, inputs, quadInputs, null);
 
         return new Result(stripped, compute, writtenImages, mode, atomicImages(root, writtenImages));
     }
@@ -163,7 +163,7 @@ public final class RwImageStoreExtractor {
     public static Result tryExtractVertexReplay(String source) {
         if (source == null || !mayWriteImages(source)) return null;
 
-        final ShaderParser.ParsedShader parsed = ShaderParser.parseShader(source);
+        final ShaderParser.ParsedShader parsed = GlslTransformUtils.parseShader(source);
         final GLSLParser.Translation_unitContext root = parsed.full();
 
         final ObjectArrayList<GLSLParser.Single_declarationContext> decls = new ObjectArrayList<>();
@@ -189,7 +189,7 @@ public final class RwImageStoreExtractor {
         applyComputeMutations(tc, writtenImages, declared, inputNames, RwExtractMode.VERTEX_REPLAY, nonWriteonlyImages);
         for (String name : readImages) tc.removeVariable(name);
         final ReplayLayout layout = new ReplayLayout(inputs, readImages, replayHeader(inputs, writtenImages, readImages, collectSamplerNames(decls)));
-        final String compute = buildComputeOutput(root, RwExtractMode.VERTEX_REPLAY, writtenImages, nonWriteonlyImages, declared, List.of(), Set.of(), layout);
+        final String compute = buildComputeOutput(parsed, RwExtractMode.VERTEX_REPLAY, writtenImages, nonWriteonlyImages, declared, List.of(), Set.of(), layout);
 
         return new Result(stripped, compute, writtenImages, RwExtractMode.VERTEX_REPLAY, atomicImages(root, writtenImages));
     }
@@ -822,6 +822,9 @@ public final class RwImageStoreExtractor {
                 for (int tdIndex = 0; tdIndex < tdNodes9Size; tdIndex++) {
                     GLSLParser.Typeless_declarationContext td = (GLSLParser.Typeless_declarationContext) tdNodes9Array[tdIndex];
                     if (td.IDENTIFIER() == null || td.EQUAL() == null || td.initializer() == null) continue;
+                    // Brace initializers are legal only in declarations, never in assignments to existing variables.
+                    if ("{}".equals(td.initializer().getStart().getText())
+                        || td.initializer().initializer_list() != null && td.initializer().getText().contains("{}")) continue;
                     String name = td.IDENTIFIER().getText();
                     (vertexAliases.contains(name) ? aliases : assigns)
                             .append(name).append(" = ").append(joinTerminals(td.initializer())).append(";\n");
@@ -941,12 +944,18 @@ public final class RwImageStoreExtractor {
         return false;
     }
 
-    private static String buildComputeOutput(GLSLParser.Translation_unitContext computeRoot, RwExtractMode mode, Set<String> writtenImages, Set<String> nonWriteonlyImages, Map<String, ImageDecl> declared, List<VertexInput> chunkInputs, Set<String> quadInputs, ReplayLayout replay) {
+    private static String buildComputeOutput(ShaderParser.ParsedShader parsed, RwExtractMode mode, Set<String> writtenImages, Set<String> nonWriteonlyImages, Map<String, ImageDecl> declared, List<VertexInput> chunkInputs, Set<String> quadInputs, ReplayLayout replay) {
         final StringBuilder out = new StringBuilder(8192);
         out.append("// _vg_mode: ").append(modeTag(mode)).append('\n');
         if (mode == RwExtractMode.CHUNK) out.append(inputHeader(chunkInputs)).append('\n');
         if (replay != null) out.append(replay.header());
         out.append("#version 460 core\n");
+        for (var directive : parsed.pre().compiler_directive()) {
+            var extension = directive.extension_directive();
+            if (extension != null && "GL_EXT_null_initializer".equals(extension.extension_name().getText())) {
+                out.append("#extension GL_EXT_null_initializer : ").append(extension.behavior().getText()).append('\n');
+            }
+        }
         switch (mode) {
             case CHUNK -> emitChunkPrelude(out, writtenImages, nonWriteonlyImages, declared, chunkInputs);
             case COMPOSITE_VSH -> emitCompositeVshPrelude(out, writtenImages, nonWriteonlyImages, declared, quadInputs);
@@ -954,7 +963,7 @@ public final class RwImageStoreExtractor {
             case VERTEX_REPLAY -> emitVertexReplayPrelude(out, writtenImages, nonWriteonlyImages, declared, replay);
         }
         out.append('\n');
-        out.append(GlslTransformUtils.getFormattedShader(computeRoot, ""));
+        out.append(GlslTransformUtils.getFormattedShader(parsed.full(), ""));
         out.append('\n');
         emitDispatchMain(out, mode, replay != null ? replay.inputs() : chunkInputs, quadInputs);
         return out.toString();
