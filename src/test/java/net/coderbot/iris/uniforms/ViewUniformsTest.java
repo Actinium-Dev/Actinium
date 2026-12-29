@@ -11,6 +11,7 @@ import net.minecraft.client.multiplayer.ChunkProviderClient;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.monster.EntityBlaze;
+import net.minecraft.init.Blocks;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.init.MobEffects;
 import net.minecraft.launchwrapper.Launch;
@@ -25,6 +26,7 @@ import net.minecraft.world.WorldSettings;
 import net.minecraft.world.WorldType;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.IChunkProvider;
+import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 import org.joml.Vector2i;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -83,22 +85,85 @@ class ViewUniformsTest {
     }
 
     @Test
-    void emissiveMobKeepsItsEyesAmbientBlockAndSkyLightInBothUniforms() {
+    void spectatingAnEmissiveMobSamplesTheSlabAtItsEyesInsteadOfTheBrightNextChunk() {
         var game = game();
+        game.world = world(DimensionType.OVERWORLD);
+        var chunks = game.world.getChunkProvider();
+        var slab = new ExtendedBlockStorage(64, true);
+        chunks.loadChunk(-1, 0).getBlockStorageArray()[4] = slab;
+        slab.set(15, 0, 8, Blocks.STONE_SLAB.getDefaultState());
+        slab.setBlockLight(15, 0, 8, 3);
+        slab.setSkyLight(15, 0, 8, 9);
+        var adjacent = new ExtendedBlockStorage(64, true);
+        chunks.loadChunk(0, 0).getBlockStorageArray()[4] = adjacent;
+        adjacent.setBlockLight(0, 0, 8, 14);
+        adjacent.setSkyLight(0, 0, 8, 15);
         var mob = mock(EntityBlaze.class, withSettings().mockMaker(MockMakers.SUBCLASS));
-        mob.posX = -1.25;
+        mob.world = game.world;
+        mob.posX = -0.25;
         mob.posY = 62.75;
-        mob.posZ = 28.0;
+        mob.posZ = 8.25;
         when(mob.getEyeHeight()).thenReturn(1.5F);
         when(mob.getBrightnessForRender()).thenCallRealMethod();
         when(game.getRenderViewEntity()).thenReturn(mob);
-        when(game.world.getCombinedLight(new BlockPos(-2, 64, 28), 0)).thenReturn(9 << 20 | 3 << 4);
         var updates = new FrameUpdateNotifier();
         var uniforms = uniforms(game, updates);
         updates.onNewFrame();
         assertEquals(new Vector2i(48, 144), read(uniforms, "eyeBrightness").objectReturn);
         assertEquals(new Vector2i(48, 144), read(uniforms, "eyeBrightnessSmooth").objectReturn);
+        chunks.unloadChunk(-1, 0);
+        assertEquals(new Vector2i(0, 240), read(uniforms, "eyeBrightness").objectReturn);
         game.world = null;
+        assertEquals(new Vector2i(), read(uniforms, "eyeBrightness").objectReturn);
+    }
+
+    @Test
+    void playerEyeLightClampsBelowBedrockAndSkipsColumnsOutsideTheWorld() {
+        var game = game();
+        var world = new LightWorld();
+        world.sky = 11;
+        world.block = 5;
+        game.player.world = game.world = world;
+        game.player.posX = -30_000_000;
+        game.player.posY = -4.5;
+        game.player.posZ = 29_999_999.5;
+        when(game.player.getEyeHeight()).thenReturn(1.625F);
+        when(game.getRenderViewEntity()).thenReturn(game.player);
+        var uniforms = uniforms(game, new FrameUpdateNotifier());
+        assertEquals(new Vector2i(80, 176), read(uniforms, "eyeBrightness").objectReturn);
+        assertEquals(new BlockPos(-30_000_000, 0, 29_999_999), world.lastSample);
+        assertEquals(1, world.lookups);
+
+        game.player.posY = 254.375;
+        assertEquals(new Vector2i(0, 240), read(uniforms, "eyeBrightness").objectReturn);
+        game.player.posY = 64;
+        game.player.posX = -30_000_000.25;
+        assertEquals(new Vector2i(0, 240), read(uniforms, "eyeBrightness").objectReturn);
+        game.player.posX = 0;
+        game.player.posZ = 30_000_000;
+        assertEquals(new Vector2i(0, 240), read(uniforms, "eyeBrightness").objectReturn);
+        assertEquals(1, world.lookups);
+
+        game.player.posZ = 0;
+        world.loaded = false;
+        assertEquals(new Vector2i(0, 240), read(uniforms, "eyeBrightness").objectReturn);
+        assertEquals(2, world.lookups);
+    }
+
+    @Test
+    void netherEyeLightHasNoSkyComponentEvenAfterTheColumnUnloads() {
+        var game = game();
+        game.player.world = game.world = world(DimensionType.NETHER);
+        var chunks = game.world.getChunkProvider();
+        var dark = new ExtendedBlockStorage(64, false);
+        chunks.loadChunk(0, 0).getBlockStorageArray()[4] = dark;
+        dark.setBlockLight(0, 1, 0, 6);
+        game.player.posY = 64;
+        when(game.player.getEyeHeight()).thenReturn(1.625F);
+        when(game.getRenderViewEntity()).thenReturn(game.player);
+        var uniforms = uniforms(game, new FrameUpdateNotifier());
+        assertEquals(new Vector2i(96, 0), read(uniforms, "eyeBrightness").objectReturn);
+        chunks.unloadChunk(0, 0);
         assertEquals(new Vector2i(), read(uniforms, "eyeBrightness").objectReturn);
     }
 
@@ -215,6 +280,11 @@ class ViewUniformsTest {
         return game;
     }
 
+    private static WorldClient world(DimensionType dimension) {
+        return new WorldClient(null, new WorldSettings(0L, GameType.SURVIVAL, false, false, WorldType.DEFAULT),
+            dimension.getId(), EnumDifficulty.NORMAL, new Profiler());
+    }
+
     private static CustomUniformFixedInputUniformsHolder uniforms(Minecraft game, FrameUpdateNotifier updates) {
         var builder = new CustomUniformFixedInputUniformsHolder.Builder();
         CommonUniforms.addViewUniforms(builder, game, updates, 1.0F);
@@ -260,7 +330,7 @@ class ViewUniformsTest {
 
                 @Override
                 public Chunk provideChunk(int x, int z) {
-                    throw new AssertionError("Mood sampling must only read loaded chunks");
+                    throw new AssertionError("Light sampling must only read loaded chunks");
                 }
             };
         }

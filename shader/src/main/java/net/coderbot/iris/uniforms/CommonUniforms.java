@@ -261,12 +261,14 @@ public final class CommonUniforms {
 
 	}
 
-	/** A mob can render at full brightness even when the block containing its eyes is dark. */
+	/** Legacy combined light substitutes neighboring values when the camera entity's eyes are inside a slab. */
 	static int getEyeLight(Minecraft game) {
 		Entity camera = game.getRenderViewEntity();
-		if (camera == null || game.world == null) return 0;
-		BlockPos eyes = new BlockPos(camera.posX, camera.posY + camera.getEyeHeight(), camera.posZ);
-		return game.world.getCombinedLight(eyes, 0);
+		World world = game.world;
+		if (camera == null || world == null) return 0;
+		BlockPos eyes = new BlockPos(camera.posX, Math.max(0.0, camera.posY + camera.getEyeHeight()), camera.posZ);
+		var chunk = LightSample.loadedChunk(world, eyes);
+		return LightSample.sky(world, chunk, eyes) << 20 | LightSample.block(chunk, eyes) << 4;
 	}
 
 	private static Vector2i getEyeBrightness(Minecraft game) {
