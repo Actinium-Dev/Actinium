@@ -53,7 +53,8 @@ class SamplerAliasDeduplicatorTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"tex,gtexture", "tex,u_MainSampler", "tex,Sampler0", "lightmap,Sampler2", "depthtex0,gdepthtex", "dhDepthTex0,dhDepthTex"})
+    @CsvSource({"tex,gtexture", "tex,u_MainSampler", "tex,Sampler0", "lightmap,Sampler2",
+        "shadowcolor,shadowcolor0", "depthtex0,gdepthtex", "dhDepthTex0,dhDepthTex"})
     void mergesAliasesAcrossStagesAndPreservesIndependentSamplers(String canonical, String alias) {
         Transformer vertex = parse("uniform sampler2D " + alias + ";\n"
             + "void main() { gl_Position = texture(" + alias + ", vec2(0.5)); }");

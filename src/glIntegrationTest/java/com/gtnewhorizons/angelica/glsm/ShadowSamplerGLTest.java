@@ -29,6 +29,7 @@ import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GLCapabilitiesOverride;
 import org.mockito.MockMakers;
@@ -169,6 +170,31 @@ class ShadowSamplerGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
         targets.flip(0);
         assertArrayEquals(new float[]{0.75f, 0.75f, 0f, 1f}, draw(true, null, fragment), 0.005f);
         assertArrayEquals(new float[]{0.25f, 0.25f, 0f, 1f}, draw(true, IntSets.EMPTY_SET, fragment), 0.005f);
+    }
+
+    @Test
+    void shadowColorOverridesFollowBothNamesOnOneTextureUnit() {
+        setup("");
+        var target = targets.get(0);
+        uploadColor(target.getMainTexture(), 0.25f, 0.25f);
+        uploadColor(target.getAltTexture(), 0.75f, 0.75f);
+        var custom = new TextureWrapper(target::getAltTexture, TextureType.TEXTURE_2D);
+        String fragment = """
+            uniform sampler2D shadowcolor, shadowcolor0;
+            void main() {
+                vec2 uv = vec2(0.25);
+                result = vec4(texture(shadowcolor, uv).r, texture(shadowcolor0, uv).r, 0, 1);
+            }
+            """;
+        for (String alias : new String[]{"shadowcolor", "shadowcolor0"}) {
+            var overrides = Object2ObjectMaps.<String, TextureAccess>singleton(alias, custom);
+            assertArrayEquals(new float[]{0.75f, 0.75f, 0, 1}, draw(false, null, fragment, overrides, () -> {
+                int program = GLSMQueries.glGetInteger(GL20.GL_CURRENT_PROGRAM);
+                int legacy = GLSMPrograms.glGetUniformLocation(program, "shadowcolor");
+                int indexed = GLSMPrograms.glGetUniformLocation(program, "shadowcolor0");
+                assertEquals(GLStateManager.glGetUniformi(program, legacy), GLStateManager.glGetUniformi(program, indexed));
+            }), 0.005f);
+        }
     }
 
     private static void uploadColor(int texture, float left, float right) {

@@ -131,8 +131,11 @@ public class IrisSamplers {
 			// Color textures retain the pack's filtering and integer format constraints.
 			IntSupplier texture = flipped == null ? () -> targets.getColorTextureId(index)
 				: flipped.contains(index) ? () -> targets.get(index).getAltTexture() : () -> targets.get(index).getMainTexture();
-			boolean sampleColor = index == 0 && samplers.addDynamicSampler(texture, "shadowcolor");
-			if (samplers.addDynamicSampler(texture, name) || sampleColor) targets.createIfEmpty(index);
+			String[] names = index == 0 ? new String[]{"shadowcolor", name} : new String[]{name};
+			if (samplers.addDynamicSampler(texture, names)
+				&& !(samplers instanceof ProgramSamplers.CustomTextureSamplerInterceptor custom && custom.hasOverride(names))) {
+				targets.createIfEmpty(index);
+			}
 		}
 
 		return used;

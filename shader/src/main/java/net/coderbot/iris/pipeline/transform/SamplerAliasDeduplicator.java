@@ -21,6 +21,7 @@ final class SamplerAliasDeduplicator {
         List.of("lightmap", "Sampler2")
     );
     private static final List<List<String>> COMMON = List.of(
+        List.of("shadowcolor", "shadowcolor0"),
         List.of("depthtex0", "gdepthtex"),
         List.of("dhDepthTex0", "dhDepthTex")
     );
