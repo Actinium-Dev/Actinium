@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.google.common.collect.ImmutableList;
 import it.unimi.dsi.fastutil.ints.Int2BooleanMaps;
 import it.unimi.dsi.fastutil.ints.IntSets;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
@@ -16,6 +17,8 @@ import net.coderbot.iris.shaderpack.ProgramSet;
 import net.coderbot.iris.shaderpack.ShaderPack;
 import net.coderbot.iris.shaderpack.ShaderProperties;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
+import net.coderbot.iris.shaderpack.include.IncludeGraph;
+import net.coderbot.iris.shaderpack.option.ShaderPackOptions;
 import net.coderbot.iris.shadows.ShadowCompositeRenderer;
 import net.coderbot.iris.shadows.ShadowRenderTargets;
 import net.coderbot.iris.uniforms.FrameUpdateNotifier;
@@ -24,6 +27,7 @@ import net.minecraft.client.shader.Framebuffer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
@@ -32,6 +36,8 @@ import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GLCapabilitiesOverride;
 import org.mockito.MockMakers;
 
+import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -164,6 +170,22 @@ class CompositeStagesGLTest extends GLStateManagerIntegrationFixture.WithDisplay
         renderer.renderAll();
         assertEquals(51, red(0));
         assertEquals(102, red(1));
+    }
+
+    @Test
+    void shadowBlendTargetsTheBoundSlotAndReleasesItAfterDrawing(@TempDir Path directory) {
+        var graph = new IncludeGraph(directory, ImmutableList.of());
+        var settings = new ShaderProperties("blend.shadowcomp.colortex1=ONE ONE ONE ZERO",
+            new ShaderPackOptions(graph, Map.of()), List.of(), () -> true);
+        setupShadow(shadowRaster("1,0", settings));
+        targets.createFramebufferWritingToAlt(new int[]{0, 1}).bind();
+        GLSMBlend.glClearColor(0.2f, 0, 0, 1);
+        GLSMFramebuffer.glClear(GL11.GL_COLOR_BUFFER_BIT);
+        renderer.renderAll();
+        assertEquals(102, red(1));
+        assertEquals(102, red(0));
+        assertFalse(GL30.glIsEnabledi(GL11.GL_BLEND, 0));
+        assertFalse(GL30.glIsEnabledi(GL11.GL_BLEND, 1));
     }
 
     private static ProgramSet programs(Map<String, String> sources, ShaderProperties properties) {

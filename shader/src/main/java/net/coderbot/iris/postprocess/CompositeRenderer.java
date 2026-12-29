@@ -1,7 +1,6 @@
 package net.coderbot.iris.postprocess;
 
 import com.google.common.collect.ImmutableList;
-import com.google.common.primitives.Ints;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
@@ -15,14 +14,12 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.Getter;
 import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.debug.ShaderRenderCaptures;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import net.coderbot.iris.features.FeatureFlags;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
-import net.coderbot.iris.gl.blending.BufferBlendOverride;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
 import net.coderbot.iris.gl.framebuffer.ViewportData;
@@ -146,9 +143,9 @@ public class CompositeRenderer {
                 pass.preRasterCompute = buildPreRasterCompute(source.getName(), preComputeSource, flipped, flippedAtLeastOnceSnapshot, context.shadowTargetsSupplier());
             }
 			pass.computes = createComputes(computes[i], flipped, flippedAtLeastOnceSnapshot, context);
-			pass.blendModeOverride = directives.getBlendModeOverride().orElse(null);
+
+            pass.blend = new FullscreenBlend(directives);
 			final int[] drawBuffers = directives.getDrawBuffers();
-			pass.bufferBlendOverrides = createBufferBlendOverrides(directives, drawBuffers);
             IrisGlDebug.logFullscreenProgram(this.textureStage.name(), pass.sourceName, pass.program.getProgramId(), drawBuffers);
 
 			final GlFramebuffer framebuffer = renderTargets.createColorFramebuffer(flipped, drawBuffers);
@@ -204,17 +201,6 @@ public class CompositeRenderer {
 		return !this.passes.isEmpty();
 	}
 
-    private static ObjectArrayList<BufferBlendOverride> createBufferBlendOverrides(ProgramDirectives directives, int[] drawBuffers) {
-        ObjectArrayList<BufferBlendOverride> overrides = new ObjectArrayList<>();
-        directives.getBufferBlendOverrides().forEach(information -> {
-            int drawBuffer = Ints.indexOf(drawBuffers, information.getIndex());
-            if (drawBuffer >= 0) {
-                overrides.add(new BufferBlendOverride(drawBuffer, information.getBlendMode()));
-            }
-        });
-        return overrides;
-	}
-
     public void recalculateSizes() {
 		for (Pass pass : passes) {
 			if (pass instanceof ComputeOnlyPass) {
@@ -235,23 +221,6 @@ public class CompositeRenderer {
 			pass.viewHeight = passHeight;
 		}
 	}
-
-	private static void applyBlendOverrides(Pass pass) {
-		if (pass.blendModeOverride != null) {
-			pass.blendModeOverride.apply();
-		} else if (!pass.bufferBlendOverrides.isEmpty()) {
-			BlendModeOverride.OFF.apply();
-		} else {
-			BlendModeOverride.restore();
-		}
-
-        final var passbufferBlendOverridesSize = pass.bufferBlendOverrides.size();
-        final Object[] passbufferBlendOverridesArray = pass.bufferBlendOverrides.elements();
-        for (int overrideIndex = 0; overrideIndex < passbufferBlendOverridesSize; overrideIndex++) {
-            BufferBlendOverride override = (BufferBlendOverride) passbufferBlendOverridesArray[overrideIndex];
-            override.apply();
-        }
-    }
 
     private Map<PatchShaderType, String> getTransformed(ProgramSource source, Int2ObjectMap<CompletableFuture<Map<PatchShaderType, String>>> transformFutures, int index, String stageName) {
         if (transformFutures != null) {
@@ -325,12 +294,6 @@ public class CompositeRenderer {
         return build;
     }
 
-	private static void restoreBlendOverrides(Pass pass) {
-		if (pass.blendModeOverride != null || !pass.bufferBlendOverrides.isEmpty()) {
-			BlendModeOverride.restore();
-		}
-	}
-
 	private class ComputeOnlyPass extends Pass {
 		@Override
 		protected void destroy() {
@@ -396,25 +359,26 @@ public class CompositeRenderer {
                     }
                     renderPass.framebuffer.bind();
                     IrisGlDebug.check("composite:bind-fbo");
-                    applyBlendOverrides(renderPass);
-                    renderPass.program.use();
-                    ShaderRenderCaptures.program("raster", renderPass.program.getProgramId(), renderPass.drawBuffers);
-                    IrisGlDebug.check("composite:use-program");
+                    try (var blend = renderPass.blend) {
+                        blend.apply();
+                        renderPass.program.use();
+                        ShaderRenderCaptures.program("raster", renderPass.program.getProgramId(), renderPass.drawBuffers);
+                        IrisGlDebug.check("composite:use-program");
 
-                    this.customUniforms.push(renderPass.program);
-                    IrisGlDebug.check("composite:uniforms");
-                    IrisGlDebug.logFullscreenPassState(this.textureStage.name(), renderPass.sourceName, renderPass.program.getProgramId(), renderPass.drawBuffers, renderPass.stageReadsFromAlt, this.renderTargets);
-                    IrisGlDebug.logWorldPassState(this.textureStage.name(), "fullscreen", renderPass.sourceName);
-                    IrisGlDebug.capturePassPixels(this.textureStage.name() + ":" + renderPass.sourceName, this.renderTargets,
-                        this.pipeline == null ? 0 : this.pipeline.getDHCompat().getDepthTex(),
-                        this.pipeline == null ? 0 : this.pipeline.getDHCompat().getDepthTexNoTranslucent());
-                    FullScreenQuadRenderer.uploadCompositeMatrices();
-                    IrisGlDebug.check("composite:matrices");
+                        this.customUniforms.push(renderPass.program);
+                        IrisGlDebug.check("composite:uniforms");
+                        IrisGlDebug.logFullscreenPassState(this.textureStage.name(), renderPass.sourceName, renderPass.program.getProgramId(), renderPass.drawBuffers, renderPass.stageReadsFromAlt, this.renderTargets);
+                        IrisGlDebug.logWorldPassState(this.textureStage.name(), "fullscreen", renderPass.sourceName);
+                        IrisGlDebug.capturePassPixels(this.textureStage.name() + ":" + renderPass.sourceName, this.renderTargets,
+                            this.pipeline == null ? 0 : this.pipeline.getDHCompat().getDepthTex(),
+                            this.pipeline == null ? 0 : this.pipeline.getDHCompat().getDepthTexNoTranslucent());
+                        FullScreenQuadRenderer.uploadCompositeMatrices();
+                        IrisGlDebug.check("composite:matrices");
 
-                    quad.renderQuad();
-                    IrisGlDebug.check("composite:render-quad");
-                    IrisGlDebug.logCurrentFramebufferSamples("composite:" + renderPass.sourceName, renderPass.drawBuffers.length);
-                    restoreBlendOverrides(renderPass);
+                        quad.renderQuad();
+                        IrisGlDebug.check("composite:render-quad");
+                        IrisGlDebug.logCurrentFramebufferSamples("composite:" + renderPass.sourceName, renderPass.drawBuffers.length);
+                    }
                 }
             }
         });
@@ -549,7 +513,6 @@ public class CompositeRenderer {
 			}
 		}
 
-
 		return programs;
 	}
 
@@ -567,9 +530,7 @@ public class CompositeRenderer {
         IntSet stageReadsFromAlt;
         IntSet mipmappedBuffers;
         ViewportData viewportScale;
-        @Nullable
-        BlendModeOverride blendModeOverride;
-        ObjectArrayList<BufferBlendOverride> bufferBlendOverrides = new ObjectArrayList<>();
+        FullscreenBlend blend;
 
         protected void destroy() {
             this.program.destroy();

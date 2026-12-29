@@ -36,6 +36,7 @@ import net.coderbot.iris.pipeline.transform.PreRasterComputeDispatcher;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
 import net.coderbot.iris.postprocess.FullScreenQuadRenderer;
+import net.coderbot.iris.postprocess.FullscreenBlend;
 import net.coderbot.iris.rendertarget.RenderTargets;
 import net.coderbot.iris.samplers.IrisImages;
 import net.coderbot.iris.samplers.IrisSamplers;
@@ -142,7 +143,7 @@ public class ShadowCompositeRenderer {
 
             GlFramebuffer framebuffer = renderTargets.createColorFramebuffer(flipped, drawBuffers);
 
-            pass.blendModeOverride = directives.getBlendModeOverride().orElse(null);
+            pass.blend = new FullscreenBlend(directives);
             pass.drawBuffers = drawBuffers;
             pass.stageReadsFromAlt = flipped;
             pass.framebuffer = framebuffer;
@@ -232,27 +233,12 @@ public class ShadowCompositeRenderer {
                             (int) scaledWidth, (int) scaledHeight, customUniforms);
                     }
                     renderPass.framebuffer.bind();
-                    Throwable drawFailure = null;
-                    try {
-                        if (renderPass.blendModeOverride != null) {
-                            renderPass.blendModeOverride.apply();
-                        }
+                    try (var blend = renderPass.blend) {
+                        blend.apply();
                         renderPass.program.use();
                         ShaderRenderCaptures.program("raster", renderPass.program.getProgramId(), renderPass.drawBuffers);
                         this.customUniforms.push(renderPass.program);
                         quad.renderQuad();
-                    } catch (RuntimeException | Error failure) {
-                        drawFailure = failure;
-                        throw failure;
-                    } finally {
-                        if (renderPass.blendModeOverride != null) {
-                            try {
-                                BlendModeOverride.restore();
-                            } catch (RuntimeException | Error cleanup) {
-                                if (drawFailure == null) throw cleanup;
-                                if (cleanup != drawFailure) drawFailure.addSuppressed(cleanup);
-                            }
-                        }
                     }
                 }
             }
@@ -398,7 +384,7 @@ public class ShadowCompositeRenderer {
         IntSet stageReadsFromAlt;
         IntSet mipmappedBuffers;
         ViewportData viewportScale;
-        @Nullable BlendModeOverride blendModeOverride;
+        FullscreenBlend blend;
         ComputeProgram[] computes;
         @Nullable ComputeProgram preRasterCompute;
         @Nullable RwImageStoreExtractor.RwExtractMode preRasterMode;

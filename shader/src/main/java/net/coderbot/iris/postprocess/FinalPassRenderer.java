@@ -1,6 +1,5 @@
 package net.coderbot.iris.postprocess;
 
-import com.google.common.primitives.Ints;
 import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
@@ -22,7 +21,6 @@ import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import net.coderbot.iris.features.FeatureFlags;
 import net.coderbot.iris.gl.GlResource;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
-import net.coderbot.iris.gl.blending.BufferBlendOverride;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
 import net.coderbot.iris.gl.image.GlImage;
@@ -181,8 +179,8 @@ public class FinalPassRenderer {
         }
         pass.stageReadsFromAlt = flipped;
         pass.mipmappedBuffers = directives.getMipmappedBuffers();
-        pass.blendModeOverride = directives.getBlendModeOverride().orElse(null);
-        pass.bufferBlendOverrides = createBufferBlendOverrides(directives, directives.getDrawBuffers());
+
+        pass.blend = new FullscreenBlend(directives);
         IrisGlDebug.logFullscreenProgram("FINAL", pass.sourceName, pass.program.getProgramId(), directives.getDrawBuffers());
         return pass;
     }
@@ -202,33 +200,6 @@ public class FinalPassRenderer {
 			pipeline != null ? pipeline.getTextureMap() : null);
 	}
 
-    private static ObjectArrayList<BufferBlendOverride> createBufferBlendOverrides(ProgramDirectives directives, int[] drawBuffers) {
-        ObjectArrayList<BufferBlendOverride> overrides = new ObjectArrayList<>();
-		directives.getBufferBlendOverrides().forEach(information -> {
-			int drawBuffer = Ints.indexOf(drawBuffers, information.getIndex());
-			if (drawBuffer >= 0) {
-				overrides.add(new BufferBlendOverride(drawBuffer, information.getBlendMode()));
-			}
-		});
-		return overrides;
-	}
-
-	private static void applyBlendOverrides(Pass pass) {
-		if (pass.blendModeOverride != null) {
-			pass.blendModeOverride.apply();
-		} else if (!pass.bufferBlendOverrides.isEmpty()) {
-			BlendModeOverride.OFF.apply();
-		} else {
-			BlendModeOverride.restore();
-		}
-
-        final var passbufferBlendOverridesSize = pass.bufferBlendOverrides.size();
-        final Object[] passbufferBlendOverridesArray = pass.bufferBlendOverrides.elements();
-        for (int overrideIndex = 0; overrideIndex < passbufferBlendOverridesSize; overrideIndex++) {
-            BufferBlendOverride override = (BufferBlendOverride) passbufferBlendOverridesArray[overrideIndex];
-            override.apply();
-        }
-	}
 
     private int countImageUnits() {
         int count = 0;
@@ -331,7 +302,7 @@ public class FinalPassRenderer {
                 finalPass.preRasterCompute, finalPass.preRasterMode, finalPass.preRasterTargetSizeLoc,
                 width, height, customUniforms);
         }
-        applyBlendOverrides(finalPass);
+        finalPass.blend.apply();
         finalPass.program.use();
         ShaderRenderCaptures.program("raster", finalPass.program.getProgramId(), 0);
         IrisGlDebug.check("final:use-program");
@@ -597,9 +568,7 @@ public class FinalPassRenderer {
         IntSet stageReadsFromAlt;
         IntSet mipmappedBuffers;
         String sourceName;
-        @Nullable
-        BlendModeOverride blendModeOverride;
-        ObjectArrayList<BufferBlendOverride> bufferBlendOverrides = new ObjectArrayList<>();
+        FullscreenBlend blend;
     }
 
     public void destroy() {
