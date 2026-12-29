@@ -304,423 +304,459 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     private final IdMap idMap;
     private final BlockMaterialMapping.BlockIdMaps blockIdMaps;
 
+    /** Eager variants use the same link path as variants compiled on demand after loading. */
+    @Nullable private PipelineConstruction construction;
+
     public DeferredWorldRenderingPipeline(ProgramSet programs) {
         Objects.requireNonNull(programs);
-        this.adaptiveShadowBoundsStats = AdaptiveShadowBoundsStats.create(programs.getPack().getBufferObjects());
-        AdaptiveShadowBoundsStats.activate(this.adaptiveShadowBoundsStats);
+        construction = new PipelineConstruction();
+        int read = GLSMFramebuffer.getReadFramebuffer();
+        int draw = GLSMFramebuffer.getDrawFramebuffer();
+        int activeTexture = GL13.GL_TEXTURE0 + GLSMTextures.getActiveTextureUnitForServerState();
+        int previousProgram = GLSMPrograms.getActiveProgram();
+        var previousStats = AdaptiveShadowBoundsStats.current();
+        construction.onFailure(() -> GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read));
+        construction.onFailure(() -> GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, draw));
+        construction.onFailure(() -> GLSMTextures.glActiveTexture(activeTexture));
+        construction.onFailure(() -> GLSMPrograms.glUseProgram(previousProgram));
+        construction.onFailure(() -> AdaptiveShadowBoundsStats.activate(previousStats));
+        construction.onFailure(horizonRenderer::destroy);
+        construction.onFailure(pbrSamplers::destroy);
+        construction.onFailure(entityOverlay::close);
+        try {
+            this.adaptiveShadowBoundsStats = AdaptiveShadowBoundsStats.create(programs.getPack().getBufferObjects());
+            construction.onFailure(adaptiveShadowBoundsStats::destroy);
+            AdaptiveShadowBoundsStats.activate(this.adaptiveShadowBoundsStats);
 
-        final Int2ObjectMap<CompletableFuture<Map<PatchShaderType, String>>> prepareTransformFutures =
-            submitCompositeTransforms(programs.getPrepare(), TextureStage.PREPARE, programs.getPackDirectives().getTextureMap());
-        final Int2ObjectMap<CompletableFuture<Map<PatchShaderType, String>>> deferredTransformFutures =
-            submitCompositeTransforms(programs.getDeferred(), TextureStage.DEFERRED, programs.getPackDirectives().getTextureMap());
-        final Int2ObjectMap<CompletableFuture<Map<PatchShaderType, String>>> compositeTransformFutures =
-            submitCompositeTransforms(programs.getComposite(), TextureStage.COMPOSITE_AND_FINAL, programs.getPackDirectives().getTextureMap());
+            final Int2ObjectMap<CompletableFuture<Map<PatchShaderType, String>>> prepareTransformFutures =
+                submitCompositeTransforms(programs.getPrepare(), TextureStage.PREPARE, programs.getPackDirectives().getTextureMap());
+            final Int2ObjectMap<CompletableFuture<Map<PatchShaderType, String>>> deferredTransformFutures =
+                submitCompositeTransforms(programs.getDeferred(), TextureStage.DEFERRED, programs.getPackDirectives().getTextureMap());
+            final Int2ObjectMap<CompletableFuture<Map<PatchShaderType, String>>> compositeTransformFutures =
+                submitCompositeTransforms(programs.getComposite(), TextureStage.COMPOSITE_AND_FINAL, programs.getPackDirectives().getTextureMap());
 
-        final CompletableFuture<Map<PatchShaderType, String>> finalTransformFuture =
-            programs.getCompositeFinal()
-                    .filter(ProgramSource::isValid)
-                    .map(source -> submitCompositeTransform(source, TextureStage.COMPOSITE_AND_FINAL, programs.getPackDirectives().getTextureMap()))
-                    .orElse(null);
+            final CompletableFuture<Map<PatchShaderType, String>> finalTransformFuture =
+                programs.getCompositeFinal()
+                        .filter(ProgramSource::isValid)
+                        .map(source -> submitCompositeTransform(source, TextureStage.COMPOSITE_AND_FINAL, programs.getPackDirectives().getTextureMap()))
+                        .orElse(null);
 
-        resolver = new ProgramFallbackResolver(programs);
-        final Map<String, Boolean> mvBuiltinsMemo = new ConcurrentHashMap<>();
-        final Object2ObjectMap<Pair<String, InputAvailability>, CompletableFuture<Map<PatchShaderType, String>>> attributeTransformFutures = submitAttributeTransforms(resolver, attributeProgramIds(Instancing.NONE), Instancing.NONE, mvBuiltinsMemo);
-        final EnumMap<Instancing, Object2ObjectMap<Pair<String, InputAvailability>, CompletableFuture<Map<PatchShaderType, String>>>> instancedTransformFutures = new EnumMap<>(Instancing.class);
-        for (Instancing kind : Instancing.VALUES) {
-            if (kind == Instancing.TEMPLATE_ATLAS && !InstancingSupportProvider.templateAtlasInstancingEnabled()) continue;
-            if (kind == Instancing.SHARED_CUBE && (!GpuModelDrawState.supportsSharedCubes()
-                || !InstancingSupportProvider.sharedCubeInstancingEnabled())) continue;
-            if (kind == Instancing.PROJECTED_SHADOW && (!GpuModelDrawState.supportsProjectedShadows()
-                || !InstancingSupportProvider.sharedCubeInstancingEnabled())) continue;
-            if (kind != Instancing.NONE && attributeProgramIds(kind).length > 0) {
-                instancedTransformFutures.put(kind, submitAttributeTransforms(resolver, attributeProgramIds(kind), kind, mvBuiltinsMemo));
+            resolver = new ProgramFallbackResolver(programs);
+            final Map<String, Boolean> mvBuiltinsMemo = new ConcurrentHashMap<>();
+            final Object2ObjectMap<Pair<String, InputAvailability>, CompletableFuture<Map<PatchShaderType, String>>> attributeTransformFutures = submitAttributeTransforms(resolver, attributeProgramIds(Instancing.NONE), Instancing.NONE, mvBuiltinsMemo);
+            final EnumMap<Instancing, Object2ObjectMap<Pair<String, InputAvailability>, CompletableFuture<Map<PatchShaderType, String>>>> instancedTransformFutures = new EnumMap<>(Instancing.class);
+            for (Instancing kind : Instancing.VALUES) {
+                if (kind == Instancing.TEMPLATE_ATLAS && !InstancingSupportProvider.templateAtlasInstancingEnabled()) continue;
+                if (kind == Instancing.SHARED_CUBE && (!GpuModelDrawState.supportsSharedCubes()
+                    || !InstancingSupportProvider.sharedCubeInstancingEnabled())) continue;
+                if (kind == Instancing.PROJECTED_SHADOW && (!GpuModelDrawState.supportsProjectedShadows()
+                    || !InstancingSupportProvider.sharedCubeInstancingEnabled())) continue;
+                if (kind != Instancing.NONE && attributeProgramIds(kind).length > 0) {
+                    instancedTransformFutures.put(kind, submitAttributeTransforms(resolver, attributeProgramIds(kind), kind, mvBuiltinsMemo));
+                }
             }
-        }
 
-        final var terrainTransforms = new LinkedHashMap<ProgramSource, CompletableFuture<Map<PatchShaderType, String>>>();
-        for (IrisTerrainPass pass : IrisTerrainPass.VALUES) {
-            ProgramSource source = resolver.resolveNullable(pass.program());
-            if (source == null) continue;
-            terrainTransforms.computeIfAbsent(source, s -> Iris.ShaderTransformExecutor.submitTracked(
-                () -> TransformPatcher.patchCeleritasTerrain(s, !pass.isShadow())));
-        }
+            final var terrainTransforms = new LinkedHashMap<ProgramSource, CompletableFuture<Map<PatchShaderType, String>>>();
+            for (IrisTerrainPass pass : IrisTerrainPass.VALUES) {
+                ProgramSource source = resolver.resolveNullable(pass.program());
+                if (source == null) continue;
+                terrainTransforms.computeIfAbsent(source, s -> Iris.ShaderTransformExecutor.submitTracked(
+                    () -> TransformPatcher.patchCeleritasTerrain(s, !pass.isShadow())));
+            }
 
-        this.cloudSetting = programs.getPackDirectives().getCloudSetting();
-        this.shouldRenderUnderwaterOverlay = programs.getPackDirectives().underwaterOverlay();
-        this.shouldRenderVignette = programs.getPackDirectives().vignette();
-        this.shouldRenderSun = programs.getPackDirectives().shouldRenderSun();
-        this.shouldRenderMoon = programs.getPackDirectives().shouldRenderMoon();
-        this.shouldRenderStars = programs.getPackDirectives().shouldRenderStars();
-        this.shouldRenderSkyDisc = programs.getPackDirectives().shouldRenderSkyDisc();
-        this.shouldRenderWeather = programs.getPackDirectives().shouldRenderWeather();
-        this.shouldRenderWeatherParticles = programs.getPackDirectives().shouldRenderWeatherParticles();
-        this.shouldWriteRainAndSnowToDepthBuffer = programs.getPackDirectives().rainDepth();
-        this.dhCloudSetting = programs.getPackDirectives().getDHCloudSetting();
-        this.shouldRenderParticlesBeforeDeferred = programs.getPackDirectives().getParticleRenderingSettings()
-                                                           .map(s -> s == ParticleRenderingSettings.BEFORE || s == ParticleRenderingSettings.MIXED)
-                                                           .orElse(false);
-        this.allowConcurrentCompute = programs.getPackDirectives().getConcurrentCompute();
-        this.shouldRenderPrepareBeforeShadow = programs.getPackDirectives().isPrepareBeforeShadow();
-        this.oldLighting = programs.getPackDirectives().isOldLighting();
-        this.updateNotifier = new FrameUpdateNotifier();
+            this.cloudSetting = programs.getPackDirectives().getCloudSetting();
+            this.shouldRenderUnderwaterOverlay = programs.getPackDirectives().underwaterOverlay();
+            this.shouldRenderVignette = programs.getPackDirectives().vignette();
+            this.shouldRenderSun = programs.getPackDirectives().shouldRenderSun();
+            this.shouldRenderMoon = programs.getPackDirectives().shouldRenderMoon();
+            this.shouldRenderStars = programs.getPackDirectives().shouldRenderStars();
+            this.shouldRenderSkyDisc = programs.getPackDirectives().shouldRenderSkyDisc();
+            this.shouldRenderWeather = programs.getPackDirectives().shouldRenderWeather();
+            this.shouldRenderWeatherParticles = programs.getPackDirectives().shouldRenderWeatherParticles();
+            this.shouldWriteRainAndSnowToDepthBuffer = programs.getPackDirectives().rainDepth();
+            this.dhCloudSetting = programs.getPackDirectives().getDHCloudSetting();
+            this.shouldRenderParticlesBeforeDeferred = programs.getPackDirectives().getParticleRenderingSettings()
+                                                               .map(s -> s == ParticleRenderingSettings.BEFORE || s == ParticleRenderingSettings.MIXED)
+                                                               .orElse(false);
+            this.allowConcurrentCompute = programs.getPackDirectives().getConcurrentCompute();
+            this.shouldRenderPrepareBeforeShadow = programs.getPackDirectives().isPrepareBeforeShadow();
+            this.oldLighting = programs.getPackDirectives().isOldLighting();
+            this.updateNotifier = new FrameUpdateNotifier();
 
-        this.packDirectives = programs.getPackDirectives();
-        this.colorSpaceConverter = new ColorSpaceConverter(packDirectives.isSupportsColorCorrection());
-        this.activeFeatures = programs.getPack().getActiveFeatures();
+            this.packDirectives = programs.getPackDirectives();
+            this.colorSpaceConverter = new ColorSpaceConverter(packDirectives.isSupportsColorCorrection());
+            construction.onFailure(colorSpaceConverter::close);
+            this.activeFeatures = programs.getPack().getActiveFeatures();
 
-        final Framebuffer main = WorldViewBridge.framebuffer();
+            final Framebuffer main = WorldViewBridge.framebuffer();
 
-        this.renderTargets = new RenderTargets(main, packDirectives);
+            this.renderTargets = new RenderTargets(main, packDirectives);
+            construction.onFailure(renderTargets::destroy);
 
-        this.sunPathRotation = programs.getPackDirectives().getSunPathRotation();
+            this.sunPathRotation = programs.getPackDirectives().getSunPathRotation();
 
-        PackShadowDirectives shadowDirectives = programs.getPackDirectives().getShadowDirectives();
+            PackShadowDirectives shadowDirectives = programs.getPackDirectives().getShadowDirectives();
 
-        if (shadowDirectives.isDistanceRenderMulExplicit()) {
-            if (shadowDirectives.getDistanceRenderMul() >= 0.0) {
-                // add 15 and then divide by 16 to ensure we're rounding up
-                forcedShadowRenderDistanceChunks = OptionalInt.of(((int) (shadowDirectives.getDistance() * shadowDirectives.getDistanceRenderMul()) + 15) / 16);
+            if (shadowDirectives.isDistanceRenderMulExplicit()) {
+                if (shadowDirectives.getDistanceRenderMul() >= 0.0) {
+                    forcedShadowRenderDistanceChunks = OptionalInt.of(((int) (shadowDirectives.getDistance() * shadowDirectives.getDistanceRenderMul()) + 15) / 16);
+                } else {
+                    forcedShadowRenderDistanceChunks = OptionalInt.of(-1);
+                }
             } else {
-                forcedShadowRenderDistanceChunks = OptionalInt.of(-1);
+                forcedShadowRenderDistanceChunks = OptionalInt.empty();
             }
-        } else {
-            forcedShadowRenderDistanceChunks = OptionalInt.empty();
-        }
 
-        final var realtimeSettings = programs.getPack().getShaderPackOptions().getRealtimeSettings();
-        this.customUniforms = programs.getPack().customUniforms.build(
-            holder -> CommonUniforms.addNonDynamicUniforms(holder, programs.getPack().getIdMap(), programs.getPackDirectives(), this.updateNotifier),
-            realtimeSettings::registerUniforms);
+            final var realtimeSettings = programs.getPack().getShaderPackOptions().getRealtimeSettings();
+            this.customUniforms = programs.getPack().customUniforms.build(
+                holder -> CommonUniforms.addNonDynamicUniforms(holder, programs.getPack().getIdMap(), programs.getPackDirectives(), this.updateNotifier),
+                realtimeSettings::registerUniforms);
 
-        this.idMap = programs.getPack().getIdMap();
-        this.blockIdMaps = BlockMaterialMapping.createBlockIdMaps(
-            idMap.getBlockProperties(), idMap.getTagEntries(), idMap.hasLegacySection());
-        BlockRenderingSettings.INSTANCE.setBlockMetaMatches(blockIdMaps.blockMetaMap());
-        BlockRenderingSettings.INSTANCE.setBlockNbtMap(blockIdMaps.blockNbtMap());
-        BlockRenderingSettings.INSTANCE.setBlockTypeIds(BlockMaterialMapping.createBlockTypeMap(programs.getPack().getIdMap().getBlockRenderTypeMap()));
-        logBlockMappingSummary();
+            this.idMap = programs.getPack().getIdMap();
+            this.blockIdMaps = BlockMaterialMapping.createBlockIdMaps(
+                idMap.getBlockProperties(), idMap.getTagEntries(), idMap.hasLegacySection());
+            BlockRenderingSettings.INSTANCE.setBlockMetaMatches(blockIdMaps.blockMetaMap());
+            BlockRenderingSettings.INSTANCE.setBlockNbtMap(blockIdMaps.blockNbtMap());
+            BlockRenderingSettings.INSTANCE.setBlockTypeIds(BlockMaterialMapping.createBlockTypeMap(programs.getPack().getIdMap().getBlockRenderTypeMap()));
+            logBlockMappingSummary();
 
-        BlockRenderingSettings.INSTANCE.setEntityIds(programs.getPack().getIdMap().getEntityIdMap());
-        BlockRenderingSettings.INSTANCE.setEntityNbtMap(BlockMaterialMapping.createNamespacedNbtMap(programs.getPack().getIdMap().getEntityNbtEntries()));
+            BlockRenderingSettings.INSTANCE.setEntityIds(programs.getPack().getIdMap().getEntityIdMap());
+            BlockRenderingSettings.INSTANCE.setEntityNbtMap(BlockMaterialMapping.createNamespacedNbtMap(programs.getPack().getIdMap().getEntityNbtEntries()));
 
-        ItemMaterialHelper.clearCache();
-        BlockRenderingSettings.INSTANCE.setItemIds(programs.getPack().getIdMap().getItemIdMap());
-        BlockRenderingSettings.INSTANCE.setItemNbtMap(BlockMaterialMapping.createNamespacedNbtMap(programs.getPack().getIdMap().getItemNbtEntries()));
-        float ambientOcclusionLevel = resolveAmbientOcclusionLevel(programs);
-        BlockRenderingSettings.INSTANCE.setAmbientOcclusionLevel(ambientOcclusionLevel);
-        BlockRenderingSettings.INSTANCE.setDisableDirectionalShading(shouldDisableDirectionalShading());
-        BlockRenderingSettings.INSTANCE.setUseSeparateAo(programs.getPackDirectives().shouldUseSeparateAo());
-        BlockRenderingSettings.INSTANCE.setUseExtendedVertexFormat(true);
-        AODebug.logSettings(
-            "deferred",
-            ambientOcclusionLevel,
-            programs.getPackDirectives().shouldUseSeparateAo()
-        );
+            ItemMaterialHelper.clearCache();
+            BlockRenderingSettings.INSTANCE.setItemIds(programs.getPack().getIdMap().getItemIdMap());
+            BlockRenderingSettings.INSTANCE.setItemNbtMap(BlockMaterialMapping.createNamespacedNbtMap(programs.getPack().getIdMap().getItemNbtEntries()));
+            float ambientOcclusionLevel = resolveAmbientOcclusionLevel(programs);
+            BlockRenderingSettings.INSTANCE.setAmbientOcclusionLevel(ambientOcclusionLevel);
+            BlockRenderingSettings.INSTANCE.setDisableDirectionalShading(shouldDisableDirectionalShading());
+            BlockRenderingSettings.INSTANCE.setUseSeparateAo(programs.getPackDirectives().shouldUseSeparateAo());
+            BlockRenderingSettings.INSTANCE.setUseExtendedVertexFormat(true);
+            AODebug.logSettings(
+                "deferred",
+                ambientOcclusionLevel,
+                programs.getPackDirectives().shouldUseSeparateAo()
+            );
 
-        // Don't clobber anything in texture unit 0. It probably won't cause issues, but we're just being cautious here.
-        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE2);
+            GLSMTextures.glActiveTexture(GL13.GL_TEXTURE2);
 
-        customTextureManager = new CustomTextureManager(programs.getPackDirectives(), programs.getPack().getCustomTextureDataMap(), programs.getPack().getIrisCustomTextureDataMap(), programs.getPack().getCustomNoiseTexture());
+            customTextureManager = new CustomTextureManager(programs.getPackDirectives(), programs.getPack().getCustomTextureDataMap(), programs.getPack().getIrisCustomTextureDataMap(), programs.getPack().getCustomNoiseTexture());
+            construction.onFailure(customTextureManager::destroy);
 
-        whitePixel = new NativeImageBackedSingleColorTexture(255, 255, 255, 255);
+            whitePixel = new NativeImageBackedSingleColorTexture(255, 255, 255, 255);
+            construction.onFailure(whitePixel::deleteGlTexture);
 
-        this.customImages = new ObjectOpenHashSet<>();
-        final var customImageInfos = programs.getPack().getCustomImages();
-        final List<GlImage> clearList = new ObjectArrayList<>();
-        for (var iterator = FastutilIterators.fastIterator(customImageInfos); iterator.hasNext(); ) {
-            var entry = iterator.next();
-            final ImageInformation info = entry.getValue();
-            final GlImage image;
-            if (info.isRelative()) {
-                image = new GlImage.Relative(info.name(), info.samplerName(), info.format(), info.internalTextureFormat(),
-                    info.type(), info.clear(), info.relativeWidth(), info.relativeHeight(),
+            this.customImages = new ObjectOpenHashSet<>();
+            final var customImageInfos = programs.getPack().getCustomImages();
+            final List<GlImage> clearList = new ObjectArrayList<>();
+            for (var iterator = FastutilIterators.fastIterator(customImageInfos); iterator.hasNext(); ) {
+                var entry = iterator.next();
+                final ImageInformation info = entry.getValue();
+                final GlImage image;
+                if (info.isRelative()) {
+                    image = new GlImage.Relative(info.name(), info.samplerName(), info.format(), info.internalTextureFormat(),
+                        info.type(), info.clear(), info.relativeWidth(), info.relativeHeight(),
+                        main.framebufferWidth, main.framebufferHeight);
+                } else {
+                    image = new GlImage(info.name(), info.samplerName(), info.target(), info.format(), info.internalTextureFormat(),
+                        info.type(), info.clear(), info.width(), info.height(), info.depth());
+                }
+                construction.onFailure(image::destroy);
+                customImages.add(image);
+                if (image.shouldClear()) {
+                    clearList.add(image);
+                }
+            }
+            this.imagesToClear = clearList.toArray(new GlImage[0]);
+
+            final var bufferObjectInfos = programs.getPack().getBufferObjects();
+            if (!bufferObjectInfos.isEmpty() && RenderSystem.supportsSSBO()) {
+                Int2ObjectArrayMap<ShaderStorageInfo> ssboOverrides = new Int2ObjectArrayMap<>();
+                ssboOverrides.putAll(bufferObjectInfos);
+                this.ssboHolder = new ShaderStorageBufferHolder(ssboOverrides, programs.getPack().getShaderStorageDirectory(),
                     main.framebufferWidth, main.framebufferHeight);
+                construction.onFailure(ssboHolder::destroyBuffers);
             } else {
-                image = new GlImage(info.name(), info.samplerName(), info.target(), info.format(), info.internalTextureFormat(),
-                    info.type(), info.clear(), info.width(), info.height(), info.depth());
-            }
-            customImages.add(image);
-            if (image.shouldClear()) {
-                clearList.add(image);
-            }
-        }
-        this.imagesToClear = clearList.toArray(new GlImage[0]);
-
-        final var bufferObjectInfos = programs.getPack().getBufferObjects();
-        if (!bufferObjectInfos.isEmpty() && RenderSystem.supportsSSBO()) {
-            Int2ObjectArrayMap<ShaderStorageInfo> ssboOverrides = new Int2ObjectArrayMap<>();
-            ssboOverrides.putAll(bufferObjectInfos);
-            this.ssboHolder = new ShaderStorageBufferHolder(ssboOverrides, programs.getPack().getShaderStorageDirectory(),
-                main.framebufferWidth, main.framebufferHeight);
-        } else {
-            this.ssboHolder = null;
-        }
-
-        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
-
-        BufferFlipper flipper = new BufferFlipper();
-
-        this.centerDepthSampler = new CenterDepthSampler(() -> getRenderTargets().getDepthTexture(), programs.getPackDirectives().getCenterDepthHalfLife());
-
-        this.shadowMapResolution = programs.getPackDirectives().getShadowDirectives().getResolution();
-
-        this.shadowTargetsSupplier = () -> {
-            if (shadowRenderTargets == null) {
-                this.shadowRenderTargets = new ShadowRenderTargets(this, shadowMapResolution, shadowDirectives);
+                this.ssboHolder = null;
             }
 
-            return shadowRenderTargets;
-        };
-        if (shadowDirectives.isShadowEnabled() == OptionalBoolean.TRUE) shadowTargetsSupplier.get();
+            GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
 
-        PatchedShaderPrinter.resetPrintState();
+            BufferFlipper flipper = new BufferFlipper();
 
-        final ProgramBuildContext beginBuildContext = programBuildContext(TextureStage.BEGIN);
-        final ProgramBuildContext prepareBuildContext = programBuildContext(TextureStage.PREPARE);
-        final ProgramBuildContext deferredBuildContext = programBuildContext(TextureStage.DEFERRED);
-        final ProgramBuildContext compositeBuildContext = programBuildContext(TextureStage.COMPOSITE_AND_FINAL);
+            this.centerDepthSampler = new CenterDepthSampler(() -> getRenderTargets().getDepthTexture(), programs.getPackDirectives().getCenterDepthHalfLife());
+            construction.onFailure(centerDepthSampler::releaseResources);
 
-        this.setup = Arrays.stream(createSetupComputes(programs.getSetup()))
-            .filter(Objects::nonNull).toArray(ComputeProgram[]::new);
+            this.shadowMapResolution = programs.getPackDirectives().getShadowDirectives().getResolution();
 
-        this.beginRenderer = new CompositeRenderer(programs.getBegin(), programs.getBeginCompute(), flipper, beginBuildContext, programs.getPackDirectives().getExplicitFlips("begin_pre"), null, "begin", TextureStage.BEGIN);
+            this.shadowTargetsSupplier = () -> {
+                if (shadowRenderTargets == null) {
+                    this.shadowRenderTargets = new ShadowRenderTargets(this, shadowMapResolution, shadowDirectives);
+                }
 
-        this.flippedBeforeShadow = flipper.snapshot();
+                return shadowRenderTargets;
+            };
+            construction.onFailure(() -> {
+                if (shadowRenderTargets != null) shadowRenderTargets.destroy();
+            });
+            if (shadowDirectives.isShadowEnabled() == OptionalBoolean.TRUE) shadowTargetsSupplier.get();
 
-        this.prepareRenderer = new CompositeRenderer(programs.getPrepare(), programs.getPrepareCompute(), flipper, prepareBuildContext, programs.getPackDirectives().getExplicitFlips("prepare_pre"), prepareTransformFutures, "prepare", TextureStage.PREPARE);
+            PatchedShaderPrinter.resetPrintState();
 
-        flippedAfterPrepare = flipper.snapshot();
+            final ProgramBuildContext beginBuildContext = programBuildContext(TextureStage.BEGIN);
+            final ProgramBuildContext prepareBuildContext = programBuildContext(TextureStage.PREPARE);
+            final ProgramBuildContext deferredBuildContext = programBuildContext(TextureStage.DEFERRED);
+            final ProgramBuildContext compositeBuildContext = programBuildContext(TextureStage.COMPOSITE_AND_FINAL);
 
-        this.deferredRenderer = new CompositeRenderer(programs.getDeferred(), programs.getDeferredCompute(), flipper, deferredBuildContext, programs.getPackDirectives().getExplicitFlips("deferred_pre"), deferredTransformFutures, "deferred", TextureStage.DEFERRED);
-        this.shouldRenderPassOneEntitiesBeforeDeferred = shouldRenderPassOneEntitiesBeforeDeferred(
-            this.deferredRenderer.hasPasses(),
-            programs.getGbuffersEntitiesTrans().isPresent(),
-            packDirectives.shouldUseSeparateEntityDraws()
-        );
+            this.setup = Arrays.stream(createSetupComputes(programs.getSetup()))
+                .filter(Objects::nonNull).toArray(ComputeProgram[]::new);
 
-        flippedAfterTranslucent = flipper.snapshot();
+            this.beginRenderer = new CompositeRenderer(programs.getBegin(), programs.getBeginCompute(), flipper, beginBuildContext, programs.getPackDirectives().getExplicitFlips("begin_pre"), null, "begin", TextureStage.BEGIN);
+            construction.onFailure(beginRenderer::discard);
 
-        this.compositeRenderer = new CompositeRenderer(programs.getComposite(), programs.getCompositeCompute(), flipper, compositeBuildContext, programs.getPackDirectives().getExplicitFlips("composite_pre"), compositeTransformFutures, "composite", TextureStage.COMPOSITE_AND_FINAL);
-        this.finalPassRenderer = new FinalPassRenderer(programs, compositeBuildContext, flipper.snapshot(), this.compositeRenderer.getFlippedAtLeastOnceFinal(), finalTransformFuture, "final");
+            this.flippedBeforeShadow = flipper.snapshot();
 
-        // [(textured=false,lightmap=false), (textured=true,lightmap=false), (textured=true,lightmap=true)]
-        final ProgramId[] ids = PROGRAM_IDS;
+            this.prepareRenderer = new CompositeRenderer(programs.getPrepare(), programs.getPrepareCompute(), flipper, prepareBuildContext, programs.getPackDirectives().getExplicitFlips("prepare_pre"), prepareTransformFutures, "prepare", TextureStage.PREPARE);
+            construction.onFailure(prepareRenderer::discard);
 
-        if (ids.length != RenderCondition.VALUES.length * 3) {
-            throw new IllegalStateException("Program ID table length mismatch");
-        }
+            flippedAfterPrepare = flipper.snapshot();
 
-        this.attributeTransforms = new Object2ObjectOpenHashMap<>();
-        for (var iterator = FastutilIterators.fastIterator(attributeTransformFutures); iterator.hasNext(); ) {
-            final Object2ObjectMap.Entry<Pair<String, InputAvailability>, CompletableFuture<Map<PatchShaderType, String>>> entry = iterator.next();
-            try {
-                this.attributeTransforms.put(entry.getKey(), entry.getValue().join());
-            } catch (Exception e) {
-                Iris.logger.error("Failed to transform shader: {}", entry.getKey().getLeft(), e);
-                throw new RuntimeException("Shader transformation failed for " + entry.getKey().getLeft(), e);
+            this.deferredRenderer = new CompositeRenderer(programs.getDeferred(), programs.getDeferredCompute(), flipper, deferredBuildContext, programs.getPackDirectives().getExplicitFlips("deferred_pre"), deferredTransformFutures, "deferred", TextureStage.DEFERRED);
+            construction.onFailure(deferredRenderer::discard);
+            this.shouldRenderPassOneEntitiesBeforeDeferred = shouldRenderPassOneEntitiesBeforeDeferred(
+                this.deferredRenderer.hasPasses(),
+                programs.getGbuffersEntitiesTrans().isPresent(),
+                packDirectives.shouldUseSeparateEntityDraws()
+            );
+
+            flippedAfterTranslucent = flipper.snapshot();
+
+            this.compositeRenderer = new CompositeRenderer(programs.getComposite(), programs.getCompositeCompute(), flipper, compositeBuildContext, programs.getPackDirectives().getExplicitFlips("composite_pre"), compositeTransformFutures, "composite", TextureStage.COMPOSITE_AND_FINAL);
+            construction.onFailure(compositeRenderer::discard);
+            this.finalPassRenderer = new FinalPassRenderer(programs, compositeBuildContext, flipper.snapshot(), this.compositeRenderer.getFlippedAtLeastOnceFinal(), finalTransformFuture, "final");
+            construction.onFailure(finalPassRenderer::releaseResources);
+
+            // [(textured=false,lightmap=false), (textured=true,lightmap=false), (textured=true,lightmap=true)]
+            final ProgramId[] ids = PROGRAM_IDS;
+
+            if (ids.length != RenderCondition.VALUES.length * 3) {
+                throw new IllegalStateException("Program ID table length mismatch");
             }
-        }
 
-        // A kind whose transform fails only loses its own variants; the remaining kinds and the
-        // per-vertex path keep working.
-        for (Map.Entry<Instancing, Object2ObjectMap<Pair<String, InputAvailability>, CompletableFuture<Map<PatchShaderType, String>>>> kindEntry : instancedTransformFutures.entrySet()) {
-            final Instancing kind = kindEntry.getKey();
-            final Map<Pair<String, InputAvailability>, Map<PatchShaderType, String>> joined = new Object2ObjectOpenHashMap<>();
-            this.instancedAttributeTransforms.put(kind, joined);
-            for (var iterator = FastutilIterators.fastIterator(kindEntry.getValue()); iterator.hasNext(); ) {
+            this.attributeTransforms = new Object2ObjectOpenHashMap<>();
+            for (var iterator = FastutilIterators.fastIterator(attributeTransformFutures); iterator.hasNext(); ) {
                 final Object2ObjectMap.Entry<Pair<String, InputAvailability>, CompletableFuture<Map<PatchShaderType, String>>> entry = iterator.next();
                 try {
-                    final Map<PatchShaderType, String> transformed = entry.getValue().join();
-                    if (transformed == null) continue;
-                    joined.put(entry.getKey(), transformed);
+                    this.attributeTransforms.put(entry.getKey(), entry.getValue().join());
                 } catch (Exception e) {
-                    Iris.logger.warn("{} instanced transform failed for {}; disabling it", kind, entry.getKey().getLeft(), e);
-                    supportsInstancing[kind.ordinal()] = false;
-                    joined.clear();
-                    break;
+                    Iris.logger.error("Failed to transform shader: {}", entry.getKey().getLeft(), e);
+                    throw new RuntimeException("Shader transformation failed for " + entry.getKey().getLeft(), e);
                 }
             }
-        }
 
-        // Keep Map's Function overload so disabled shadow passes remain uncached when the mapper returns null.
-        final Map<Pair<ProgramId, InputAvailability>, Pass> cachedPasses = new Object2ObjectOpenHashMap<>();
-
-        this.shadowComputes = createShadowComputes(programs.getShadowCompute());
-
-        final Map<SharedProgramKey, BuiltProgram> builtPrograms = new Object2ObjectOpenHashMap<>();
-
-        this.table = new ProgramTable<>((condition, requested) -> {
-            final InputAvailability availability = inputsFor(condition, requested);
-            final ProgramId finalId = gbufferProgramId(ids, condition, availability);
-
-            return cachedPasses.computeIfAbsent(Pair.of(finalId, availability), p -> {
-                final ProgramSource source = resolver.resolveNullable(p.getLeft());
-
-                if (condition.isShadow()) {
-                    if (!shadowDirectives.isShadowEnabled().orElse(shadowRenderTargets != null)) {
-                        return null;
-                    } else if (source == null) {
-                        // still need the custom framebuffer, viewport, and blend mode behavior
-                        GlFramebuffer shadowFb = shadowTargetsSupplier.get().createShadowFramebuffer(shadowRenderTargets.snapshot(), new int[]{0});
-                        return new Pass(null, shadowFb, shadowFb, null,
-                            BlendModeOverride.OFF, Collections.emptyList(), true);
-                    }
-                }
-
-                if (source == null) {
-                    return createDefaultPass();
-                }
-
-                try {
-                    return createPass(source, availability, condition.isShadow(), finalId, builtPrograms);
-                } catch (Exception e) {
-                    throw new RuntimeException("Failed to create pass for " + source.getName() + " for rendering condition "
-                        + condition + " specialized to input availability " + availability, e);
-                }
-            });
-        });
-        final ProgramSource lineSource = resolver.resolveNullable(ProgramId.Line);
-        lineMode = programs.get(ProgramId.Line).isPresent() ? LineMode.PACK : LineMode.WIDE;
-        if (lineSource == null) {
-            linePass = null;
-        } else {
-            linePass = createPassInner(null, lineSource.getDirectives(), false, ProgramId.Line);
-            linePass.setVariantSource(lineSource, LINE_INPUTS, LINE_INPUTS, false);
-        }
-
-        if (shadowRenderTargets != null) {
-            this.shadowCompositeRenderer = new ShadowCompositeRenderer(this, programs.getPackDirectives(),
-                programs.getShadowComposite(), programs.getShadowCompCompute(), this.shadowRenderTargets,
-                renderTargets, this::getFlippedDuringShadow,
-                ssboHolder,
-                customTextureManager.getNoiseTexture(), updateNotifier,
-                customTextureManager.getCustomTextureIdMap(TextureStage.SHADOWCOMP),
-                customImages, programs.getPackDirectives().getExplicitFlips("shadowcomp_pre"),
-                customTextureManager.getIrisCustomTextures(), customUniforms);
-
-            if (programs.getPackDirectives().getShadowDirectives().isShadowEnabled().orElse(true)) {
-                this.shadowRenderer = new ShadowRenderer(resolver.resolveNullable(ProgramId.ShadowSolid),
-                    programs.getPackDirectives(), shadowRenderTargets, shadowCompositeRenderer);
-                boolean usesImages = false;
-                for (RenderCondition condition : RenderCondition.VALUES) {
-                    if (!condition.isShadow()) continue;
-                    Pass pass = table.match(condition, SHADOW_INPUTS);
-                    Program program = pass == null ? null : pass.getProgram();
-                    if (program != null && (program.getActiveImages() > 0 || vertexWriteReplays.writesImages(program)
-                        || pass.variantSource.getGeometrySource().isPresent())) {
-                        usesImages = true;
+            for (Map.Entry<Instancing, Object2ObjectMap<Pair<String, InputAvailability>, CompletableFuture<Map<PatchShaderType, String>>>> kindEntry : instancedTransformFutures.entrySet()) {
+                final Instancing kind = kindEntry.getKey();
+                final Map<Pair<String, InputAvailability>, Map<PatchShaderType, String>> joined = new Object2ObjectOpenHashMap<>();
+                this.instancedAttributeTransforms.put(kind, joined);
+                for (var iterator = FastutilIterators.fastIterator(kindEntry.getValue()); iterator.hasNext(); ) {
+                    final Object2ObjectMap.Entry<Pair<String, InputAvailability>, CompletableFuture<Map<PatchShaderType, String>>> entry = iterator.next();
+                    try {
+                        final Map<PatchShaderType, String> transformed = entry.getValue().join();
+                        if (transformed == null) continue;
+                        joined.put(entry.getKey(), transformed);
+                    } catch (Exception e) {
+                        Iris.logger.warn("{} instanced transform failed for {}; disabling it", kind, entry.getKey().getLeft(), e);
+                        supportsInstancing[kind.ordinal()] = false;
+                        joined.clear();
                         break;
                     }
                 }
-                shadowRenderer.setUsesImages(usesImages);
-            } else {
-                shadowRenderer = null;
-            }
-        } else {
-            this.shadowCompositeRenderer = null;
-            this.shadowRenderer = null;
-        }
-
-
-        Supplier<IntSet> flipped = () -> isBeforeTranslucent ? flippedAfterPrepare : flippedAfterTranslucent;
-
-        Function<LinkedUniforms, ProgramSamplers> createTerrainSamplers = linked -> {
-            ProgramSamplers.Builder builder = ProgramSamplers.terrainBuilder(linked, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
-            ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(TextureStage.GBUFFERS_AND_SHADOW));
-
-            IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, flipped, renderTargets, false, this);
-            addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(true, true), whitePixel::getGlTextureId);
-            IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
-            IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
-
-            IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
-            IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, customTextureManager.getIrisCustomTextures());
-
-            IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier,
-                hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
-
-            return builder.build();
-        };
-
-        Function<LinkedUniforms, ProgramImages> createTerrainImages = linked -> {
-            ProgramImages.Builder builder = ProgramImages.builder(linked);
-
-            IrisImages.addRenderTargetImages(builder, flipped, renderTargets);
-            IrisImages.addCustomImages(builder, customImages);
-
-            if (IrisImages.hasShadowImages(builder)) {
-                IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
             }
 
-            return builder.build();
-        };
+            final Map<Pair<ProgramId, InputAvailability>, Pass> cachedPasses = new Object2ObjectOpenHashMap<>();
 
-        Function<LinkedUniforms, ProgramSamplers> createShadowTerrainSamplers = linked -> {
-            ProgramSamplers.Builder builder = ProgramSamplers.terrainBuilder(linked, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
-            ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(TextureStage.GBUFFERS_AND_SHADOW));
+            this.shadowComputes = createShadowComputes(programs.getShadowCompute());
 
-            IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, this::getFlippedDuringShadow, renderTargets, false, this);
-            addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(true, true), whitePixel::getGlTextureId);
-            IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
-            IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
+            final Map<SharedProgramKey, BuiltProgram> builtPrograms = new Object2ObjectOpenHashMap<>();
 
-            IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
-            IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, customTextureManager.getIrisCustomTextures());
+            this.table = new ProgramTable<>((condition, requested) -> {
+                final InputAvailability availability = inputsFor(condition, requested);
+                final ProgramId finalId = gbufferProgramId(ids, condition, availability);
 
-            IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier,
-                hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
+                return cachedPasses.computeIfAbsent(Pair.of(finalId, availability), p -> {
+                    final ProgramSource source = resolver.resolveNullable(p.getLeft());
 
-            return builder.build();
-        };
-        Function<LinkedUniforms, ProgramImages> createShadowTerrainImages = linked -> {
-            ProgramImages.Builder builder = ProgramImages.builder(linked);
+                    if (condition.isShadow()) {
+                        if (!shadowDirectives.isShadowEnabled().orElse(shadowRenderTargets != null)) {
+                            return null;
+                        } else if (source == null) {
+                            GlFramebuffer shadowFb = shadowTargetsSupplier.get().createShadowFramebuffer(shadowRenderTargets.snapshot(), new int[]{0});
+                            return new Pass(null, shadowFb, shadowFb, null,
+                                BlendModeOverride.OFF, Collections.emptyList(), true);
+                        }
+                    }
 
-            IrisImages.addRenderTargetImages(builder, this::getFlippedDuringShadow, renderTargets);
-            IrisImages.addCustomImages(builder, customImages);
+                    if (source == null) {
+                        return createDefaultPass();
+                    }
 
-            if (IrisImages.hasShadowImages(builder)) {
-                IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
-            }
-
-            return builder.build();
-        };
-        this.celeritasTerrainPipeline = new CeleritasTerrainPipeline(createTerrainSamplers,
-            shadowRenderer == null ? null : createShadowTerrainSamplers, createTerrainImages,
-            shadowRenderer == null ? null : createShadowTerrainImages, this.customUniforms,
-            resolver, terrainTransforms, pass -> {
-                // Reuse the original attachment set from before shadowcomp flips its outputs.
-                Pass selected = table.match(pass.condition(), SHADOW_INPUTS);
-                if (selected == null) return null;
-                return pass == IrisTerrainPass.GBUFFER_TRANSLUCENT
-                    ? selected.framebufferAfterTranslucents : selected.framebufferBeforeTranslucents;
+                    try {
+                        return createPass(source, availability, condition.isShadow(), finalId, builtPrograms);
+                    } catch (Exception e) {
+                        throw new RuntimeException("Failed to create pass for " + source.getName() + " for rendering condition "
+                            + condition + " specialized to input availability " + availability, e);
+                    }
+                });
             });
-        if (shadowRenderer != null && !RenderSystem.supportsGraphicsStageStorageWrites()) {
-            Map<String, ShadowVoxelization> bySource = new Object2ObjectOpenHashMap<>();
-            for (IrisTerrainPass pass : IrisTerrainPass.VALUES) {
-                if (!pass.isShadow()) continue;
-                var info = celeritasTerrainPipeline.getPassInfo(pass);
-                String src = info.sources().get(PatchShaderType.COMPUTE).orElse(null);
-                if (src == null) continue;
-                if (!bySource.containsKey(src)) {
-                    bySource.put(src, createShadowVoxelizationCompute(info.sourceName(), src));
-                }
-                ShadowVoxelization replay = bySource.get(src);
-                if (replay != null) shadowVoxelizations.put(pass, replay);
+            final ProgramSource lineSource = resolver.resolveNullable(ProgramId.Line);
+            lineMode = programs.get(ProgramId.Line).isPresent() ? LineMode.PACK : LineMode.WIDE;
+            if (lineSource == null) {
+                linePass = null;
+            } else {
+                linePass = createPassInner(null, lineSource.getDirectives(), false, ProgramId.Line);
+                linePass.setVariantSource(lineSource, LINE_INPUTS, LINE_INPUTS, false);
             }
-            shadowRenderer.setUsesImages(!shadowVoxelizations.isEmpty());
-        }
-        if (IrisGlDebug.isEnabled() || ShaderRegressionDebug.isEnabled()) {
-            logTerrainPrograms(terrainTransforms.size());
-        }
 
-        this.dhCompat = new DHCompat(this, shadowDirectives.isDhShadowEnabled().orElse(false));
-        compileVariants();
-        if (setup.length != 0) {
-            rebuildClearPasses();
-            clearRenderTargets(renderTargets, clearPassesFull, clearPasses, new Vector4f(1.0F),
-                () -> runSetupPrograms(realtimeSettings));
+            if (shadowRenderTargets != null) {
+                this.shadowCompositeRenderer = new ShadowCompositeRenderer(this, programs.getPackDirectives(),
+                    programs.getShadowComposite(), programs.getShadowCompCompute(), this.shadowRenderTargets,
+                    renderTargets, this::getFlippedDuringShadow,
+                    ssboHolder,
+                    customTextureManager.getNoiseTexture(), updateNotifier,
+                    customTextureManager.getCustomTextureIdMap(TextureStage.SHADOWCOMP),
+                    customImages, programs.getPackDirectives().getExplicitFlips("shadowcomp_pre"),
+                    customTextureManager.getIrisCustomTextures(), customUniforms);
+                construction.onFailure(shadowCompositeRenderer::discard);
+
+                if (programs.getPackDirectives().getShadowDirectives().isShadowEnabled().orElse(true)) {
+                    this.shadowRenderer = new ShadowRenderer(resolver.resolveNullable(ProgramId.ShadowSolid),
+                        programs.getPackDirectives(), shadowRenderTargets, shadowCompositeRenderer);
+                    boolean usesImages = false;
+                    for (RenderCondition condition : RenderCondition.VALUES) {
+                        if (!condition.isShadow()) continue;
+                        Pass pass = table.match(condition, SHADOW_INPUTS);
+                        Program program = pass == null ? null : pass.getProgram();
+                        if (program != null && (program.getActiveImages() > 0 || vertexWriteReplays.writesImages(program)
+                            || pass.variantSource.getGeometrySource().isPresent())) {
+                            usesImages = true;
+                            break;
+                        }
+                    }
+                    shadowRenderer.setUsesImages(usesImages);
+                } else {
+                    shadowRenderer = null;
+                }
+            } else {
+                this.shadowCompositeRenderer = null;
+                this.shadowRenderer = null;
+            }
+
+            Supplier<IntSet> flipped = () -> isBeforeTranslucent ? flippedAfterPrepare : flippedAfterTranslucent;
+
+            Function<LinkedUniforms, ProgramSamplers> createTerrainSamplers = linked -> {
+                ProgramSamplers.Builder builder = ProgramSamplers.terrainBuilder(linked, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
+                ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(TextureStage.GBUFFERS_AND_SHADOW));
+
+                IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, flipped, renderTargets, false, this);
+                addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(true, true), whitePixel::getGlTextureId);
+                IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
+                IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
+
+                IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
+                IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, customTextureManager.getIrisCustomTextures());
+
+                IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier,
+                    hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
+
+                return builder.build();
+            };
+
+            Function<LinkedUniforms, ProgramImages> createTerrainImages = linked -> {
+                ProgramImages.Builder builder = ProgramImages.builder(linked);
+
+                IrisImages.addRenderTargetImages(builder, flipped, renderTargets);
+                IrisImages.addCustomImages(builder, customImages);
+
+                if (IrisImages.hasShadowImages(builder)) {
+                    IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
+                }
+
+                return builder.build();
+            };
+
+            Function<LinkedUniforms, ProgramSamplers> createShadowTerrainSamplers = linked -> {
+                ProgramSamplers.Builder builder = ProgramSamplers.terrainBuilder(linked, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
+                ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(TextureStage.GBUFFERS_AND_SHADOW));
+
+                IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, this::getFlippedDuringShadow, renderTargets, false, this);
+                addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(true, true), whitePixel::getGlTextureId);
+                IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
+                IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
+
+                IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
+                IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, customTextureManager.getIrisCustomTextures());
+
+                IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier,
+                    hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
+
+                return builder.build();
+            };
+            Function<LinkedUniforms, ProgramImages> createShadowTerrainImages = linked -> {
+                ProgramImages.Builder builder = ProgramImages.builder(linked);
+
+                IrisImages.addRenderTargetImages(builder, this::getFlippedDuringShadow, renderTargets);
+                IrisImages.addCustomImages(builder, customImages);
+
+                if (IrisImages.hasShadowImages(builder)) {
+                    IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
+                }
+
+                return builder.build();
+            };
+            this.celeritasTerrainPipeline = new CeleritasTerrainPipeline(createTerrainSamplers,
+                shadowRenderer == null ? null : createShadowTerrainSamplers, createTerrainImages,
+                shadowRenderer == null ? null : createShadowTerrainImages, this.customUniforms,
+                resolver, terrainTransforms, pass -> {
+                    // Reuse the original attachment set from before shadowcomp flips its outputs.
+                    Pass selected = table.match(pass.condition(), SHADOW_INPUTS);
+                    if (selected == null) return null;
+                    return pass == IrisTerrainPass.GBUFFER_TRANSLUCENT
+                        ? selected.framebufferAfterTranslucents : selected.framebufferBeforeTranslucents;
+                });
+            if (shadowRenderer != null && !RenderSystem.supportsGraphicsStageStorageWrites()) {
+                Map<String, ShadowVoxelization> bySource = new Object2ObjectOpenHashMap<>();
+                for (IrisTerrainPass pass : IrisTerrainPass.VALUES) {
+                    if (!pass.isShadow()) continue;
+                    var info = celeritasTerrainPipeline.getPassInfo(pass);
+                    String src = info.sources().get(PatchShaderType.COMPUTE).orElse(null);
+                    if (src == null) continue;
+                    if (!bySource.containsKey(src)) {
+                        bySource.put(src, createShadowVoxelizationCompute(info.sourceName(), src));
+                    }
+                    ShadowVoxelization replay = bySource.get(src);
+                    if (replay != null) shadowVoxelizations.put(pass, replay);
+                }
+                shadowRenderer.setUsesImages(!shadowVoxelizations.isEmpty());
+            }
+            if (IrisGlDebug.isEnabled() || ShaderRegressionDebug.isEnabled()) {
+                logTerrainPrograms(terrainTransforms.size());
+            }
+
+            this.dhCompat = new DHCompat(this, shadowDirectives.isDhShadowEnabled().orElse(false));
+            construction.onFailure(dhCompat::clearPipeline);
+            compileVariants();
+            if (setup.length != 0) {
+                rebuildClearPasses();
+                clearRenderTargets(renderTargets, clearPassesFull, clearPasses, new Vector4f(1.0F),
+                    () -> runSetupPrograms(realtimeSettings));
+            }
+            customUniforms.optimise(realtimeSettings);
+        } catch (RuntimeException | Error failure) {
+            vertexWriteReplays.release(failure);
+            construction.abort(failure);
+            throw failure;
+        } finally {
+            construction = null;
         }
-        customUniforms.optimise(realtimeSettings);
     }
 
     private void logTerrainPrograms(int transforms) {
@@ -1316,22 +1352,23 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 		PatchedShaderPrinter.debugPatchedShaders(source.getName(), vertex, geometry, tessControl, tessEval, fragment);
 
-		ProgramBuilder builder = ProgramBuilder.begin(source.getName(), vertex, geometry, tessControl, tessEval, fragment,
-			IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
-		wireGbufferProgram(builder, availability, shadow);
-		final Program program = builder.build();
-        vertexWriteReplays.attach(source.getName(), program, transformed,
-            (samplers, images) -> wireGbufferResources(samplers, images, availability, shadow));
-		IrisGlDebug.logProgramSamplerState("create-pass", program.getProgramId(), availability.toString(), getPhase().name());
+        try (var builder = ProgramBuilder.begin(source.getName(), vertex, geometry, tessControl, tessEval, fragment,
+            IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS)) {
+            wireGbufferProgram(builder, availability, shadow);
+            final Program program = construction.own(builder.build());
+            vertexWriteReplays.attach(source.getName(), program, transformed,
+                (samplers, images) -> wireGbufferResources(samplers, images, availability, shadow));
+            IrisGlDebug.logProgramSamplerState("create-pass", program.getProgramId(), availability.toString(), getPhase().name());
 
-		final Pass pass = createPassInner(program, source.getDirectives(), shadow, id);
-		this.customUniforms.mapholderToPass(builder, pass);
-		pass.setVariantSource(source, availability, transformAvailability, shadow);
-		if (shareKey != null) {
-			builtPrograms.put(shareKey, new BuiltProgram(program, pass));
-		}
-		return pass;
-	}
+            final Pass pass = createPassInner(program, source.getDirectives(), shadow, id);
+            this.customUniforms.mapholderToPass(builder, pass);
+            pass.setVariantSource(source, availability, transformAvailability, shadow);
+            if (shareKey != null) {
+                builtPrograms.put(shareKey, new BuiltProgram(program, pass));
+            }
+            return pass;
+        }
+    }
 
 	private void wireGbufferProgram(ProgramBuilder builder, InputAvailability availability, boolean shadow) {
 		CommonUniforms.addDynamicUniforms(builder, FogMode.PER_VERTEX);
@@ -1812,14 +1849,26 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		linkingVariant = true;
 		try {
 			RenderProfiling.detail(linkToken, name);
-			final ProgramBuilder builder = ProgramBuilder.begin(name, vertex, geometry, tessControl, tessEval, fragment,
-				IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
-			wireGbufferProgram(builder, availability, shadow);
-			final Program variant = builder.build();
-			vertexWriteReplays.attach(name, variant, transformed,
-				(samplers, images) -> wireGbufferResources(samplers, images, availability, shadow));
-			customUniforms.mapholderToPass(builder, variant);
-			return variant;
+            final ProgramBuilder builder = ProgramBuilder.begin(name, vertex, geometry, tessControl, tessEval, fragment,
+                IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
+            try (builder) {
+                wireGbufferProgram(builder, availability, shadow);
+                final Program variant = builder.build();
+                try {
+                    customUniforms.mapholderToPass(builder, variant);
+                    vertexWriteReplays.attach(name, variant, transformed,
+                        (samplers, images) -> wireGbufferResources(samplers, images, availability, shadow));
+                    if (construction != null) construction.own(variant);
+                    return variant;
+                } catch (RuntimeException | Error failure) {
+                    PipelineConstruction.cleanup(failure, () -> customUniforms.removePass(variant));
+                    PipelineConstruction.cleanup(failure, variant::discard);
+                    throw failure;
+                }
+            } catch (RuntimeException | Error failure) {
+                PipelineConstruction.cleanup(failure, () -> customUniforms.removePass(builder));
+                throw failure;
+            }
 		} finally {
 			linkingVariant = false;
 			RenderProfiling.endCpu(linkToken);
@@ -2786,30 +2835,32 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             Iris.logger.error("Failed to compile voxelization compute for {}", name, e);
             return null;
         }
-        CommonUniforms.addDynamicUniforms(builder, FogMode.PER_VERTEX);
-        this.customUniforms.assignTo(builder);
-        final Supplier<IntSet> flipped = this::getFlippedDuringShadow;
-        final TextureStage textureStage = TextureStage.GBUFFERS_AND_SHADOW;
-        final ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor =
-            ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(textureStage));
-        IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, flipped, renderTargets, false, this);
-        IrisImages.addRenderTargetImages(builder, flipped, renderTargets);
-        addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(true, true), whitePixel::getGlTextureId);
-        IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
-        IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
-        IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
-        IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, customTextureManager.getIrisCustomTextures());
-        IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier,
-            hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
-        if (IrisImages.hasShadowImages(builder)) {
-            IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
+        try (builder) {
+            CommonUniforms.addDynamicUniforms(builder, FogMode.PER_VERTEX);
+            this.customUniforms.assignTo(builder);
+            final Supplier<IntSet> flipped = this::getFlippedDuringShadow;
+            final TextureStage textureStage = TextureStage.GBUFFERS_AND_SHADOW;
+            final ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor =
+                ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(textureStage));
+            IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, flipped, renderTargets, false, this);
+            IrisImages.addRenderTargetImages(builder, flipped, renderTargets);
+            addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(true, true), whitePixel::getGlTextureId);
+            IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
+            IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
+            IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
+            IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, customTextureManager.getIrisCustomTextures());
+            IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier,
+                hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
+            if (IrisImages.hasShadowImages(builder)) {
+                IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
+            }
+            customImages.stream()
+                        .sorted(Comparator.comparing(GlImage::getName))
+                        .forEach(image -> builder.addTextureImage(image::getId, image.getInternalFormat(), image.getName()));
+            final ComputeProgram program = construction.own(builder.buildCompute());
+            this.customUniforms.mapholderToPass(builder, program);
+            return new ShadowVoxelization(program, src);
         }
-        customImages.stream()
-                    .sorted(Comparator.comparing(GlImage::getName))
-                    .forEach(image -> builder.addTextureImage(image::getId, image.getInternalFormat(), image.getName()));
-        final ComputeProgram program = builder.buildCompute();
-        this.customUniforms.mapholderToPass(builder, program);
-        return new ShadowVoxelization(program, src);
     }
 
     private ProgramBuildContext programBuildContext(TextureStage stage) {
@@ -2833,46 +2884,46 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                     PatchedShaderPrinter.debugPatchedShaders(source.getName() + "_compute", null, null, null, transformed);
                     builder = ProgramBuilder.beginCompute(source.getName(), transformed, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
                 } catch (RuntimeException e) {
-                    // TODO: Better error handling
-                    throw new RuntimeException("Shader compilation failed!", e);
+                    throw new RuntimeException("Shader compilation failed for shadow compute " + source.getName(), e);
                 }
 
-                CommonUniforms.addDynamicUniforms(builder, FogMode.PER_VERTEX);
-                this.customUniforms.assignTo(builder);
+                try (builder) {
+                    CommonUniforms.addDynamicUniforms(builder, FogMode.PER_VERTEX);
+                    this.customUniforms.assignTo(builder);
 
-                Supplier<IntSet> flipped;
+                    Supplier<IntSet> flipped;
 
-                flipped = () -> flippedBeforeShadow;
+                    flipped = () -> flippedBeforeShadow;
 
-                TextureStage textureStage = TextureStage.GBUFFERS_AND_SHADOW;
+                    TextureStage textureStage = TextureStage.GBUFFERS_AND_SHADOW;
 
-                ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor =
-                    ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(textureStage));
+                    ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor =
+                        ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(textureStage));
 
-                IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, flipped, renderTargets, false, this);
-                IrisImages.addRenderTargetImages(builder, flipped, renderTargets);
+                    IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, flipped, renderTargets, false, this);
+                    IrisImages.addRenderTargetImages(builder, flipped, renderTargets);
 
-                addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(true, true), whitePixel::getGlTextureId);
+                    addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(true, true), whitePixel::getGlTextureId);
 
-                IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
+                    IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
 
-                IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
-                IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, customTextureManager.getIrisCustomTextures());
+                    IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
+                    IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, customTextureManager.getIrisCustomTextures());
 
-                IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier,
-                    hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
-                if (IrisImages.hasShadowImages(builder)) {
-                    IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
+                    IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier,
+                        hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
+                    if (IrisImages.hasShadowImages(builder)) {
+                        IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
+                    }
+
+                    IrisImages.addCustomImages(builder, customImages);
+
+                    programs[i] = construction.own(builder.buildCompute(source, ssboHolder));
+
+                    this.customUniforms.mapholderToPass(builder, programs[i]);
                 }
-
-                IrisImages.addCustomImages(builder, customImages);
-
-                programs[i] = builder.buildCompute(source, ssboHolder);
-
-                this.customUniforms.mapholderToPass(builder, programs[i]);
             }
         }
-
 
         return programs;
     }
@@ -2895,40 +2946,41 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                     throw new RuntimeException("Shader compilation failed for setup compute " + source.getName() + "!", e);
                 }
 
-                CommonUniforms.addDynamicUniforms(builder, FogMode.OFF);
-                this.customUniforms.assignTo(builder);
+                try (builder) {
+                    CommonUniforms.addDynamicUniforms(builder, FogMode.OFF);
+                    this.customUniforms.assignTo(builder);
 
-                IntSet empty = IntSets.EMPTY_SET;
-                Supplier<IntSet> flipped = () -> empty;
+                    IntSet empty = IntSets.EMPTY_SET;
+                    Supplier<IntSet> flipped = () -> empty;
 
-                ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor =
-                    ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(TextureStage.SETUP));
+                    ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor =
+                        ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(TextureStage.SETUP));
 
-                IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, flipped, renderTargets, true, this);
-                IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
-                IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, customTextureManager.getIrisCustomTextures());
+                    IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, flipped, renderTargets, true, this);
+                    IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
+                    IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, customTextureManager.getIrisCustomTextures());
 
-                IrisImages.addRenderTargetImages(builder, flipped, renderTargets);
-                IrisImages.addCustomImages(builder, customImages);
+                    IrisImages.addRenderTargetImages(builder, flipped, renderTargets);
+                    IrisImages.addCustomImages(builder, customImages);
 
-                IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
-                IrisSamplers.addCompositeSamplers(customTextureSamplerInterceptor, renderTargets);
+                    IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
+                    IrisSamplers.addCompositeSamplers(customTextureSamplerInterceptor, renderTargets);
 
-                IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier,
-                    hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
-                if (IrisImages.hasShadowImages(builder)) {
-                    IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
+                    IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier,
+                        hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
+                    if (IrisImages.hasShadowImages(builder)) {
+                        IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
+                    }
+
+                    programs[i] = construction.own(builder.buildCompute(source, ssboHolder));
+
+                    this.customUniforms.mapholderToPass(builder, programs[i]);
                 }
-
-                programs[i] = builder.buildCompute(source, ssboHolder);
-
-                this.customUniforms.mapholderToPass(builder, programs[i]);
             }
         }
 
         return programs;
     }
-
 
     @Override
     public void beginLevelRendering() {

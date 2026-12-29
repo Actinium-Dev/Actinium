@@ -1,28 +1,21 @@
 package net.coderbot.iris.gl.program;
 
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
-import net.coderbot.iris.gl.GlResource;
 import net.coderbot.iris.gl.blending.DepthColorStorage;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
-import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 
-public final class Program extends GlResource {
+public final class Program extends LinkedProgram {
 	private final ProgramUniforms uniforms;
 	private final ProgramSamplers samplers;
 	private final ProgramImages images;
 	private final boolean readsCurrentEntityAttribute;
 	private final boolean readsInlineGlint;
 
-	@Nullable
-	private final RetainedPrograms.Sources sources;
-
 	Program(int program, @Nullable RetainedPrograms.Sources sources, ProgramUniforms uniforms, ProgramSamplers samplers, ProgramImages images) {
-		super(program);
-
-		this.sources = sources;
+		super(program, sources);
 
 		this.uniforms = uniforms;
 		this.samplers = samplers;
@@ -64,16 +57,6 @@ public final class Program extends GlResource {
 		ProgramUniforms.clearActiveUniforms();
 		ProgramSamplers.clearActiveSamplers();
 		GLSMPrograms.glUseProgram(0);
-	}
-
-	@Override
-    public void destroyInternal() {
-		DepthColorStorage.unregisterOwnedProgram(getGlId());
-		if (sources != null) {
-			RetainedPrograms.retain(sources, getGlId());
-		} else {
-			GLSMPrograms.glDeleteProgram(getGlId());
-		}
 	}
 
 	/**

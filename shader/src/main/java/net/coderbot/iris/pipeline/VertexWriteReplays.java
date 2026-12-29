@@ -21,6 +21,7 @@ import net.coderbot.iris.pipeline.transform.PatchShaderType;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor.VertexInput;
 import net.coderbot.iris.samplers.IrisSamplers;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
 import java.util.List;
@@ -53,53 +54,64 @@ final class VertexWriteReplays {
         if (RwImageStoreExtractor.parseSentinel(source) != RwImageStoreExtractor.RwExtractMode.VERTEX_REPLAY) return;
 
         final ComputeProgram twin;
-        try {
-            twin = ProgramBuilder.beginCompute(name + "_vertex_replay", source, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS).buildCompute();
+        try (var builder = ProgramBuilder.beginCompute(name + "_vertex_replay", source, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS)) {
+            twin = builder.buildCompute();
         } catch (RuntimeException e) {
             throw new IllegalStateException("Failed to compile vertex image write replay for " + name, e);
         }
 
-        final List<String> writtenImages = RwImageStoreExtractor.parseVertexReplayImages(source);
-        final List<String> images = new ObjectArrayList<>(writtenImages);
-        images.addAll(RwImageStoreExtractor.parseVertexReplayReadImages(source));
-        final List<String> samplers = new ObjectArrayList<>();
-        for (String sampler : RwImageStoreExtractor.parseVertexReplaySamplers(source)) {
-            if (RenderSystem.getUniformLocation(twin.getProgramId(), sampler) != -1) samplers.add(sampler);
-        }
-        final ResourceCollector resources = new ResourceCollector(twin.getProgramId(), images, samplers);
-        wireResources.accept(resources, resources);
-        if (resources.bindWorldDefault != null) resources.bindWorldDefault.run();
-        for (int i = 0; i < resources.images.length; i++) {
-            if (resources.images[i] == null) {
-                twin.destroy();
-                throw new IllegalStateException("Vertex image write replay for " + name
-                    + " uses an unavailable image: " + resources.imageNames.get(i));
+        try {
+            final List<String> writtenImages = RwImageStoreExtractor.parseVertexReplayImages(source);
+            final List<String> images = new ObjectArrayList<>(writtenImages);
+            images.addAll(RwImageStoreExtractor.parseVertexReplayReadImages(source));
+            final List<String> samplers = new ObjectArrayList<>();
+            for (String sampler : RwImageStoreExtractor.parseVertexReplaySamplers(source)) {
+                if (RenderSystem.getUniformLocation(twin.getProgramId(), sampler) != -1) samplers.add(sampler);
             }
-        }
+            final ResourceCollector resources = new ResourceCollector(twin.getProgramId(), images, samplers);
+            wireResources.accept(resources, resources);
+            if (resources.bindWorldDefault != null) resources.bindWorldDefault.run();
+            for (int i = 0; i < resources.images.length; i++) {
+                if (resources.images[i] == null) {
+                    throw new IllegalStateException("Vertex image write replay for " + name
+                        + " uses an unavailable image: " + resources.imageNames.get(i));
+                }
+            }
 
-        final List<VertexInput> inputs = RwImageStoreExtractor.parseVertexReplayInputs(source);
-        final String[] inputNames = new String[inputs.size()];
-        final int[] inputLocations = new int[inputs.size()];
-        for (int i = 0; i < inputs.size(); i++) {
-            inputNames[i] = inputs.get(i).name();
-            inputLocations[i] = inputs.get(i).location();
+            final List<VertexInput> inputs = RwImageStoreExtractor.parseVertexReplayInputs(source);
+            final String[] inputNames = new String[inputs.size()];
+            final int[] inputLocations = new int[inputs.size()];
+            for (int i = 0; i < inputs.size(); i++) {
+                inputNames[i] = inputs.get(i).name();
+                inputLocations[i] = inputs.get(i).location();
+            }
+            BackendManager.RENDER_BACKEND.setVertexWriteReplay(program.getProgramId(), new VertexWriteReplaySetup(twin.getProgramId(),
+                inputNames, inputLocations, resources.images, writtenImages.size(),
+                resources.samplerNames.toArray(new String[0]), resources.samplerUnits, resources.samplerTextures, resources.samplerObjects,
+                RwImageStoreExtractor.VG_REPLAY_VERTEX_BUFFER_BINDING, RwImageStoreExtractor.VG_REPLAY_VERTEX_BUFFER_COUNT, RwImageStoreExtractor.VG_REPLAY_INDEX_BUFFER_BINDING));
+            writtenImagesByProgram.put(program.getProgramId(), writtenImages);
+            twins.add(twin);
+        } catch (RuntimeException | Error failure) {
+            writtenImagesByProgram.remove(program.getProgramId());
+            PipelineConstruction.cleanup(failure, () -> BackendManager.RENDER_BACKEND.setVertexWriteReplay(program.getProgramId(), null));
+            PipelineConstruction.cleanup(failure, twin::discard);
+            throw failure;
         }
-        BackendManager.RENDER_BACKEND.setVertexWriteReplay(program.getProgramId(), new VertexWriteReplaySetup(twin.getProgramId(),
-            inputNames, inputLocations, resources.images, writtenImages.size(),
-            resources.samplerNames.toArray(new String[0]), resources.samplerUnits, resources.samplerTextures, resources.samplerObjects,
-            RwImageStoreExtractor.VG_REPLAY_VERTEX_BUFFER_BINDING, RwImageStoreExtractor.VG_REPLAY_VERTEX_BUFFER_COUNT, RwImageStoreExtractor.VG_REPLAY_INDEX_BUFFER_BINDING));
-        writtenImagesByProgram.put(program.getProgramId(), writtenImages);
-        twins.add(twin);
     }
 
     void destroy() {
-        for (IntIterator it = writtenImagesByProgram.keySet().iterator(); it.hasNext(); ) BackendManager.RENDER_BACKEND.setVertexWriteReplay(it.nextInt(), null);
+        release(null);
+    }
+
+    void release(@Nullable Throwable failure) {
+        for (IntIterator it = writtenImagesByProgram.keySet().iterator(); it.hasNext(); ) {
+            int program = it.nextInt();
+            PipelineConstruction.cleanup(failure, () -> BackendManager.RENDER_BACKEND.setVertexWriteReplay(program, null));
+        }
         writtenImagesByProgram.clear();
-        final var twinsSize = twins.size();
-        final Object[] twinsArray = twins.elements();
-        for (int twinIndex = 0; twinIndex < twinsSize; twinIndex++) {
-            ComputeProgram twin = (ComputeProgram) twinsArray[twinIndex];
-            twin.destroy();
+        for (ComputeProgram twin : twins) {
+            if (failure == null) twin.destroy();
+            else PipelineConstruction.cleanup(failure, twin::discard);
         }
         twins.clear();
     }

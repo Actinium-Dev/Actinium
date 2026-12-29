@@ -37,12 +37,12 @@ import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
 import net.coderbot.iris.postprocess.FullScreenQuadRenderer;
 import net.coderbot.iris.postprocess.FullscreenBlend;
+import net.coderbot.iris.postprocess.PassPrograms;
 import net.coderbot.iris.rendertarget.RenderTargets;
 import net.coderbot.iris.samplers.IrisImages;
 import net.coderbot.iris.samplers.IrisSamplers;
 import net.coderbot.iris.shaderpack.ComputeSource;
 import net.coderbot.iris.shaderpack.PackDirectives;
-import net.coderbot.iris.shaderpack.PackRenderTargetDirectives;
 import net.coderbot.iris.shaderpack.ProgramDirectives;
 import net.coderbot.iris.shaderpack.ProgramSource;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
@@ -72,6 +72,7 @@ public class ShadowCompositeRenderer {
     private final Object2ObjectMap<String, TextureAccess> customTextureIds;
     private final IntSet flippedAtLeastOnceFinal;
     private final CustomUniforms customUniforms;
+    private final PassPrograms ownedPrograms;
     private final Object2ObjectMap<String, TextureAccess> irisCustomTextures;
     private final WorldRenderingPipeline pipeline;
     private final Set<GlImage> irisCustomImages;
@@ -94,8 +95,7 @@ public class ShadowCompositeRenderer {
         this.irisCustomTextures = irisCustomTextures;
         this.irisCustomImages = customImages;
         this.customUniforms = customUniforms;
-
-        final PackRenderTargetDirectives renderTargetDirectives = packDirectives.getRenderTargetDirectives();
+        this.ownedPrograms = new PassPrograms(customUniforms);
 
         final ImmutableList.Builder<Pass> passes = ImmutableList.builder();
         final IntSet flippedAtLeastOnce = new IntLinkedOpenHashSet();
@@ -104,81 +104,84 @@ public class ShadowCompositeRenderer {
             var entry = iterator.next();
             if (entry.getBooleanValue()) {
                 renderTargets.flip(entry.getIntKey());
-
             }
         }
 
-        for (int i = 0, sourcesLength = sources.length; i < sourcesLength; i++) {
-            ProgramSource source = sources[i];
+        try {
+            for (int i = 0, sourcesLength = sources.length; i < sourcesLength; i++) {
+                ProgramSource source = sources[i];
 
-            boolean raster = source != null && source.isValid();
-            if (!raster && (computes[i] == null || computes[i].length == 0)) continue;
+                boolean raster = source != null && source.isValid();
+                if (!raster && (computes[i] == null || computes[i].length == 0)) continue;
 
-            IntSet flipped = renderTargets.snapshot();
-            IntSet flippedAtLeastOnceSnapshot = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flippedAtLeastOnce));
+                IntSet flipped = renderTargets.snapshot();
+                IntSet flippedAtLeastOnceSnapshot = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flippedAtLeastOnce));
 
-            if (!raster) {
-                ComputeOnlyPass pass = new ComputeOnlyPass();
-                pass.sourceName = source == null ? "shadowcomp:" + i : source.getName();
-                pass.computes = createComputes(computes[i], flipped, flippedAtLeastOnceSnapshot, renderTargets);
-                passes.add(pass);
-                continue;
-            }
-
-            Pass pass = new Pass();
-            pass.sourceName = source.getName();
-            ProgramDirectives directives = source.getDirectives();
-
-            final Map<PatchShaderType, String> transformed = TransformPatcher.patchComposite(
-                source, TextureStage.SHADOWCOMP, pipeline.getTextureMap());
-            pass.program = createProgram(source, transformed, flipped, flippedAtLeastOnceSnapshot, renderTargets);
-            final String preComputeSource = transformed.get(PatchShaderType.COMPUTE);
-            pass.preRasterMode = RwImageStoreExtractor.parseSentinel(preComputeSource);
-            if (pass.preRasterMode != null) {
-                pass.preRasterCompute = buildPreRasterCompute(source.getName(), preComputeSource,
-                    flipped, flippedAtLeastOnceSnapshot, renderTargets);
-            }
-            pass.computes = createComputes(computes[i], flipped, flippedAtLeastOnceSnapshot, renderTargets);
-            int[] drawBuffers = directives.getDrawBuffers();
-
-            GlFramebuffer framebuffer = renderTargets.createColorFramebuffer(flipped, drawBuffers);
-
-            pass.blend = new FullscreenBlend(directives);
-            pass.drawBuffers = drawBuffers;
-            pass.stageReadsFromAlt = flipped;
-            pass.framebuffer = framebuffer;
-            pass.viewportScale = directives.getViewportScale();
-            pass.mipmappedBuffers = directives.getMipmappedBuffers();
-            pass.flippedAtLeastOnce = flippedAtLeastOnceSnapshot;
-
-            passes.add(pass);
-
-            Int2BooleanMap explicitFlips = directives.getExplicitFlips();
-
-            // Flip the buffers that this shader wrote to
-            for (int buffer : drawBuffers) {
-                if (explicitFlips.containsKey(buffer) && !explicitFlips.get(buffer)) {
+                if (!raster) {
+                    ComputeOnlyPass pass = new ComputeOnlyPass();
+                    pass.sourceName = source == null ? "shadowcomp:" + i : source.getName();
+                    pass.computes = createComputes(computes[i], flipped, flippedAtLeastOnceSnapshot, renderTargets);
+                    passes.add(pass);
                     continue;
                 }
 
-                renderTargets.flip(buffer);
-                flippedAtLeastOnce.add(buffer);
-            }
+                Pass pass = new Pass();
+                pass.sourceName = source.getName();
+                ProgramDirectives directives = source.getDirectives();
 
-            for (var iterator = FastutilIterators.fastIterator(explicitFlips); iterator.hasNext(); ) {
-                var entry = iterator.next();
-                if (entry.getBooleanValue()) {
-                    renderTargets.flip(entry.getIntKey());
-                    flippedAtLeastOnce.add(entry.getIntKey());
+                final Map<PatchShaderType, String> transformed = TransformPatcher.patchComposite(
+                    source, TextureStage.SHADOWCOMP, pipeline.getTextureMap());
+                pass.program = createProgram(source, transformed, flipped, flippedAtLeastOnceSnapshot, renderTargets);
+                final String preComputeSource = transformed.get(PatchShaderType.COMPUTE);
+                pass.preRasterMode = RwImageStoreExtractor.parseSentinel(preComputeSource);
+                if (pass.preRasterMode != null) {
+                    pass.preRasterCompute = buildPreRasterCompute(source.getName(), preComputeSource,
+                        flipped, flippedAtLeastOnceSnapshot, renderTargets);
+                }
+                pass.computes = createComputes(computes[i], flipped, flippedAtLeastOnceSnapshot, renderTargets);
+                int[] drawBuffers = directives.getDrawBuffers();
+
+                GlFramebuffer framebuffer = renderTargets.createColorFramebuffer(flipped, drawBuffers);
+
+                pass.blend = new FullscreenBlend(directives);
+                pass.drawBuffers = drawBuffers;
+                pass.stageReadsFromAlt = flipped;
+                pass.framebuffer = framebuffer;
+                pass.viewportScale = directives.getViewportScale();
+                pass.mipmappedBuffers = directives.getMipmappedBuffers();
+                pass.flippedAtLeastOnce = flippedAtLeastOnceSnapshot;
+
+                passes.add(pass);
+
+                Int2BooleanMap explicitFlips = directives.getExplicitFlips();
+
+                for (int buffer : drawBuffers) {
+                    if (explicitFlips.containsKey(buffer) && !explicitFlips.get(buffer)) {
+                        continue;
+                    }
+
+                    renderTargets.flip(buffer);
+                    flippedAtLeastOnce.add(buffer);
+                }
+
+                for (var iterator = FastutilIterators.fastIterator(explicitFlips); iterator.hasNext(); ) {
+                    var entry = iterator.next();
+                    if (entry.getBooleanValue()) {
+                        renderTargets.flip(entry.getIntKey());
+                        flippedAtLeastOnce.add(entry.getIntKey());
+                    }
                 }
             }
+
+            this.passes = passes.build();
+            IrisGlDebug.logCompositePasses("shadowcomp", sources.length, this.passes.size());
+            this.flippedAtLeastOnceFinal = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flippedAtLeastOnce));
+
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
+        } catch (RuntimeException | Error failure) {
+            ownedPrograms.release(failure);
+            throw failure;
         }
-
-        this.passes = passes.build();
-        IrisGlDebug.logCompositePasses("shadowcomp", sources.length, this.passes.size());
-        this.flippedAtLeastOnceFinal = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flippedAtLeastOnce));
-
-        GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
     }
 
     public IntSet getFlippedAtLeastOnceFinal() {
@@ -268,28 +271,29 @@ public class ShadowCompositeRenderer {
             throw new RuntimeException("Shader compilation failed for shadow composite " + source.getName() + "!", e);
         }
 
-        ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(
-                builder,
-                customTextureIds,
-                flippedAtLeastOnceSnapshot);
+        return ownedPrograms.build(builder, b -> {
+            bindResources(b, flipped, flippedAtLeastOnceSnapshot, targets, false);
+            return b.build();
+        });
+    }
+
+    private void bindResources(ProgramBuilder builder, IntSet flipped, IntSet flippedAtLeastOnceSnapshot,
+                               ShadowRenderTargets targets, boolean preRaster) {
+        var samplers = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureIds, flippedAtLeastOnceSnapshot);
 
         CommonUniforms.addDynamicUniforms(builder, FogMode.OFF);
         this.customUniforms.assignTo(builder);
 
-        IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, noiseTexture);
-        IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, irisCustomTextures);
+        IrisSamplers.addNoiseSampler(samplers, noiseTexture);
+        IrisSamplers.addCustomTextures(samplers, irisCustomTextures);
 
-        IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, targets, flipped, pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
+        IrisSamplers.addShadowSamplers(samplers, targets, flipped, pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
         IrisImages.addShadowColorImages(builder, targets, flipped);
-        if (RenderSystem.isGLES()) {
+        if (!preRaster && RenderSystem.isGLES()) {
             IrisImages.addRenderTargetImages(builder, mainFlipped, mainRenderTargets);
         }
         IrisImages.addCustomImages(builder, irisCustomImages);
-        IrisSamplers.addCustomImages(customTextureSamplerInterceptor, irisCustomImages);
-        Program build = builder.build();
-        this.customUniforms.mapholderToPass(builder, build);
-
-        return build;
+        IrisSamplers.addCustomImages(samplers, irisCustomImages);
     }
 
     private ComputeProgram buildPreRasterCompute(String name, String computeSource, IntSet flipped, IntSet flippedAtLeastOnceSnapshot, ShadowRenderTargets targets) {
@@ -300,22 +304,10 @@ public class ShadowCompositeRenderer {
         } catch (RuntimeException e) {
             throw new RuntimeException("Pre-raster compute compilation failed for shadow composite " + name, e);
         }
-        final ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor =
-            ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureIds, flippedAtLeastOnceSnapshot);
-
-        CommonUniforms.addDynamicUniforms(builder, FogMode.OFF);
-        this.customUniforms.assignTo(builder);
-
-        IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, noiseTexture);
-        IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, irisCustomTextures);
-        IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, targets, flipped, pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
-        IrisImages.addShadowColorImages(builder, targets, flipped);
-        IrisImages.addCustomImages(builder, irisCustomImages);
-        IrisSamplers.addCustomImages(customTextureSamplerInterceptor, irisCustomImages);
-
-        final ComputeProgram cp = builder.buildCompute();
-        this.customUniforms.mapholderToPass(builder, cp);
-        return cp;
+        return ownedPrograms.build(builder, b -> {
+            bindResources(b, flipped, flippedAtLeastOnceSnapshot, targets, true);
+            return b.buildCompute();
+        });
     }
 
     private ComputeProgram[] createComputes(ComputeSource[] sources, IntSet flipped, IntSet flippedAtLeastOnceSnapshot,
@@ -327,51 +319,32 @@ public class ShadowCompositeRenderer {
         ComputeProgram[] programs = new ComputeProgram[sources.length];
         for (int i = 0; i < programs.length; i++) {
             ComputeSource source = sources[i];
-            if (source == null || !source.getSource().isPresent()) {
-                continue;
-            } else {
-                Objects.requireNonNull(flipped);
-                ProgramBuilder builder;
+            if (source == null || !source.isValid()) continue;
+            Objects.requireNonNull(flipped);
+            ProgramBuilder builder;
 
-                try {
-                    String transformed = TransformPatcher.patchCompute(source, TextureStage.SHADOWCOMP, pipeline.getTextureMap(), null);
-                    PatchedShaderPrinter.debugPatchedShaders(source.getName() + "_compute", null, null, null, transformed);
-                    builder = ProgramBuilder.beginCompute(source.getName(), transformed, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
-                } catch (RuntimeException e) {
-                    throw new RuntimeException("Shader compilation failed for shadowcomp compute " + source.getName() + "!", e);
-                }
-
-                ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(
-                        builder,
-                        customTextureIds,
-                        flippedAtLeastOnceSnapshot);
-
-                CommonUniforms.addDynamicUniforms(builder, FogMode.OFF);
-                this.customUniforms.assignTo(builder);
-                IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, noiseTexture);
-                IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, irisCustomTextures);
-
-                IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, targets, flipped, pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
-                IrisImages.addShadowColorImages(builder, targets, flipped);
-                if (RenderSystem.isGLES()) {
-                    IrisImages.addRenderTargetImages(builder, mainFlipped, mainRenderTargets);
-                }
-
-                IrisImages.addCustomImages(builder, irisCustomImages);
-                IrisSamplers.addCustomImages(customTextureSamplerInterceptor, irisCustomImages);
-                programs[i] = builder.buildCompute(source, ssboHolder);
-
-                this.customUniforms.mapholderToPass(builder, programs[i]);
+            try {
+                String transformed = TransformPatcher.patchCompute(source, TextureStage.SHADOWCOMP, pipeline.getTextureMap(), null);
+                PatchedShaderPrinter.debugPatchedShaders(source.getName() + "_compute", null, null, null, transformed);
+                builder = ProgramBuilder.beginCompute(source.getName(), transformed, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
+            } catch (RuntimeException e) {
+                throw new RuntimeException("Shader compilation failed for shadowcomp compute " + source.getName() + "!", e);
             }
-        }
 
+            programs[i] = ownedPrograms.build(builder, b -> {
+                bindResources(b, flipped, flippedAtLeastOnceSnapshot, targets, false);
+                return b.buildCompute(source, ssboHolder);
+            });
+        }
         return programs;
     }
 
     public void destroy() {
-        for (Pass renderPass : passes) {
-            renderPass.destroy();
-        }
+        ownedPrograms.release(null);
+    }
+
+    public void discard(Throwable failure) {
+        ownedPrograms.release(failure);
     }
 
     private static class Pass {
@@ -389,27 +362,7 @@ public class ShadowCompositeRenderer {
         @Nullable ComputeProgram preRasterCompute;
         @Nullable RwImageStoreExtractor.RwExtractMode preRasterMode;
         int preRasterTargetSizeLoc = PreRasterComputeDispatcher.LOC_UNRESOLVED;
-
-        protected void destroy() {
-            this.program.destroy();
-            if (preRasterCompute != null) preRasterCompute.destroy();
-            for (ComputeProgram compute : this.computes) {
-                if (compute != null) {
-                    compute.destroy();
-                }
-            }
-        }
     }
 
-    private static class ComputeOnlyPass extends Pass {
-
-        @Override
-        protected void destroy() {
-            for (ComputeProgram compute : this.computes) {
-                if (compute != null) {
-                    compute.destroy();
-                }
-            }
-        }
-    }
+    private static final class ComputeOnlyPass extends Pass {}
 }

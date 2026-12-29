@@ -192,8 +192,10 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
     public ComputeProgram buildCompute(ComputeSource source, @Nullable ShaderStorageBufferHolder buffers) {
         try (var builder = this) {
             var pointer = FilledIndirectPointer.basedOff(buffers, source.getIndirectPointer());
+            var relative = source.getWorkGroupRelative();
+            var absolute = source.getWorkGroups();
             var compute = builder.buildCompute();
-            compute.setWorkGroupInfo(source.getWorkGroupRelative(), source.getWorkGroups(), pointer);
+            compute.setWorkGroupInfo(relative, absolute, pointer);
             return compute;
         }
     }

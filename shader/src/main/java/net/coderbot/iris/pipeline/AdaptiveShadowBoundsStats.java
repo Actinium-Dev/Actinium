@@ -105,6 +105,11 @@ public final class AdaptiveShadowBoundsStats {
         return -1;
     }
 
+    /** A failed pipeline load must restore the previous world's counter binding. */
+    static AdaptiveShadowBoundsStats current() {
+        return active;
+    }
+
     /** Makes this pipeline's counter metadata visible to asynchronous shader transforms. */
     public static void activate(AdaptiveShadowBoundsStats stats) {
         if (stats == null) stats = DISABLED;

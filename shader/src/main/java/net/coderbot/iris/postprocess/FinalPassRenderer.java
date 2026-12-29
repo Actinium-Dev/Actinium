@@ -19,12 +19,12 @@ import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.debug.ShaderRenderCaptures;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import net.coderbot.iris.features.FeatureFlags;
-import net.coderbot.iris.gl.GlResource;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
 import net.coderbot.iris.gl.image.GlImage;
 import net.coderbot.iris.gl.program.ComputeProgram;
+import net.coderbot.iris.gl.program.LinkedProgram;
 import net.coderbot.iris.gl.program.Program;
 import net.coderbot.iris.gl.program.ProgramBuilder;
 import net.coderbot.iris.gl.program.ProgramSamplers;
@@ -34,6 +34,7 @@ import net.coderbot.iris.gl.state.FogMode;
 import net.coderbot.iris.gl.texture.TextureAccess;
 import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.pipeline.PatchedShaderPrinter;
+import net.coderbot.iris.pipeline.PipelineConstruction;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
 import net.coderbot.iris.pipeline.transform.PreRasterComputeDispatcher;
@@ -81,7 +82,7 @@ public class FinalPassRenderer {
 	private final Pass finalPass;
     private final ComputeProgram[] finalComputes;
     private final int temporalImageUnits;
-    private final ObjectArrayList<GlResource> ownedPrograms = new ObjectArrayList<>();
+    private final PassPrograms ownedPrograms;
     private final ObjectArrayList<SwapPass> swapPasses = new ObjectArrayList<>();
 	private final GlFramebuffer baseline;
 	@Nullable private final Program integerColorCopy;
@@ -115,6 +116,7 @@ public class FinalPassRenderer {
 		this.noiseTexture = context.noiseTexture();
 		this.renderTargets = context.renderTargets();
         this.customUniforms = context.customUniforms();
+        this.ownedPrograms = new PassPrograms(customUniforms);
 		this.customImages = context.customImages();
 		this.irisCustomTextures = context.irisCustomTextures();
 		this.pipeline = context.pipeline();
@@ -157,11 +159,7 @@ public class FinalPassRenderer {
             }
             GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
         } catch (RuntimeException | Error failure) {
-            try {
-                releaseResources();
-            } catch (RuntimeException | Error cleanup) {
-                if (cleanup != failure) failure.addSuppressed(cleanup);
-            }
+            releaseResources(failure);
             throw failure;
         }
     }
@@ -445,9 +443,7 @@ public class FinalPassRenderer {
             """.formatted(unsigned ? "usampler2D" : "isampler2D");
         try (var builder = ProgramBuilder.begin("iris_copy_integer_color", vertex, null, fragment, IntSets.EMPTY_SET)) {
             builder.addDynamicSampler(TextureType.TEXTURE_2D, () -> baseline.getColorAttachment(0), "inputColor");
-            Program program = builder.build();
-            ownedPrograms.add(program);
-            return program;
+            return ownedPrograms.own(builder.build());
         }
     }
 
@@ -520,22 +516,15 @@ public class FinalPassRenderer {
         return programs.toArray(new ComputeProgram[0]);
     }
 
-    /** A later stage can fail before the final pass or compute array is assigned to the renderer. */
-    private <P extends GlResource> P buildProgram(ProgramBuilder builder, Function<ProgramBuilder, P> build,
+    private <P extends LinkedProgram> P buildProgram(ProgramBuilder builder, Function<ProgramBuilder, P> build,
                                                   IntSet flipped, IntSet flippedAtLeastOnce,
                                                   Supplier<ShadowRenderTargets> shadows) {
-        try (builder) {
-            customUniforms.assignTo(builder);
-            CommonUniforms.addDynamicUniforms(builder, FogMode.OFF);
-            addFinalTextures(builder, flipped, flippedAtLeastOnce, shadows);
-            P program = build.apply(builder);
-            ownedPrograms.add(program);
-            customUniforms.mapholderToPass(builder, program);
-            return program;
-        } catch (RuntimeException | Error failure) {
-            customUniforms.removePass(builder);
-            throw failure;
-        }
+        return ownedPrograms.build(builder, b -> {
+            customUniforms.assignTo(b);
+            CommonUniforms.addDynamicUniforms(b, FogMode.OFF);
+            addFinalTextures(b, flipped, flippedAtLeastOnce, shadows);
+            return build.apply(b);
+        });
     }
 
     /** Raster and compute stages must resolve the same current scene for both colortex and colorimg. */
@@ -572,18 +561,16 @@ public class FinalPassRenderer {
     }
 
     public void destroy() {
-        releaseResources();
+        releaseResources(null);
     }
 
-    private void releaseResources() {
-        for (GlResource program : ownedPrograms) {
-            customUniforms.removePass(program);
-            program.destroy();
+    public void releaseResources(@Nullable Throwable failure) {
+        ownedPrograms.release(failure);
+        for (SwapPass swap : swapPasses) {
+            PipelineConstruction.cleanup(failure, () -> renderTargets.destroyFramebuffer(swap.from));
         }
-        ownedPrograms.clear();
-        for (SwapPass swap : swapPasses) renderTargets.destroyFramebuffer(swap.from);
         swapPasses.clear();
-        if (baseline != null) renderTargets.destroyFramebuffer(baseline);
-        if (colorHolder != null) colorHolder.destroy();
+        if (baseline != null) PipelineConstruction.cleanup(failure, () -> renderTargets.destroyFramebuffer(baseline));
+        if (colorHolder != null) PipelineConstruction.cleanup(failure, colorHolder::destroy);
     }
 }
