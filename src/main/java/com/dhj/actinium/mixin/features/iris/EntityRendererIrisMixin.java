@@ -54,7 +54,6 @@ import net.minecraft.client.resources.IResourceManagerReloadListener;
 import net.minecraft.client.settings.GameSettings;
 import net.minecraft.client.shader.Framebuffer;
 import net.minecraft.entity.Entity;
-import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.util.BlockRenderLayer;
 import net.minecraft.util.math.MathHelper;
 import org.joml.Vector3d;
@@ -227,12 +226,12 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         if (RenderWorldRecursionGuard.isNested()) {
             return;
         }
-        EntityLivingBase viewEntity = (EntityLivingBase) this.mc.getRenderViewEntity();
+        Entity viewEntity = this.mc.getRenderViewEntity();
         if (viewEntity == null) {
             return;
         }
 
-        Camera.INSTANCE.update(viewEntity, partialTicks);
+        Camera.INSTANCE.update(viewEntity, partialTicks, this.mc.gameSettings.thirdPersonView > 0);
         RenderingState.INSTANCE.setCameraPosition(
             Camera.INSTANCE.getPos().x,
             Camera.INSTANCE.getPos().y,
@@ -739,7 +738,6 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         return SkyRenderDistance.effectiveChunks(original);
     }
 
-    // See actinium$alwaysRenderSky for the CubicChunks coexistence contract.
     @ModifyExpressionValue(
         method = "setupCameraTransform(FI)V",
         at = @At(value = "FIELD", target = "Lnet/minecraft/client/settings/GameSettings;renderDistanceChunks:I"),
@@ -749,7 +747,6 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         return SkyRenderDistance.effectiveChunks(original);
     }
 
-    // See actinium$alwaysRenderSky for the CubicChunks coexistence contract.
     @ModifyExpressionValue(
         method = "updateFogColor(F)V",
         at = @At(value = "FIELD", target = "Lnet/minecraft/client/settings/GameSettings;renderDistanceChunks:I"),

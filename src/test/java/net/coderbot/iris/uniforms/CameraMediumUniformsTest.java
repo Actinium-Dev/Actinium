@@ -1,9 +1,13 @@
 package net.coderbot.iris.uniforms;
 
+import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.gtnewhorizons.angelica.compat.mojang.CameraCoordinates;
+import com.gtnewhorizons.angelica.rendering.RenderingState;
 import net.minecraft.block.BlockLiquid;
 import net.minecraft.block.material.Material;
 import net.minecraft.block.state.IBlockState;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.init.Blocks;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.launchwrapper.Launch;
@@ -20,7 +24,10 @@ import org.mockito.MockMakers;
 import java.util.HashMap;
 import java.util.function.BiFunction;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -32,6 +39,36 @@ class CameraMediumUniformsTest {
         Launch.blackboard = new HashMap<>();
         Launch.blackboard.put("fml.deobfuscatedEnvironment", false);
         Bootstrap.register();
+    }
+
+    @Test
+    void switchingFromASleeperToANonLivingCameraKeepsItsInterpolatedEyesAndViewOffset() {
+        var camera = Camera.INSTANCE;
+        var rendering = RenderingState.INSTANCE;
+        var saved = new Matrix4f(rendering.getModelViewMatrix());
+        var sleeper = mock(EntityLivingBase.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        when(sleeper.isPlayerSleeping()).thenReturn(true);
+        var view = mock(Entity.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        try {
+            camera.update(sleeper, 0, false);
+            assertTrue(camera.isSleeping());
+            view.lastTickPosX = -4;
+            view.posX = 2;
+            view.lastTickPosY = view.posY = 63;
+            view.rotationPitch = -12;
+            when(view.getEyeHeight()).thenReturn(0.5f);
+            rendering.setModelViewMatrix(new Matrix4f().translation(0, -0.5f, -4));
+            camera.update(view, 0.25f, true);
+            assertFalse(camera.isSleeping());
+            assertTrue(camera.isThirdPerson());
+            assertEquals(-12, camera.getPitch());
+            assertEquals(new Vector3d(-2.5, 63.5, 0), camera.getEntityPos());
+            assertEquals(new Vector3d(-2.5, 63.5, 4), camera.getPos());
+            assertEquals(new BlockPos(-3, 63, 4), camera.getBlockPos());
+        } finally {
+            rendering.setModelViewMatrix(saved);
+            camera.update(mock(Entity.class, withSettings().mockMaker(MockMakers.SUBCLASS)), 0, false);
+        }
     }
 
     @Test
