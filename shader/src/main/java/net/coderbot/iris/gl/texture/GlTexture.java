@@ -18,12 +18,12 @@ public class GlTexture extends GlObject implements TextureAccess {
 	private final TextureType target;
 
 	public GlTexture(TextureType target, int sizeX, int sizeY, int sizeZ, int internalFormat, int format, int pixelType, byte[] pixels, TextureFilteringData filteringData) {
-		this.setHandle(GLSMTextures.glGenTextures());
-		bindTextureForSetup(target.getGlType(), handle());
-
 		final ByteBuffer buffer = BufferUtils.createByteBuffer(pixels.length);
 		buffer.put(pixels);
 		buffer.flip();
+
+		this.setHandle(GLSMTextures.glGenTextures());
+		bindTextureForSetup(target.getGlType(), handle());
 		GLSMTextures.forcePixelUnpackState(RAW_UNPACK);
 		try {
 			target.apply(this.handle(), sizeX, sizeY, sizeZ, internalFormat, format, pixelType, buffer);

@@ -15,8 +15,36 @@ import java.nio.ByteOrder;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
 class RawTextureUploadGLTest extends GLStateManagerIntegrationFixture {
+    @Test
+    void stagingFailureKeepsThePreviousTextureBound() {
+        var filters = new TextureFilteringData(false, true);
+        byte[] pixels = new byte[4];
+        var previous = new GlTexture(TextureType.TEXTURE_2D, 1, 1, 0, GL11.GL_RGBA8, GL11.GL_RGBA,
+            GL11.GL_UNSIGNED_BYTE, pixels, filters);
+        int id = previous.getTextureId().getAsInt();
+        try {
+            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, id);
+            var failure = new OutOfMemoryError("Direct buffer allocation failed");
+            try (var buffers = mockStatic(BufferUtils.class)) {
+                buffers.when(() -> BufferUtils.createByteBuffer(pixels.length)).thenThrow(failure);
+                assertSame(failure, assertThrows(OutOfMemoryError.class, () -> new GlTexture(
+                    TextureType.TEXTURE_2D, 1, 1, 0, GL11.GL_RGBA8, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels, filters)));
+            }
+            assertTrue(GL11.glIsTexture(id));
+            assertEquals(id, GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        } finally {
+            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+            previous.destroy();
+        }
+    }
+
     @Test
     void uploadsTightRgbHalfFloatRowsAndRestoresUnpackState() {
         ByteBuffer pixels = ByteBuffer.allocate(36).order(ByteOrder.nativeOrder());
