@@ -7,6 +7,7 @@ import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileCache;
 import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileCache.Output;
 import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileUtil;
 import com.gtnewhorizons.angelica.spirv.reflect.SpirvReflector;
+import com.gtnewhorizons.angelica.spirv.util.SpirvWords;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.PointerBuffer;
@@ -137,12 +138,15 @@ public final class DxbcCrossCompile {
                     throw CrossCompileUtil.spvcError(ctx, BACKEND, "install_compiler_options");
                 }
 
+                final int groups = glShaderType == GL43.GL_COMPUTE_SHADER
+                    ? Spvc.spvc_compiler_hlsl_remap_num_workgroups_builtin(compiler) : 0;
                 final PointerBuffer pResources = stack.pointers(0);
                 if (Spvc.spvc_compiler_create_shader_resources(compiler, pResources) != Spvc.SPVC_SUCCESS) {
                     throw CrossCompileUtil.spvcError(ctx, BACKEND, "create_shader_resources");
                 }
                 final long resources = pResources.get(0);
 
+                int commandSlot = groups == 0 ? 0 : bindGroupCount(compiler, resources, groups, stack);
                 addStageBindings(compiler, resources, layoutFor(glShaderType), stack);
 
                 if (glShaderType == GL43.GL_COMPUTE_SHADER) WriteOnlyImageHelpers.nameFunctions(compiler, spirvWords);
@@ -152,6 +156,7 @@ public final class DxbcCrossCompile {
                 }
                 String source = mergeStorageAliases(memUTF8(memByteBufferNT1(pSrc.get(0))));
                 if (source.contains("mulExtended(")) source = addExtendedProducts(compiler, spirvWords, source);
+                if (groups != 0) source = selectGroupCount(source, groups, commandSlot);
                 if (glShaderType == GL43.GL_COMPUTE_SHADER && source.contains("writeonly RWTexture"))
                     source = WriteOnlyImageHelpers.specialize(compiler, spirvWords, source);
                 return lod == null ? source : lod.restoreLod(compiler, source);
@@ -204,6 +209,46 @@ public final class DxbcCrossCompile {
         String high = Spvc.spvc_compiler_get_member_name(compiler, result, 1);
         prelude.append(declaration).append(" { ").append(type).append(' ').append(low.isEmpty() ? "_m0" : low)
             .append(", ").append(high.isEmpty() ? "_m1" : high).append("; };\n");
+    }
+
+    public static boolean usesWorkgroupCount(ByteBuffer module) {
+        final IntBuffer words = module.asIntBuffer();
+        for (int i = SpirvWords.HEADER_WORDS; i < words.limit(); i = SpirvWords.next(words, i)) {
+            int op = SpirvWords.opcode(words, i);
+            if (op == Spv.SpvOpFunction) break;
+            if (op == Spv.SpvOpDecorate && words.get(i + 2) == Spv.SpvDecorationBuiltIn
+                && words.get(i + 3) == Spv.SpvBuiltInNumWorkgroups) return true;
+        }
+        return false;
+    }
+
+    private static int bindGroupCount(long compiler, long resources, int groups, MemoryStack stack) {
+        int[] slots = new int[3];
+        ResourceVisitor collect = (id, set, binding) -> {
+            if (id != groups && (set == CS.srvSpace || set == CS.uboSpace))
+                slots[set] = Math.max(slots[set], binding + 1);
+        };
+        forEachResource(compiler, resources, Spvc.SPVC_RESOURCE_TYPE_UNIFORM_BUFFER, stack, collect);
+        forEachResource(compiler, resources, Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE, stack, collect);
+        forEachResource(compiler, resources, Spvc.SPVC_RESOURCE_TYPE_SEPARATE_IMAGE, stack, collect);
+        forEachResource(compiler, resources, Spvc.SPVC_RESOURCE_TYPE_STORAGE_IMAGE, stack, collect);
+        forEachResource(compiler, resources, Spvc.SPVC_RESOURCE_TYPE_STORAGE_BUFFER, stack, collect);
+        Spvc.spvc_compiler_set_name(compiler, groups, "actiniumDispatch" + groups);
+        Spvc.spvc_compiler_set_decoration(compiler, groups, Spv.SpvDecorationDescriptorSet, CS.uboSpace);
+        Spvc.spvc_compiler_set_decoration(compiler, groups, Spv.SpvDecorationBinding, slots[CS.uboSpace]);
+        return slots[CS.srvSpace];
+    }
+
+    // DispatchIndirect can consume commands written earlier on the GPU. Keep the byte offset beside the direct counts.
+    private static String selectGroupCount(String hlsl, int groups, int commandSlot) {
+        String name = "actiniumDispatch" + groups;
+        var member = Pattern.compile("cbuffer " + name + " : register\\(b\\d+, space2\\)\\s*\\{\\s*uint3 (\\w+) : packoffset\\(c0\\);\\s*};").matcher(hlsl);
+        if (!member.find()) throw new IllegalStateException("Missing SPIRV-Cross workgroup count block " + name);
+        String count = member.group(1);
+        String block = member.group().replace("uint3 " + count, "uint4 " + name + "Args");
+        return hlsl.substring(0, member.start()) + block + "\nByteAddressBuffer " + name + "Buffer : register(t" + commandSlot + ", space0);\n"
+            + "#define " + count + " (" + name + "Args.w == 0 ? " + name + "Args.xyz : " + name + "Buffer.Load3(" + name + "Args.w & ~1u))\n"
+            + hlsl.substring(member.end());
     }
 
     private static final Pattern STORAGE_UAV = Pattern.compile(

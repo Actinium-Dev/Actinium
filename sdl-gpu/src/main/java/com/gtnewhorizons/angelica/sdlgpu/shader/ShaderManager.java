@@ -613,12 +613,14 @@ public final class ShaderManager {
         prog.computeBindingMap = remapSpirvForComputeSDLGPU(prog.computeSpirv);
         prog.computeSamplerTargets = SamplerLookup.samplerTargets(prog.computeSpirv);
         final ComputeBindingMap bindings = prog.computeBindingMap;
+        prog.emulateWorkgroupCount = "direct3d12".equals(device.getDriverName()) && DxbcCrossCompile.usesWorkgroupCount(prog.computeSpirv);
         prog.computeIntegerSamplers = IntegerSampledImages.bindings(prog.computeSpirv);
         prog.computeSignedIntegerSamplers = prog.computeIntegerSamplers == 0
             ? 0 : IntegerSampledImages.signedBindings(prog.computeSpirv);
         applyInitialTextureUnits(cs.compiledSource.source(), bindings);
         final String bindingError = bindings.roStorageTextureNames().length + Integer.bitCount(prog.computeIntegerSamplers) > ContextState.MAX_IMAGE_UNITS
-            ? "Compute integer samplers and readonly images exceed SDL texture slots " + ContextState.MAX_IMAGE_UNITS : computeBindingError(bindings);
+            ? "Compute integer samplers and readonly images exceed SDL texture slots " + ContextState.MAX_IMAGE_UNITS
+            : computeBindingError(bindings, prog.emulateWorkgroupCount);
         if (bindingError != null) {
             prog.infoLog = bindingError;
             LOG.error("Compute program {}: {}", program, bindingError);
@@ -639,7 +641,7 @@ public final class ShaderManager {
 
         prog.computeImageAccess = new ComputeImageAccess(prog.computeSpirv,
             bindings.samplerNames().length + bindings.roStorageTextureNames().length, bindings.rwStorageTextureNames().length);
-        prog.sdlComputePipeline = createComputePipeline(prog.computeSpirv, bindings);
+        prog.sdlComputePipeline = createComputePipeline(prog.computeSpirv, bindings, prog.emulateWorkgroupCount);
         prog.linked = prog.sdlComputePipeline != 0;
         prog.infoLog = prog.linked ? "" : "Compute pipeline creation failed: " + SDLError.SDL_GetError();
         if (prog.linked) prog.computeSource = cs.compiledSource.source();
@@ -705,7 +707,7 @@ public final class ShaderManager {
             v.computeIntegerSamplers = IntegerSampledImages.bindings(r.spirv());
             v.computeSamplerTargets = SamplerLookup.samplerTargets(r.spirv());
             if (v.computeIntegerSamplers != 0) v.computeSignedIntegerSamplers = IntegerSampledImages.signedBindings(r.spirv());
-            final long pipeline = createComputePipeline(r.spirv(), map);
+            final long pipeline = createComputePipeline(r.spirv(), map, prog.emulateWorkgroupCount);
             if (pipeline == 0) {
                 warnComputeAlias(program, prog, first, "its pipeline creation failed: " + SDLError.SDL_GetError());
                 return;
@@ -768,7 +770,7 @@ public final class ShaderManager {
         try {
             final ByteBuffer module = prog.computeImageAccess.specialize(prog.computeSpirv, aliases);
             try {
-                pipeline = createComputePipeline(module, prog.computeBindingMap);
+                pipeline = createComputePipeline(module, prog.computeBindingMap, prog.emulateWorkgroupCount);
                 if (pipeline == 0) LOG.error("Compute image aliases {}: {}", aliases, SDLError.SDL_GetError());
             } finally {
                 memFree(module);
@@ -795,7 +797,7 @@ public final class ShaderManager {
                 try {
                     ByteBuffer module = storage.specialize(imageModule);
                     try {
-                        pipeline = createComputePipeline(module, prog.computeBindingMap, storage.readers.length, storage.writers.length);
+                        pipeline = createComputePipeline(module, prog.computeBindingMap, prog.emulateWorkgroupCount, storage.readers.length, storage.writers.length);
                     } finally {
                         memFree(module);
                     }
@@ -811,11 +813,11 @@ public final class ShaderManager {
         }
     }
 
-    private long createComputePipeline(ByteBuffer module, ComputeBindingMap bindings) {
-        return createComputePipeline(module, bindings, bindings.roSsboGlSlots().length, bindings.rwSsboGlSlots().length);
+    private long createComputePipeline(ByteBuffer module, ComputeBindingMap bindings, boolean workgroupCount) {
+        return createComputePipeline(module, bindings, workgroupCount, bindings.roSsboGlSlots().length, bindings.rwSsboGlSlots().length);
     }
 
-    private long createComputePipeline(ByteBuffer module, ComputeBindingMap bindings, int readers, int writers) {
+    private long createComputePipeline(ByteBuffer module, ComputeBindingMap bindings, boolean workgroupCount, int readers, int writers) {
         final int[] localSize = SpirvPatcher.parseLocalSize(module);
         int integerSamplers = IntegerSampledImages.bindings(module);
         ByteBuffer split = IntegerSampledImages.split(module, integerSamplers, 0,
@@ -829,10 +831,10 @@ public final class ShaderManager {
                 .format(cc.targetFormat())
                 .num_samplers(bindings.samplerNames().length)
                 .num_readonly_storage_textures(bindings.roStorageTextureNames().length + Integer.bitCount(integerSamplers))
-                .num_readonly_storage_buffers(readers)
+                .num_readonly_storage_buffers(workgroupCount ? readers + 1 : readers)
                 .num_readwrite_storage_textures(bindings.rwStorageTextureNames().length)
                 .num_readwrite_storage_buffers(writers)
-                .num_uniform_buffers(bindings.uboGlSlots().length)
+                .num_uniform_buffers(bindings.uboGlSlots().length + (workgroupCount ? 1 : 0))
                 .threadcount_x(localSize[0]).threadcount_y(localSize[1]).threadcount_z(localSize[2]);
             return SDL_CreateGPUComputePipeline(device.getDevice(), ci);
         } finally {
@@ -1439,8 +1441,10 @@ public final class ShaderManager {
         for (int i = 0; i < slots.length; i++) if (!explicit.contains(names[i])) slots[i] = 0;
     }
 
-    private static String computeBindingError(ComputeBindingMap map) {
+    private static String computeBindingError(ComputeBindingMap map, boolean workgroupCount) {
         if (map == ComputeBindingMap.EMPTY) return "Compute resource reflection failed";
+        if (workgroupCount && (map.roSsboGlSlots().length >= ContextState.MAX_STORAGE_BUFFERS_PER_STAGE || map.uboGlSlots().length >= 4))
+            return "D3D12 gl_NumWorkGroups requires one available readonly storage buffer and one uniform buffer";
         final int[][] slots = {map.samplerGlSlots(), map.roStorageTextureGlSlots(), map.rwStorageTextureGlSlots(),
             map.roSsboGlSlots(), map.rwSsboGlSlots(), map.uboGlSlots()};
         final String[] names = {"samplers", "readonly images", "writable images", "readonly SSBOs", "writable SSBOs", "UBOs"};
@@ -1909,6 +1913,7 @@ public final class ShaderManager {
         private IntOpenHashSet computeAliasWarned;
         public final List<ComputeAliasVariant> computeAliasVariants = new ObjectArrayList<>(0);
         public ComputeBindingMap computeBindingMap = ComputeBindingMap.EMPTY;
+        public boolean emulateWorkgroupCount;
         public int[] computeSamplerTargets = EMPTY_UNITS;
         public ComputeImageAccess computeImageAccess;
         private Object2LongOpenHashMap<List<ComputeImageAccess.Alias>> computeAliasPipelines;

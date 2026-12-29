@@ -45,6 +45,8 @@ public final class ComputeBinder implements ComputeDispatchSink {
     private final ThreadLocal<ComputeImageBindings> activeImages = new ThreadLocal<>();
     private ShaderManager.ProgramObject lastUniformProgram;
     private long lastUniformCb;
+    private int commandSlot = -1;
+    private int countSlot;
     private long[][] samplerOverrides;
     private long[] rwBufferOverrides;
     private ByteBuffer[] uniformBlockOverrides;
@@ -145,6 +147,8 @@ public final class ComputeBinder implements ComputeDispatchSink {
 
             if (storage == null) SDL_BindGPUComputePipeline(pass, pipeline);
             else shaderManager.bindStorageAliasPipeline(pass, prog, storage, images == null ? List.of() : images.aliases);
+            commandSlot = prog.emulateWorkgroupCount ? roBufSlots.length : -1;
+            countSlot = uboSlots.length;
             if (images != null) activeImages.set(images);
             opened = true;
             return pass;
@@ -193,8 +197,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
             }
             final long pass = beginComputePass(st, false, true, uniformBlockOverrides, !indirect && gx == 1 && gy == 1 && gz == 1);
             if (pass == 0) return;
-            if (indirect) SDL_DispatchGPUComputeIndirect(pass, indirectHandle, indirectOffset);
-            else SDL_DispatchGPUCompute(pass, gx, gy, gz);
+            dispatch(pass, gx, gy, gz, indirectHandle, indirect, indirectOffset);
             endBatchedComputeDispatch(pass);
         } finally {
             RenderProfiling.endCpu(sdlComputePassToken1);
@@ -215,8 +218,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
                 if (!ok) return;
             }
             pushComputeUboData(st, cb, prog, map.uboGlSlots(), uniformBlockOverrides);
-            if (indirect) SDL_DispatchGPUComputeIndirect(pass, indirectHandle, indirectOffset);
-            else SDL_DispatchGPUCompute(pass, gx, gy, gz);
+            dispatch(pass, gx, gy, gz, indirectHandle, indirect, indirectOffset);
             return;
         }
 
@@ -227,6 +229,20 @@ public final class ComputeBinder implements ComputeDispatchSink {
         frameManager.onComputeBatchInterrupt(() -> endBatchPassIfOpen(st));
         st.computeBatchProgram = prog;
         snapshotRwBindings(st, prog);
+        dispatch(pass, gx, gy, gz, indirectHandle, indirect, indirectOffset);
+    }
+
+    private void dispatch(long pass, int gx, int gy, int gz, long indirectHandle, boolean indirect, int indirectOffset) {
+        if (commandSlot >= 0) {
+            try (var stack = MemoryStack.stackPush()) {
+                final long commands = indirect ? indirectHandle : resourceManager.getOrCreateFallbackStorageBuffer();
+                if (commands == 0) throw new IllegalStateException("Cannot bind D3D12 workgroup counts");
+                SDL_BindGPUComputeStorageBuffers(pass, commandSlot, stack.pointers(commands));
+                // Indirect offsets are four-byte aligned. Bit zero distinguishes offset zero from direct dispatch.
+                final var counts = stack.malloc(16).putInt(gx).putInt(gy).putInt(gz).putInt(indirect ? indirectOffset | 1 : 0);
+                SDL_PushGPUComputeUniformData(frameManager.getCommandBuffer(), countSlot, counts.flip());
+            }
+        }
         if (indirect) SDL_DispatchGPUComputeIndirect(pass, indirectHandle, indirectOffset);
         else SDL_DispatchGPUCompute(pass, gx, gy, gz);
     }
@@ -324,7 +340,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
     @Override
     public void dispatchInBatch(long pass, int gx, int gy, int gz) {
         if (pass == 0) return;
-        SDL_DispatchGPUCompute(pass, gx, gy, gz);
+        dispatch(pass, gx, gy, gz, 0L, false, 0);
     }
 
     @Override
