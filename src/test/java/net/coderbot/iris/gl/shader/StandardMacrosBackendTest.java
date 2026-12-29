@@ -3,11 +3,19 @@ package net.coderbot.iris.gl.shader;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import net.coderbot.iris.shaderpack.StringPair;
 import net.coderbot.iris.shaderpack.preprocessor.JcppProcessor;
+import net.coderbot.iris.shaderpack.preprocessor.PropertiesPreprocessor;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.lwjgl.LWJGLUtil;
 
+import java.io.IOException;
+import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Properties;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mockStatic;
@@ -37,9 +45,42 @@ class StandardMacrosBackendTest {
         }
     }
 
+    static Stream<Arguments> backendMacros() {
+        var sdlVulkan = List.of("IS_ANGELICA_SDLGPU", "IRIS_VULKAN");
+        return Stream.of(
+            Arguments.of(sdlVulkan, true, "vulkan"),
+            Arguments.of(sdlVulkan, false, "sdl"),
+            Arguments.of(List.of("IS_ANGELICA_SDLGPU"), true, "sdl"),
+            Arguments.of(List.of(), true, "opengl"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("backendMacros")
+    void packPropertiesAndGlslSelectTheSameDriver(List<String> macros, boolean defineIsIris, String expected)
+            throws IOException {
+        var defines = new ArrayList<StringPair>();
+        try (var capabilities = mockStatic(RenderSystem.class)) {
+            capabilities.when(RenderSystem::shaderPackMacros).thenReturn(macros);
+            StandardMacros.addBackendDefines(defines, LWJGLUtil.PLATFORM_WINDOWS, defineIsIris);
+        }
+        String branches = """
+            #if defined(IS_ANGELICA_SDLGPU) && defined(IRIS_VULKAN)
+            %1$svulkan
+            #elif defined(IS_ANGELICA_SDLGPU)
+            %1$ssdl
+            #else
+            %1$sopengl
+            #endif
+            """;
+        assertEquals(expected, JcppProcessor.glslPreprocessSource(branches.formatted(""), defines).trim());
+        var properties = new Properties();
+        properties.load(new StringReader(PropertiesPreprocessor.preprocessSource(branches.formatted("profile.driver="), defines)));
+        assertEquals(expected, properties.getProperty("profile.driver"));
+    }
+
     private static String preprocess(int platform) {
         var defines = new ArrayList<StringPair>();
-        StandardMacros.addBackendDefines(defines, platform);
+        StandardMacros.addBackendDefines(defines, platform, true);
         return JcppProcessor.glslPreprocessSource(SOURCE, defines).trim();
     }
 }

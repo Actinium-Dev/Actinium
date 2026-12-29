@@ -109,7 +109,8 @@ public class StandardMacros {
 		define(standardDefines, "MC_MIPMAP_LEVEL", Integer.toString(Minecraft.getMinecraft().gameSettings.mipmapLevels));
 		define(standardDefines, "MC_GL_VERSION", getGlVersion(GL11.GL_VERSION));
 		define(standardDefines, "MC_GLSL_VERSION", Integer.toString(RenderSystem.getMaxGlslVersion()));
-		addBackendDefines(standardDefines, LWJGLUtil.getPlatform());
+		boolean defineIsIris = IrisDebugOptions.defineIsIris();
+		addBackendDefines(standardDefines, LWJGLUtil.getPlatform(), defineIsIris);
 		define(standardDefines, getVendor());
 		define(standardDefines, getRenderer());
 
@@ -122,7 +123,6 @@ public class StandardMacros {
 		define(standardDefines, "MC_RENDER_QUALITY", "1.0");
 		define(standardDefines, "MC_SHADOW_QUALITY", "1.0");
 		define(standardDefines, "IS_ACTINIUM");
-		boolean defineIsIris = IrisDebugOptions.defineIsIris();
 		if (defineIsIris) {
 			define(standardDefines, "IS_IRIS");
 			define(standardDefines, "IRIS_VERSION", "11005");
@@ -227,9 +227,10 @@ public class StandardMacros {
 		}
 	}
 
-    static void addBackendDefines(List<StringPair> defines, int platform) {
+    static void addBackendDefines(List<StringPair> defines, int platform, boolean defineIsIris) {
         define(defines, getOsString(platform));
         for (String macro : RenderSystem.shaderPackMacros()) {
+            if (!defineIsIris && "IRIS_VULKAN".equals(macro)) continue;
             define(defines, macro);
         }
     }

@@ -749,7 +749,13 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override public boolean supportsSeparateVertexFormat() { return true; }
     @Override public boolean supportsIntegerTextureSampling() { return false; }
     @Override public boolean supportsTessellationShaders() { return false; }
-    @Override public List<String> shaderPackMacros() { return List.of("IS_ANGELICA_SDLGPU"); }
+    @Override
+    public List<String> shaderPackMacros() {
+        // SDL may have selected a different driver after the requested one failed.
+        return device.getDevice() != 0 && device.isVulkan() && device.supportsSpirv()
+            ? List.of("IS_ANGELICA_SDLGPU", "IRIS_VULKAN")
+            : List.of("IS_ANGELICA_SDLGPU");
+    }
     @Override public boolean hidesMacOsFromShaderPacks() { return true; }
     @Override public boolean prefersUnorderedBufferWrites() { return true; }
 
