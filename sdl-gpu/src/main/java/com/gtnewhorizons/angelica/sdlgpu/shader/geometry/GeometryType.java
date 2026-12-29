@@ -1,10 +1,14 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader.geometry;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Pattern;
 
-/** std430 layout and inter-stage location consumption of GLSL scalar, vector, matrix and array types. */
-record GeometryType(String name, List<Integer> dimensions, int alignment, int size, int locations) {
+/** std430 storage and inter-stage locations, including the full signature of named structs. */
+record GeometryType(String name, List<Integer> dimensions, List<Member> members, int alignment, int size, int locations) {
+    record Member(String name, GeometryType type) {}
+
     private static final Pattern VECTOR = Pattern.compile("([biud]?|[iuf]32)vec([234])");
     private static final Pattern MATRIX = Pattern.compile("(d?|f32)mat([234])(?:x([234]))?");
 
@@ -44,12 +48,45 @@ record GeometryType(String name, List<Integer> dimensions, int alignment, int si
         int size = scalar * rows;
         int locations = columns * (size > 16 ? 2 : 1);
         if (columns > 1) size = columns * align(size, alignment);
-        for (int length : dimensions.reversed()) {
-            if (length < 1) throw new IllegalArgumentException("Unresolved geometry array length in " + name);
-            size = Math.multiplyExact(length, align(size, alignment));
-            locations = Math.multiplyExact(length, locations);
+        return new GeometryType(name, List.of(), List.of(), alignment, size, locations).array(dimensions);
+    }
+
+    static GeometryType structure(String name, List<Member> members) {
+        int alignment = 1;
+        int size = 0;
+        int locations = 0;
+        for (var member : members) {
+            var type = member.type();
+            alignment = Math.max(alignment, type.alignment());
+            size = Math.addExact(align(size, type.alignment()), type.size());
+            locations = Math.addExact(locations, type.locations());
         }
-        return new GeometryType(name, List.copyOf(dimensions), alignment, size, locations);
+        return new GeometryType(name, List.of(), List.copyOf(members), alignment, align(size, alignment), locations);
+    }
+
+    GeometryType array(List<Integer> outer) {
+        if (outer.isEmpty()) return this;
+        int bytes = size;
+        int slots = locations;
+        for (int length : outer.reversed()) {
+            if (length < 1) throw new IllegalArgumentException("Unresolved geometry array length in " + name);
+            bytes = Math.multiplyExact(length, align(bytes, alignment));
+            slots = Math.multiplyExact(length, slots);
+        }
+        var dims = new ArrayList<>(outer);
+        dims.addAll(dimensions);
+        return new GeometryType(name, List.copyOf(dims), members, alignment, bytes, slots);
+    }
+
+    void declareStructures(StringBuilder text, Set<String> declared) {
+        if (members.isEmpty() || !declared.add(name)) return;
+        for (var member : members) member.type().declareStructures(text, declared);
+        text.append("struct ").append(name).append(" {\n");
+        for (var member : members) {
+            text.append("    ").append(member.type().name()).append(' ').append(member.name())
+                .append(suffix(member.type().dimensions())).append(";\n");
+        }
+        text.append("};\n");
     }
 
     static int align(int value, int alignment) {

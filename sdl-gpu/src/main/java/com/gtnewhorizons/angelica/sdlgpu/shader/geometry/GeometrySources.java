@@ -134,7 +134,7 @@ final class GeometrySources {
     private String renamed(String name) { return p + name.substring(3); }
 
     private String buffer(int set, int binding, String access, String type, String name) {
-        return "layout(std430,set=" + set + ",binding=" + binding + ") " + access + " buffer " + p + name
+        return "layout(std430,column_major,set=" + set + ",binding=" + binding + ") " + access + " buffer " + p + name
             + "Block { " + type + " " + p + name + "[]; };\n";
     }
 
@@ -143,11 +143,7 @@ final class GeometrySources {
         if (first == null) header.append("uniform int ").append(p).append("FirstProvoking;\n");
         header.append("uniform uint ").append(p).append("PrimitiveBase, ").append(p).append("InstanceBase, ")
             .append(p).append("PrimitiveCount;\n");
-        header.append(in.declaration(p + "Input")).append(out.declaration(p + "Output"))
-            .append(buffer(bindings.inputSet(), bindings.inputBinding(), "readonly", p + "Input", "Inputs"))
-            .append(buffer(bindings.indexSet(), bindings.indexBinding(), "readonly", "uint", "Indices"))
-            .append(buffer(bindings.outputSet(), bindings.outputBinding(), "writeonly", p + "Output", "Outputs"))
-            .append("struct ").append(p).append("PerVertex {\n");
+        header.append("struct ").append(p).append("PerVertex {\n");
         inBuiltins.forEach((name, type) -> header.append(type.name()).append(' ').append(renamed(name))
             .append(GeometryType.suffix(type.dimensions())).append(";\n"));
         header.append("} ").append(p).append("in[").append(gs.inputTopology.vertices()).append("];\n");
@@ -182,7 +178,11 @@ final class GeometrySources {
         gs.edits.add(new Edit(start, start - 1, header.toString()));
         var body = GlslVulkanPreprocess.applyEdits(gs.index.source(), gs.edits);
         String versioned = VERSION.matcher(body).replaceFirst("#version 460 core");
-        return versioned + "\n" + assembly(first) + wrapper();
+        return versioned + "\n" + in.declaration(p + "Input") + out.declaration(p + "Output")
+            + buffer(bindings.inputSet(), bindings.inputBinding(), "readonly", p + "Input", "Inputs")
+            + buffer(bindings.indexSet(), bindings.indexBinding(), "readonly", "uint", "Indices")
+            + buffer(bindings.outputSet(), bindings.outputBinding(), "writeonly", p + "Output", "Outputs")
+            + assembly(first) + wrapper();
     }
 
     private void rename(String name, String replacement) {
@@ -294,6 +294,7 @@ final class GeometrySources {
             });
             text.append("};\n");
         }
+        gs.declareOutputStructures(text);
         text.append(out.declaration(p + "Output"))
             .append(buffer(bindings.vertexSet(), bindings.vertexBinding(), "readonly", p + "Output", "Outputs"))
             .append(gs.vertexDeclarations);

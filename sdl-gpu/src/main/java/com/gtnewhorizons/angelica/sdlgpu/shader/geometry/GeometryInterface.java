@@ -48,6 +48,8 @@ final class GeometryInterface {
     private final Set<String> inputBuiltinUses = new HashSet<>();
     private final Set<String> outputBuiltinUses = new HashSet<>();
     private final GeometryConstants constants = new GeometryConstants();
+    private final Map<String, GLSLParser.Struct_specifierContext> structures = new LinkedHashMap<>();
+    private final Map<String, GeometryType> resolved = new LinkedHashMap<>();
     private int blockNumber;
     Topology inputTopology;
     Topology outputTopology;
@@ -73,7 +75,11 @@ final class GeometryInterface {
             var list = declaration.init_declarator_list();
             if (list != null && list.single_declaration() != null) {
                 var type = list.single_declaration().fully_specified_type();
-                if (type != null && ShaderIndex.hasStorageQualifier(type.type_qualifier(), "const")) {
+                if (type == null) continue;
+                var structure = type.type_specifier().type_specifier_nonarray().struct_specifier();
+                if (structure != null && structure.IDENTIFIER() != null)
+                    structures.put(structure.IDENTIFIER().getText(), structure);
+                if (ShaderIndex.hasStorageQualifier(type.type_qualifier(), "const")) {
                     for (var name : ShaderIndex.declarators(list)) {
                         if (name.initializer() != null) constants.definitions.put(name.IDENTIFIER().getText(), name.initializer());
                     }
@@ -146,6 +152,43 @@ final class GeometryInterface {
         return result;
     }
 
+    String typeName(GLSLParser.Type_specifierContext spec, StringBuilder replacement) {
+        var base = spec.type_specifier_nonarray();
+        var structure = base.struct_specifier();
+        if (structure == null) return base.getText();
+        if (structure.IDENTIFIER() == null)
+            throw new IllegalArgumentException("Shader interface structure requires a type name");
+        replacement.append(index.source(), structure.getStart().getStartIndex(), structure.getStop().getStopIndex() + 1)
+            .append(";\n");
+        return structure.IDENTIFIER().getText();
+    }
+
+    private GeometryType interfaceType(String name, List<Integer> dimensions) {
+        var type = resolved.get(name);
+        if (type != null) return type.array(dimensions);
+        // Only resolve interface types. Other structs can contain opaque resources.
+        var structure = structures.remove(name);
+        if (structure == null) return GeometryType.of(name, dimensions);
+        var members = new ArrayList<GeometryType.Member>();
+        for (var member : structure.struct_declaration_list().struct_declaration()) {
+            var spec = member.type_specifier();
+            for (var declarator : member.struct_declarator_list().struct_declarator()) {
+                var dims = dimensions(declarator.array_specifier());
+                dims.addAll(dimensions(spec.array_specifier()));
+                var memberType = interfaceType(spec.type_specifier_nonarray().getText(), dims);
+                members.add(new GeometryType.Member(declarator.IDENTIFIER().getText(), memberType));
+            }
+        }
+        type = GeometryType.structure(name, members);
+        resolved.put(name, type);
+        return type.array(dimensions);
+    }
+
+    void declareOutputStructures(StringBuilder text) {
+        var declared = new HashSet<String>();
+        for (var output : outputs) output.type().declareStructures(text, declared);
+    }
+
     private int perVertexLength(boolean input, boolean patch, List<Integer> dims) {
         if (!compute || patch || !input && !control) return 0;
         if (dims.isEmpty()) throw new IllegalArgumentException("Missing per-vertex array dimension");
@@ -204,6 +247,7 @@ final class GeometryInterface {
         var layout = layouts(q);
         int location = layout.getOrDefault("location", -1);
         var replacement = new StringBuilder();
+        String base = typeName(spec, replacement);
         for (var nameDecl : ShaderIndex.declarators(list)) {
             String name = nameDecl.IDENTIFIER().getText();
             var dims = dimensions(nameDecl.array_specifier());
@@ -213,7 +257,7 @@ final class GeometryInterface {
                 continue;
             }
             int vertexLength = perVertexLength(input, patch, dims);
-            var type = GeometryType.of(spec.type_specifier_nonarray().getText(), dims);
+            var type = interfaceType(base, dims);
             String expression = vertexLength != 0 ? name + "[$]" : name;
             (input ? inputs : outputs).add(new Variable(name, expression, type, location,
                 layout.getOrDefault("component", 0), hasFlat(q), patch));
@@ -268,7 +312,7 @@ final class GeometryInterface {
                     recordBuiltin(input, name, memberDims);
                     continue;
                 }
-                var type = GeometryType.of(spec.type_specifier_nonarray().getText(), memberDims);
+                var type = interfaceType(spec.type_specifier_nonarray().getText(), memberDims);
                 String expression = instance.isEmpty() ? name : instance + (vertexLength != 0 ? "[$]" : "") + "." + name;
                 (input ? inputs : outputs).add(new Variable(block + "." + name, expression, type, location,
                     layout.getOrDefault("component", 0), hasFlat(mq) || hasFlat(q), patch));

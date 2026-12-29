@@ -6,6 +6,7 @@ import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryShaderCompiler.
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /** Links per-vertex fields and per-patch fields in separate location namespaces. */
@@ -28,7 +29,10 @@ final class TessellationLink {
             fields.put(new Variable(name, name, type, -1, 0, false), "@in[$].@" + name.substring(3));
         });
         if (producer.control) {
-            for (var output : producer.outputs) fields.put(output, null);
+            // Control-only structs need not have a definition in the evaluation stage.
+            for (var output : producer.outputs) {
+                if (output.type().members().isEmpty()) fields.put(output, null);
+            }
         }
         for (var input : consumer.inputs) {
             if (!consumer.reads(input)) continue;
@@ -41,9 +45,7 @@ final class TessellationLink {
             if (!producer.control || field.patch()) {
                 storage.add(field);
             } else {
-                var dims = new ArrayList<>(field.type().dimensions());
-                dims.add(0, controlVertices);
-                storage.add(new Variable(field.key(), field.expression(), GeometryType.of(field.type().name(), dims),
+                storage.add(new Variable(field.key(), field.expression(), field.type().array(List.of(controlVertices)),
                     field.location(), field.component(), field.flat()));
             }
         }

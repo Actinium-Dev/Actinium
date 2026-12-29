@@ -179,9 +179,6 @@ public final class GeometryVertexCompiler {
                 };
                 """.formatted(ATTRIBUTES))
             .append(layout(bindings.vertexSet(), bindings.vertexBinding())).append(" readonly buffer @Bytes { uint data[]; } @vbuf;\n")
-            .append(output.declaration(p + "Record"))
-            .append(layout(bindings.outputSet(), bindings.outputBinding()))
-            .append(" writeonly buffer @Result { @Record @records[]; };\n")
             .append("int @VertexID, @InstanceID;\n");
         for (var entry : builtins.entrySet()) {
             String name = entry.getKey();
@@ -215,7 +212,10 @@ public final class GeometryVertexCompiler {
         edits.add(new Edit(first, first - 1, header.toString().replace("@", p)));
         String body = GlslVulkanPreprocess.applyEdits(vs.index.source(), edits);
         body = body.replaceFirst("(?m)^[ \\t]*#\\s*version[^\\r\\n]*", "#version 460 core");
-        var wrapper = new StringBuilder("\n#define @CHUNK_FETCH\n")
+        var wrapper = new StringBuilder("\n").append(output.declaration(p + "Record"))
+            .append(layout(bindings.outputSet(), bindings.outputBinding()))
+            .append(" writeonly buffer @Result { @Record @records[]; };\n")
+            .append("#define @CHUNK_FETCH\n")
             .append(FETCH.replace("_VG_", "@").replace("_vg_", "@")).append("\n")
             .append(FETCH_INPUTS);
         if (needsDouble) wrapper.append(DOUBLE_INPUT);
@@ -237,7 +237,7 @@ public final class GeometryVertexCompiler {
     }
 
     private static String layout(int set, int binding) {
-        return "layout(std430," + (set == 0 ? "" : "set=" + set + ",") + "binding=" + binding + ")";
+        return "layout(std430,column_major," + (set == 0 ? "" : "set=" + set + ",") + "binding=" + binding + ")";
     }
 
     private String builtin(String name) { return p + name.substring(3); }
@@ -280,11 +280,11 @@ public final class GeometryVertexCompiler {
         boolean input = ShaderIndex.hasStorageQualifier(q, "in") || ShaderIndex.hasStorageQualifier(q, "attribute");
         if (!input && !ShaderIndex.hasStorageQualifier(q, "out") && !ShaderIndex.hasStorageQualifier(q, "varying")) return;
         var privateDecl = new StringBuilder();
+        var spec = type.type_specifier();
+        String base = vs.typeName(spec, privateDecl);
         for (var variable : ShaderIndex.declarators(list)) {
             String name = variable.IDENTIFIER().getText();
             if (name.startsWith("gl_")) continue;
-            var spec = type.type_specifier();
-            String base = spec.type_specifier_nonarray().getText();
             var dims = new ArrayList<Integer>();
             dimensions(variable.array_specifier(), dims);
             dimensions(spec.array_specifier(), dims);
