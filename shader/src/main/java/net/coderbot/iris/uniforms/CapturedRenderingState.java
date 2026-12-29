@@ -187,6 +187,17 @@ public class CapturedRenderingState {
 	private Runnable entityIdsListener = null;
 
     @Getter
+    private int textureReloadCount;
+
+    public void incrementTextureReloadCount() {
+        textureReloadCount++;
+    }
+
+    public void resetTextureReloadCount() {
+        textureReloadCount = 0;
+    }
+
+    @Getter
     private final Vector4f currentEntityColor = new Vector4f();
     private final MultiListenerNotifier entityColorListener = new MultiListenerNotifier();
 

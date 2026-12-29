@@ -52,6 +52,7 @@ import net.coderbot.iris.shaderpack.option.RealtimeSettings;
 import net.coderbot.iris.shaderpack.option.values.MutableOptionValues;
 import net.coderbot.iris.shaderpack.option.values.OptionValues;
 import net.coderbot.iris.texture.pbr.PBRTextureManager;
+import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiScreen;
@@ -1052,6 +1053,7 @@ public class Iris {
     }
 
     private static void reloadPipeline() {
+        CapturedRenderingState.INSTANCE.resetTextureReloadCount();
         destroyEverything();
 
         loadShaderpack();

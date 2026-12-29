@@ -143,6 +143,7 @@ public final class CommonUniforms {
 		final SmoothedFloat worldTimeSmooth = new SmoothedFloat(20, 20, WorldTimeUniforms::getContinuousWorldTime, updateNotifier);
 
         uniforms
+            .uniform1i(PER_FRAME, "textureReloadCount", CapturedRenderingState.INSTANCE::getTextureReloadCount)
             .uniform1f(ONCE, "darknessFactor", () -> 0.0F)
             .uniform1f(ONCE, "darknessLightFactor", () -> 0.0F)
 			.uniform1b(PER_FRAME, "hideGUI", () -> client.gameSettings.hideGUI)
