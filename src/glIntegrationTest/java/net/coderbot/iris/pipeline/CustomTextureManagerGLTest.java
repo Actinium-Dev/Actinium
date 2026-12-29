@@ -1,5 +1,6 @@
 package net.coderbot.iris.pipeline;
 
+import com.gtnewhorizons.angelica.client.rendering.TextureTracker;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.mojang.authlib.properties.PropertyMap;
@@ -9,6 +10,7 @@ import net.coderbot.iris.gl.texture.TextureAccess;
 import net.coderbot.iris.shaderpack.PackDirectivesTestFixture;
 import net.coderbot.iris.shaderpack.texture.CustomTextureData;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
+import net.coderbot.iris.texture.pbr.PBRTextureManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.main.GameConfiguration;
 import net.minecraft.client.renderer.texture.ITextureObject;
@@ -25,6 +27,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 
@@ -46,6 +50,8 @@ import java.util.Optional;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -74,6 +80,13 @@ class CustomTextureManagerGLTest extends GLStateManagerIntegrationFixture {
         Map<String, byte[]> files = new HashMap<>();
         files.put("assets/" + NAMESPACE + "/textures/custom/lazy.png", encodePng(TEXTURE_A_COLOR));
         files.put("assets/" + NAMESPACE + "/textures/custom/already.png", encodePng(TEXTURE_B_COLOR));
+        for (String extension : new String[]{"", ".png"}) {
+            files.put("assets/" + NAMESPACE + "/textures/example" + extension, encodePng(TEXTURE_A_COLOR));
+            files.put("assets/" + NAMESPACE + "/textures/example_n" + extension, encodePng(TEXTURE_B_COLOR));
+            files.put("assets/" + NAMESPACE + "/textures/example_s" + extension, encodePng(TEXTURE_A_COLOR));
+        }
+        files.put("assets/" + NAMESPACE + "/textures/side_n", encodePng(TEXTURE_A_COLOR));
+        files.put("assets/" + NAMESPACE + "/textures/side_e", encodePng(TEXTURE_B_COLOR));
         resources.reloadResourcePack(new MemoryResourcePack(files));
         textureManager = new TextureManager(resources);
 
@@ -161,6 +174,48 @@ class CustomTextureManagerGLTest extends GLStateManagerIntegrationFixture {
             textureManager.deleteTexture(location);
         }
         assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"_n,''", "_s,''", "_n,.png", "_s,.png"})
+    void noiseLoadsTheRequestedPbrMapWithOrWithoutAnExtension(String suffix, String extension) {
+        var base = new ResourceLocation(NAMESPACE, "textures/example" + extension);
+        var noise = new CustomTextureData.ResourceData(NAMESPACE, "textures/example" + suffix + extension);
+        var manager = new CustomTextureManager(PackDirectivesTestFixture.createDefault(), new EnumMap<>(TextureStage.class),
+            new Object2ObjectOpenHashMap<>(), Optional.of(noise));
+        try {
+            var texture = assertInstanceOf(SimpleTexture.class, textureManager.getTexture(base));
+            int id = texture.getGlTextureId();
+            TextureTracker.INSTANCE.trackTexture(id, texture);
+            try {
+                int sampled = manager.getNoiseTexture().getTextureId().getAsInt();
+                assertNotEquals(id, sampled);
+                assertTextureColor(sampled, 4, 4, suffix.equals("_n") ? TEXTURE_B_COLOR : TEXTURE_A_COLOR);
+            } finally {
+                PBRTextureManager.INSTANCE.onDeleteTexture(id);
+                TextureTracker.INSTANCE.onDeleteTexture(id);
+            }
+        } finally {
+            manager.destroy();
+            textureManager.deleteTexture(base);
+        }
+        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+    }
+
+    @Test
+    void extensionlessDirectionalNoiseUsesTheOriginalResource() {
+        var north = new ResourceLocation(NAMESPACE, "textures/side_n");
+        var noise = new CustomTextureData.ResourceData(NAMESPACE, north.getPath());
+        var manager = new CustomTextureManager(PackDirectivesTestFixture.createDefault(), new EnumMap<>(TextureStage.class),
+            new Object2ObjectOpenHashMap<>(), Optional.of(noise));
+        try {
+            int sampled = manager.getNoiseTexture().getTextureId().getAsInt();
+            assertEquals(textureManager.getTexture(north).getGlTextureId(), sampled);
+            assertTextureColor(sampled, 4, 4, TEXTURE_A_COLOR);
+        } finally {
+            manager.destroy();
+            textureManager.deleteTexture(north);
+        }
     }
 
     private static Object2ObjectMap<String, CustomTextureData> singleSamplerMap(String name, ResourceLocation location) {

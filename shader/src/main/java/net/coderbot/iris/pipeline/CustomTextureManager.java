@@ -101,8 +101,6 @@ public class CustomTextureManager {
 
 			return new TextureWrapper(texture::getGlTextureId, TextureType.TEXTURE_2D);
 		} else if (textureData instanceof CustomTextureData.LightmapMarker) {
-			// Special code path for the light texture. While shader packs hardcode the primary light texture, it's possible that a mod will
-			// create a different light texture, so this code path is robust to that.
 			return new TextureWrapper(() -> PostProcessingBridge.getLightmapTexture(Minecraft.getMinecraft().entityRenderer).getGlTextureId(), TextureType.TEXTURE_2D);
 		} else if (textureData instanceof CustomTextureData.RawData1D rawData) {
 			final GlTexture texture = new GlTexture(TextureType.TEXTURE_1D, rawData.getSizeX(), 0, 0, rawData.getInternalFormat().getGlFormat(), rawData.getPixelFormat().getGlFormat(), rawData.getPixelType().getGlFormat(), rawData.getContent(), rawData.getFilteringData());
@@ -121,22 +119,16 @@ public class CustomTextureManager {
 			ownedRawTextures.add(texture);
 			return texture;
 		} else if (textureData instanceof CustomTextureData.ResourceData resourceData) {
-            final String namespace = resourceData.getNamespace();
+			final String namespace = resourceData.getNamespace();
 			String location = resourceData.getLocation();
 
-			final String withoutExtension;
-			final int extensionIndex = FilenameUtils.indexOfExtension(location);
-			if (extensionIndex != -1) {
-				withoutExtension = location.substring(0, extensionIndex);
-			} else {
-				withoutExtension = location;
-			}
-			PBRType detectedPbrType = PBRType.fromFileLocation(withoutExtension);
+			final int dot = FilenameUtils.indexOfExtension(location);
+			final int extensionIndex = dot < 0 ? location.length() : dot;
+			PBRType detectedPbrType = PBRType.fromFileLocation(location.substring(0, extensionIndex));
 			if (detectedPbrType != null) {
 				final ResourceLocation candidateLocation = new ResourceLocation(namespace, location);
 				if (PBRType.hasDirectionalSiblings(candidateLocation, Minecraft.getMinecraft().getResourceManager())) {
-					// Looks like a cardinal-direction texture set (e.g. "_n"/"_s"/"_e"/"_w" for block faces),
-					// not an actual PBR map. Don't treat it as one.
+					// Block faces can use the same suffixes for north and south.
 					detectedPbrType = null;
 				}
 			}
@@ -153,11 +145,7 @@ public class CustomTextureManager {
 			}
 
 			if (pbrType == null) {
-				// NB: We have to re-query the TextureManager for the texture object every time. This is because the
-				//     AbstractTexture object could be removed / deleted from the TextureManager on resource reloads,
-				//     and we could end up holding on to a deleted texture unless we added special code to handle resource
-				//     reloads. Re-fetching the texture from the TextureManager every time is the most robust approach for
-				//     now.
+				// Resource reloads can replace the registered texture object.
 				return new TextureWrapper(() -> {
 					final ITextureObject texture = textureManager.getTexture(textureLocation);
 					return texture != null ? texture.getGlTextureId() : TextureUtil.MISSING_TEXTURE.getGlTextureId();
