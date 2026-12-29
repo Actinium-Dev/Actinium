@@ -106,7 +106,6 @@ import net.coderbot.iris.samplers.IrisSamplers;
 import net.coderbot.iris.samplers.PbrSamplers;
 import net.coderbot.iris.shaderpack.CloudSetting;
 import net.coderbot.iris.shaderpack.ComputeSource;
-import net.coderbot.iris.shaderpack.IdMap;
 import net.coderbot.iris.shaderpack.OptionalBoolean;
 import net.coderbot.iris.shaderpack.PackDirectives;
 import net.coderbot.iris.shaderpack.PackShadowDirectives;
@@ -130,7 +129,6 @@ import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.coderbot.iris.uniforms.CommonUniforms;
 import net.coderbot.iris.uniforms.GlintUniforms;
 import net.coderbot.iris.uniforms.FrameUpdateNotifier;
-import net.coderbot.iris.uniforms.ItemMaterialHelper;
 import net.coderbot.iris.uniforms.WorldTimeUniforms;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
 import net.minecraft.block.state.IBlockState;
@@ -302,8 +300,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     private final Matrix3f voxelizationNormalScratch = new Matrix3f();
     private boolean hasRenderedPreparePass = false;
 
-    private final IdMap idMap;
-    private final BlockMaterialMapping.BlockIdMaps blockIdMaps;
+    private final BlockRenderingSettings.Materials materials;
+    private final float ambientOcclusionLevel;
 
     /** Eager variants use the same link path as variants compiled on demand after loading. */
     @Nullable private PipelineConstruction construction;
@@ -413,30 +411,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 holder -> CommonUniforms.addNonDynamicUniforms(holder, programs.getPack().getIdMap(), programs.getPackDirectives(), this.updateNotifier),
                 realtimeSettings::registerUniforms);
 
-            this.idMap = programs.getPack().getIdMap();
-            this.blockIdMaps = BlockMaterialMapping.createBlockIdMaps(
-                idMap.getBlockProperties(), idMap.getTagEntries(), idMap.hasLegacySection());
-            BlockRenderingSettings.INSTANCE.setBlockMetaMatches(blockIdMaps.blockMetaMap());
-            BlockRenderingSettings.INSTANCE.setBlockNbtMap(blockIdMaps.blockNbtMap());
-            BlockRenderingSettings.INSTANCE.setBlockTypeIds(BlockMaterialMapping.createBlockTypeMap(programs.getPack().getIdMap().getBlockRenderTypeMap()));
-            logBlockMappingSummary();
-
-            BlockRenderingSettings.INSTANCE.setEntityIds(programs.getPack().getIdMap().getEntityIdMap());
-            BlockRenderingSettings.INSTANCE.setEntityNbtMap(BlockMaterialMapping.createNamespacedNbtMap(programs.getPack().getIdMap().getEntityNbtEntries()));
-
-            ItemMaterialHelper.clearCache();
-            BlockRenderingSettings.INSTANCE.setItemIds(programs.getPack().getIdMap().getItemIdMap());
-            BlockRenderingSettings.INSTANCE.setItemNbtMap(BlockMaterialMapping.createNamespacedNbtMap(programs.getPack().getIdMap().getItemNbtEntries()));
-            float ambientOcclusionLevel = resolveAmbientOcclusionLevel(programs);
-            BlockRenderingSettings.INSTANCE.setAmbientOcclusionLevel(ambientOcclusionLevel);
-            BlockRenderingSettings.INSTANCE.setDisableDirectionalShading(shouldDisableDirectionalShading());
-            BlockRenderingSettings.INSTANCE.setUseSeparateAo(programs.getPackDirectives().shouldUseSeparateAo());
-            BlockRenderingSettings.INSTANCE.setUseExtendedVertexFormat(true);
-            AODebug.logSettings(
-                "deferred",
-                ambientOcclusionLevel,
-                programs.getPackDirectives().shouldUseSeparateAo()
-            );
+            this.materials = BlockRenderingSettings.INSTANCE.materialsFor(programs.getPack().getIdMap());
+            this.ambientOcclusionLevel = resolveAmbientOcclusionLevel(programs);
 
             GLSMTextures.glActiveTexture(GL13.GL_TEXTURE2);
 
@@ -785,6 +761,22 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         }
         Iris.logger.info("Celeritas terrain passes={} transforms={} reusedTransforms={} routes={}",
             routes.size(), transforms, routes.size() - transforms, routes);
+    }
+
+    /** A cached pipeline must restore the layout used by its already linked terrain programs. */
+    void applyBlockRenderingSettings() {
+        var settings = BlockRenderingSettings.INSTANCE;
+        settings.setMaterials(materials);
+        settings.setAmbientOcclusionLevel(ambientOcclusionLevel);
+        settings.setDisableDirectionalShading(shouldDisableDirectionalShading());
+        settings.setUseSeparateAo(packDirectives.shouldUseSeparateAo());
+        settings.setUseExtendedVertexFormat(true);
+        settings.setWriteStainedGlassDepth(celeritasTerrainPipeline.shouldWriteStainedGlassDepth());
+        if (ShaderProviderHolder.getProvider() instanceof IrisCeleritasShaderProvider provider) {
+            provider.setVertexFormatRequirements(celeritasTerrainPipeline.getVertexFormatRequirements());
+        }
+        AODebug.logSettings("deferred", ambientOcclusionLevel, packDirectives.shouldUseSeparateAo());
+        logBlockMappingSummary();
     }
 
     private static float resolveAmbientOcclusionLevel(ProgramSet programs) {
@@ -1920,13 +1912,13 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
     /** Looks up the material of a particle using the pack that built this pipeline. */
     public Object2IntMap<NamespacedId> getParticleIdMap() {
-        return idMap.getParticleIdMap();
+        return materials.ids().getParticleIdMap();
     }
 
     /** Looks up the source block for the second lane of a particle material. */
     public int getParticleBlockId(IBlockState state) {
         final var block = state.getBlock();
-        final var metas = blockIdMaps.blockMetaMap().get(block);
+        final var metas = materials.blocks().blockMetaMap().get(block);
         return metas == null ? -1 : BlockMaterialMapping.resolveId(metas, block.getMetaFromState(state));
     }
 

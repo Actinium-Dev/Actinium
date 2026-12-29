@@ -1,8 +1,8 @@
 package net.coderbot.iris.pipeline;
 
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
-
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.PendingProgramSelection;
 import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
@@ -14,7 +14,6 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import lombok.Getter;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
-import net.coderbot.iris.celeritas.CeleritasTerrainPipeline;
 import net.coderbot.iris.celeritas.IrisCeleritasShaderProvider;
 import net.coderbot.iris.debug.flight.GlFlightRecording;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
@@ -68,12 +67,8 @@ public class PipelineManager {
 	}
 
 	public WorldRenderingPipeline preparePipeline(String currentDimension) {
-		// Portal-style mods (e.g. BetterPortals) legitimately render another dimension within the
-		// same frame, so a dimension flip is not necessarily a world-load event: keep every
-		// dimension's pipeline cached and just switch to it. Pipelines of dimensions that stop
-		// being rendered (portal gone, dimension left behind) are destroyed once they have been
-		// idle for IDLE_PIPELINE_TIMEOUT_NS so their render targets and programs are reclaimed;
-		// shaderpack reload / world unload still tears down everything via destroyPipeline().
+		// Portal views can switch dimensions within one frame.
+		WorldRenderingPipeline previous = pipeline;
 		long nowNs = System.nanoTime();
 		evictIdlePipelines(currentDimension, nowNs);
 
@@ -82,7 +77,8 @@ public class PipelineManager {
 		}
 		lastPreparedDimension = currentDimension;
 
-		if (!pipelinesPerDimension.containsKey(currentDimension)) {
+		WorldRenderingPipeline cached = pipelinesPerDimension.get(currentDimension);
+		if (cached == null) {
 			SystemTimeUniforms.COUNTER.reset();
 			SystemTimeUniforms.TIMER.reset();
 
@@ -101,15 +97,32 @@ public class PipelineManager {
 			pipelinesPerDimension.put(currentDimension, pipeline);
 			GlFlightRecording.endPipelineCreate(currentDimension);
 		} else {
-			pipeline = pipelinesPerDimension.get(currentDimension);
+			pipeline = cached;
 		}
 		pipelineLastUsedNs.put(currentDimension, nowNs);
 
-		CeleritasTerrainPipeline terrain = pipeline.getCeleritasTerrainPipeline();
-		BlockRenderingSettings.INSTANCE.setWriteStainedGlassDepth(terrain != null && terrain.shouldWriteStainedGlassDepth());
+		if (pipeline != previous) {
+			applyBlockRenderingSettings(currentDimension, cached != null);
+		}
 		updateGlsmHookConsumers();
 		clearStalePendingSelection();
 		return pipeline;
+	}
+
+	private void applyBlockRenderingSettings(String dimension, boolean cached) {
+		var settings = BlockRenderingSettings.INSTANCE;
+		var previousMaterials = settings.getBlockMetaMatches();
+		if (pipeline instanceof DeferredWorldRenderingPipeline deferred) {
+			deferred.applyBlockRenderingSettings();
+		} else {
+			FixedFunctionWorldRenderingPipeline.applyBlockRenderingSettings();
+		}
+		if (GLSMPerfDebug.isEnabled()) {
+			Iris.logger.info("[IrisTerrainResume] dimension={} cached={} materialsReused={} ao={} separateAo={} extended={} glassDepth={} reloadRequired={}",
+				dimension, cached, previousMaterials != null && previousMaterials == settings.getBlockMetaMatches(),
+				settings.getAmbientOcclusionLevel(), settings.shouldUseSeparateAo(), settings.shouldUseExtendedVertexFormat(),
+				settings.shouldWriteStainedGlassDepth(), settings.isReloadRequired());
+		}
 	}
 
 	private void evictIdlePipelines(String activeDimension, long nowNs) {
@@ -165,17 +178,7 @@ public class PipelineManager {
 		MinecraftFramebufferHelper.restoreMainFramebuffer(true);
 	}
 
-	/**
-	 * Destroys all the current pipelines.
-	 *
-	 * <p>This method is <b>EXTREMELY DANGEROUS!</b> It is a huge potential source of hard-to-trace inconsistencies
-	 * in program state. You must make sure that you <i>immediately</i> re-prepare the pipeline after destroying
-	 * it to prevent the program from falling into an inconsistent state.</p>
-	 *
-	 * <p>In particular, </p>
-	 *
-	 * @see <a href="https://github.com/IrisShaders/Iris/issues/1330">this GitHub issue</a>
-	 */
+	/** Prepare a new pipeline before resuming world rendering after a shader reload. */
 	public void destroyPipeline() {
         for (var iterator = FastutilIterators.fastIterator(pipelinesPerDimension); iterator.hasNext(); ) {
             var entry = iterator.next();
@@ -194,7 +197,7 @@ public class PipelineManager {
 		pipeline = null;
 		lastPreparedDimension = null;
 		versionCounterForSodiumShaderReload++;
-		BlockRenderingSettings.INSTANCE.setWriteStainedGlassDepth(false);
+		FixedFunctionWorldRenderingPipeline.applyBlockRenderingSettings();
 		updateGlsmHookConsumers();
 		clearStalePendingSelection();
 		PBRTextureManager.INSTANCE.clear();

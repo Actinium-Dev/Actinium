@@ -1,7 +1,6 @@
 package net.coderbot.iris.celeritas;
 
 import com.google.common.primitives.Ints;
-import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.parameters.AlphaCutoffParameter;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -134,7 +133,6 @@ public class CeleritasTerrainPipeline {
                 .anyMatch(info -> info.sources.get(PatchShaderType.COMPUTE).isPresent())
                 ? TerrainVertexFormatRequirements.all()
                 : TerrainVertexFormatRequirements.analyze(transformedVertexSources);
-        updateVertexFormatRequirements(this.vertexFormatRequirements);
     }
 
     private static List<BufferBlendOverride> resolveBufferBlendOverrides(ProgramDirectives directives) {
@@ -179,13 +177,6 @@ public class CeleritasTerrainPipeline {
         }
     }
 
-    private static void updateVertexFormatRequirements(TerrainVertexFormatRequirements requirements) {
-        ShaderProvider provider = ShaderProviderHolder.getProvider();
-        if (provider instanceof IrisCeleritasShaderProvider celeritasProvider) {
-            celeritasProvider.setVertexFormatRequirements(requirements);
-        }
-    }
-
     public PassInfo getPassInfo(IrisTerrainPass pass) {
         return passInfoMap.get(pass);
     }
@@ -208,7 +199,7 @@ public class CeleritasTerrainPipeline {
     /** Terrain vertex inputs can keep a sampler active even when the world variant optimized it out. */
     public void prepareGbuffers() {
         if (ShaderProviderHolder.getProvider() instanceof IrisCeleritasShaderProvider provider) {
-            var layout = provider.terrainWarmupPass();
+            var layout = provider.terrainWarmupPass(this);
             preparedGbuffers = new TerrainPrograms(layout, provider.getOverrides().createShaders(this, layout));
         }
     }

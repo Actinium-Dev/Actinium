@@ -6,14 +6,24 @@ import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMInitConfig;
 import com.gtnewhorizons.angelica.iris.IrisGLSMBridge;
 import com.seibel.distanthorizons.api.DhApi;
 import com.seibel.distanthorizons.api.interfaces.config.IDhApiConfig;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
+import dhj.embeddedt.embeddium.impl.gl.shader.GlProgram;
+import dhj.embeddedt.embeddium.impl.render.chunk.RenderPassConfiguration;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.parameters.AlphaCutoffParameter;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkMeshFormats;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
+import net.coderbot.iris.Iris;
+import net.coderbot.iris.block_rendering.BlockRenderingSettings;
 import net.coderbot.iris.celeritas.IrisCeleritasShaderProvider;
 import net.coderbot.iris.celeritas.IrisTerrainPass;
 import net.coderbot.iris.compat.dh.DHCompat;
@@ -32,9 +42,11 @@ import net.coderbot.iris.rendertarget.WorldView;
 import net.coderbot.iris.rendertarget.WorldViewBridge;
 import net.coderbot.iris.shaderpack.ProgramSet;
 import net.coderbot.iris.shaderpack.ShaderPack;
+import net.coderbot.iris.shaderpack.materialmap.NamespacedId;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.settings.GameSettings;
 import net.minecraft.client.shader.Framebuffer;
+import net.minecraft.init.Blocks;
 import net.minecraft.init.Bootstrap;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -60,12 +72,17 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -73,6 +90,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -350,6 +368,163 @@ class PipelineConstructionGLTest extends GLStateManagerIntegrationFixture.WithDi
             } finally {
                 RetainedPrograms.useConfiguration(null);
             }
+        });
+    }
+
+    private static void writeTerrain(Path folder, boolean tangent, float ao) throws IOException {
+        Files.createDirectory(folder);
+        Files.writeString(folder.resolve("gbuffers_terrain_solid.vsh"), tangent ? """
+            #version 120
+            attribute vec4 at_tangent;
+            void main() { gl_Position = ftransform() + at_tangent; }
+            """ : VERTEX);
+        Files.writeString(folder.resolve("gbuffers_terrain_solid.fsh"), """
+            #version 120
+            const float ambientOcclusionLevel = %s;
+            void main() { gl_FragColor = vec4(1.0); }
+            """.formatted(ao));
+    }
+
+    private static GlProgram<?> solidProgram(IrisCeleritasShaderProvider provider) {
+        var pass = TerrainRenderPass.builder().name("solid").primitiveType(QuadPrimitiveType.TRIANGULATED)
+            .vertexType(provider.getVertexType(ChunkMeshFormats.VANILLA_LIKE)).build();
+        var solid = new Material(pass, AlphaCutoffParameter.ZERO, true);
+        provider.setRenderPassConfiguration(new RenderPassConfiguration<>(Map.of(), Map.of(), solid, solid, solid));
+        return provider.getShaderOverride(pass);
+    }
+
+    private static void withDimensions(ShaderPack pack, boolean pulling, BiConsumer<PipelineManager, IrisCeleritasShaderProvider> action) {
+        withWorld(scene -> {
+            var provider = new IrisCeleritasShaderProvider();
+            var manager = new PipelineManager(folder -> folder.equals("fixed")
+                ? new FixedFunctionWorldRenderingPipeline()
+                : new DeferredWorldRenderingPipeline(pack.getProgramSetForFolder(folder)));
+            var previous = GLSMConfig.useVertexPulling;
+            try (var holder = mockStatic(ShaderProviderHolder.class); var iris = mockStatic(Iris.class, CALLS_REAL_METHODS)) {
+                GLSMConfig.useVertexPulling = () -> pulling;
+                holder.when(ShaderProviderHolder::getProvider).thenReturn(provider);
+                iris.when(Iris::getCurrentPack).thenReturn(Optional.of(pack));
+                iris.when(Iris::getPipelineManager).thenReturn(manager);
+                try {
+                    action.accept(manager, provider);
+                } finally {
+                    manager.destroyPipeline();
+                    RetainedPrograms.useConfiguration(null);
+                }
+            } finally {
+                GLSMConfig.useVertexPulling = previous;
+            }
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        });
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,0.75,true", "true,0.75,true", "false,0.25,true", "true,0.25,true", "false,0.75,false"})
+    void cachedDimensionRestoresTerrainWithoutRelinking(boolean tangent, float ao, boolean pulling, @TempDir Path root) throws IOException {
+        writeTerrain(root.resolve("world0"), true, 0.25f);
+        writeTerrain(root.resolve("world-1"), tangent, ao);
+        withDimensions(new ShaderPack(root, List.of()), pulling, (manager, provider) -> {
+            var settings = BlockRenderingSettings.INSTANCE;
+            var first = manager.preparePipeline("world0");
+            var layout = provider.getVertexType(ChunkMeshFormats.VANILLA_LIKE);
+            var original = solidProgram(provider);
+            assertTrue(GL20.glIsProgram(original.handle()));
+            assertEquals(0.25f, settings.getAmbientOcclusionLevel());
+            settings.clearReloadRequired();
+            manager.preparePipeline("world-1");
+            assertEquals(ao, settings.getAmbientOcclusionLevel());
+            assertEquals(tangent, provider.getVertexType(ChunkMeshFormats.VANILLA_LIKE) == layout);
+            assertEquals(!tangent || ao != 0.25f, settings.isReloadRequired());
+            settings.clearReloadRequired();
+            assertSame(first, manager.preparePipeline("world0"));
+            var restored = provider.getVertexType(ChunkMeshFormats.VANILLA_LIKE);
+            var program = solidProgram(provider);
+            System.out.printf("[IrisTerrainResume] pulling=%s tangent=%s ao=%s restoredAo=%s layoutReused=%s programReused=%s reload=%s%n",
+                layout.getLayout().header() != null, tangent, ao, settings.getAmbientOcclusionLevel(),
+                layout == restored, original == program, settings.isReloadRequired());
+            assertAll(
+                () -> assertEquals(0.25f, settings.getAmbientOcclusionLevel()),
+                () -> assertEquals(!tangent || ao != 0.25f, settings.isReloadRequired()),
+                () -> assertSame(layout, restored),
+                () -> assertSame(original, program));
+            settings.clearReloadRequired();
+            assertSame(first, manager.preparePipeline("world0"));
+            assertFalse(settings.isReloadRequired());
+        });
+    }
+
+    private static ShaderPack materialPack(Path root) throws IOException {
+        writeTerrain(root.resolve("world0"), true, 0.25f);
+        Files.writeString(root.resolve("world0/gbuffers_water.vsh"), VERTEX);
+        Files.writeString(root.resolve("world0/gbuffers_water.fsh"), "#version 120\nvoid main() { gl_FragColor = vec4(1.0); }\n");
+        Files.writeString(root.resolve("shaders.properties"), "separateAo=true\noldLighting=false\nblend.gbuffers_water=off\n");
+        Files.writeString(root.resolve("block.properties"), "block.77=minecraft:stone\nblock.81=minecraft:grass_block:snowy=true\n");
+        Files.writeString(root.resolve("item.properties"), "item.23=minecraft:iron_sword\n");
+        Files.writeString(root.resolve("entity.properties"), "entity.37=minecraft:pig\n");
+        return new ShaderPack(root, List.of());
+    }
+
+    private static void assertMaterialPackActive() {
+        var settings = BlockRenderingSettings.INSTANCE;
+        assertTrue(settings.shouldUseExtendedVertexFormat());
+        assertTrue(settings.shouldUseSeparateAo());
+        assertTrue(settings.shouldDisableDirectionalShading());
+        assertTrue(settings.shouldWriteStainedGlassDepth());
+        assertEquals(0.25f, settings.getAmbientOcclusionLevel());
+        assertEquals(77, settings.getBlockStateId(Blocks.STONE, 0));
+        assertTrue(settings.getSnowyBlocks().contains(Blocks.GRASS));
+        assertEquals(23, settings.getItemIds().getInt(new NamespacedId("iron_sword")));
+        assertEquals(37, settings.getEntityIds().getInt(new NamespacedId("pig")));
+    }
+
+    @Test
+    void cachedFixedAndDeferredPipelinesRestoreTheirMaterialRules(@TempDir Path root) throws IOException {
+        withDimensions(materialPack(root), false, (manager, provider) -> {
+            var settings = BlockRenderingSettings.INSTANCE;
+            var first = manager.preparePipeline("world0");
+            var fixed = manager.preparePipeline("fixed");
+            assertFalse(settings.shouldUseExtendedVertexFormat());
+            assertSame(first, manager.preparePipeline("world0"));
+            assertMaterialPackActive();
+            assertSame(fixed, manager.preparePipeline("fixed"));
+            assertFalse(settings.shouldUseExtendedVertexFormat());
+            assertFalse(settings.shouldUseSeparateAo());
+            assertFalse(settings.shouldDisableDirectionalShading());
+            assertFalse(settings.shouldWriteStainedGlassDepth());
+            assertFalse(settings.hasSnowyEntries());
+            assertEquals(-1, settings.getBlockStateId(Blocks.STONE, 0));
+            assertNull(settings.getItemIds());
+            assertNull(settings.getEntityIds());
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void precompileKeepsActiveTerrainEvenWhenLinkingFails(boolean fail, @TempDir Path root) throws IOException {
+        var preview = Files.createDirectory(root.resolve("preview"));
+        if (fail) {
+            Files.writeString(preview.resolve("shadowcomp.fsh"), "#version 120\nvoid main() { gl_FragColor = unresolvedFunction(); }\n");
+        }
+        var other = shadowReaderPack(preview, "fade", "auto");
+        withDimensions(materialPack(Files.createDirectory(root.resolve("active"))), true, (manager, provider) -> {
+            var active = manager.preparePipeline("world0");
+            var program = solidProgram(provider);
+            BlockRenderingSettings.INSTANCE.clearReloadRequired();
+            if (fail) {
+                var error = assertThrows(RuntimeException.class, () -> new DeferredWorldRenderingPipeline(other));
+                assertEquals("shadowcomp.fsh", assertInstanceOf(ShaderCompileException.class, error.getCause()).getFile());
+            } else {
+                var scratch = new DeferredWorldRenderingPipeline(other);
+                try {
+                    provider.compileTerrainPrograms(scratch.getCeleritasTerrainPipeline());
+                } finally {
+                    manager.discardPipeline(scratch);
+                }
+            }
+            assertSame(active, manager.getPipelineNullable());
+            assertMaterialPackActive();
+            assertSame(program, solidProgram(provider));
+            assertFalse(BlockRenderingSettings.INSTANCE.isReloadRequired());
         });
     }
 
