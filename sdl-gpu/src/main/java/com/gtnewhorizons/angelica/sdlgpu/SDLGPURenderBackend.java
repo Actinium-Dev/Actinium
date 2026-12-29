@@ -47,6 +47,7 @@ import com.gtnewhorizons.angelica.sdlgpu.pipeline.DrawDispatch;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.SdlDrawCapture;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.FullscreenPass;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.MovedSamplerConversion;
+import com.gtnewhorizons.angelica.sdlgpu.pipeline.PackedIntegerCopy;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineApplier;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineCache;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineStore;
@@ -231,6 +232,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         new VoxelizationDispatcher(computeBinder);
     private final VertexAttribs vertexAttribs = new VertexAttribs();
     private final TextureOps textureOps = new TextureOps(device, frameManager, resourceManager, fboClearTracker);
+    private final PackedIntegerCopy packedCopy = new PackedIntegerCopy(frameManager, resourceManager, fboClearTracker, pipelineStore, fullscreenPass);
     private final ReadbackShadows readbackShadows = new ReadbackShadows(device, resourceManager, fenceTracker);
     private final PersistentBufferSync persistentSync = new PersistentBufferSync(frameManager, resourceManager, this::writeMappedSnapshot);
     private final PipelineApplier pipelineApplier = new PipelineApplier(frameManager, resourceManager, shaderManager, pipelineStore, fboClearTracker, persistentSync, samplerBinder, storageTextureBinder, storageBufferBinder, movedSamplerCopies);
@@ -2493,13 +2495,15 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void copyTexSubImage2D(int target, int level, int xoffset, int yoffset, int x, int y, int width, int height) {
         final ContextState cs = s();
-        textureOps.copyTexSubImageImpl(cs, attachmentClear, boundTextureFor(cs, target), level, xoffset, yoffset, x, y, width, height);
+        textureOps.copyTexSubImageImpl(cs, attachmentClear, packedCopy, boundTextureFor(cs, target), level, xoffset, yoffset, x, y, width, height);
     }
 
     @Override
     public void copyTexImage2D(int target, int level, int internalFormat, int x, int y, int width, int height, int border) {
         final ContextState cs = s();
-        if (textureOps.colorReadBufferIndex(cs, cs.boundReadFboId) < 0 && !PixelOps.isDepthFormat(resourceManager.mapTextureFormat(internalFormat))) {
+        int format = resourceManager.mapTextureFormat(internalFormat);
+        if (!PixelOps.isDepthFormat(format) && !TextureOps.validColorCopy(resourceManager.getFbo(cs.boundReadFboId),
+                textureOps.colorReadBufferIndex(cs, cs.boundReadFboId), internalFormat, format)) {
             cs.recordError(GL11.GL_INVALID_OPERATION);
             return;
         }
@@ -2508,7 +2512,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
         if (!defineMipImage(cs, destGlId, target, level, internalFormat, width, height, 1, GL11.GL_NONE, true)) return;
 
-        textureOps.copyTexSubImageImpl(cs, attachmentClear, destGlId, level, 0, 0, x, y, width, height);
+        textureOps.copyTexSubImageImpl(cs, attachmentClear, packedCopy, destGlId, level, 0, 0, x, y, width, height);
     }
 
     @Override
@@ -5309,6 +5313,10 @@ public class SDLGPURenderBackend extends RenderBackend {
         final boolean blitDepth = depthSrcTex != 0 && depthDstTex != 0 && (depthSrcTex != depthDstTex || depthSrcLevel != depthDstLevel);
 
         if (!blitColor && !blitDepth) return;
+        if (blitColor && !PackedIntegerCopy.validBlit(srcFbo, colorReadIndex, dstFbo, filter)) {
+            cs.recordError(GL11.GL_INVALID_OPERATION);
+            return;
+        }
 
         final int srcX = Math.min(srcX0, srcX1);
         final int dstX = Math.min(dstX0, dstX1);
@@ -5366,9 +5374,16 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     private void blitColorTarget(ContextState cs, ResourceManager.TextureMeta srcMeta, long srcTex, int srcLevel, int sx, int sy, int sw, int sh, long dstTex, int dstGlId, int dstLevel, int dx, int dy, int dw, int dh, int filter, int flipMode, boolean srcIsFbo0, boolean dstIsFbo0) {
-        if (srcTex == dstTex && srcLevel == dstLevel) return;
         final ResourceManager.TextureMeta dstMeta = resourceManager.getTextureMeta(dstGlId);
-        if (flipMode == SDL_FLIP_NONE && TextureOps.canCopyInsteadOfBlit(srcMeta, dstMeta, sw, sh, dw, dh)) {
+        final boolean direct = flipMode == SDL_FLIP_NONE && TextureOps.canCopyInsteadOfBlit(srcMeta, dstMeta, sw, sh, dw, dh);
+        if ((!direct || cs.scissorEnabled || srcTex == dstTex)
+                && (PackedIntegerCopy.packed(srcMeta) || PackedIntegerCopy.packed(dstMeta))) {
+            packedCopy.copy(cs, srcMeta, srcTex, srcLevel, sx, sy, sw, sh, dstMeta, dstGlId, dstLevel, dx, dy, dw, dh,
+                (flipMode & SDL_FLIP_HORIZONTAL) != 0, (flipMode & SDL_FLIP_VERTICAL) != 0, cs.scissorEnabled);
+            return;
+        }
+        if (srcTex == dstTex && srcLevel == dstLevel) return;
+        if (direct) {
             copyClipped(cs, srcTex, srcMeta, srcLevel, sx, sy, dstTex, dstMeta, dstLevel, dx, dy, sw, sh, true);
             TextureOps.restoreCopiedAlpha(cs, attachmentClear, srcMeta, dstMeta, dstTex, dstLevel);
             return;
@@ -5468,7 +5483,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void copyTextureSubImage2D(int texture, int target, int level, int xoffset, int yoffset, int x, int y, int width, int height) {
-        textureOps.copyTexSubImageImpl(s(), attachmentClear, texture, level, xoffset, yoffset, x, y, width, height);
+        textureOps.copyTexSubImageImpl(s(), attachmentClear, packedCopy, texture, level, xoffset, yoffset, x, y, width, height);
     }
 
 

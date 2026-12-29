@@ -5,9 +5,11 @@ import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.AttachmentClear;
+import com.gtnewhorizons.angelica.sdlgpu.pipeline.PackedIntegerCopy;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL33;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.sdl.SDL_GPUBlitInfo;
 import org.lwjgl.sdl.SDL_GPUTextureLocation;
@@ -145,15 +147,26 @@ public final class TextureOps {
         return fbo == null ? -1 : fbo.readBufferIndex;
     }
 
-    public void copyTexSubImageImpl(ContextState st, AttachmentClear clear, int destGlId, int level, int xoffset, int yoffset, int x, int y, int width, int height) {
+    public static boolean validColorCopy(FboState src, int readBufferIndex, int dstGlFormat, int dstSdlFormat) {
+        if (readBufferIndex < 0) return false;
+        if (dstGlFormat == GL33.GL_RGB10_A2UI) {
+            return src != null && PixelOps.isSdlFormatInteger(src.colorFormats[readBufferIndex]);
+        }
+        return src == null || src.colorGlFormats[readBufferIndex] != GL33.GL_RGB10_A2UI
+            || PixelOps.isSdlFormatInteger(dstSdlFormat);
+    }
+
+    public void copyTexSubImageImpl(ContextState st, AttachmentClear clear, PackedIntegerCopy packedCopy, int destGlId, int level, int xoffset, int yoffset, int x, int y, int width, int height) {
         if (destGlId == 0) return;
         final long destTex = resourceManager.getTextureHandle(destGlId);
         if (destTex == 0) return;
 
         final ResourceManager.TextureMeta destMeta = resourceManager.getTextureMeta(destGlId);
-        final boolean isDepthDest = destMeta != null && PixelOps.isDepthFormat(destMeta.sdlFormat());
+        if (destMeta == null) throw new IllegalStateException("Missing texture metadata for copy target " + destGlId);
+        final boolean isDepthDest = PixelOps.isDepthFormat(destMeta.sdlFormat());
         final int readBufferIndex = colorReadBufferIndex(st, st.boundReadFboId);
-        if (!isDepthDest && readBufferIndex < 0) {
+        final FboState fbo = st.boundReadFboId == 0 ? null : resourceManager.getFbo(st.boundReadFboId);
+        if (!isDepthDest && !validColorCopy(fbo, readBufferIndex, destMeta.glFormat(), destMeta.sdlFormat())) {
             st.recordError(GL11.GL_INVALID_OPERATION);
             return;
         }
@@ -163,7 +176,6 @@ public final class TextureOps {
             return;
         }
 
-        final FboState fbo = resourceManager.getFbo(st.boundReadFboId);
         if (fbo == null) return;
 
         final long srcTex = isDepthDest ? fbo.depthTexture : fbo.colorTextures[readBufferIndex];
@@ -181,10 +193,15 @@ public final class TextureOps {
         final int w = CopyRectClip.width(clip);
         final int h = CopyRectClip.height(clip);
 
+        if (!isDepthDest && PackedIntegerCopy.needsConversion(srcMeta, destMeta)) {
+            packedCopy.copy(st, srcMeta, srcTex, srcLevel, sx, sy, w, h,
+                destMeta, destGlId, level, dx, dy, w, h, false, false, false);
+            return;
+        }
         fboClearTracker.materializePendingClearForTexture(st, srcTex);
         fboClearTracker.resolveDestinationForWrite(st, destTex, destMeta, level, dx, dy, 0, w, h, true);
 
-        if (isDepthDest || (srcMeta != null && destMeta != null && srcMeta.sdlFormat() == destMeta.sdlFormat())) {
+        if (isDepthDest || (srcMeta != null && srcMeta.sdlFormat() == destMeta.sdlFormat())) {
             copyTexture(srcTex, srcLevel, sx, sy, destTex, level, dx, dy, w, h);
         } else {
             blitTexture(srcTex, srcLevel, sx, sy, w, h, destTex, level, dx, dy, w, h, GL11.GL_NEAREST);
@@ -232,7 +249,8 @@ public final class TextureOps {
     }
 
     public static boolean canCopyInsteadOfBlit(ResourceManager.TextureMeta src, ResourceManager.TextureMeta dst, int srcW, int srcH, int dstW, int dstH) {
-        return src != null && dst != null && src.sdlFormat() == dst.sdlFormat() && srcW > 0 && srcH > 0 && srcW == dstW && srcH == dstH;
+        return src != null && dst != null && src.sdlFormat() == dst.sdlFormat() && !PackedIntegerCopy.needsConversion(src, dst)
+            && srcW > 0 && srcH > 0 && srcW == dstW && srcH == dstH;
     }
 
     public void copyTexture(long srcTex, int srcLevel, int srcX, int srcY, long dstTex, int dstLevel, int dstX, int dstY, int w, int h) {

@@ -35,6 +35,142 @@ class NativePackedIntegerTextureTest extends MipSamplingFixture {
     }
 
     @Test
+    void copyIntoAnUnattachedPackedTextureSaturatesOnlyCopiedPixels() {
+        attachColor(WIDE, GL30.GL_RGBA16UI);
+        backend.drawBuffers(WIDE);
+        backend.clearColor(2024, 3073, 988, 17);
+        backend.clear(GL11.GL_COLOR_BUFFER_BIT);
+        int dst = texture(TARGET);
+        backend.texStorage2D(TARGET, 1, GL33.GL_RGB10_A2UI, 2, 1);
+        backend.textureSubImage2D(dst, 0, 0, 0, 1, 1, GL30.GL_RGBA_INTEGER, GL11.GL_UNSIGNED_BYTE,
+            BufferUtils.createByteBuffer(4).put(new byte[] {4, 8, 0, 1}).flip());
+        backend.readBuffer(WIDE);
+        backend.copyTexSubImage2D(TARGET, 0, 1, 0, 0, 0, 1, 1);
+        backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, PACKED, TARGET, dst, 0);
+        assertPixel(PACKED, 1, 1023, 1023, 988, 3);
+        assertPixel(PACKED, 0, 4, 8, 0, 1);
+        assertPixel(WIDE, 0, 2024, 3073, 988, 17);
+    }
+
+    @Test
+    void blitConvertsIntegerWidthsAndKeepsTheOriginalSamplingRectangleWhenScissored() {
+        int wide = attachColor(WIDE, GL30.GL_RGBA16UI);
+        attachColor(PACKED, GL33.GL_RGB10_A2UI);
+        backend.drawBuffers(WIDE);
+        backend.clearColor(2024, 3073, 988, 17);
+        backend.clear(GL11.GL_COLOR_BUFFER_BIT);
+        backend.textureSubImage2D(wide, 0, 1, 0, 1, 1, GL30.GL_RGBA_INTEGER, GL11.GL_UNSIGNED_SHORT,
+            BufferUtils.createByteBuffer(8).putShort((short) 4).putShort((short) 8).putShort((short) 0).putShort((short) 1).flip());
+        backend.drawBuffers(PACKED);
+        backend.readBuffer(WIDE);
+        backend.blitFramebuffer(0, 0, 2, 1, 0, 0, 2, 1, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
+        assertPixel(PACKED, 0, 1023, 1023, 988, 3);
+        assertPixel(PACKED, 1, 4, 8, 0, 1);
+
+        backend.clearColor(63, 11, 7, 2);
+        backend.clear(GL11.GL_COLOR_BUFFER_BIT);
+        backend.readBuffer(WIDE);
+        backend.enable(GL11.GL_SCISSOR_TEST);
+        backend.scissor(0, 0, 1, 1);
+        try {
+            backend.blitFramebuffer(0, 0, 2, 1, 2, 0, 0, 1, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
+        } finally {
+            backend.disable(GL11.GL_SCISSOR_TEST);
+        }
+        assertPixel(PACKED, 0, 4, 8, 0, 1);
+        assertPixel(PACKED, 1, 63, 11, 7, 2);
+        backend.readBuffer(WIDE);
+        backend.blitFramebuffer(0, 0, 1, 1, 0, 0, 2, 1, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
+        assertPixel(PACKED, 0, 1023, 1023, 988, 3);
+        assertPixel(PACKED, 1, 1023, 1023, 988, 3);
+        int narrow = GL30.GL_COLOR_ATTACHMENT2;
+        attachColor(narrow, GL30.GL_RGBA8UI);
+        backend.drawBuffers(narrow);
+        backend.readBuffer(PACKED);
+        backend.blitFramebuffer(0, 0, 2, 1, 0, 0, 2, 1, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
+        assertPixel(narrow, 0, 255, 255, 255, 3);
+    }
+
+    @Test
+    void integerCopyAllowsSignedConversionsWhileInvalidBlitsLeaveAllTargetsUntouched() {
+        int signed = texture(TARGET);
+        backend.texStorage2D(TARGET, 1, GL30.GL_RGBA32I, 2, 1);
+        backend.textureSubImage2D(signed, 0, 0, 0, 1, 1, GL30.GL_RGBA_INTEGER, GL11.GL_INT,
+            BufferUtils.createByteBuffer(16).putInt(-1).putInt(3073).putInt(988).putInt(-3).flip());
+        int signedSlot = GL30.GL_COLOR_ATTACHMENT2;
+        backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, signedSlot, TARGET, signed, 0);
+        attachColor(PACKED, GL33.GL_RGB10_A2UI);
+        backend.readBuffer(signedSlot);
+        backend.copyTexSubImage2D(TARGET, 0, 0, 0, 0, 0, 1, 1);
+        assertPixel(PACKED, 0, 0, 1023, 988, 0);
+
+        int narrow = texture(TARGET);
+        backend.texStorage2D(TARGET, 1, GL30.GL_RGBA8I, 2, 1);
+        backend.copyTextureSubImage2D(narrow, TARGET, 0, 0, 0, 0, 0, 1, 1);
+        var result = BufferUtils.createByteBuffer(8);
+        backend.getTextureImage(narrow, 0, GL30.GL_RGBA_INTEGER, GL11.GL_BYTE, result);
+        assertEquals(0, result.get(0));
+        assertEquals(127, result.get(1));
+        assertEquals(127, result.get(2));
+        assertEquals(0, result.get(3));
+
+        attachColor(WIDE, GL30.GL_RGBA16UI);
+        backend.drawBuffers(WIDE);
+        backend.clearColor(27, 1632, 8, 32);
+        backend.clear(GL11.GL_COLOR_BUFFER_BIT);
+        backend.readBuffer(PACKED);
+        backend.blitFramebuffer(0, 0, 1, 1, 0, 0, 2, 1, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_LINEAR);
+        assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+        backend.drawBuffers(new int[]{WIDE, signedSlot});
+        backend.blitFramebuffer(0, 0, 1, 1, 0, 0, 2, 1, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
+        assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+        assertPixel(WIDE, 0, 27, 1632, 8, 32);
+        assertPixel(signedSlot, 0, 0, 3073, 988, 0);
+    }
+
+    @Test
+    void copyUsesTheReadMipAndRejectsNormalizedAndIntegerMixingBeforeRedefinition() {
+        int red = texture(TARGET);
+        backend.texStorage2D(TARGET, 2, GL30.GL_R32UI, 4, 2);
+        backend.textureSubImage2D(red, 1, 0, 0, 2, 1, GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_INT,
+            BufferUtils.createByteBuffer(8).putInt(0xffffffff).putInt(633).flip());
+        backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, WIDE, TARGET, red, 1);
+        backend.readBuffer(WIDE);
+        int dst = texture(TARGET);
+        backend.copyTexImage2D(TARGET, 0, GL33.GL_RGB10_A2UI, 0, 0, 2, 1, 0);
+        backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, PACKED, TARGET, dst, 0);
+        assertPixel(PACKED, 0, 1023, 0, 0, 1);
+        assertPixel(PACKED, 1, 633, 0, 0, 1);
+
+        int normalized = texture(TARGET);
+        backend.texStorage2D(TARGET, 1, GL11.GL_RGBA8, 2, 1);
+        backend.copyTexSubImage2D(TARGET, 0, 0, 0, 0, 0, 1, 1);
+        assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+        backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, WIDE, TARGET, normalized, 0);
+        backend.readBuffer(WIDE);
+        backend.bindTexture(TARGET, dst);
+        backend.copyTexImage2D(TARGET, 0, GL33.GL_RGB10_A2UI, 0, 0, 1, 1, 0);
+        assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+        assertPixel(PACKED, 1, 633, 0, 0, 1);
+    }
+
+    @Test
+    void packedBlitReadsTheAttachedMipOfTheSameTexture() {
+        int id = texture(TARGET);
+        backend.texStorage2D(TARGET, 2, GL33.GL_RGB10_A2UI, 2, 2);
+        backend.textureSubImage2D(id, 1, 0, 0, 1, 1, GL30.GL_RGBA_INTEGER, GL12.GL_UNSIGNED_INT_2_10_10_10_REV,
+            BufferUtils.createByteBuffer(4).putInt(985 | (453 << 10) | (7 << 20) | (2 << 30)).flip());
+        backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, PACKED, TARGET, id, 0);
+        backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, WIDE, TARGET, id, 1);
+        backend.drawBuffers(PACKED);
+        backend.readBuffer(WIDE);
+        backend.blitFramebuffer(0, 0, 1, 1, 0, 2, 2, 0, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
+        assertPixel(PACKED, 0, 985, 453, 7, 2);
+        assertPixel(PACKED, 1, 985, 453, 7, 2);
+        assertPixel(WIDE, 0, 985, 453, 7, 2);
+    }
+
+    @Test
     void clearsRespectLogicalBitsAfterReorderingAttachments() {
         attachColor(PACKED, GL33.GL_RGB10_A2UI);
         attachColor(WIDE, GL30.GL_RGBA16UI);
