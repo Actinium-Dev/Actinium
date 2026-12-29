@@ -4,12 +4,14 @@ import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.ints.IntSets;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
+import net.coderbot.iris.gl.program.Program;
 import net.coderbot.iris.gl.program.ProgramBuilder;
 import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.shader.ProgramCreator;
 import net.coderbot.iris.gl.texture.TextureAccess;
 import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.gl.texture.TextureWrapper;
+import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.samplers.IrisSamplers;
 import net.coderbot.iris.shaderpack.ConstDirectiveParser;
@@ -197,6 +199,46 @@ class ShadowSamplerGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
     }
 
     @Test
+    void validatesFullUniformNamesAlongsideComparisonAndRegularSamplers() {
+        setup("const bool shadowHardwareFiltering = true;");
+        String name = "shadowStrength_" + "v".repeat(128);
+        String fragment = """
+            #version 150
+            uniform sampler2D shadowtex0;
+            uniform sampler2DShadow shadowtex0HW;
+            uniform float %1$s;
+            uniform float gain;
+            out vec4 result;
+            void main() {
+                vec2 uv = vec2(0.375, 0.25);
+                result = vec4(texture(shadowtex0, uv).r, texture(shadowtex0HW, vec3(uv, 0.5)), gain + %1$s, 1.0);
+            }
+            """.formatted(name);
+        try (var builder = ProgramBuilder.begin("full_uniform_name", VERTEX, null, fragment,
+                IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS)) {
+            var samplers = ProgramSamplers.customTextureSamplerInterceptor(builder, Object2ObjectMaps.emptyMap());
+            IrisSamplers.addShadowSamplers(samplers, targets, null, true);
+            builder.uniform1i(UniformUpdateFrequency.ONCE, name, () -> 1);
+            builder.uniform1f(UniformUpdateFrequency.ONCE, "gain", () -> 0.5f);
+            var program = builder.build();
+            int vao = GLSMVertexInput.glGenVertexArrays();
+            try {
+                targets.createColorFramebuffer(IntSets.EMPTY_SET, new int[]{1}).bind();
+                GLSMRasterizer.glViewport(0, 0, 2, 2);
+                GLSMVertexInput.glBindVertexArray(vao);
+                program.use();
+                assertArrayEquals(new float[]{0.25f, 0.25f, 0.5f, 1f}, drawPixel(), 0.005f);
+            } finally {
+                Program.unbind();
+                RenderSystem.unbindAllSamplers();
+                GLSMVertexInput.glBindVertexArray(0);
+                GLSMVertexInput.glDeleteVertexArrays(vao);
+                program.destroy();
+            }
+        }
+    }
+
+    @Test
     void rejectsComparisonsOnColorAttachments() {
         setup("");
         assertThrows(IllegalArgumentException.class, () -> draw(false, null, """
@@ -211,15 +253,18 @@ class ShadowSamplerGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
         return draw(separate, flipped, fragment, Object2ObjectMaps.emptyMap(), null);
     }
 
-    private float[] draw(boolean separate, IntSet flipped, String fragment,
-                         Object2ObjectMap<String, TextureAccess> overrides, Runnable betweenDraws) {
-        int program = ProgramBuilder.compileGraphics("shadow_samplers", null, """
+    private static final String VERTEX = """
             #version 150
             void main() {
                 vec2 corner = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
                 gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
             }
-            """, null, null, null, "#version 150\nout vec4 result;\n" + fragment,
+            """;
+
+    private float[] draw(boolean separate, IntSet flipped, String fragment,
+                         Object2ObjectMap<String, TextureAccess> overrides, Runnable betweenDraws) {
+        int program = ProgramBuilder.compileGraphics("shadow_samplers", null, VERTEX,
+            null, null, null, "#version 150\nout vec4 result;\n" + fragment,
             GLSMPrograms::glShaderSource, ProgramCreator::bindDefaultAttributes);
         int vao = GLSMVertexInput.glGenVertexArrays();
         try {

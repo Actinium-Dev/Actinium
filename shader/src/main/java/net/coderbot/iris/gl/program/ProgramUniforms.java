@@ -1,7 +1,6 @@
 package net.coderbot.iris.gl.program;
 
 import com.google.common.collect.ImmutableList;
-import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -18,13 +17,11 @@ import net.coderbot.iris.gl.uniform.UniformType;
 import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
 import net.coderbot.iris.uniforms.SystemTimeUniforms;
 import net.coderbot.iris.uniforms.WorldTimeUniforms;
-import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.ARBShaderImageLoadStore;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 
-import java.nio.IntBuffer;
 import java.util.Objects;
 import java.util.OptionalInt;
 
@@ -131,7 +128,7 @@ public class ProgramUniforms {
 
 	public static class Builder implements DynamicLocationalUniformHolder {
 		private final String name;
-		private final int program;
+		private final LinkedUniforms linked;
 
         private final Int2ObjectMap<String> locations;
         private final Object2ObjectMap<String, Uniform> once;
@@ -143,7 +140,7 @@ public class ProgramUniforms {
 
 		protected Builder(String name, int program) {
 			this.name = name;
-			this.program = program;
+			this.linked = new LinkedUniforms(program);
 
             locations = new Int2ObjectOpenHashMap<>();
             once = new Object2ObjectOpenHashMap<>();
@@ -175,7 +172,7 @@ public class ProgramUniforms {
 
 		@Override
 		public OptionalInt location(String name, UniformType type) {
-			int id = RenderSystem.getUniformLocation(program, name);
+			int id = RenderSystem.getUniformLocation(linked.program(), name);
 
 			if (id == -1) {
 				return OptionalInt.empty();
@@ -193,79 +190,74 @@ public class ProgramUniforms {
 			return OptionalInt.of(id);
 		}
 
+		public LinkedUniforms getLinkedUniforms() {
+			return linked;
+		}
+
 		public ProgramUniforms buildUniforms() {
-			final int activeUniforms = GLSMPrograms.glGetProgrami(program, GL20.GL_ACTIVE_UNIFORMS);
-			IntBuffer sizeType = BufferUtils.createIntBuffer(2);
+			linked.finish(this::validate);
+			return new ProgramUniforms(ImmutableList.copyOf(once.values()), ImmutableList.copyOf(perTick.values()), ImmutableList.copyOf(perFrame.values()),
+					ImmutableList.copyOf(dynamic.values()));
+		}
 
-			for (int index = 0; index < activeUniforms; index++) {
-				final String name = RenderSystem.getActiveUniform(program, index, 128, sizeType);
+		private void validate(String name, int size, int type) {
+			if (name.isEmpty()) return;
 
-				if (name.isEmpty()) {
-					continue;
-				}
+			final UniformType provided = uniformNames.get(name);
+			final UniformType expected = getExpectedType(type);
 
-				final int size = sizeType.get(0);
-				final int type = sizeType.get(1);
+			if (IrisDebugOptions.enableHardcodedCustomUniforms()) {
+				if (provided == null && !name.startsWith("gl_")) {
+					final String typeName = getTypeName(type);
 
-				final UniformType provided = uniformNames.get(name);
-                final UniformType expected = getExpectedType(type);
+					if (isSampler(type) || isImage(type)) {
+						return;
+					}
 
-				if(IrisDebugOptions.enableHardcodedCustomUniforms()) {
-					if (provided == null && !name.startsWith("gl_")) {
-						final String typeName = getTypeName(type);
+					final UniformType externalProvided = externalUniformNames.get(name);
 
-						if (isSampler(type) || isImage(type)) {
-							continue;
-						}
+					if (externalProvided != null) {
+						if (externalProvided != expected) {
+							final String expectedName;
 
-						final UniformType externalProvided = externalUniformNames.get(name);
-
-						if (externalProvided != null) {
-							if (externalProvided != expected) {
-								final String expectedName;
-
-								if (expected != null) {
-									expectedName = expected.toString();
-								} else {
-									expectedName = "(unsupported type: " + getTypeName(type) + ")";
-								}
-
-								Iris.logger.error("[" + this.name + "] Wrong uniform type for externally-managed uniform " + name + ": " + externalProvided + " is provided but the program expects " + expectedName + ".");
+							if (expected != null) {
+								expectedName = expected.toString();
+							} else {
+								expectedName = "(unsupported type: " + getTypeName(type) + ")";
 							}
 
-							continue;
+							Iris.logger.error("[" + this.name + "] Wrong uniform type for externally-managed uniform " + name + ": " + externalProvided + " is provided but the program expects " + expectedName + ".");
 						}
 
-						if (size == 1) {
-							Iris.logger.warn("[" + this.name + "] Unsupported uniform: " + typeName + " " + name);
-						} else {
-							Iris.logger.warn("[" + this.name + "] Unsupported uniform: " + name + " of size " + size + " and type " + typeName);
-						}
-
-						continue;
+						return;
 					}
-				}
 
-				if (provided != null && provided != expected) {
-					String expectedName;
-
-					if (expected != null) {
-						expectedName = expected.toString();
+					if (size == 1) {
+						Iris.logger.warn("[" + this.name + "] Unsupported uniform: " + typeName + " " + name);
 					} else {
-						expectedName = "(unsupported type: " + getTypeName(type) + ")";
+						Iris.logger.warn("[" + this.name + "] Unsupported uniform: " + name + " of size " + size + " and type " + typeName);
 					}
 
-					Iris.logger.error("[" + this.name + "] Wrong uniform type for " + name + ": Iris is providing " + provided + " but the program expects " + expectedName + ". Disabling that uniform.");
-
-					once.remove(name);
-					perTick.remove(name);
-					perFrame.remove(name);
-					dynamic.remove(name);
+					return;
 				}
 			}
 
-			return new ProgramUniforms(ImmutableList.copyOf(once.values()), ImmutableList.copyOf(perTick.values()), ImmutableList.copyOf(perFrame.values()),
-					ImmutableList.copyOf(dynamic.values()));
+			if (provided != null && provided != expected) {
+				String expectedName;
+
+				if (expected != null) {
+					expectedName = expected.toString();
+				} else {
+					expectedName = "(unsupported type: " + getTypeName(type) + ")";
+				}
+
+				Iris.logger.error("[" + this.name + "] Wrong uniform type for " + name + ": Iris is providing " + provided + " but the program expects " + expectedName + ". Disabling that uniform.");
+
+				once.remove(name);
+				perTick.remove(name);
+				perFrame.remove(name);
+				dynamic.remove(name);
+			}
 		}
 
 		@Override

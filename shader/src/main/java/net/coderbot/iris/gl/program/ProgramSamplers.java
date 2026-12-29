@@ -36,20 +36,28 @@ public class ProgramSamplers {
 	}
 
     public static Builder builder(int program, IntSet reservedTextureUnits) {
-        return new Builder(program, reservedTextureUnits);
+        return builder(new LinkedUniforms(program), reservedTextureUnits);
+    }
+
+    public static Builder builder(LinkedUniforms linked, IntSet reservedTextureUnits) {
+        return new Builder(linked, reservedTextureUnits);
     }
 
     /** Reserves the geometry texture only for terrain programs that fetch vertices from a buffer texture. */
     public static Builder terrainBuilder(int program, IntSet reservedTextureUnits) {
+        return terrainBuilder(new LinkedUniforms(program), reservedTextureUnits);
+    }
+
+    public static Builder terrainBuilder(LinkedUniforms linked, IntSet reservedTextureUnits) {
         String vertexData = VertexFetchGenerator.VERTEX_DATA_SAMPLER;
-        if (RenderSystem.getUniformLocation(program, vertexData) == -1) {
-            return builder(program, reservedTextureUnits);
+        if (RenderSystem.getUniformLocation(linked.program(), vertexData) == -1) {
+            return builder(linked, reservedTextureUnits);
         }
 
         var reserved = new IntLinkedOpenHashSet(reservedTextureUnits);
         int vertexDataUnit = VertexFetchGenerator.VERTEX_DATA_TEXTURE_UNIT;
         reserved.add(vertexDataUnit);
-        var builder = builder(program, reserved);
+        var builder = builder(linked, reserved);
         builder.addExternalSampler(vertexDataUnit, vertexData);
         return builder;
     }
@@ -108,15 +116,15 @@ public class ProgramSamplers {
 	}
 
 	public static final class Builder implements SamplerHolder {
-		private final int program;
+		private final LinkedUniforms linked;
         private final IntSet reservedTextureUnits;
 		private final ImmutableList.Builder<SamplerBinding> samplers;
         private final ObjectArrayList<GlUniform1iCall> calls;
 		private int remainingUnits;
 		private int nextUnit;
 
-        private Builder(int program, IntSet reservedTextureUnits) {
-			this.program = program;
+        private Builder(LinkedUniforms linked, IntSet reservedTextureUnits) {
+			this.linked = linked;
             this.reservedTextureUnits = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(reservedTextureUnits));
 			this.samplers = ImmutableList.builder();
             this.calls = new ObjectArrayList<>();
@@ -141,8 +149,8 @@ public class ProgramSamplers {
 		}
 
 		@Override
-		public int getProgramId() {
-			return program;
+		public LinkedUniforms getLinkedUniforms() {
+			return linked;
 		}
 
 		@Override
@@ -153,20 +161,20 @@ public class ProgramSamplers {
 			}
 
 			for (String name : names) {
-				int location = RenderSystem.getUniformLocation(program, name);
+				int location = RenderSystem.getUniformLocation(linked.program(), name);
 
 				if (location == -1) {
 					continue;
 				}
 
 				calls.add(new GlUniform1iCall(location, textureUnit));
-				IrisGlDebug.logSamplerInitialization(program, "external", name, location, textureUnit);
+				IrisGlDebug.logSamplerInitialization(linked.program(), "external", name, location, textureUnit);
 			}
 		}
 
 		@Override
 		public boolean hasSampler(String name) {
-			return RenderSystem.getUniformLocation(program, name) != -1;
+			return RenderSystem.getUniformLocation(linked.program(), name) != -1;
 		}
 
 		@Override
@@ -191,7 +199,7 @@ public class ProgramSamplers {
 
 		private boolean addDynamicSampler(TextureType type, IntSupplier texture, GlSampler sampler, boolean used, ValueUpdateNotifier notifier, String... names) {
 			for (String name : names) {
-				int location = RenderSystem.getUniformLocation(program, name);
+				int location = RenderSystem.getUniformLocation(linked.program(), name);
 
 				if (location == -1) {
 					continue;
@@ -202,7 +210,7 @@ public class ProgramSamplers {
 				}
 
 				calls.add(new GlUniform1iCall(location, nextUnit));
-				IrisGlDebug.logSamplerInitialization(program, used ? "dynamic-shared" : "dynamic", name, location, nextUnit);
+				IrisGlDebug.logSamplerInitialization(linked.program(), used ? "dynamic-shared" : "dynamic", name, location, nextUnit);
 
 				used = true;
 			}
@@ -313,8 +321,8 @@ public class ProgramSamplers {
 		}
 
 		@Override
-		public int getProgramId() {
-			return samplerHolder.getProgramId();
+		public LinkedUniforms getLinkedUniforms() {
+			return samplerHolder.getLinkedUniforms();
 		}
 	}
 }

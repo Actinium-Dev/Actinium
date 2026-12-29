@@ -71,6 +71,7 @@ import net.coderbot.iris.gl.image.GlImage;
 import net.coderbot.iris.gl.image.ImageHolder;
 import net.coderbot.iris.gl.image.ImageInformation;
 import net.coderbot.iris.gl.program.ComputeProgram;
+import net.coderbot.iris.gl.program.LinkedUniforms;
 import net.coderbot.iris.gl.program.Program;
 import net.coderbot.iris.gl.program.ProgramBuilder;
 import net.coderbot.iris.gl.program.ProgramImages;
@@ -165,7 +166,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
-import java.util.function.IntFunction;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -628,8 +629,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
         Supplier<IntSet> flipped = () -> isBeforeTranslucent ? flippedAfterPrepare : flippedAfterTranslucent;
 
-        IntFunction<ProgramSamplers> createTerrainSamplers = (programId) -> {
-            ProgramSamplers.Builder builder = ProgramSamplers.terrainBuilder(programId, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
+        Function<LinkedUniforms, ProgramSamplers> createTerrainSamplers = linked -> {
+            ProgramSamplers.Builder builder = ProgramSamplers.terrainBuilder(linked, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
             ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(TextureStage.GBUFFERS_AND_SHADOW));
 
             IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, flipped, renderTargets, false, this);
@@ -637,9 +638,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
             IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
 
-            // Bind custom images as samplers (for texture() access to voxel_sampler, floodfill_sampler, etc.)
             IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
-            // Bind custom textures (PNG files from shader pack)
             IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, customTextureManager.getIrisCustomTextures());
 
             if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
@@ -649,11 +648,10 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             return builder.build();
         };
 
-        IntFunction<ProgramImages> createTerrainImages = (programId) -> {
-            ProgramImages.Builder builder = ProgramImages.builder(programId);
+        Function<LinkedUniforms, ProgramImages> createTerrainImages = linked -> {
+            ProgramImages.Builder builder = ProgramImages.builder(linked);
 
             IrisImages.addRenderTargetImages(builder, flipped, renderTargets);
-            // Bind custom images as image units (for imageLoad/imageStore)
             IrisImages.addCustomImages(builder, customImages);
 
             if (IrisImages.hasShadowImages(builder)) {
@@ -663,8 +661,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             return builder.build();
         };
 
-        IntFunction<ProgramSamplers> createShadowTerrainSamplers = (programId) -> {
-            ProgramSamplers.Builder builder = ProgramSamplers.terrainBuilder(programId, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
+        Function<LinkedUniforms, ProgramSamplers> createShadowTerrainSamplers = linked -> {
+            ProgramSamplers.Builder builder = ProgramSamplers.terrainBuilder(linked, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
             ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(TextureStage.GBUFFERS_AND_SHADOW));
 
             IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, this::getFlippedDuringShadow, renderTargets, false, this);
@@ -672,23 +670,19 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
             IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
 
-            // Bind custom images as samplers (for texture() access to voxel_sampler, floodfill_sampler, etc.)
             IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
-            // Bind custom textures (PNG files from shader pack)
             IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, customTextureManager.getIrisCustomTextures());
 
-            // Only initialize these samplers if the shadow map renderer exists. Otherwise, this program shouldn't be used at all?
             if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
                 IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, Objects.requireNonNull(shadowRenderTargets), null, hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
             }
 
             return builder.build();
         };
-        IntFunction<ProgramImages> createShadowTerrainImages = (programId) -> {
-            ProgramImages.Builder builder = ProgramImages.builder(programId);
+        Function<LinkedUniforms, ProgramImages> createShadowTerrainImages = linked -> {
+            ProgramImages.Builder builder = ProgramImages.builder(linked);
 
             IrisImages.addRenderTargetImages(builder, this::getFlippedDuringShadow, renderTargets);
-            // Bind custom images as image units (for imageLoad/imageStore - voxelization uses this in shadow pass)
             IrisImages.addCustomImages(builder, customImages);
 
             if (IrisImages.hasShadowImages(builder)) {

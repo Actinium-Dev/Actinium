@@ -9,6 +9,7 @@ import it.unimi.dsi.fastutil.ints.IntIterator;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.gl.image.ImageHolder;
 import net.coderbot.iris.gl.program.ComputeProgram;
+import net.coderbot.iris.gl.program.LinkedUniforms;
 import net.coderbot.iris.gl.program.Program;
 import net.coderbot.iris.gl.program.ProgramBuilder;
 import net.coderbot.iris.gl.sampler.GlSampler;
@@ -103,7 +104,7 @@ final class VertexWriteReplays {
     }
 
     private static final class ResourceCollector implements SamplerHolder, ImageHolder {
-        final int programId;
+        final LinkedUniforms linked;
         final List<String> imageNames;
         final IntSupplier[] images;
         final List<String> samplerNames;
@@ -112,7 +113,7 @@ final class VertexWriteReplays {
         final IntSupplier[] samplerObjects;
 
         ResourceCollector(int programId, List<String> imageNames, List<String> samplerNames) {
-            this.programId = programId;
+            this.linked = new LinkedUniforms(programId);
             this.imageNames = imageNames;
             this.images = new IntSupplier[imageNames.size()];
             this.samplerNames = samplerNames;
@@ -134,8 +135,8 @@ final class VertexWriteReplays {
         }
 
         @Override
-        public int getProgramId() {
-            return programId;
+        public LinkedUniforms getLinkedUniforms() {
+            return linked;
         }
 
         @Override

@@ -1,5 +1,6 @@
 package net.coderbot.iris.gl.sampler;
 
+import net.coderbot.iris.gl.program.LinkedUniforms;
 import net.coderbot.iris.gl.state.ValueUpdateNotifier;
 import net.coderbot.iris.gl.texture.TextureType;
 
@@ -8,7 +9,12 @@ import java.util.function.IntSupplier;
 /** Registers texture bindings for one linked graphics or compute program. */
 public interface SamplerHolder {
 	/** The linked program determines whether a depth lookup requires a comparison sampler. */
-	int getProgramId();
+	LinkedUniforms getLinkedUniforms();
+
+	/** Identifies this program in sampler binding diagnostics. */
+	default int getProgramId() {
+		return getLinkedUniforms().program();
+	}
 
 	void addExternalSampler(int textureUnit, String... names);
 	boolean hasSampler(String name);

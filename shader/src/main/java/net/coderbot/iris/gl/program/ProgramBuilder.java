@@ -38,8 +38,8 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 
 		this.program = program;
         this.sources = sources;
-		this.samplers = ProgramSamplers.builder(program, reservedTextureUnits);
-		this.images = ProgramImages.builder(program);
+		this.samplers = ProgramSamplers.builder(getLinkedUniforms(), reservedTextureUnits);
+		this.images = ProgramImages.builder(getLinkedUniforms());
 	}
 
 	public void bindAttributeLocation(int index, String name) {

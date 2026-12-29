@@ -14,6 +14,7 @@ import net.coderbot.iris.gl.blending.AlphaTestOverride;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
 import net.coderbot.iris.gl.blending.BufferBlendOverride;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
+import net.coderbot.iris.gl.program.LinkedUniforms;
 import net.coderbot.iris.gl.program.ProgramImages;
 import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.program.ProgramUniforms;
@@ -39,7 +40,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
-import java.util.function.IntFunction;
 
 public class CeleritasTerrainPipeline {
     private final EnumMap<IrisTerrainPass, PassInfo> passInfoMap = new EnumMap<>(IrisTerrainPass.class);
@@ -50,11 +50,11 @@ public class CeleritasTerrainPipeline {
     @Getter
     private final TerrainVertexFormatRequirements vertexFormatRequirements;
 
-    private final IntFunction<ProgramSamplers> createTerrainSamplers;
-    private final IntFunction<ProgramSamplers> createShadowSamplers;
+    private final Function<LinkedUniforms, ProgramSamplers> createTerrainSamplers;
+    private final Function<LinkedUniforms, ProgramSamplers> createShadowSamplers;
 
-    private final IntFunction<ProgramImages> createTerrainImages;
-    private final IntFunction<ProgramImages> createShadowImages;
+    private final Function<LinkedUniforms, ProgramImages> createTerrainImages;
+    private final Function<LinkedUniforms, ProgramImages> createShadowImages;
     private final boolean writeStainedGlassDepth;
 
     @Getter
@@ -91,10 +91,10 @@ public class CeleritasTerrainPipeline {
     }
 
     public CeleritasTerrainPipeline(
-            IntFunction<ProgramSamplers> createTerrainSamplers,
-            IntFunction<ProgramSamplers> createShadowSamplers,
-            IntFunction<ProgramImages> createTerrainImages,
-            IntFunction<ProgramImages> createShadowImages,
+            Function<LinkedUniforms, ProgramSamplers> createTerrainSamplers,
+            Function<LinkedUniforms, ProgramSamplers> createShadowSamplers,
+            Function<LinkedUniforms, ProgramImages> createTerrainImages,
+            Function<LinkedUniforms, ProgramImages> createShadowImages,
             CustomUniforms customUniforms,
             ProgramFallbackResolver resolver,
             Map<ProgramSource, CompletableFuture<Map<PatchShaderType, String>>> transforms,
@@ -206,20 +206,20 @@ public class CeleritasTerrainPipeline {
         return createShadowSamplers != null;
     }
 
-    public ProgramSamplers initTerrainSamplers(int programId) {
-        return createTerrainSamplers.apply(programId);
+    public ProgramSamplers initTerrainSamplers(LinkedUniforms linked) {
+        return createTerrainSamplers.apply(linked);
     }
 
-    public ProgramSamplers initShadowSamplers(int programId) {
-        return createShadowSamplers.apply(programId);
+    public ProgramSamplers initShadowSamplers(LinkedUniforms linked) {
+        return createShadowSamplers.apply(linked);
     }
 
-    public ProgramImages initTerrainImages(int programId) {
-        return createTerrainImages.apply(programId);
+    public ProgramImages initTerrainImages(LinkedUniforms linked) {
+        return createTerrainImages.apply(linked);
     }
 
-    public ProgramImages initShadowImages(int programId) {
-        return createShadowImages.apply(programId);
+    public ProgramImages initShadowImages(LinkedUniforms linked) {
+        return createShadowImages.apply(linked);
     }
 
     static AlphaTestOverride resolveAlphaTestOverride(Optional<AlphaTestOverride> shaderPackOverride,

@@ -85,13 +85,13 @@ public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgra
         this.bufferBlendOverrides = bufferBlendOverrides;
 
         blend = override;
-        ProgramSamplers.Builder samplerBuilder = ProgramSamplers.builder(id, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
+        ProgramSamplers.Builder samplerBuilder = ProgramSamplers.builder(uniformBuilder.getLinkedUniforms(), IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
         CommonUniforms.addNonDynamicUniforms(uniformBuilder, source.getParent().getPack().getIdMap(), source.getParent().getPackDirectives(), pipeline.getFrameUpdateNotifier());
         CommonUniforms.addDynamicUniforms(uniformBuilder, FogMode.PER_VERTEX,
             () -> phaseForGroup(groupPath, GbufferPrograms.getCurrentPhase()).ordinal());
         customUniforms.assignTo(uniformBuilder);
         BuiltinReplacementUniforms.addBuiltinReplacementUniforms(uniformBuilder);
-        ProgramImages.Builder builder = ProgramImages.builder(id);
+        ProgramImages.Builder builder = ProgramImages.builder(uniformBuilder.getLinkedUniforms());
         pipeline.addGbufferOrShadowSamplers(samplerBuilder, builder,
             isShadowPass ? pipeline::getFlippedBeforeShadow : () -> translucent ? pipeline.getFlippedAfterTranslucent() : pipeline.getFlippedAfterPrepare(),
             isShadowPass, false, true, false);

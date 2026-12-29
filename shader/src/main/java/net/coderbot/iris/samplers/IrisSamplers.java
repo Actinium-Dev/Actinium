@@ -1,9 +1,7 @@
 package net.coderbot.iris.samplers;
 
 import com.google.common.collect.ImmutableList;
-import com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack;
 import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
-import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
@@ -116,7 +114,7 @@ public class IrisSamplers {
 	}
 
 	public static boolean addShadowSamplers(SamplerHolder samplers, ShadowRenderTargets targets, IntSet flipped, boolean separateHardwareSamplers) {
-		var comparisons = comparisonSamplers(samplers.getProgramId());
+		var comparisons = comparisonSamplers(samplers);
 		// Legacy packs that sample watershadow expect shadow to select the second depth texture.
 		boolean water = samplers.hasSampler("watershadow");
 		boolean used = addShadowDepth(samplers, comparisons, targets.getDepthTexture()::getTextureId,
@@ -140,17 +138,11 @@ public class IrisSamplers {
 		return used;
 	}
 
-	private static Set<String> comparisonSamplers(int program) {
-		int count = GLSMPrograms.glGetProgrami(program, GL20.GL_ACTIVE_UNIFORMS);
-		int maxLength = GLSMPrograms.glGetProgrami(program, GL20.GL_ACTIVE_UNIFORM_MAX_LENGTH);
+	private static Set<String> comparisonSamplers(SamplerHolder samplers) {
 		var comparisons = new HashSet<String>();
-		try (var stack = MemoryStack.stackPush()) {
-			var sizeType = stack.mallocInt(2);
-			for (int index = 0; index < count; index++) {
-				String name = RenderSystem.getActiveUniform(program, index, maxLength, sizeType);
-				if (sizeType.get(1) == GL20.GL_SAMPLER_2D_SHADOW) comparisons.add(name);
-			}
-		}
+		samplers.getLinkedUniforms().inspect((name, size, type) -> {
+			if (type == GL20.GL_SAMPLER_2D_SHADOW) comparisons.add(name);
+		});
 		return comparisons;
 	}
 
