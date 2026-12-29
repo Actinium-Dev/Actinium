@@ -73,6 +73,51 @@ class RealtimeSettingsGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void lateLinkRestoresOnlyTheNewDependenciesAndTheirViewportUpdates() {
+        installDefaultGlsmConfig();
+        GLStateManager.bindDisplayContext(new Object(), context);
+        var frames = new AtomicInteger();
+        var width = new AtomicInteger(16);
+        var unused = new AtomicInteger();
+        var builder = new CustomUniforms.Builder();
+        builder.addVariable("float", "halfWidth", "viewWidth * 0.5", false);
+        builder.addVariable("float", "offset", "halfWidth + sampleId", true);
+        var uniforms = builder.build(inputs -> inputs
+            .uniform1f(UniformUpdateFrequency.PER_FRAME, "sampleId", frames::incrementAndGet)
+            .uniform1f(UniformUpdateFrequency.PER_FRAME, "viewWidth", width::get)
+            .uniform1i(UniformUpdateFrequency.PER_FRAME, "unrelated", unused::incrementAndGet));
+        int base = link("#version 120\nuniform float sampleId;\nvoid main(){gl_FragColor = vec4(sampleId);}\n");
+        int late = 0;
+        try {
+            uniforms.assignTo(ProgramUniforms.builder("base", base));
+            uniforms.optimise();
+            uniforms.update();
+            uniforms.refreshViewport();
+            late = link("#version 120\nuniform float offset;\nvoid main(){gl_FragColor = vec4(offset);}\n");
+            int location = location(late, "offset");
+            var holder = ProgramUniforms.builder("terrain", late);
+            uniforms.assignTo(holder);
+            GLSMPrograms.glUseProgram(late);
+            uniforms.pushForProgram(holder);
+            assertEquals(9f, GL20.glGetUniformf(late, location));
+            width.set(32);
+            uniforms.refreshViewport();
+            uniforms.pushForProgram(holder);
+            assertEquals(17f, GL20.glGetUniformf(late, location));
+            uniforms.update();
+            uniforms.pushForProgram(holder);
+            assertEquals(18f, GL20.glGetUniformf(late, location));
+            assertEquals(2, frames.get());
+            assertEquals(0, unused.get());
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        } finally {
+            GLSMPrograms.glUseProgram(0);
+            if (late != 0) GLSMPrograms.glDeleteProgram(late);
+            GLSMPrograms.glDeleteProgram(base);
+        }
+    }
+
+    @Test
     void updatesLateBoundUniformsAndPersistsOnlyOverrides(@TempDir Path root) throws IOException {
         installDefaultGlsmConfig();
         GLStateManager.bindDisplayContext(new Object(), context);

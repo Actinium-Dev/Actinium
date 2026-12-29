@@ -4,6 +4,7 @@ import com.github.bsideup.jabel.Desugar;
 import com.google.common.collect.ImmutableMap;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
@@ -51,6 +52,9 @@ public class CustomUniforms implements FunctionContext {
     private final Object2ObjectMap<String, Expression> variablesExpressions = new Object2ObjectLinkedOpenHashMap<>();
 	private final CustomUniformFixedInputUniformsHolder inputHolder;
     private final ObjectArrayList<CachedUniform> uniformOrder;
+    private ObjectArrayList<CachedUniform> updateOrder;
+    private Set<CachedUniform> active;
+    private boolean updated;
 	private final Map<Object, ProgramBindings> locationMap = new Object2ObjectOpenHashMap<>();
     private long uploadGeneration = 1;
     private long lastForeignDraw;
@@ -215,6 +219,7 @@ public class CustomUniforms implements FunctionContext {
         }
 
         this.uniformOrder = ordered;
+        this.updateOrder = ordered;
     }
 
 	private void addVariable(Expression expression, CachedUniform uniform) throws Exception {
@@ -243,6 +248,11 @@ public class CustomUniforms implements FunctionContext {
 				throw new RuntimeException(uniform.getName(), e);
 			}
 		}
+        if (active != null && !active.containsAll(locations.keySet())) {
+            var used = new ObjectOpenHashSet<>(active);
+            used.addAll(locations.keySet());
+            selectInputs(used);
+        }
 		this.locationMap.put(targetHolder, new ProgramBindings(locations));
 	}
 
@@ -263,11 +273,10 @@ public class CustomUniforms implements FunctionContext {
 
     public void update() {
         try {
-            final var uniformOrderSize = this.uniformOrder.size();
-            final Object[] uniformOrderArray = this.uniformOrder.elements();
-            for (int i = 0; i < uniformOrderSize; i++) {
-                ((CachedUniform) uniformOrderArray[i]).update();
-            }
+            final int count = updateOrder.size();
+            final Object[] inputs = updateOrder.elements();
+            for (int i = 0; i < count; i++) ((CachedUniform) inputs[i]).update();
+            updated = true;
         } finally {
             invalidateProgramUploads();
         }
@@ -348,14 +357,30 @@ public class CustomUniforms implements FunctionContext {
         for (var locations : locationMap.values()) {
             Collections.addAll(used, locations.uniforms);
         }
+        selectInputs(used);
+    }
+
+    // Terrain and instanced programs can link after the first update. Existing smooth() inputs must advance only once.
+    private void selectInputs(Set<CachedUniform> used) {
         includeDependencies(used);
-        uniformOrder.retainAll(used);
+        var order = new ObjectArrayList<CachedUniform>(used.size());
+        for (CachedUniform uniform : uniformOrder) {
+            if (!used.contains(uniform)) continue;
+            if (updated && active != null && !active.contains(uniform)) uniform.update();
+            order.add(uniform);
+        }
+        if (GLSMPerfDebug.isEnabled()) {
+            Iris.logger.info("[IrisCustomUniforms] total={} previous={} active={} afterFirstUpdate={}",
+                uniformOrder.size(), updateOrder.size(), order.size(), updated);
+        }
+        active = used;
+        updateOrder = order;
         viewportUniforms = null;
     }
 
     /** Retains the projection offset and its dependencies even when no shader samples it directly. */
     public Vector2fc retainTemporalJitter(String name) {
-        if (!(variables.get(name) instanceof Float2VectorCachedUniform jitter) || !uniformOrder.contains(jitter)) {
+        if (!(variables.get(name) instanceof Float2VectorCachedUniform jitter) || !updateOrder.contains(jitter)) {
             throw new IllegalArgumentException("actinium.temporal.jitter needs a valid vec2 uniform or variable: " + name);
         }
         temporalJitter = jitter;
@@ -368,7 +393,7 @@ public class CustomUniforms implements FunctionContext {
     public void refreshViewport() {
         if (viewportUniforms == null) {
             Set<CachedUniform> affected = new ObjectOpenHashSet<>();
-            for (CachedUniform uniform : uniformOrder) {
+            for (CachedUniform uniform : updateOrder) {
                 if (uniform == temporalJitter) continue;
                 var dependencies = dependsOn.get(uniform);
                 if (uniform == inputHolder.getUniform("viewWidth") || uniform == inputHolder.getUniform("viewHeight")
@@ -377,7 +402,7 @@ public class CustomUniforms implements FunctionContext {
                     affected.add(uniform);
                 }
             }
-            viewportUniforms = uniformOrder.stream().filter(affected::contains).toArray(CachedUniform[]::new);
+            viewportUniforms = updateOrder.stream().filter(affected::contains).toArray(CachedUniform[]::new);
         }
         try {
             for (CachedUniform uniform : viewportUniforms) uniform.update();
@@ -413,7 +438,7 @@ public class CustomUniforms implements FunctionContext {
 
     private void refreshForReadout(CachedUniform uniform, Set<CachedUniform> refreshed) {
         // Re-evaluating a live expression would advance smooth() twice in the same frame.
-        if (!refreshed.add(uniform) || uniformOrder.contains(uniform)) return;
+        if (!refreshed.add(uniform) || active == null || active.contains(uniform)) return;
         var dependencies = dependsOn.get(uniform);
         if (dependencies != null) {
             for (CachedUniform dependency : dependencies) refreshForReadout(dependency, refreshed);
