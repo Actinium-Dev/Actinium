@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.Edit;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import org.antlr.v4.runtime.ParserRuleContext;
+import org.antlr.v4.runtime.tree.ParseTree;
 import org.taumc.glsl.grammar.GLSLParser;
 
 import java.util.List;
@@ -24,7 +25,7 @@ public final class ClipZRemap {
     public static boolean collectEdits(ShaderIndex index, ShaderType stage, List<Edit> edits) {
         final GLSLParser.Translation_unitContext root = index.root();
         if (BackendOptions.precisePosition()) insertPrecise(root, edits);
-        return stage == ShaderType.GEOMETRY ? remapBeforeEmits(index, edits) : remapAtMainEnd(root, edits);
+        return stage == ShaderType.GEOMETRY ? remapBeforeEmits(index, edits) : remapMainExits(index, edits);
     }
 
     private static void insertPrecise(GLSLParser.Translation_unitContext root, List<Edit> edits) {
@@ -36,8 +37,8 @@ public final class ClipZRemap {
         }
     }
 
-    private static boolean remapAtMainEnd(GLSLParser.Translation_unitContext root, List<Edit> edits) {
-        for (GLSLParser.External_declarationContext external : root.external_declaration()) {
+    private static boolean remapMainExits(ShaderIndex index, List<Edit> edits) {
+        for (GLSLParser.External_declarationContext external : index.root().external_declaration()) {
             final GLSLParser.Function_definitionContext function = external.function_definition();
             if (function == null) continue;
             if (function.function_prototype().IDENTIFIER() == null) continue;
@@ -45,10 +46,29 @@ public final class ClipZRemap {
             final GLSLParser.Compound_statement_no_new_scopeContext body = function.compound_statement_no_new_scope();
             if (body == null || body.RIGHT_BRACE() == null) return false;
             final int idx = body.RIGHT_BRACE().getSymbol().getStartIndex();
+            int firstReturn = index.source().indexOf("return", startIdx(body));
+            if (firstReturn >= 0 && firstReturn < idx) remapReturns(body, edits);
             edits.add(new Edit(idx, idx - 1, INJECTION_STD));
             return true;
         }
         return false;
+    }
+
+    private static void remapReturns(ParseTree node, List<Edit> edits) {
+        if (node instanceof GLSLParser.Jump_statementContext jump) {
+            if (jump.RETURN() != null) remapBeforeStatement(jump, edits);
+            return;
+        }
+        if (node instanceof GLSLParser.ExpressionContext || node instanceof GLSLParser.Declaration_statementContext) return;
+        for (int i = 0; i < node.getChildCount(); i++) remapReturns(node.getChild(i), edits);
+    }
+
+    // An unbraced branch must control both the depth conversion and its original statement.
+    private static void remapBeforeStatement(ParserRuleContext statement, List<Edit> edits) {
+        final int start = startIdx(statement);
+        final int stop = stopIdx(statement);
+        edits.add(new Edit(start, start - 1, "{ " + INJECTION_STD));
+        edits.add(new Edit(stop + 1, stop, " }"));
     }
 
     private static boolean remapBeforeEmits(ShaderIndex index, List<Edit> edits) {
@@ -57,10 +77,7 @@ public final class ClipZRemap {
             for (GLSLParser.Postfix_expressionContext call : index.callsTo(name)) {
                 final ParserRuleContext statement = enclosingStatement(call);
                 if (statement == null) continue;
-                final int start = startIdx(statement);
-                final int stop = stopIdx(statement);
-                edits.add(new Edit(start, start - 1, "{ " + INJECTION_STD));
-                edits.add(new Edit(stop + 1, stop, " }"));
+                remapBeforeStatement(statement, edits);
                 found = true;
             }
         }

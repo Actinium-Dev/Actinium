@@ -172,7 +172,10 @@ public final class ShaderManager {
 
     static ShaderDiskCache.Key prewarmKey(String source, int glShaderType, PerFrameUniformBlock perFrame,
                                           PerFrameUniformBlock perPass, boolean positionChain) {
-        final String namespace = glShaderType == GL20.GL_FRAGMENT_SHADER ? "sdl-prewarm-v3" : "sdl-prewarm-v2";
+        final String namespace = switch (glShaderType) {
+            case GL20.GL_VERTEX_SHADER, GL20.GL_FRAGMENT_SHADER -> "sdl-prewarm-v3";
+            default -> "sdl-prewarm-v2";
+        };
         final ShaderDiskCache.Key key = ShaderDiskCache.key(namespace).str(SpirvCompiler.toolchainId()).str(CrossCompileUtil.spvcId());
         appendTransformInputs(key, source, glShaderType, perFrame, perPass);
         return glShaderType == GL20.GL_VERTEX_SHADER ? key.b(positionChain) : key;
@@ -180,7 +183,7 @@ public final class ShaderManager {
 
     static ShaderDiskCache.Key transformDiskKey(String source, int glShaderType, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass) {
         final String namespace = switch (glShaderType) {
-            case GL20.GL_VERTEX_SHADER -> "sdl-vertex-transform-v3";
+            case GL20.GL_VERTEX_SHADER -> "sdl-vertex-transform-v4";
             case GL43.GL_COMPUTE_SHADER -> "sdl-compute-transform-v3";
             default -> "sdl-transform-v2";
         };
