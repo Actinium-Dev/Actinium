@@ -37,7 +37,7 @@ class CeleritasTransformer {
             transformer.injectVariable("uniform vec4 iris_ChunkFade[" + (RenderRegion.REGION_SIZE / 4) + "];");
             transformer.injectVariable("float mc_chunkFade;");
         } else if (readsFade) {
-            transformer.injectVariable("const float mc_chunkFade = 1.0;");
+            transformer.injectVariable("const float mc_chunkFade = -1.0;");
         }
         transformer.injectFunction("vec4 iris_ftransform() { return gl_ModelViewProjectionMatrix * _celeritas_getVertexPosition(); }");
         transformer.injectFunction(

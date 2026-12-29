@@ -168,7 +168,7 @@ class IrisChunkFadeGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
-    void readsFullyFadedInShadowAndUnavailableOutsideTerrain() {
+    void readsUnavailableFadeInShadowAndOutsideTerrain() {
         int previousGlslVersion = TransformTestSupport.pinGlslVersion(330);
         String vertex = VERTEX.replace("attribute float mc_chunkFade;", "").replace("gl_Vertex;",
                 "vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0);");
@@ -177,7 +177,7 @@ class IrisChunkFadeGLTest extends GLStateManagerIntegrationFixture {
             // Transform the same source as both terrain variants to exercise their cache keys.
             TransformPatcher.patchCeleritasTerrain(vertex, null, FRAGMENT);
             GL30.glBindVertexArray(vao);
-            checkSentinel(TransformPatcher.patchCeleritasTerrain(vertex, null, FRAGMENT, false), 255, 0);
+            checkSentinel(TransformPatcher.patchCeleritasTerrain(vertex, null, FRAGMENT, false), 0, 255);
             checkSentinel(TransformPatcher.patchAttributes(vertex, null, FRAGMENT, TransformTestSupport.TEX_LM), 0, 255);
             String withGlobal = vertex.replace("varying float fade;", "varying float fade; const float mc_chunkFade = 0.25;");
             checkSentinel(TransformPatcher.patchCeleritasTerrain(withGlobal, null, FRAGMENT), 64, 0);
