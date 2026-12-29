@@ -50,6 +50,8 @@ import org.joml.Vector3d;
 import org.joml.Vector4i;
 import com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.PostProcessingBridge;
 
+import java.util.function.IntSupplier;
+
 import static net.coderbot.iris.gl.uniform.UniformUpdateFrequency.PER_FRAME;
 import static net.coderbot.iris.gl.uniform.UniformUpdateFrequency.PER_TICK;
 import static net.coderbot.iris.gl.uniform.UniformUpdateFrequency.ONCE;
@@ -91,6 +93,10 @@ public final class CommonUniforms {
     }
 
 	public static void addDynamicUniforms(DynamicUniformHolder uniforms, FogMode fogMode) {
+        addDynamicUniforms(uniforms, fogMode, () -> GbufferPrograms.getCurrentPhase().ordinal());
+    }
+
+    public static void addDynamicUniforms(DynamicUniformHolder uniforms, FogMode fogMode, IntSupplier renderStage) {
         uniforms.uniform1i("actinium_CubePartBase", GpuModelDrawState::partBase,
             GpuModelDrawState::setPartBaseListener);
 		ExternallyManagedUniforms.addExternallyManagedUniforms116(uniforms);
@@ -129,7 +135,7 @@ public final class CommonUniforms {
             return scratch4i.set(0, 0, 0, 0);
 		}, StateUpdateNotifiers.blendFuncNotifier);
 
-		uniforms.uniform1i("renderStage", () -> GbufferPrograms.getCurrentPhase().ordinal(), StateUpdateNotifiers.phaseChangeNotifier);
+        uniforms.uniform1i("renderStage", renderStage, StateUpdateNotifiers.phaseChangeNotifier);
 
         uniforms.uniform4f("entityColor", CapturedRenderingState.INSTANCE::getCurrentEntityColor, CapturedRenderingState.INSTANCE.getEntityColorNotifier());
 
