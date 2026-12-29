@@ -8,6 +8,7 @@ import org.apache.commons.lang3.text.WordUtils;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 
 public enum FeatureFlags {
 	SEPARATE_HARDWARE_SAMPLERS(() -> true, () -> true),
@@ -73,7 +74,11 @@ public enum FeatureFlags {
 	}
 
 	public static List<String> missingFeatures(List<String> required) {
-		return required.stream().filter(FeatureFlags::isInvalid).map(name -> {
+		return missingFeatures(required, FeatureFlags::isUsable);
+	}
+
+	public static List<String> missingFeatures(List<String> required, Predicate<FeatureFlags> supported) {
+		return required.stream().filter(name -> !supported.test(getValue(name))).map(name -> {
 			FeatureFlags flag = getValue(name);
 			return flag == UNKNOWN ? name : flag.getHumanReadableName();
 		}).toList();

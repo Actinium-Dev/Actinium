@@ -7,7 +7,6 @@ import com.google.gson.JsonParseException;
 import com.google.gson.stream.JsonReader;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.GLTypes;
-import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.threading.AngelicaWorkers;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
@@ -60,17 +59,18 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
-import java.util.StringJoiner;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -135,8 +135,12 @@ public class ShaderPack {
 	 * @throws IOException if there are any IO errors during shader pack loading.
 	 */
 	public ShaderPack(Path root, Map<String, String> changedConfigs, Iterable<StringPair> environmentDefines) throws IOException, IllegalStateException {
-		Objects.requireNonNull(root);
+		this(root, changedConfigs, environmentDefines, FeatureFlags::isUsable);
+	}
 
+	ShaderPack(Path root, Map<String, String> changedConfigs, Iterable<StringPair> environmentDefines,
+			   Predicate<FeatureFlags> supported) throws IOException {
+		Objects.requireNonNull(root);
 
 		final ImmutableList.Builder<AbsolutePackPath> starts = ImmutableList.builder();
 		final ImmutableList<String> potentialFileNames = ShaderPackSourceNames.POTENTIAL_STARTS;
@@ -258,48 +262,52 @@ public class ShaderPack {
 		this.shaderPackOptions = new ShaderPackOptions(graph, changedConfigs, realtimeProperties, propertiesSources);
 		graph = this.shaderPackOptions.getIncludes();
 
-        ObjectArrayList<StringPair> finalEnvironmentDefines = new ObjectArrayList<>();
-		environmentDefines.forEach(finalEnvironmentDefines::add);
-        for (FeatureFlags flag : FeatureFlags.VALUES) {
-			boolean usable = flag.isUsable();
-			Iris.logger.info("FeatureFlag {} usable: {}", flag.name(), usable);
-			if (usable) {
-				finalEnvironmentDefines.add(new StringPair("IRIS_FEATURE_" + flag.name(), ""));
-				if (flag == FeatureFlags.TESSELLATION_SHADERS) {
-					finalEnvironmentDefines.add(new StringPair("IRIS_FEATURE_TESSELATION_SHADERS", ""));
-				}
+		// Properties can test device capabilities before the pack declares its optional features.
+		var available = EnumSet.noneOf(FeatureFlags.class);
+		var propertyDefines = ImmutableList.<StringPair>builder().addAll(environmentDefines);
+		for (FeatureFlags flag : FeatureFlags.VALUES) {
+			if (flag != FeatureFlags.UNKNOWN && supported.test(flag)) {
+				available.add(flag);
+				addFeatureDefine(propertyDefines, flag, flag.name());
 			}
 		}
-        final var finalEnvironmentDefinesSize = finalEnvironmentDefines.size();
-        final Object[] finalEnvironmentDefinesArray = finalEnvironmentDefines.elements();
-        final StringJoiner environmentDescription = new StringJoiner(", ");
-        for (int i = 0; i < finalEnvironmentDefinesSize; i++) {
-            StringPair define = (StringPair) finalEnvironmentDefinesArray[i];
-            environmentDescription.add(define.getKey() + "=" + define.getValue());
-        }
-        Iris.logger.info("Environment defines: {}", environmentDescription);
+		this.shaderProperties = shaderPropertiesSource == null ? ShaderProperties.empty()
+			: new ShaderProperties(shaderPropertiesSource, shaderPackOptions, propertyDefines.build(),
+				() -> available.contains(FeatureFlags.PER_BUFFER_BLENDING));
 
-        this.shaderProperties = shaderPropertiesSource == null ? ShaderProperties.empty()
-            : new ShaderProperties(shaderPropertiesSource, shaderPackOptions, finalEnvironmentDefines, RenderSystem::supportsBufferBlending);
+		var declared = EnumSet.noneOf(FeatureFlags.class);
+		var required = shaderProperties.getRequiredFeatureFlags();
+		for (String name : required) declared.add(FeatureFlags.getValue(name));
+		declared.remove(FeatureFlags.UNKNOWN);
+		this.missingFeatures = FeatureFlags.missingFeatures(required, available::contains);
+		if (!available.containsAll(declared)) {
+			throw new ShaderCompileException("shaders.properties", "Unsupported required features: " + String.join(", ", missingFeatures));
+		}
+		if (!missingFeatures.isEmpty()) {
+			Iris.logger.warn("Unrecognized shader pack requirements: {}", String.join(", ", missingFeatures));
+		}
 
+		var sourceDefines = ImmutableList.<StringPair>builder().addAll(environmentDefines);
 		if (shaderProperties.getSupportsColorCorrection().orElse(false)) {
 			for (var space : DisplayColorSpace.values()) {
-				finalEnvironmentDefines.add(new StringPair("COLOR_SPACE_" + space.name(), Integer.toString(space.ordinal())));
+				sourceDefines.add(new StringPair("COLOR_SPACE_" + space.name(), Integer.toString(space.ordinal())));
 			}
 		}
-
-        this.activeFeatures = new ObjectOpenHashSet<>();
-		for (String flag : shaderProperties.getRequiredFeatureFlags()) {
-			activeFeatures.add(FeatureFlags.getValue(flag));
+		for (String name : shaderProperties.getOptionalFeatureFlags()) {
+			FeatureFlags flag = FeatureFlags.getValue(name);
+			declared.add(flag);
+			if (available.contains(flag)) addFeatureDefine(sourceDefines, flag, name);
 		}
-		for (String flag : shaderProperties.getOptionalFeatureFlags()) {
-			activeFeatures.add(FeatureFlags.getValue(flag));
+		if (!shaderProperties.getBufferObjects().isEmpty()) {
+			requireResourceFeature("bufferObject", FeatureFlags.SSBO, declared, available);
 		}
-
-		this.missingFeatures = FeatureFlags.missingFeatures(shaderProperties.getRequiredFeatureFlags());
-		if (!missingFeatures.isEmpty()) {
-			Iris.logger.warn("Shader pack requires unsupported features: " + String.join(", ", missingFeatures));
+		if (!shaderProperties.getCustomImages().isEmpty()) {
+			requireResourceFeature("image", FeatureFlags.CUSTOM_IMAGES, declared, available);
 		}
+		declared.retainAll(available);
+		this.activeFeatures = Collections.unmodifiableSet(declared);
+		final var finalEnvironmentDefines = sourceDefines.build();
+		Iris.logger.info("Shader pack features: available={}, active={}", available, activeFeatures);
 
 		this.profiles = ProfileSet.fromTree(shaderProperties.getProfiles(), this.shaderPackOptions.getOptionSet());
 		final RealtimeSettings realtimeSettings = shaderPackOptions.getRealtimeSettings();
@@ -321,7 +329,7 @@ public class ShaderPack {
 		this.base = loadProgramSet(AbsolutePackPath.fromAbsolutePath("/"));
 
 		final CompletableFuture<IdMap> idMapFuture = AngelicaWorkers.submit(
-			() -> new IdMap(root, hasLegacySection, legacyBiomeMacros, shaderPackOptions, environmentDefines));
+			() -> new IdMap(root, hasLegacySection, legacyBiomeMacros, shaderPackOptions, finalEnvironmentDefines));
 
 		customNoiseTexture = shaderProperties.getNoiseTexturePath().map(path -> {
 			try {
@@ -399,6 +407,27 @@ public class ShaderPack {
 	/** Resolves a Voxy descriptor or shader in exactly the dimension folder used by the world pipeline. */
 	public Optional<String> getVoxySource(String dimensionName, String file) {
 		return getProgramSet(dimensionName).getVoxySource(file);
+	}
+
+	private static void addFeatureDefine(ImmutableList.Builder<StringPair> defines, FeatureFlags flag, String name) {
+		if (flag == FeatureFlags.TESSELLATION_SHADERS) {
+			defines.add(new StringPair("IRIS_FEATURE_TESSELLATION_SHADERS", ""));
+			defines.add(new StringPair("IRIS_FEATURE_TESSELATION_SHADERS", ""));
+		} else {
+			defines.add(new StringPair("IRIS_FEATURE_" + name, ""));
+		}
+	}
+
+	private static void requireResourceFeature(String directive, FeatureFlags feature, Set<FeatureFlags> declared,
+											   Set<FeatureFlags> available) {
+		if (!declared.contains(feature)) {
+			throw new ShaderCompileException("shaders.properties", "Using " + directive + ".* requires declaring " + feature
+				+ " in iris.features.required or iris.features.optional");
+		}
+		if (!available.contains(feature)) {
+			throw new ShaderCompileException("shaders.properties", "This device does not support " + feature + ". Guard " + directive
+				+ ".* with #ifdef IRIS_FEATURE_" + feature);
+		}
 	}
 
 	static boolean usesLegacyBiomeMacros(IncludeGraph graph, @Nullable String shaderPropertiesSource) {
