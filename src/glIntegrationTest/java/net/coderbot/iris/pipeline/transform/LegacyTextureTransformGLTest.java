@@ -245,6 +245,13 @@ class LegacyTextureTransformGLTest extends GLStateManagerIntegrationFixture {
         }
     }
 
+    @Test
+    void emptyShadowEntryPointsAcceptInjectedVertexAndFragmentCode() {
+        var stages = attributes("#version 120\nvoid main() { /* no shadow in this dimension */ }",
+            "#version 120\nvoid main(void) {}");
+        GLSMPrograms.glDeleteProgram(link(stages));
+    }
+
     private static ProgramSet programs(Map<String, String> files) {
         var pack = mock(ShaderPack.class, withSettings().mockMaker(MockMakers.SUBCLASS));
         return new ProgramSet(AbsolutePackPath.fromAbsolutePath("/"), path -> files.get(path.getPathString()),

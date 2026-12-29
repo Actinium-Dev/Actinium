@@ -188,6 +188,23 @@ public class ShaderTransformer {
         }
     }
 
+    // The GLSL parser omits the statement list for an empty main, but the transformer inserts into it.
+    private static void prepareMainBody(GLSLParser.Translation_unitContext tree) {
+        if (tree.children == null) return;
+        for (var child : tree.children) {
+            if (!(child instanceof GLSLParser.External_declarationContext external)) continue;
+            var function = external.function_definition();
+            if (function == null || !"main".equals(function.function_prototype().IDENTIFIER().getText())) continue;
+            var body = function.compound_statement_no_new_scope();
+            if (body.statement_list() == null) {
+                var statements = new GLSLParser.Statement_listContext(body, -1);
+                statements.children = new ArrayList<>();
+                body.children.add(1, statements);
+            }
+            return;
+        }
+    }
+
     public static <P extends Parameters> Map<PatchShaderType, String> transformCompute(String compute, P parameters) {
         if (compute == null) {
             return null;
@@ -243,6 +260,7 @@ public class ShaderTransformer {
         input = GlslTransformUtils.renameReservedWords(input, versionInt);
 
         final var parsedShader = ShaderParser.parseShader(input);
+        prepareMainBody(parsedShader.full());
         final var transformer = new Transformer(parsedShader.full());
 
         if (GlintTransformer.mentionsGlint(input)) GlintTransformer.transform(transformer, PatchShaderType.COMPUTE, null);
@@ -358,6 +376,7 @@ public class ShaderTransformer {
             }
 
             final var parsedShader = ShaderParser.parseShader(input);
+            prepareMainBody(parsedShader.full());
             CoreProfileTransformer.transform(input, parsedShader.full(), parameters, coreInputs);
             final var transformer = new Transformer(parsedShader.full());
 
