@@ -155,22 +155,22 @@ public class CeleritasTerrainPipeline {
             final Map<PatchShaderType, String> result = future.join();
             final String vertexSource = result.get(PatchShaderType.VERTEX);
             final String geometrySource = result.get(PatchShaderType.GEOMETRY);
+            final String controlSource = result.get(PatchShaderType.TESS_CONTROL);
+            final String evaluationSource = result.get(PatchShaderType.TESS_EVAL);
             final String fragmentSource = result.get(PatchShaderType.FRAGMENT);
             transformedVertexSources.add(vertexSource == null ? "" : vertexSource);
             for (PassInfo target : passInfoMap.values()) {
                 if (!sourceName.equals(target.sourceName)) continue;
                 final String targetFragment = target.fragmentForPass(fragmentSource);
-                target.setSource(PatchShaderType.VERTEX, vertexSource);
-                target.setSource(PatchShaderType.GEOMETRY, geometrySource);
+                result.forEach(target::setSource);
                 target.setSource(PatchShaderType.FRAGMENT, targetFragment);
-                target.setSource(PatchShaderType.COMPUTE, result.get(PatchShaderType.COMPUTE));
                 if (targetFragment != null && !targetFragment.equals(fragmentSource)) {
                     PatchedShaderPrinter.debugPatchedShaders(sourceName + "_celeritas_" + target.pass().name().toLowerCase(Locale.ROOT),
                         null, null, targetFragment);
                 }
             }
             PatchedShaderPrinter.debugPatchedShaders(sourceName + "_celeritas",
-                vertexSource, geometrySource, fragmentSource);
+                vertexSource, geometrySource, controlSource, evaluationSource, fragmentSource);
         } catch (RuntimeException e) {
             throw ShaderCompileException.wrap(sourceName, e);
         }

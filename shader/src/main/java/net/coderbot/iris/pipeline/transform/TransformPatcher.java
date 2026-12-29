@@ -57,13 +57,14 @@ public class TransformPatcher {
     }
 
     /** Shader targets can share a GL version while requiring different rewrites. */
-    private record TransformCapabilities(boolean gles, boolean spirv, int maxSourceVersion, boolean ssbo,
+    private record TransformCapabilities(boolean gles, boolean spirv, int maxSourceVersion, boolean tessellation, boolean ssbo,
                                          boolean imageLoadStore, boolean emulatedClipDistance, boolean clipDistanceMask,
                                          boolean deduplicateSamplers, boolean zeroInit, boolean graphicsWrites,
                                          boolean computeAtomics) {
         static TransformCapabilities current() {
             return new TransformCapabilities(RenderSystem.isGLES(), RenderSystem.requiresSpirvShaders(),
-                RenderSystem.getMaxShaderSourceVersion(), RenderSystem.supportsSSBO(), RenderSystem.supportsImageLoadStore(),
+                RenderSystem.getMaxShaderSourceVersion(), RenderSystem.supportsTesselation(),
+                RenderSystem.supportsSSBO(), RenderSystem.supportsImageLoadStore(),
                 RenderSystem.isClipDistanceEmulated(), RenderSystem.requiresClipDistanceMask(),
                 RenderSystem.requiresSamplerAliasDedup(), RenderSystem.requiresLocalZeroInit(),
                 RenderSystem.supportsGraphicsStageStorageWrites(), BackendManager.RENDER_BACKEND.supportsComputeImageAtomics());
@@ -346,8 +347,13 @@ public class TransformPatcher {
     }
 
     public static Map<PatchShaderType, String> patchCeleritasTerrain(ProgramSource source, boolean chunkFade) {
-        return transform(source.getName(), source.getVertexSource().orElse(null), source.getGeometrySource().orElse(null), null, null,
-            source.getFragmentSource().orElse(null), new CeleritasTerrainParameters(Patch.CELERITAS_TERRAIN, chunkFade), glesImageFormats(source.getParent()));
+        if (source.getTessControlSource().isPresent() && source.getTessEvalSource().isEmpty()) {
+            throw new ShaderCompileException(source.getName() + ".tcs", "Terrain tessellation control requires an evaluation shader");
+        }
+        if (RenderSystem.isGLES() && source.getTessEvalSource().isPresent() && source.getTessControlSource().isEmpty()) {
+            throw new ShaderCompileException(source.getName() + ".tes", "OpenGL ES requires a matching tessellation control shader");
+        }
+        return transform(source, new CeleritasTerrainParameters(Patch.CELERITAS_TERRAIN, chunkFade));
     }
 
     public static Map<PatchShaderType, String> patchComposite(String vertex, String geometry, String fragment) {

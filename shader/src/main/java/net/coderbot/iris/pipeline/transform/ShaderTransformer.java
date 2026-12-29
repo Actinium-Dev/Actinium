@@ -94,10 +94,14 @@ public class ShaderTransformer {
     private static int getStageMinimumVersion(PatchShaderType stage) {
         return switch (stage) {
             case COMPUTE -> 330;
-            case TESS_CONTROL, TESS_EVAL -> 400;
+            case TESS_CONTROL, TESS_EVAL -> useTessellationExtension() ? 330 : 400;
             case GEOMETRY -> 330;
             default -> 330;
         };
+    }
+
+    private static boolean useTessellationExtension() {
+        return RenderSystem.getMaxShaderSourceVersion() < 400 && RenderSystem.supportsTesselation();
     }
 
     static NegotiationResult negotiateVersion(int effectiveVersion, PatchShaderType stage) {
@@ -284,6 +288,8 @@ public class ShaderTransformer {
          final EnumMap<PatchShaderType, String> result = new EnumMap<>(PatchShaderType.class);
          final EnumMap<PatchShaderType, Transformer> types = new EnumMap<>(PatchShaderType.class);
          final EnumMap<PatchShaderType, String> prepatched = new EnumMap<>(PatchShaderType.class);
+        final boolean hasTerrainStages = patchType == Patch.CELERITAS_TERRAIN
+            && (inputs.get(PatchShaderType.GEOMETRY) != null || inputs.get(PatchShaderType.TESS_EVAL) != null);
 
         final Stopwatch watch = Stopwatch.createStarted();
 
@@ -333,8 +339,9 @@ public class ShaderTransformer {
                 throw new RuntimeException("Shader version negotiation failed for " + type.name() + ": " + negotiation.error());
             }
 
-            final String profile = "core";
-            final String profileString = "#version " + versionString + " " + profile + "\n";
+            final boolean tessellation = type == PatchShaderType.TESS_CONTROL || type == PatchShaderType.TESS_EVAL;
+            final String profileString = "#version " + versionString + " core\n"
+                + (tessellation && useTessellationExtension() ? "#extension GL_ARB_tessellation_shader : require\n" : "");
 
             // Reserved identifiers must be replaced before parsing.
             input = GlslTransformUtils.replaceTexture(input);
@@ -355,12 +362,13 @@ public class ShaderTransformer {
 
             final var extensions = versionPattern.matcher(GlslTransformUtils.getFormattedShader(parsedShader.pre(), "")).replaceFirst("").trim();
 
-            // Reindex the pruned tree before DH injects helpers. The cached insertion point may have been removed.
-            types.put(type, patchType == Patch.DH_TERRAIN ? new Transformer(parsedShader.full()) : transformer);
+            // The insertion point may have been removed when pruning unused functions.
+            types.put(type, patchType == Patch.DH_TERRAIN || hasTerrainStages ? new Transformer(parsedShader.full()) : transformer);
             prepatched.put(type, profileString + (extensions.isEmpty() ? "" : "\n" + extensions));
         }
         // Cross-stage failures belong to the program as a whole.
         parameters.type = null;
+        if (hasTerrainStages) CeleritasTransformer.connectFrontColor(types);
         CompatibilityTransformer.transformGrouped(types, parameters);
         if (patchType == Patch.DH_TERRAIN) {
             DHTerrainTransformer.connectTextureInputs(types);
@@ -484,12 +492,14 @@ public class ShaderTransformer {
             case CELERITAS_TERRAIN:
                 patchMultiTexCoord3(transformer, parameters);
                 CeleritasTransformer.transform(transformer, parameters, versionInt);
-                replaceMidTexCoord(transformer, ExtendedChunkVertexType.MID_TEX_SCALE);
-                replaceMCEntity(transformer, parameters);
-                applyIntelHd4000Workaround(transformer);
-                if (parameters.type == ShaderType.VERTEX && transformer.findQualifiers(GLSLLexer.UNIFORM).containsKey("iris_ChunkFade")) {
-                    String initializers = takeFadeInitializers(transformer);
-                    transformer.prependMain("{ _celeritas_init();\n" + initializers + "}");
+                if (parameters.type == ShaderType.VERTEX) {
+                    replaceMidTexCoord(transformer, ExtendedChunkVertexType.MID_TEX_SCALE);
+                    replaceMCEntity(transformer, parameters);
+                    applyIntelHd4000Workaround(transformer);
+                    if (transformer.findQualifiers(GLSLLexer.UNIFORM).containsKey("iris_ChunkFade")) {
+                        String initializers = takeFadeInitializers(transformer);
+                        transformer.prependMain("{ _celeritas_init();\n" + initializers + "}");
+                    }
                 }
                 break;
             case COMPOSITE:

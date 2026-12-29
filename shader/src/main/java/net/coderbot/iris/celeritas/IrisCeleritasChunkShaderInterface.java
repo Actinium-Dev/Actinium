@@ -11,7 +11,9 @@ import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.program.ProgramImages;
 import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.program.ProgramUniforms;
+import net.coderbot.iris.gl.state.TessellationState;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
+import net.coderbot.iris.pipeline.transform.PatchShaderType;
 import net.coderbot.iris.samplers.IrisSamplers;
 import net.coderbot.iris.shadows.ShadowRenderingState;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
@@ -35,6 +37,7 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL40;
 
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -59,6 +62,7 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
     private final GlUniformFloat3v uniformRegionOffset;
     private final int handle;
     private final boolean shadowPass;
+    private final TessellationState tessellation;
     private final ChunkFadeUniform chunkFade;
     private long fadeDurationNanos;
 
@@ -86,9 +90,11 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
     private final Matrix4f modelViewMatrixInverse = new Matrix4f();
     private final Matrix3f normalMatrix = new Matrix3f();
 
-    public IrisCeleritasChunkShaderInterface(int handle, ShaderBindingContext context, CeleritasTerrainPipeline pipeline, boolean isShadowPass, @Nullable AlphaTestOverride alphaTestOverride, float alphaReference, BlendModeOverride blendModeOverride, List<BufferBlendOverride> bufferBlendOverrides, CustomUniforms customUniforms) {
+    public IrisCeleritasChunkShaderInterface(int handle, ShaderBindingContext context, CeleritasTerrainPipeline pipeline,
+                                            CeleritasTerrainPipeline.PassInfo info) {
         this.handle = handle;
-        this.shadowPass = isShadowPass;
+        this.shadowPass = info.pass().isShadow();
+        this.tessellation = new TessellationState(info.sources().get(PatchShaderType.TESS_EVAL).isPresent());
         this.uniformModelViewMatrix = context.bindUniformIfPresent("iris_ModelViewMatrix", GlUniformMatrix4f::new);
         this.uniformModelViewMatrixInverse = context.bindUniformIfPresent("iris_ModelViewMatrixInverse", GlUniformMatrix4f::new);
         this.uniformProjectionMatrix = context.bindUniformIfPresent("iris_ProjectionMatrix", GlUniformMatrix4f::new);
@@ -97,15 +103,15 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
         this.uniformRegionOffset = context.bindUniformIfPresent("u_RegionOffset", GlUniformFloat3v::new);
         this.chunkFade = new ChunkFadeUniform(context, "iris_ChunkFade");
 
-        this.alphaTestOverride = alphaTestOverride;
-        this.alphaReference = alphaReference;
-        this.blendModeOverride = blendModeOverride;
-        this.bufferBlendOverrides = bufferBlendOverrides;
-        this.hasOverrides = bufferBlendOverrides != null && !bufferBlendOverrides.isEmpty();
-        this.customUniforms = customUniforms;
+        this.alphaTestOverride = info.alphaTestOverride();
+        this.alphaReference = info.alphaReference();
+        this.blendModeOverride = info.blendModeOverride();
+        this.bufferBlendOverrides = info.bufferBlendOverrides();
+        this.hasOverrides = !bufferBlendOverrides.isEmpty();
+        this.customUniforms = pipeline.getCustomUniforms();
 
-        this.irisProgramSamplers = isShadowPass ? pipeline.initShadowSamplers(handle) : pipeline.initTerrainSamplers(handle);
-        this.irisProgramImages = isShadowPass ? pipeline.initShadowImages(handle) : pipeline.initTerrainImages(handle);
+        this.irisProgramSamplers = shadowPass ? pipeline.initShadowSamplers(handle) : pipeline.initTerrainSamplers(handle);
+        this.irisProgramImages = shadowPass ? pipeline.initShadowImages(handle) : pipeline.initTerrainImages(handle);
         final ProgramUniforms.Builder builder = pipeline.initUniforms(handle);
         this.irisProgramUniforms = builder.buildUniforms();
         customUniforms.mapholderToPass(builder, this);
@@ -124,6 +130,8 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
     public void setupState(TerrainRenderPass pass) {
         this.fadeDurationNanos = TimeUnit.MILLISECONDS.toNanos(pass.chunkFadeInDurationMs());
         bindFramebuffer(pass);
+
+        tessellation.setup();
 
         if (!depthStateOverridden) {
             previousDepthTestEnabled = GLSMEnable.glIsEnabled(GL11.GL_DEPTH_TEST);
@@ -191,6 +199,7 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
 
     @Override
     public void restoreState() {
+        tessellation.restore();
         if (depthStateOverridden) {
             if (previousDepthTestEnabled) {
                 GLStateManager.enableDepthTest();
@@ -229,7 +238,7 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
 
     @Override
     public GlPrimitiveType getPrimitiveType() {
-        return GlPrimitiveType.TRIANGLES;
+        return tessellation.mode(GL11.GL_TRIANGLES) == GL40.GL_PATCHES ? GlPrimitiveType.PATCHES : GlPrimitiveType.TRIANGLES;
     }
 
     @Override
