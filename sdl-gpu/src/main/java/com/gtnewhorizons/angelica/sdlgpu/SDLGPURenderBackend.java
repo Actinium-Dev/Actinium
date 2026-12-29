@@ -756,7 +756,9 @@ public class SDLGPURenderBackend extends RenderBackend {
         "MC_GL_ARB_explicit_attrib_location", "MC_GL_ARB_shader_image_load_store", "MC_GL_ARB_shader_storage_buffer_object",
         "MC_GL_ARB_uniform_buffer_object", "MC_GL_ARB_shader_bit_encoding", "MC_GL_ARB_shader_texture_lod",
         "MC_GL_ARB_shading_language_420pack", "MC_GL_ARB_shading_language_packing", "MC_GL_ARB_derivative_control",
-        "MC_GL_ARB_texture_gather", "MC_GL_ARB_texture_query_lod");
+        "MC_GL_ARB_texture_gather", "MC_GL_ARB_texture_query_lod", "MC_GL_ARB_shader_image_size",
+        "MC_GL_ARB_conservative_depth", "MC_GL_EXT_shader_integer_mix",
+        "MC_GL_EXT_shader_explicit_arithmetic_types_int32", "MC_GL_EXT_shader_explicit_arithmetic_types_float32");
 
     @Override
     public List<String> shaderPackMacros() {

@@ -3,6 +3,7 @@ package com.gtnewhorizons.angelica.sdlgpu;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 
@@ -12,6 +13,68 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GetGPUDeviceDriver;
 import static org.lwjgl.sdl.SDLGPU.SDL_GetGPUShaderFormats;
 
 class NativeShaderPackMacrosTest extends MipSamplingFixture {
+    private String packHeader() {
+        var header = new StringBuilder("#version 430 core\n");
+        for (String macro : backend.shaderPackMacros()) header.append("#define ").append(macro).append('\n');
+        return header.toString();
+    }
+
+    @Test
+    void vulkanExtensionsSelectImageArithmeticAndConservativeDepth() {
+        int image = images(GL30.GL_R32F);
+        int depth = texture(TARGET);
+        backend.texStorage2D(TARGET, 1, GL30.GL_DEPTH_COMPONENT32F, 2, 1);
+        backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT, TARGET, depth, 0);
+        backend.enable(GL11.GL_DEPTH_TEST);
+        backend.depthMask(true);
+        backend.clearDepth(1.0);
+        backend.clear(GL11.GL_DEPTH_BUFFER_BIT);
+        int program = backend.createProgram();
+        attach(program, GL20.GL_VERTEX_SHADER, packHeader() + """
+            layout(location = 0) in vec2 position;
+            void main() { gl_Position = vec4(position, 0, 1); }
+            """);
+        attach(program, GL20.GL_FRAGMENT_SHADER, packHeader() + """
+            #if defined(MC_GL_ARB_shader_image_size) && defined(MC_GL_EXT_shader_integer_mix) && \\
+                defined(MC_GL_EXT_shader_explicit_arithmetic_types_int32) && defined(MC_GL_EXT_shader_explicit_arithmetic_types_float32) && \\
+                defined(MC_GL_ARB_conservative_depth)
+            #extension GL_ARB_shader_image_size : require
+            #extension GL_EXT_shader_integer_mix : require
+            #extension GL_EXT_shader_explicit_arithmetic_types_int32 : require
+            #extension GL_EXT_shader_explicit_arithmetic_types_float32 : require
+            #extension GL_ARB_conservative_depth : require
+            layout(depth_less) out float gl_FragDepth;
+            layout(binding = 0, r32f) uniform readonly image2D src;
+            layout(location = 0) out vec4 color;
+            void main() {
+                i32vec2 size = imageSize(src);
+                f32vec4 sampleColor = f32vec4(0);
+                sampleColor.xy = f32vec2(mix(size, -size, bvec2(false, true)));
+                sampleColor.z = imageLoad(src, ivec2(0)).r;
+                gl_FragDepth = sampleColor.z * 0.5;
+                color = sampleColor;
+            }
+            #else
+            layout(location = 0) out vec4 color;
+            void main() { color = vec4(1); }
+            #endif
+            """);
+        use(program);
+        backend.bindImageTexture(0, image, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
+        try {
+            boolean vulkan = SDLGPUGate.device().isVulkan() && SDLGPUGate.device().supportsSpirv();
+            if (vulkan) assertSample(Stage.FRAGMENT, 8, -8, .875f, 0);
+            else assertSample(Stage.FRAGMENT, 1, 1, 1, 1);
+            var value = BufferUtils.createFloatBuffer(1);
+            backend.readPixels(0, 0, 1, 1, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, value);
+            assertEquals(vulkan ? .4375f : .5f, value.get(0), 1e-6f);
+            assertEquals(GL11.GL_NO_ERROR, backend.getError());
+        } finally {
+            backend.bindImageTexture(0, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
+            backend.disable(GL11.GL_DEPTH_TEST);
+        }
+    }
+
     @Test
     void conditionalDrawUsesTheCreatedDeviceAfterDriverSelection() {
         long device = SDLGPUGate.device().getDevice();
@@ -22,8 +85,7 @@ class NativeShaderPackMacrosTest extends MipSamplingFixture {
         backend.framebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, TARGET, color, 0);
         backend.drawBuffers(GL30.GL_COLOR_ATTACHMENT0);
         int program = backend.createProgram();
-        var header = new StringBuilder("#version 430 core\n");
-        for (String macro : backend.shaderPackMacros()) header.append("#define ").append(macro).append('\n');
+        String header = packHeader();
         attach(program, GL20.GL_VERTEX_SHADER, header + """
             #ifdef MC_GL_ARB_shader_draw_parameters
             #extension GL_ARB_shader_draw_parameters : require
