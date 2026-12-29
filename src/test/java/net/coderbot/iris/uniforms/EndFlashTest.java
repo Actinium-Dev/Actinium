@@ -1,8 +1,13 @@
 package net.coderbot.iris.uniforms;
 
 import net.coderbot.iris.gl.MatrixStack;
+import net.coderbot.iris.shaderpack.ConstDirectiveParser;
+import net.coderbot.iris.shaderpack.DispatchingDirectiveHolder;
+import net.coderbot.iris.shaderpack.PackShadowDirectives;
+import net.coderbot.iris.shaderpack.ShaderProperties;
 import net.coderbot.iris.shadow.ShadowMatrices;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
 import org.joml.Vector4f;
 import org.junit.jupiter.api.Test;
 
@@ -41,7 +46,16 @@ class EndFlashTest {
             assertTrue(light.y > 0.0f);
             assertEquals(100.0f, light.length(), 0.0001f);
             var model = new MatrixStack();
-            ShadowMatrices.createModelViewMatrix(model, 0.1f, 2.0f, 25.0f, 9, 5, 3);
+            var settings = new PackShadowDirectives(ShaderProperties.empty());
+            var directives = new DispatchingDirectiveHolder();
+            settings.acceptDirectives(directives);
+            ConstDirectiveParser.findDirectives("""
+                const float shadowNearPlane = -1.0;
+                const float shadowFarPlane = -1.0;
+                """).forEach(directives::processDirective);
+            ShadowMatrices.createModelViewMatrix(model, 0.1f, settings, 25.0f, 9, 5, 3);
+            var clip = ShadowMatrices.createProjection(settings, () -> 64).mul(model.peek().getModel());
+            assertEquals(0, clip.transformProject(new Vector3f()).z, 0.0001f);
             var projected = model.peek().getModel().transform(new Vector4f(light));
             assertEquals(0.0f, projected.x, 0.0001f);
             assertEquals(0.0f, projected.y, 0.0001f);

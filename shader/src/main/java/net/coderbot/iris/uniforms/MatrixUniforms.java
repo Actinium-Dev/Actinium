@@ -25,8 +25,9 @@ public final class MatrixUniforms {
 		addMatrix(uniforms, "ModelView", MatrixUniforms::getGbufferModelView);
 		addMatrix(uniforms, "Projection", CapturedRenderingState.INSTANCE::getGbufferProjection);
 		addDHMatrix(uniforms, "Projection", DHCompat::getProjection);
-		addShadowMatrix(uniforms, "ModelView", () -> ShadowRenderer.createShadowModelView(directives.getSunPathRotation(), directives.getShadowDirectives().getIntervalSize()).peek().getModel());
-		addShadowMatrix(uniforms, "Projection", () -> ShadowMatrices.createProjection(directives.getShadowDirectives(), DHCompat::getRenderDistance));
+		var shadow = directives.getShadowDirectives();
+		addShadowMatrix(uniforms, "ModelView", () -> ShadowRenderer.createShadowModelView(directives.getSunPathRotation(), shadow).peek().getModel());
+		addShadowMatrix(uniforms, "Projection", () -> ShadowMatrices.createProjection(shadow, DHCompat::getRenderDistance));
 	}
 
 	private static void addMatrix(UniformHolder uniforms, String name, Supplier<Matrix4fc> supplier) {

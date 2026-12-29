@@ -21,6 +21,7 @@ class ShadowProjectionTest {
     void perspectiveUniformsMatchTheShadowPassAndRecoverViewSpace() {
         PackDirectives pack = parse("""
             const float shadowMapFov = 75.0;
+            const float shadowIntervalSize = 0.0;
             const float shadowNearPlane = -1.0;
             const float shadowFarPlane = -1.0;
             """);
@@ -34,22 +35,47 @@ class ShadowProjectionTest {
         assertTrue(distant.x < clip.x);
         assertTrue(clip.equals(projection.transformProject(new Vector3f(point)), EPSILON));
         assertTrue(point.equals(inverse.transformProject(clip), EPSILON));
+        var worldToClip = worldToClip(pack.getShadowDirectives(), projection);
+        assertTrue(worldToClip.testPoint(0, 48, 0));
+        assertTrue(worldToClip.testPoint(0, -48, 0));
     }
 
     @Test
     void defaultProjectionKeepsCastersOnBothSidesOfThePlayerInView() {
-        PackDirectives pack = parse("");
+        PackDirectives pack = parse("const float shadowIntervalSize = 0.0;");
         var shadow = pack.getShadowDirectives();
-        var model = new MatrixStack();
-        ShadowMatrices.createModelViewMatrix(model, 0.25f, 0, 0, 0, 0, 0);
         Matrix4fc projection = read(uniforms(pack), "shadowProjection");
-        Matrix4f worldToClip = projection.mul(model.peek().getModel(), new Matrix4f());
+        Matrix4f worldToClip = worldToClip(shadow, projection);
+        // Eclipse builds its own night camera with a fixed light-space offset.
+        assertEquals(projection.transformProject(new Vector3f(0, 0, -100)).z,
+            worldToClip.transformProject(new Vector3f()).z, EPSILON);
         Vector3f above = worldToClip.transformProject(new Vector3f(0, 48, 0));
         Vector3f below = worldToClip.transformProject(new Vector3f(0, -48, 0));
         assertTrue(above.z > -1 && above.z < below.z && below.z < 1);
         assertEquals(1.0f, worldToClip.transformProject(new Vector3f(shadow.getDistance(), 0, 0)).x, EPSILON);
         assertEquals(above.x, below.x, EPSILON);
         assertEquals(above.y, below.y, EPSILON);
+    }
+
+    @Test
+    void explicitPlanesKeepNearbyCastersOnBothSidesOfTheCameraAfterCopyingDirectives() {
+        var pack = new PackDirectives(IntSets.EMPTY_SET, parse("""
+            const float shadowIntervalSize = 0.0;
+            const float shadowNearPlane = -64.0;
+            const float shadowFarPlane = 64.0;
+            """));
+        var transform = worldToClip(pack.getShadowDirectives(), read(uniforms(pack), "shadowProjection"));
+        assertEquals(0.0f, transform.transformProject(new Vector3f()).z, EPSILON);
+        assertEquals(-0.5f, transform.transformProject(new Vector3f(0, 32, 0)).z, EPSILON);
+        assertEquals(0.5f, transform.transformProject(new Vector3f(0, -32, 0)).z, EPSILON);
+    }
+
+    @Test
+    void aSingleDeclaredPlaneUsesTheCameraRelativeDefaultOnTheOtherSide() {
+        var near = parse("const float shadowNearPlane = -32.0;");
+        var far = parse("const float shadowFarPlane = 48.0;");
+        assertClipPlanes(read(uniforms(near), "shadowProjection"), -32, 156);
+        assertClipPlanes(read(uniforms(far), "shadowProjection"), -100.05f, 48);
     }
 
     @Test
@@ -72,14 +98,23 @@ class ShadowProjectionTest {
             const float shadowFarPlane = -1.0;
             """).getShadowDirectives();
         var both = parse("""
+            const float shadowIntervalSize = 0.0;
             const float shadowNearPlane = -1.0;
             const float shadowFarPlane = -1.0;
             """).getShadowDirectives();
-        for (int distance : new int[] {128, 1024}) {
+        for (int distance : new int[] {64, 1024}) {
             assertClipPlanes(ShadowMatrices.createProjection(near, () -> distance), -distance, 80);
             assertClipPlanes(ShadowMatrices.createProjection(far, () -> distance), -48, distance);
-            assertClipPlanes(ShadowMatrices.createProjection(both, () -> distance), -distance, distance);
+            var transform = worldToClip(both, ShadowMatrices.createProjection(both, () -> distance));
+            assertEquals(-1.0f, transform.transformProject(new Vector3f(0, distance, 0)).z, EPSILON);
+            assertEquals(1.0f, transform.transformProject(new Vector3f(0, -distance, 0)).z, EPSILON);
         }
+    }
+
+    private static Matrix4f worldToClip(PackShadowDirectives shadow, Matrix4fc projection) {
+        var model = new MatrixStack();
+        ShadowMatrices.createModelViewMatrix(model, 0.25f, shadow, 0, 0, 0, 0);
+        return projection.mul(model.peek().getModel(), new Matrix4f());
     }
 
     private static void assertClipPlanes(Matrix4fc projection, float near, float far) {

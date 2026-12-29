@@ -12,7 +12,6 @@ import java.util.function.IntSupplier;
 import static com.gtnewhorizons.angelica.compat.mojang.Constants.DEGREES_TO_RADIANS;
 
 public class ShadowMatrices {
-	// Legacy packs read the light-space translation and projection bias separately.
 	private static final float SHADOW_CAMERA_OFFSET = 100.0f;
 	private static final float NEAR = 0.05f;
 	private static final float FAR = 256.0f;
@@ -53,28 +52,21 @@ public class ShadowMatrices {
 		);
 	}
 
-	public static void createBaselineModelViewMatrix(MatrixStack target, float shadowAngle, float sunPathRotation) {
-		final float skyAngle;
+	private static void createBaselineModelViewMatrix(MatrixStack target, float shadowAngle, float sunPathRotation,
+			boolean cameraRelative) {
+		target.loadIdentity();
+		if (!cameraRelative) target.translate(0.0f, 0.0f, -SHADOW_CAMERA_OFFSET);
 
-		if (shadowAngle < 0.25f) {
-			skyAngle = shadowAngle + 0.75f;
-		} else {
-			skyAngle = shadowAngle - 0.25f;
+		EndFlash flash = WorldTimeUniforms.getEndFlash();
+		if (flash.castsShadows()) {
+			flash.rotateShadowCamera(target);
+			return;
 		}
-
-		target.peek().getNormal().identity();
-		target.peek().getModel().identity();
-
-		target.peek().getModel().translate(0.0f, 0.0f, -SHADOW_CAMERA_OFFSET);
-        EndFlash flash = WorldTimeUniforms.getEndFlash();
-        if (flash.castsShadows()) {
-            flash.rotateShadowCamera(target);
-            return;
-        }
-        target.rotateX(90F * DEGREES_TO_RADIANS);
-        target.rotateZ(skyAngle * -360.0f * DEGREES_TO_RADIANS);
-        target.rotateX(sunPathRotation * DEGREES_TO_RADIANS);
-    }
+		float skyAngle = shadowAngle < 0.25f ? shadowAngle + 0.75f : shadowAngle - 0.25f;
+		target.rotateX(90F * DEGREES_TO_RADIANS);
+		target.rotateZ(skyAngle * -360.0f * DEGREES_TO_RADIANS);
+		target.rotateX(sunPathRotation * DEGREES_TO_RADIANS);
+	}
 
 	public static void snapModelViewToGrid(MatrixStack target, float shadowIntervalSize, double cameraX, double cameraY, double cameraZ) {
 		if (shadowIntervalSize == 0.0F) return;
@@ -89,11 +81,18 @@ public class ShadowMatrices {
 		offsetY -= halfIntervalSize;
 		offsetZ -= halfIntervalSize;
 
-        target.peek().getModel().translate(offsetX, offsetY, offsetZ);
+		target.translate(offsetX, offsetY, offsetZ);
 	}
 
-	public static void createModelViewMatrix(MatrixStack target, float shadowAngle, float shadowIntervalSize, float sunPathRotation, double cameraX, double cameraY, double cameraZ) {
-		createBaselineModelViewMatrix(target, shadowAngle, sunPathRotation);
+	public static void createModelViewMatrix(MatrixStack target, float shadowAngle, PackShadowDirectives settings,
+			float sunPathRotation, double cameraX, double cameraY, double cameraZ) {
+		createBaselineModelViewMatrix(target, shadowAngle, sunPathRotation, settings.usesCameraRelativePlanes());
+		snapModelViewToGrid(target, settings.getIntervalSize(), cameraX, cameraY, cameraZ);
+	}
+
+	public static void createModelViewMatrix(MatrixStack target, float shadowAngle, float shadowIntervalSize,
+			float sunPathRotation, double cameraX, double cameraY, double cameraZ) {
+		createBaselineModelViewMatrix(target, shadowAngle, sunPathRotation, false);
 		snapModelViewToGrid(target, shadowIntervalSize, cameraX, cameraY, cameraZ);
 	}
 }

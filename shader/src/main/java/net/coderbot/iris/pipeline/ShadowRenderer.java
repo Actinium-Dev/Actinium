@@ -127,7 +127,6 @@ public class ShadowRenderer {
 	private final float renderDistanceMultiplier;
 	private final float entityShadowDistanceMultiplier;
 	private final int resolution;
-	private final float intervalSize;
 	private final PackShadowDirectives shadowDirectives;
 	private final ShadowRenderTargets targets;
 	private final ShadowCullState packCullingState;
@@ -177,7 +176,6 @@ public class ShadowRenderer {
 		this.renderDistanceMultiplier = shadowDirectives.getDistanceRenderMul();
 		this.entityShadowDistanceMultiplier = shadowDirectives.getEntityShadowDistanceMul();
 		this.resolution = shadowDirectives.getResolution();
-		this.intervalSize = shadowDirectives.getIntervalSize();
 		this.shouldRenderTerrain = shadowDirectives.shouldRenderTerrain();
 		this.shouldRenderTranslucent = shadowDirectives.shouldRenderTranslucent();
 		this.shouldRenderEntities = shadowDirectives.shouldRenderEntities();
@@ -229,23 +227,16 @@ public class ShadowRenderer {
 		return shouldRenderTerrain && !packHasVoxelization;
 	}
 
-	public static MatrixStack createShadowModelView(float sunPathRotation, float intervalSize) {
-		final Vector3d entityPos = getShadowCameraAnchor();
-
+	public static MatrixStack createShadowModelView(float sunPathRotation, PackShadowDirectives settings) {
 		final float shadowAngle = Float.isNaN(activeShadowAngle) ? getShadowAngle() : activeShadowAngle;
-
-		final MatrixStack modelView = new MatrixStack();
-		ShadowMatrices.createModelViewMatrix(modelView, shadowAngle, intervalSize, sunPathRotation, entityPos.x, entityPos.y, entityPos.z);
-
-		return modelView;
+		return createShadowModelView(new MatrixStack(), shadowAngle, sunPathRotation, settings);
 	}
 
-	private MatrixStack getShadowModelView(float shadowAngle) {
-		final Vector3d entityPos = getShadowCameraAnchor();
-
-		shadowModelView.reset();
-		ShadowMatrices.createModelViewMatrix(shadowModelView, shadowAngle, this.intervalSize, this.sunPathRotation, entityPos.x, entityPos.y, entityPos.z);
-		return shadowModelView;
+	private static MatrixStack createShadowModelView(MatrixStack target, float shadowAngle, float sunPathRotation,
+			PackShadowDirectives settings) {
+		final Vector3d camera = getShadowCameraAnchor();
+		ShadowMatrices.createModelViewMatrix(target, shadowAngle, settings, sunPathRotation, camera.x, camera.y, camera.z);
+		return target;
 	}
 
 	private static Vector3d getShadowCameraAnchor() {
@@ -300,9 +291,7 @@ public class ShadowRenderer {
 			RenderSystem.texParameteri(glTextureId, GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_MODE, GL30.GL_COMPARE_REF_TO_TEXTURE);
 		}
 
-		// Workaround for issues with old shader packs like Chocapic v4.
-		// They expected the driver to put the depth value in z, but it's supposed to only
-		// be available in r. So we set up the swizzle to fix that.
+		// Chocapic v4 samples depth from the blue channel.
         swizzleBuf.rewind();
         swizzleBuf.put(new int[] { GL11.GL_RED, GL11.GL_RED, GL11.GL_RED, GL11.GL_ONE }).rewind();
 		RenderSystem.texParameteriv(glTextureId, GL11.GL_TEXTURE_2D, ARBTextureSwizzle.GL_TEXTURE_SWIZZLE_RGBA, swizzleBuf);
@@ -1019,7 +1008,8 @@ public class ShadowRenderer {
 			final float currentShadowAngle = getShadowAngle();
 			activeShadowAngle = shadowSearchTracker.angleForFrame(currentShadowAngle,
 					celeritasRenderer != null && celeritasRenderer.isShadowSearchAsync());
-			final MatrixStack modelView = getShadowModelView(activeShadowAngle);
+			shadowModelView.reset();
+			final MatrixStack modelView = createShadowModelView(shadowModelView, activeShadowAngle, sunPathRotation, shadowDirectives);
 			MODELVIEW.set(modelView.peek().getModel());
 
 			PROJECTION.set(ShadowMatrices.createProjection(shadowDirectives, DHCompat::getRenderDistance));
