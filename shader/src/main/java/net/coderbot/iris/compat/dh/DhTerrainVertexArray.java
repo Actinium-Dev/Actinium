@@ -7,19 +7,14 @@ import org.lwjgl.opengl.GL15;
 
 // DH 3.5 still builds offset vertices but its native VAO only handles the 16-byte layout.
 final class DhTerrainVertexArray {
-    private final int vao = GLSMVertexInput.glGenVertexArrays();
+    private final int vao;
     private final boolean hasOffsetData;
     private final int stride;
 
     DhTerrainVertexArray(boolean hasOffsetData) {
         this.hasOffsetData = hasOffsetData;
         stride = hasOffsetData ? 24 : 16;
-        int previous = GLSMVertexInput.getBoundVAO();
-        bind();
-        for (int i = 0; i < (hasOffsetData ? 5 : 3); i++) {
-            GLSMVertexInput.glEnableVertexAttribArray(i);
-        }
-        GLSMVertexInput.glBindVertexArray(previous);
+        vao = DhProgramResources.createVertexArray(hasOffsetData ? 5 : 3);
     }
 
     void bind() {

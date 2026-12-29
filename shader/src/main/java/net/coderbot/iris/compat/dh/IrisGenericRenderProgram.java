@@ -19,7 +19,6 @@ import com.seibel.distanthorizons.api.objects.render.DhApiRenderableBoxGroupShad
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
 import net.coderbot.iris.gl.blending.BufferBlendOverride;
-import net.coderbot.iris.gl.program.ProgramBuilder;
 import net.coderbot.iris.gl.program.ProgramImages;
 import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.program.ProgramUniforms;
@@ -75,22 +74,14 @@ public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgra
     private final int uBlockLight;
     private final int uSkyLight;
 
-    private IrisGenericRenderProgram(String name, boolean isShadowPass, boolean translucent, BlendModeOverride override, BufferBlendOverride[] bufferBlendOverrides, String vertex, String tessControl, String tessEval, String geometry, String fragment, CustomUniforms customUniforms, DeferredWorldRenderingPipeline pipeline, ProgramSource source) {
+    private IrisGenericRenderProgram(int id, ProgramUniforms.Builder uniformBuilder, boolean isShadowPass, boolean translucent,
+                                     BlendModeOverride override, BufferBlendOverride[] bufferBlendOverrides,
+                                     CustomUniforms customUniforms, DeferredWorldRenderingPipeline pipeline, ProgramSource source) {
         shadow = isShadowPass;
-        id = ProgramBuilder.compileGraphics(source.getName(), null, vertex, geometry, tessControl, tessEval, fragment,
-            GLSMPrograms::glShaderSource, program -> {
-                GLSMPrograms.glBindAttribLocation(program, 0, "vPosition");
-                GLSMPrograms.glBindAttribLocation(program, 1, "iris_color");
-                GLSMPrograms.glBindAttribLocation(program, 2, "aScale");
-                GLSMPrograms.glBindAttribLocation(program, 3, "aTranslateChunk");
-                GLSMPrograms.glBindAttribLocation(program, 4, "aTranslateSubChunk");
-                GLSMPrograms.glBindAttribLocation(program, 5, "aMaterial");
-            });
+        this.id = id;
         this.bufferBlendOverrides = bufferBlendOverrides;
-        GLSMPrograms.glUseProgram(id);
 
         blend = override;
-        ProgramUniforms.Builder uniformBuilder = ProgramUniforms.builder(name, id);
         ProgramSamplers.Builder samplerBuilder = ProgramSamplers.builder(id, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
         CommonUniforms.addNonDynamicUniforms(uniformBuilder, source.getParent().getPack().getIdMap(), source.getParent().getPackDirectives(), pipeline.getFrameUpdateNotifier());
         CommonUniforms.addDynamicUniforms(uniformBuilder, FogMode.PER_VERTEX);
@@ -100,15 +91,10 @@ public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgra
         pipeline.addGbufferOrShadowSamplers(samplerBuilder, builder,
             isShadowPass ? pipeline::getFlippedBeforeShadow : () -> translucent ? pipeline.getFlippedAfterTranslucent() : pipeline.getFlippedAfterPrepare(),
             isShadowPass, false, true, false);
-        customUniforms.mapholderToPass(uniformBuilder, this);
         this.uniforms = uniformBuilder.buildUniforms();
         this.customUniforms = customUniforms;
         samplers = samplerBuilder.build();
         images = builder.build();
-
-        this.va = GLSMVertexInput.glGenVertexArrays();
-        GLSMVertexInput.glBindVertexArray(va);
-        GLSMVertexInput.glEnableVertexAttribArray(0);
 
         projectionUniform = tryGetUniformLocation2("iris_ProjectionMatrix");
         projectionInverseUniform = tryGetUniformLocation2("iris_ProjectionMatrixInverse");
@@ -123,6 +109,7 @@ public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgra
         this.instancedShaderProjectionModelViewMatrixUniform = this.tryGetUniformLocation2("uProjectionMvm");
         this.uBlockLight = this.tryGetUniformLocation2("uBlockLight");
         this.uSkyLight = this.tryGetUniformLocation2("uSkyLight");
+        this.va = DhProgramResources.createVertexArray(1);
     }
 
     public static IrisGenericRenderProgram createProgram(String name, boolean isShadowPass, boolean translucent, ProgramSource source, CustomUniforms uniforms, DeferredWorldRenderingPipeline pipeline) {
@@ -143,7 +130,11 @@ public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgra
             }
         });
 
-        return new IrisGenericRenderProgram(name, isShadowPass, translucent, source.getDirectives().getBlendModeOverride().orElse(null), bufferOverrides.toArray(BufferBlendOverride[]::new), vertex, tessControl, tessEval, geometry, fragment, uniforms, pipeline, source);
+        return DhProgramResources.createProgram(source.getName(), name, transformed, uniforms,
+            (id, builder) -> new IrisGenericRenderProgram(id, builder, isShadowPass, translucent,
+                source.getDirectives().getBlendModeOverride().orElse(null),
+                bufferOverrides.toArray(BufferBlendOverride[]::new), uniforms, pipeline, source),
+            "vPosition", "iris_color", "aScale", "aTranslateChunk", "aTranslateSubChunk", "aMaterial");
     }
 
 
@@ -246,6 +237,7 @@ public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgra
     }
 
     public void free() {
+        customUniforms.removePass(this);
         GLSMPrograms.glDeleteProgram(id);
         GLSMVertexInput.glDeleteVertexArrays(va);
     }

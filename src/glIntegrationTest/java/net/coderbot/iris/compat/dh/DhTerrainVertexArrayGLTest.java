@@ -1,9 +1,13 @@
 package net.coderbot.iris.compat.dh;
 
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
+import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import net.coderbot.iris.pipeline.transform.PatchShaderType;
+import net.coderbot.iris.uniforms.custom.CustomUniforms;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
@@ -15,8 +19,13 @@ import org.lwjgl.opengl.GL30;
 
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
+import java.util.ArrayList;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class DhTerrainVertexArrayGLTest extends GLStateManagerIntegrationFixture {
@@ -56,6 +65,47 @@ class DhTerrainVertexArrayGLTest extends GLStateManagerIntegrationFixture {
         installDefaultGlsmConfig();
         GLStateManager.markSplashComplete("DhTerrainVertexArrayGLTest");
         GLStateManager.bindDisplayContext(new Object(), context);
+    }
+
+    @Test
+    void genericVertexArraySetupPreservesTheCallersLayout() {
+        int previous = GLSMVertexInput.getBoundVAO();
+        int caller = GLSMVertexInput.glGenVertexArrays();
+        try {
+            GLSMVertexInput.glBindVertexArray(caller);
+            int generic = DhProgramResources.createVertexArray(1);
+            try {
+                assertEquals(caller, GLSMVertexInput.getBoundVAO());
+                assertEquals(caller, GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING));
+                assertEquals(GL11.GL_FALSE, GL20.glGetVertexAttribi(0, GL20.GL_VERTEX_ATTRIB_ARRAY_ENABLED));
+                GLSMVertexInput.glBindVertexArray(generic);
+                assertEquals(GL11.GL_TRUE, GL20.glGetVertexAttribi(0, GL20.GL_VERTEX_ATTRIB_ARRAY_ENABLED));
+            } finally {
+                GLSMVertexInput.glDeleteVertexArrays(generic);
+            }
+        } finally {
+            GLSMVertexInput.glBindVertexArray(previous);
+            GLSMVertexInput.glDeleteVertexArrays(caller);
+        }
+    }
+
+    @Test
+    void failedInitializationReleasesTheLinkedProgram() {
+        var linked = new ArrayList<Integer>();
+        var failure = new IllegalStateException("uniform setup failed");
+        var uniforms = new CustomUniforms.Builder().build();
+        var stages = Map.of(
+            PatchShaderType.VERTEX, "#version 330 core\nin vec4 vPosition; void main() { gl_Position = vPosition; }",
+            PatchShaderType.FRAGMENT, "#version 330 core\nout vec4 color; void main() { color = vec4(1.0); }");
+        var thrown = assertThrows(IllegalStateException.class, () ->
+            DhProgramResources.createProgram("dh_terrain", "dh_terrain_g", stages, uniforms,
+                (program, builder) -> {
+                    linked.add(program);
+                    uniforms.assignTo(builder);
+                    throw failure;
+                }, "vPosition"));
+        assertSame(failure, thrown);
+        assertFalse(GL20.glIsProgram(linked.getFirst()));
     }
 
     @ParameterizedTest(name = "offset data = {0}")
