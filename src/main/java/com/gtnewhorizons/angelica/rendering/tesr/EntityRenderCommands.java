@@ -12,6 +12,7 @@ import com.gtnewhorizons.angelica.rendering.tesr.RetainedTesrGroups.InstanceRang
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.layer.PassOverride;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
+import net.coderbot.iris.uniforms.GlintMode;
 import net.minecraft.util.ResourceLocation;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
@@ -351,6 +352,7 @@ final class EntityRenderCommands {
         final Matrix4f modelView = new Matrix4f();
         int[] vertices;
         int vertexCount, entity, blockEntity, item;
+        GlintMode glint = GlintMode.NONE;
         float red, green, blue, alpha;
 
         void capture(int[] vertices, int vertexCount) {
@@ -366,6 +368,7 @@ final class EntityRenderCommands {
             entity = state.getCurrentRenderedEntity();
             blockEntity = state.getCurrentRenderedBlockEntity();
             item = state.getCurrentRenderedItem();
+            glint = state.getInlineGlint();
             final Vector4fc color = state.getCurrentEntityColor();
             red = color.x();
             green = color.y();

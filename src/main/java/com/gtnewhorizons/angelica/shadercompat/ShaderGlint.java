@@ -1,12 +1,14 @@
 package com.gtnewhorizons.angelica.shadercompat;
 
+import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.GlintColorHandler;
 import com.gtnewhorizons.angelica.iris.IrisDisplayListState;
-import com.gtnewhorizons.angelica.rendering.tesr.ModelPartBatcher;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityShadowReplay;
+import com.gtnewhorizons.angelica.rendering.tesr.ModelPartBatcher;
 import it.unimi.dsi.fastutil.ints.Int2IntLinkedOpenHashMap;
 import net.coderbot.iris.pipeline.ShadowRenderer;
 import net.irisshaders.iris.api.v0.IrisApi;
@@ -25,12 +27,7 @@ import java.nio.ByteBuffer;
 
 import static org.joml.Math.clamp;
 
-/**
- * Maybe overcomplicated, but it's required to bridge the gap between the modern glint texture and white texture 1.7.10
- * has. Some shaders are able to render the glint just fine as they seem to have some amount of support for older
- * Minecraft, but others like AstraLex do *not* render correctly. It expects the color to be within the texture.
- * This might introduce some oddities that I'm not seeing, but for now this appears to fix the issue.
- */
+/** Shader packs expect the 1.12 glint's vertex tint in the sampled texture. */
 public final class ShaderGlint {
 
     private static final Logger LOGGER = LogManager.getLogger("Actinium/ShaderGlint");
@@ -50,6 +47,7 @@ public final class ShaderGlint {
         colorToSlot.defaultReturnValue(NO_TINT);
     }
     private static final int[] slotTextures = new int[TINT_SLOTS];
+    private static int inlineTexture;
 
     private static final GlintColorHandler COLOR_HANDLER = ShaderGlint::onColorChanged;
 
@@ -63,12 +61,27 @@ public final class ShaderGlint {
 
     private ShaderGlint() {}
 
+    public static boolean canSampleInline() {
+        ensureMaskLoaded();
+        return maskLoaded;
+    }
+
+    /** Keep the inline sampler independent of custom glint colour eviction. */
+    public static int inlineTexture() {
+        if (inlineTexture == 0 && canSampleInline()) {
+            inlineTexture = uploadTinted(128 / 255f, 64 / 255f, 204 / 255f);
+        }
+        return inlineTexture;
+    }
+
+    public static float strength() {
+        return ActiniumRuntime.options().quality.glintStrength / 100f;
+    }
+
     public static void beginGlint() {
         if (ShadowRenderer.ACTIVE) EntityShadowReplay.rejectShadowOnly();
         IrisDisplayListState.recordGlintSpan(true);
 
-        // If a glint span is already active, keep the outer span's saved state and
-        // let the nested render ride on its handler.
         if (depth++ > 0) return;
 
         if (ShadowRenderer.ACTIVE || !IrisApi.getInstance().isShaderPackInUse()) return;
@@ -76,10 +89,7 @@ public final class ShaderGlint {
         swapped = false;
         injecting = false;
 
-        // Save the texture bound before the glint section so endGlint can put it back if we swap
         prevTexture = GLSMTextures.getBoundTextureForServerState(0);
-
-        // Observe vertex-color changes for the rest of the glint section
         GLSMHooks.glintColorHandler = COLOR_HANDLER;
     }
 
@@ -113,6 +123,10 @@ public final class ShaderGlint {
     }
 
     public static void invalidate() {
+        if (inlineTexture != 0) {
+            GLSMTextures.glDeleteTextures(inlineTexture);
+            inlineTexture = 0;
+        }
         for (int i = 0; i < slotTextures.length; i++) {
             if (slotTextures[i] != 0) {
                 GLSMTextures.glDeleteTextures(slotTextures[i]);
@@ -173,16 +187,19 @@ public final class ShaderGlint {
         }
         pixels.flip();
 
-        final int texture = GLSMTextures.glGenTextures();
-        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, texture);
-        // Match the vanilla glint texture
-        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
-        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
-        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_REPEAT);
-        GLSMTextures.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL11.GL_REPEAT);
-        GLSMTextures.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, maskW, maskH, 0,
-            GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
-        return texture;
+        final int texture = RenderSystem.createTexture(GL11.GL_TEXTURE_2D);
+        try {
+            RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+            RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+            RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_REPEAT);
+            RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL11.GL_REPEAT);
+            RenderSystem.textureImage2D(texture, GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, maskW, maskH, 0,
+                GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
+            return texture;
+        } catch (RuntimeException | Error failure) {
+            GLSMTextures.glDeleteTextures(texture);
+            throw failure;
+        }
     }
 
     private static void ensureMaskLoaded() {

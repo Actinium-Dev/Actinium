@@ -81,6 +81,11 @@ public final class RecordingStateRecorder implements CapturedRenderingState.Stat
     }
 
     @Override
+    public void recordInlineGlint(GlintMode mode) {
+        this.events.add("inlineGlint(" + mode + ")");
+    }
+
+    @Override
     public void recordItem(ItemStack item) {
         this.events.add("item(" + item + ")");
     }

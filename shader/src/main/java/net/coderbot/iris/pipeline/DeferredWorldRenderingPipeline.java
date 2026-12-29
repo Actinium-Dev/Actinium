@@ -122,6 +122,7 @@ import net.coderbot.iris.texture.pbr.PBRTextureHolder;
 import net.coderbot.iris.texture.pbr.PBRTextureManager;
 import net.coderbot.iris.texture.pbr.PBRType;
 import net.coderbot.iris.uniforms.CommonUniforms;
+import net.coderbot.iris.uniforms.GlintUniforms;
 import net.coderbot.iris.uniforms.FrameUpdateNotifier;
 import net.coderbot.iris.uniforms.ItemMaterialHelper;
 import net.coderbot.iris.uniforms.WorldTimeUniforms;
@@ -1316,6 +1317,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 	private void wireGbufferProgram(ProgramBuilder builder, InputAvailability availability, boolean shadow) {
 		CommonUniforms.addDynamicUniforms(builder, FogMode.PER_VERTEX);
+		GlintUniforms.addTransform(builder, shadow);
 		this.customUniforms.assignTo(builder);
 
         wireGbufferResources(builder, builder, availability, shadow);
@@ -1786,6 +1788,20 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         return program != null && program.readsCurrentEntityAttribute();
     }
 
+    /** Shadow replay retains the main program's projection while the shadow shader receives a disabled transform. */
+    public boolean usesInlineGlint() {
+        if (!isRenderingWorld || isRenderingFullScreenPass || isPostChain || (!isMainBound && !isRenderingShadow)) return false;
+        RenderCondition condition = conditions.select(getPhase(), false);
+        return switch (condition) {
+            case ENTITIES, ENTITIES_TRANSLUCENT, BLOCK_ENTITIES, BLOCK_ENTITIES_TRANSLUCENT, HAND_OPAQUE, HAND_TRANSLUCENT -> {
+                Pass pass = table.match(condition, InputAvailability.of(true, true));
+                Program program = pass == null ? null : pass.getProgram();
+                yield program != null && program.readsInlineGlint();
+            }
+            default -> false;
+        };
+    }
+
     public boolean supportsInstancing(Instancing kind) {
         return supportsInstancing[kind.ordinal()];
     }
@@ -1923,6 +1939,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         }
 
         IrisSamplers.addLevelSamplers(customTextureSamplerInterceptor, this, whitePixel, availability);
+        GlintUniforms.addSampler(customTextureSamplerInterceptor, shadow, whitePixel::getGlTextureId);
 
         IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
         IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());

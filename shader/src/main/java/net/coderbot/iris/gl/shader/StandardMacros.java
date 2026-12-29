@@ -131,6 +131,7 @@ public class StandardMacros {
 		define(standardDefines, "MAX_COLOR_BUFFERS", String.valueOf(IrisLimits.MAX_COLOR_BUFFERS));
 		define(standardDefines, "IRIS_TAG_SUPPORT", "2");
 		define(standardDefines, "IRIS_PARTICLE_PROPERTIES_SUPPORT");
+		define(standardDefines, "IRIS_INLINE_GLINT");
 
 		if (DHCompat.hasRenderingEnabled()) {
 			define(standardDefines, "DISTANT_HORIZONS");

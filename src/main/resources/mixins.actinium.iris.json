@@ -46,6 +46,7 @@
     "features.iris.RenderLivingBaseIrisMixin",
     "features.iris.RenderLivingNameMixin",
     "features.iris.RenderManagerIrisMixin",
+    "features.iris.ShieldGlintIrisMixin",
     "features.iris.TextureManagerIrisMixin",
     "features.iris.TextureUtilIrisMixin",
     "features.iris.TexturedQuadAccessor",

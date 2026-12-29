@@ -242,9 +242,13 @@ public class GLStateManager {
      * boundaries; the streaming drawer turns the recorded runs into one attribute value per vertex.
      */
     public static void setEntityIds(int entity, int blockEntity, int item) {
+        setEntityInputs(InstancedAttribs.packEntityInfo(entity, blockEntity, item));
+    }
+
+    /** Preserves the optional fourth component for streaming vertices and constant attributes. */
+    public static void setEntityInputs(long ids) {
         if (!isMainThread()) return;
         final GLContextState glCtx = ctx();
-        final long ids = InstancedAttribs.packEntityInfo(entity, blockEntity, item);
         if (ids == glCtx.entityIds) return;
         glCtx.invalidateModelDrawInputs();
         TessellatorEntityIds.onIdsChanged(glCtx.entityIds, ids);
@@ -263,7 +267,7 @@ public class GLStateManager {
         final long ids = glCtx.entityIds;
         RENDER_BACKEND.vertexAttrib4f(ImmediateExtendedAttribHandler.LOC_ENTITY_IDS,
             InstancedAttribs.normalizedId(ids, 0), InstancedAttribs.normalizedId(ids, 16),
-            InstancedAttribs.normalizedId(ids, 32), 0.0f);
+            InstancedAttribs.normalizedId(ids, 32), InstancedAttribs.normalizedId(ids, 48));
         glCtx.dirtyEntityIdsAttrib = false;
     }
 

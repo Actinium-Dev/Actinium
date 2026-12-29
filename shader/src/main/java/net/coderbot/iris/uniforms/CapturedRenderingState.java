@@ -1,10 +1,12 @@
 package net.coderbot.iris.uniforms;
 
+import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.Object2IntFunction;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import lombok.Getter;
 import lombok.Setter;
@@ -122,6 +124,9 @@ public class CapturedRenderingState {
 		 */
 		void recordItemId(int itemId);
 
+		/** Records the projection selected for the item or equipment base draw. */
+		void recordInlineGlint(GlintMode mode);
+
 		/**
 		 * Records the item stack being rendered. The recorded command has to store a copy of the
 		 * stack ({@code item.copy()}, or null for an empty hand); the instance is mutated after the
@@ -183,6 +188,8 @@ public class CapturedRenderingState {
 
 	@Getter
 	private int currentRenderedItem = -1;
+	@Getter
+	private GlintMode inlineGlint = GlintMode.NONE;
 	private final MultiListenerNotifier itemIdListener = new MultiListenerNotifier();
 	private Runnable entityIdsListener = null;
 
@@ -202,6 +209,7 @@ public class CapturedRenderingState {
     private final MultiListenerNotifier entityColorListener = new MultiListenerNotifier();
 
 	private final IntArrayList itemStack = new IntArrayList();
+	private final ObjectArrayList<GlintMode> glintStack = new ObjectArrayList<>();
 	private final IntArrayList entityStack = new IntArrayList();
 	private final FloatArrayList entityColorStack = new FloatArrayList();
 
@@ -319,6 +327,7 @@ public class CapturedRenderingState {
 		}
 		entityStack.push(currentRenderedEntity);
 		itemStack.push(currentRenderedItem);
+		glintStack.push(inlineGlint);
 	}
 
 	public void popCurrentEntityAndItem() {
@@ -327,6 +336,7 @@ public class CapturedRenderingState {
 			recorder.recordEntityScope(false);
 		}
 		applyCurrentEntityAndItem(entityStack.popInt(), itemStack.popInt());
+		applyInlineGlint(glintStack.pop());
 	}
 
 	private void applyCurrentEntityAndItem(int entity, int item) {
@@ -478,6 +488,23 @@ public class CapturedRenderingState {
 		this.currentRenderedItem = item;
 
 		this.itemIdListener.run();
+		notifyEntityIdsChanged();
+	}
+
+	public long entityInfo(int item) {
+		return InstancedAttribs.packEntityInfo(currentRenderedEntity, currentRenderedBlockEntity, item)
+			| ((long) inlineGlint.ordinal() << 48);
+	}
+
+	public void setInlineGlint(GlintMode mode) {
+		if (stateRecorder != null) stateRecorder.recordInlineGlint(mode);
+		applyInlineGlint(mode);
+	}
+
+	private void applyInlineGlint(GlintMode mode) {
+		if (inlineGlint == mode) return;
+		ModelDrawInputs.invalidateCurrent();
+		inlineGlint = mode;
 		notifyEntityIdsChanged();
 	}
 

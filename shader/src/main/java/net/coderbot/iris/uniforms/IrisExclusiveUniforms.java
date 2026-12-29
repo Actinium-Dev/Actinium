@@ -57,7 +57,7 @@ public class IrisExclusiveUniforms {
 		addWaterUniforms(uniforms, () -> Minecraft.getMinecraft().player);
 
 		addDisplayUniforms(uniforms);
-		uniforms.uniform1f(UniformUpdateFrequency.ONCE, "glintAlpha", () -> 1.0f);
+        GlintUniforms.addStrength(uniforms);
 		uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "heavyFog", IrisExclusiveUniforms::isHeavyFog);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "thunderStrength", IrisExclusiveUniforms::getThunderStrength);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "cloudTime", IrisExclusiveUniforms::getCloudTime);

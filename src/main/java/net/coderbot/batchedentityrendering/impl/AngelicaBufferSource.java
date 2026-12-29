@@ -21,6 +21,7 @@ import net.coderbot.iris.layer.GbufferPrograms;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
+import net.coderbot.iris.uniforms.GlintMode;
 import org.joml.Vector4fc;
 import org.lwjgl.opengl.GL13;
 
@@ -307,6 +308,7 @@ public class AngelicaBufferSource implements Groupable {
             int currentEntity = Integer.MIN_VALUE;
             int currentBlock = Integer.MIN_VALUE;
             int currentItem = Integer.MIN_VALUE;
+            GlintMode currentGlint = GlintMode.NONE;
             int currentColor = 0;
             boolean colorSet = false;
             final var segmentsSize = segments.size();
@@ -321,11 +323,12 @@ public class AngelicaBufferSource implements Groupable {
                     inputsChanged = true;
                 }
                 if (segment.getEntityId() != currentEntity || segment.getRenderedBlockEntityId() != currentBlock
-                    || segment.getItemId() != currentItem) {
+                    || segment.getItemId() != currentItem || segment.getGlint() != currentGlint) {
                     currentEntity = segment.getEntityId();
                     currentBlock = segment.getRenderedBlockEntityId();
                     currentItem = segment.getItemId();
-                    applyIdsAndRebind(currentEntity, currentBlock, currentItem);
+                    currentGlint = segment.getGlint();
+                    applyIdsAndRebind(currentEntity, currentBlock, currentItem, currentGlint);
                     inputsChanged = true;
                 }
                 final SegmentedBufferBuilder.LayerBuffer owner = segment.getOwner();
@@ -453,9 +456,10 @@ public class AngelicaBufferSource implements Groupable {
         }
     }
 
-    public void applyIdsAndRebind(int entityId, int blockEntityId, int itemId) {
+    public void applyIdsAndRebind(int entityId, int blockEntityId, int itemId, GlintMode glint) {
         saveIrisState();
         CapturedRenderingState.INSTANCE.setCurrentEntityAndItem(entityId, itemId);
+        CapturedRenderingState.INSTANCE.setInlineGlint(glint);
         CapturedRenderingState.INSTANCE.setCurrentBlockEntity(blockEntityId);
         rebindPass();
     }

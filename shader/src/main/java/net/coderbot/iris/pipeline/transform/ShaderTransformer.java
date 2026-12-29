@@ -245,6 +245,7 @@ public class ShaderTransformer {
         final var parsedShader = ShaderParser.parseShader(input);
         final var transformer = new Transformer(parsedShader.full());
 
+        if (GlintTransformer.mentionsGlint(input)) GlintTransformer.transform(transformer, PatchShaderType.COMPUTE, null);
         doTransform(transformer, patchType, parameters, versionInt);
 
         final EnumMap<PatchShaderType, Transformer> computeTypes = new EnumMap<>(PatchShaderType.class);
@@ -293,6 +294,7 @@ public class ShaderTransformer {
 
         final Stopwatch watch = Stopwatch.createStarted();
 
+        GlintTransformer glint = GlintTransformer.forProgram(inputs, parameters);
         for (PatchShaderType type : PatchShaderType.VALUES) {
             parameters.type = type.glShaderType;
             if (inputs.get(type) == null) {
@@ -358,7 +360,11 @@ public class ShaderTransformer {
             final var parsedShader = ShaderParser.parseShader(input);
             final var transformer = new Transformer(parsedShader.full());
 
+            boolean patchGlint = glint != null || GlintTransformer.mentionsGlint(input);
+            if (patchGlint && type != PatchShaderType.GEOMETRY) GlintTransformer.transform(transformer, type, glint);
             doTransform(transformer, patchType, parameters, versionInt);
+            // Insert EmitVertex forwarding after dead function removal, which only indexes the original calls.
+            if (patchGlint && type == PatchShaderType.GEOMETRY) GlintTransformer.transform(transformer, type, glint);
 
             final var extensions = versionPattern.matcher(GlslTransformUtils.getFormattedShader(parsedShader.pre(), "")).replaceFirst("").trim();
 

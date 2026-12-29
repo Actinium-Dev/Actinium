@@ -1,6 +1,7 @@
 package com.dhj.actinium.mixin.features.tesr;
 
 import com.dhj.actinium.render.ArmorGlintBatching;
+import com.dhj.actinium.render.iris.InlineGlintRendering;
 import com.dhj.actinium.resourcepack.item.ItemPackRendering;
 import com.gtnewhorizons.angelica.rendering.GlintClock;
 import com.gtnewhorizons.angelica.rendering.tesr.GlintCapture;
@@ -9,6 +10,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalBooleanRef;
 import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import net.minecraft.client.model.ModelBase;
 import net.minecraft.client.renderer.entity.RenderLivingBase;
@@ -32,10 +34,12 @@ public abstract class MixinLayerArmorBaseGlint {
     private void actinium$captureArmorBase(ModelBase model, Entity entity, float swing, float amount, float age,
                                            float yaw, float pitch, float scale, Operation<Void> original,
                                            @Local(name = "itemstack") ItemStack stack,
-                                           @Share("armorBase") LocalRef<ArmorGlintBatching> base) {
-        base.set(ArmorGlintBatching.captureBase(model, entity, stack,
-            skipRenderGlint || ItemPackRendering.overridesEquipmentGlint(stack),
-            () -> original.call(model, entity, swing, amount, age, yaw, pitch, scale)));
+                                           @Share("armorBase") LocalRef<ArmorGlintBatching> base,
+                                           @Share("inlineGlint") LocalBooleanRef inline) {
+        boolean skip = skipRenderGlint || ItemPackRendering.overridesEquipmentGlint(stack);
+        Runnable draw = () -> original.call(model, entity, swing, amount, age, yaw, pitch, scale);
+        inline.set(InlineGlintRendering.drawArmor(stack, skip, draw));
+        if (!inline.get()) base.set(ArmorGlintBatching.captureBase(model, entity, stack, skip, draw));
     }
 
     @WrapOperation(method = "renderArmorLayer", at = @At(value = "INVOKE",
@@ -44,7 +48,9 @@ public abstract class MixinLayerArmorBaseGlint {
                                           float swing, float amount, float partialTicks, float age, float yaw, float pitch,
                                           float scale, Operation<Void> original,
                                           @Local(name = "itemstack") ItemStack stack,
-                                          @Share("armorBase") LocalRef<ArmorGlintBatching> base) {
+                                          @Share("armorBase") LocalRef<ArmorGlintBatching> base,
+                                          @Share("inlineGlint") LocalBooleanRef inline) {
+        if (inline.get()) return;
         ArmorGlintBatching.renderGlint(stack, base.get(), model, entity, ENCHANTED_ITEM_GLINT_RES,
             () -> original.call(renderer, entity, model, swing, amount, partialTicks, age, yaw, pitch, scale),
             () -> model.render(entity, swing, amount, age, yaw, pitch, scale));

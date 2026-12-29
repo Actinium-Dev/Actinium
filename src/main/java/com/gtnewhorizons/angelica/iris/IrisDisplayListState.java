@@ -14,6 +14,7 @@ import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.coderbot.iris.shaderpack.materialmap.NamespacedId;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.coderbot.iris.uniforms.EntityIdHelper;
+import net.coderbot.iris.uniforms.GlintMode;
 import net.coderbot.iris.uniforms.ItemIdManager;
 import net.minecraft.block.Block;
 import net.minecraft.entity.Entity;
@@ -78,6 +79,10 @@ public final class IrisDisplayListState {
 
     public static void recordGlintSpan(boolean begin) {
         if (DisplayListManager.isRecording()) record(new GlintSpanCmd(begin));
+    }
+
+    public static void recordInlineGlint(GlintMode mode) {
+        if (DisplayListManager.isRecording()) DisplayListManager.recordStateCommandIfChanged(new InlineGlintCmd(mode));
     }
 
     /** Keep nested items on the entity pass, including its depth and TAA behavior. */
@@ -261,6 +266,13 @@ public final class IrisDisplayListState {
             } else {
                 GbufferPrograms.teardownSpecialRenderCondition();
             }
+        }
+    }
+
+    private record InlineGlintCmd(GlintMode mode) implements DisplayListCommand {
+        @Override
+        public void execute() {
+            CapturedRenderingState.INSTANCE.setInlineGlint(mode);
         }
     }
 
