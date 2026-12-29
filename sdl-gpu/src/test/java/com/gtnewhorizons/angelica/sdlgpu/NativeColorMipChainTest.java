@@ -14,6 +14,7 @@ import java.nio.ByteBuffer;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
 
 class NativeColorMipChainTest extends MipSamplingFixture {
     static Stream<Arguments> chains() {
@@ -22,6 +23,7 @@ class NativeColorMipChainTest extends MipSamplingFixture {
             Arguments.of(GL11.GL_TEXTURE_2D, 64, 16, 1),
             Arguments.of(GL11.GL_TEXTURE_2D, 16, 64, 1),
             Arguments.of(GL30.GL_TEXTURE_2D_ARRAY, 64, 16, 3),
+            Arguments.of(GL12.GL_TEXTURE_3D, 8, 8, 1),
             Arguments.of(GL12.GL_TEXTURE_3D, 64, 16, 4),
             Arguments.of(GL12.GL_TEXTURE_3D, 4, 4, 16));
     }
@@ -63,6 +65,28 @@ class NativeColorMipChainTest extends MipSamplingFixture {
         var base = BufferUtils.createByteBuffer(8 * 3 * Integer.BYTES);
         backend.getTextureImage(id, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, base);
         assertEquals(pixels(8, 1, 4, 5, 6), base);
+    }
+
+    @Test
+    void interiorVolumeMipsUseValidDepthSlicesAndPreserveLevelsOutsideTheRange() {
+        int target = GL12.GL_TEXTURE_3D;
+        int volume = texture(target);
+        backend.texStorage3D(target, 4, GL11.GL_RGBA8, 8, 8, 8);
+        backend.texSubImage3D(target, 0, 0, 0, 0, 8, 8, 8, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE,
+            pixels(8, 8, 3, 3, 3, 3, 3, 3, 3, 3));
+        backend.texSubImage3D(target, 1, 0, 0, 0, 4, 4, 4, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels(4, 4, 4, 4, 5, 5));
+        backend.texSubImage3D(target, 3, 0, 0, 0, 1, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels(1, 1, 6));
+        backend.texParameteri(target, GL12.GL_TEXTURE_BASE_LEVEL, 1);
+        backend.texParameteri(target, GL12.GL_TEXTURE_MAX_LEVEL, 2);
+        backend.generateMipmap(target);
+        assertSlices(volume, 0, 8, 3, 3, 3, 3, 3, 3, 3, 3);
+        assertSlices(volume, 1, 4, 4, 4, 5, 5);
+        assertSlices(volume, 2, 2, 4, 5);
+        assertSlices(volume, 3, 1, 6);
+        if (SDLGPUGate.device().isVulkan()) {
+            // SDL creates out-of-range attachment views even when a driver accepts the texture.
+            assertEquals(0, backend.getResourceManager().getTextureMeta(volume).usage() & SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+        }
     }
 
     @Test

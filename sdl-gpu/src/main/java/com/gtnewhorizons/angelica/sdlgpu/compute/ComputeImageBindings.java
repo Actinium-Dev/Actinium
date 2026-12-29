@@ -76,7 +76,7 @@ final class ComputeImageBindings {
             final View view = writers[i];
             if (view == null) continue;
             final var meta = resources.getTextureMeta(view.texture);
-            copyWriter[i] = resources.needsVolumeViews(meta);
+            copyWriter[i] = resources.needsVolumeWriteCopy(meta);
             int flags = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
             if ((prog.computeImageAccess.access(i) & ComputeImageAccess.READ) != 0
                 && (meta.usage() & SDL_GPU_TEXTUREUSAGE_SAMPLER) == 0) {

@@ -374,20 +374,30 @@ public final class ResourceManager {
         return sb.toString();
     }
 
-    // SDL 3.4 D3D12 creates each RTV and UAV using the base depth, exceeding the smaller volume mips.
-    private boolean needsVolumeViews(int target, int depth, int levels) {
-        return target == GL12.GL_TEXTURE_3D && depth > 1 && levels > 1 && "direct3d12".equals(device.getDriverName());
+    // SDL 3.4 uses the base depth for every color attachment view. D3D12 does this for UAVs too.
+    private int splitVolumeUsage(int target, int depth, int levels) {
+        if (target != GL12.GL_TEXTURE_3D || depth <= 1 || levels <= 1) return 0;
+        if (device.isVulkan()) return SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+        if ("direct3d12".equals(device.getDriverName())) {
+            return SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE
+                | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE;
+        }
+        return 0;
     }
 
-    public boolean needsVolumeViews(TextureMeta meta) {
-        return needsVolumeViews(meta.glTarget, meta.depth, meta.levels);
+    private int splitVolumeUsage(TextureMeta meta) {
+        return splitVolumeUsage(meta.glTarget, meta.depth, meta.levels);
+    }
+
+    public boolean needsVolumeWriteCopy(TextureMeta meta) {
+        return (splitVolumeUsage(meta) & SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE) != 0;
     }
 
     private long createTextureCore(int glId, int glTarget, int sdlFormat, int glFormat, int width, int height, int depth, int levels, int usage) {
         if (getTextureHandle(glId) != 0) beforeTextureReplaced();
-        if (needsVolumeViews(glTarget, depth, levels)) {
-            usage &= ~(SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE
-                | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE);
+        final int split = splitVolumeUsage(glTarget, depth, levels);
+        if (split != 0) {
+            usage &= ~split;
             if (usage == 0) usage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;
         }
         usage = reconcileUsageAndWarn(glId, usage);
@@ -739,10 +749,11 @@ public final class ResourceManager {
 
     public long ensureTextureUsage(int glId, int requiredUsage) {
         final TextureMeta current = getTextureMeta(glId);
-        if (current != null && needsVolumeViews(current)) {
-            if ((requiredUsage & SDL_GPU_TEXTUREUSAGE_COLOR_TARGET) != 0)
-                throw new UnsupportedOperationException("SDL D3D12 cannot attach a mipmapped 3D texture as a color target");
-            requiredUsage &= ~(SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE);
+        if (current != null) {
+            final int split = splitVolumeUsage(current);
+            if ((requiredUsage & split & SDL_GPU_TEXTUREUSAGE_COLOR_TARGET) != 0)
+                throw new UnsupportedOperationException("SDL " + device.getDriverName() + " cannot attach a mipmapped 3D texture as a color target");
+            requiredUsage &= ~split;
         }
         if (current != null && (current.usage & requiredUsage) != requiredUsage) beforeTextureReplaced();
         final TextureMeta meta;
@@ -883,9 +894,9 @@ public final class ResourceManager {
         final int usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
         // SDL D3D12 shifts the framebuffer size without clamping a short edge to one texel.
         final int shortEdge = Math.min(meta.width, TextureTransfers.mipHeight(meta, 0));
-        final boolean split = needsVolumeViews(meta) || (shortEdge >> last) == 0 && "direct3d12".equals(device.getDriverName());
+        final boolean split = splitVolumeUsage(meta) != 0 || (shortEdge >> last) == 0 && "direct3d12".equals(device.getDriverName());
         if (!split && base == 0 && last == meta.levels - 1 && (meta.usage & usage) == usage) {
-            generateColorMipChain(texture, meta.glTarget, meta.width, TextureTransfers.mipHeight(meta, 0),
+            generateColorMipChain(texture, meta.width, TextureTransfers.mipHeight(meta, 0),
                 TextureTransfers.mipDepth(meta, 0), meta.levels);
             return true;
         }
@@ -900,7 +911,7 @@ public final class ResourceManager {
         final int levels = last - base + 1;
         if (split) {
             final int firstScratch = (meta.usage & usage) == usage ? PixelOps.defaultMipLevels(shortEdge, 1) : 1;
-            generateD3D12Mips(texture, meta, base, levels, usage, firstScratch);
+            generateSplitMips(texture, meta, base, levels, usage, firstScratch);
             return true;
         }
         final boolean array1D = meta.glTarget == GL30.GL_TEXTURE_1D_ARRAY;
@@ -909,7 +920,7 @@ public final class ResourceManager {
             copyMipRange(frameManager.ensureCopyPass(), texture, base, scratch, 0, meta.glTarget,
                 width, array1D ? layers : height, layers, 1);
             frameManager.endCopyPassIfActive();
-            generateColorMipChain(scratch, meta.glTarget, width, height, layers, levels);
+            generateColorMipChain(scratch, width, height, layers, levels);
             copyMipRange(frameManager.ensureCopyPass(), scratch, 1, texture, base + 1, meta.glTarget,
                 Math.max(1, width / 2), array1D ? layers : Math.max(1, height / 2),
                 meta.glTarget == GL12.GL_TEXTURE_3D ? Math.max(1, layers / 2) : layers, levels - 1);
@@ -920,9 +931,10 @@ public final class ResourceManager {
         return true;
     }
 
-    private void generateD3D12Mips(long texture, TextureMeta meta, int base, int levels, int usage, int firstScratch) {
+    private void generateSplitMips(long texture, TextureMeta meta, int base, int levels, int usage, int firstScratch) {
         final int type = mapTextureType(meta.glTarget);
         final boolean volume = meta.glTarget == GL12.GL_TEXTURE_3D;
+        final boolean vulkan = device.isVulkan();
         final boolean array1D = meta.glTarget == GL30.GL_TEXTURE_1D_ARRAY;
         final long[] images = new long[levels];
         try (var stack = stackPush()) {
@@ -948,8 +960,8 @@ public final class ResourceManager {
                 final var dst = blit.destination().texture(images[i]).w(width).h(height);
                 dst.mip_level(images[i] == texture ? base + i : 0);
                 for (int z = 0; z < depth; z++) {
-                    // SDL divides the source plane by the full texture depth without adding a texel-center offset.
-                    src.layer_or_depth_plane(volume ? (2 * z + 1) * srcDepth / (2 * depth) : z);
+                    // Vulkan addresses an exact slice. SDL's D3D12 blit shader divides the plane by the base depth.
+                    src.layer_or_depth_plane(!volume ? z : vulkan ? 2 * z : (2 * z + 1) * srcDepth / (2 * depth));
                     dst.layer_or_depth_plane(z);
                     frameManager.noteBlit();
                     SDL_BlitGPUTexture(frameManager.getCommandBuffer(), blit);
@@ -966,14 +978,13 @@ public final class ResourceManager {
         }
     }
 
-    private void generateColorMipChain(long texture, int target, int width, int height, int depth, int levels) {
-        final boolean volume = target == GL12.GL_TEXTURE_3D;
+    private void generateColorMipChain(long texture, int width, int height, int layers, int levels) {
         final long cb = frameManager.getCommandBuffer();
-        if (!device.mipBlitChain() || !volume && width == height) {
+        if (!device.mipBlitChain() || width == height) {
             SDL_GenerateMipmapsForGPUTexture(cb, texture);
             return;
         }
-        // SDL Vulkan can truncate rectangular chains and use the wrong depth for volume mips.
+        // SDL Vulkan shifts rectangular mip sizes without clamping the short edge to one texel.
         try (var stack = stackPush()) {
             final var blit = SDL_GPUBlitInfo.calloc(stack).filter(SDL_GPU_FILTER_LINEAR);
             final var src = blit.source().texture(texture);
@@ -981,9 +992,8 @@ public final class ResourceManager {
             for (int level = 1; level < levels; level++) {
                 src.mip_level(level - 1).w(PixelOps.mipLevelSize(width, level - 1)).h(PixelOps.mipLevelSize(height, level - 1));
                 dst.mip_level(level).w(PixelOps.mipLevelSize(width, level)).h(PixelOps.mipLevelSize(height, level));
-                final int slices = volume ? PixelOps.mipLevelSize(depth, level) : depth;
-                for (int slice = 0; slice < slices; slice++) {
-                    src.layer_or_depth_plane(volume ? 2 * slice : slice);
+                for (int slice = 0; slice < layers; slice++) {
+                    src.layer_or_depth_plane(slice);
                     dst.layer_or_depth_plane(slice);
                     frameManager.noteBlit();
                     SDL_BlitGPUTexture(cb, blit);
