@@ -25,6 +25,8 @@ import net.minecraft.client.renderer.texture.AbstractTexture;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
@@ -152,6 +154,37 @@ class ShadowSamplerGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
             }
             """);
         assertArrayEquals(new float[]{0.25f, 0.75f, 0.625f, 1f}, color, 0.005f);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"shadowtex1", "shadowtex1HW", "watershadow"})
+    void secondaryShadowDepthIsCopiedOnlyForLinkedDepthReaders(String reader) {
+        setup("const bool shadowHardwareFiltering1 = true;\n");
+        var custom = new TextureWrapper(targets.get(0)::getMainTexture, TextureType.TEXTURE_2D);
+        uploadColor(targets.get(0).getMainTexture(), 1, 1);
+        assertArrayEquals(new float[]{1, 0, 0, 1}, draw(true, null, """
+            uniform sampler2D shadowtex1;
+            void main() { result = texture(shadowtex1, vec2(0.25)); }
+            """, Object2ObjectMaps.singleton("shadowtex1", custom), null), 0.005f);
+        targets.capturePreTranslucentDepth();
+        String sample = switch (reader) {
+            case "shadowtex1HW" -> """
+                uniform sampler2DShadow shadowtex1HW;
+                void main() { result = vec4(texture(shadowtex1HW, vec3(0.25, 0.25, 0.5))); }
+                """;
+            case "watershadow" -> """
+                uniform sampler2D watershadow, shadow;
+                void main() { result = vec4(texture(shadow, vec2(0.25)).r, texture(watershadow, vec2(0.75)).r, 0, 1); }
+                """;
+            default -> """
+                uniform sampler2D shadowtex1;
+                void main() { result = texture(shadowtex1, vec2(0.25)); }
+                """;
+        };
+        boolean compare = reader.equals("shadowtex1HW");
+        assertEquals(compare ? 1f : 0.625f, draw(true, null, sample)[0], 0.005f);
+        targets.capturePreTranslucentDepth();
+        assertEquals(compare ? 0f : 0.25f, draw(true, null, sample)[0], 0.005f);
     }
 
     @Test

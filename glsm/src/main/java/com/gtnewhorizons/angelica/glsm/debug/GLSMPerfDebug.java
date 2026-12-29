@@ -157,7 +157,9 @@ public final class GLSMPerfDebug {
         DEPTHTEX1_COPY("iris.depthtex1.copied"),
         DEPTHTEX1_SKIPPED("iris.depthtex1.skipped"),
         DEPTHTEX2_COPY("iris.depthtex2.copied"),
-        DEPTHTEX2_SKIPPED("iris.depthtex2.skipped");
+        DEPTHTEX2_SKIPPED("iris.depthtex2.skipped"),
+        SHADOWTEX1_COPY("iris.shadowtex1.copied"),
+        SHADOWTEX1_SKIPPED("iris.shadowtex1.skipped");
 
         /**
          * Shared declaration-order values; callers must not modify this array.

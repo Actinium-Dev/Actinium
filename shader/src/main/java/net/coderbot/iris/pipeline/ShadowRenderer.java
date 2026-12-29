@@ -544,7 +544,7 @@ public class ShadowRenderer {
 	private void copyPreTranslucentDepth() {
 		profiler.endStartSection("translucent depth copy");
 
-		targets.copyPreTranslucentDepth();
+		targets.capturePreTranslucentDepth();
 	}
 
 	static boolean rendersInEitherPass(Entity entity) {

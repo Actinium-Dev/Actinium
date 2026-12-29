@@ -119,8 +119,11 @@ public class IrisSamplers {
 		boolean water = samplers.hasSampler("watershadow");
 		boolean used = addShadowDepth(samplers, comparisons, targets.getDepthTexture()::getTextureId,
 			targets.getDepthSamplingSettings(0), separateHardwareSamplers, "shadowtex0", water ? "watershadow" : "shadow");
-		used |= addShadowDepth(samplers, comparisons, targets.getDepthTextureNoTranslucents()::getTextureId,
-			targets.getDepthSamplingSettings(1), separateHardwareSamplers, "shadowtex1", water ? "shadow" : null);
+		if (addShadowDepth(samplers, comparisons, targets.getDepthTextureNoTranslucents()::getTextureId,
+			targets.getDepthSamplingSettings(1), separateHardwareSamplers, "shadowtex1", water ? "shadow" : null)) {
+			targets.requirePreTranslucentDepth();
+			used = true;
+		}
 
 		for (int i = 0; i < targets.getRenderTargetCount(); i++) {
 			final int index = i;
@@ -175,7 +178,10 @@ public class IrisSamplers {
 		if (samplers instanceof ProgramSamplers.CustomTextureSamplerInterceptor custom && custom.hasOverride(names)) {
 			// Pack overrides are color textures with their own filtering and wrap modes.
 			if (comparison) throw new IllegalArgumentException("Comparison sampler requires a depth texture: " + names[0]);
-		} else if (RenderSystem.supportsSamplerObjects()) {
+			samplers.addDynamicSampler(texture, names);
+			return false;
+		}
+		if (RenderSystem.supportsSamplerObjects()) {
 			sampler = (comparison ? comparisonFilters : depthFilters).select(settings, forceNearest);
 		}
 		return samplers.addDynamicSampler(TextureType.TEXTURE_2D, texture, sampler, names);

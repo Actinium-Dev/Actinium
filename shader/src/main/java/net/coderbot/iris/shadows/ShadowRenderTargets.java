@@ -46,6 +46,7 @@ public class ShadowRenderTargets {
 	private boolean clearPassesDirty;
 	private boolean fullClearRequired = true;
 	private boolean translucentDepthDirty;
+	private boolean needsPreTranslucentDepth;
 	private final InternalTextureFormat[] formats;
 	private final IntList buffersToBeCleared;
 
@@ -193,6 +194,19 @@ public class ShadowRenderTargets {
 
 	public GlFramebuffer getDepthSourceFb() {
 		return depthSourceFb;
+	}
+
+	public void requirePreTranslucentDepth() {
+		needsPreTranslucentDepth = true;
+	}
+
+	public void capturePreTranslucentDepth() {
+		if (needsPreTranslucentDepth) {
+			copyPreTranslucentDepth();
+			GLSMPerfDebug.count(GLSMPerfDebug.Source.SHADOWTEX1_COPY);
+		} else {
+			GLSMPerfDebug.count(GLSMPerfDebug.Source.SHADOWTEX1_SKIPPED);
+		}
 	}
 
 	public void copyPreTranslucentDepth() {
