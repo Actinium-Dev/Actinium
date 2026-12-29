@@ -13,6 +13,7 @@ import net.minecraft.world.DimensionType;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.effect.EntityLightningBolt;
 import net.minecraft.entity.item.EntityBoat;
+import net.minecraft.util.EnumHandSide;
 import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
@@ -29,6 +30,8 @@ import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
 public class IrisExclusiveUniforms {
+	// EntityLivingBase restores this amount when the player leaves water in 1.12.2.
+	private static final float MAX_AIR = 300.0F;
 	private static final Vector3d relativeEyePositionCache = new Vector3d();
 	private static final Vector4f lightningBoltPositionCache = new Vector4f();
 	private static final Vector4f ZERO_VECTOR_4f = new Vector4f(0, 0, 0, 0);
@@ -54,11 +57,9 @@ public class IrisExclusiveUniforms {
 		uniforms.uniform1f(UniformUpdateFrequency.PER_TICK, "maxPlayerHealth", IrisExclusiveUniforms::getMaxHealth);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_TICK, "currentPlayerHunger", IrisExclusiveUniforms::getCurrentHunger);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_TICK, "maxPlayerHunger", () -> 20);
-		uniforms.uniform1f(UniformUpdateFrequency.PER_TICK, "currentPlayerAir", IrisExclusiveUniforms::getCurrentAir);
-		uniforms.uniform1f(UniformUpdateFrequency.PER_TICK, "maxPlayerAir", IrisExclusiveUniforms::getMaxAir);
+		addPlayerUniforms(uniforms, Minecraft.getMinecraft());
 		uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "firstPersonCamera", IrisExclusiveUniforms::isFirstPersonCamera);
 		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "isSpectator", IrisExclusiveUniforms::isSpectator);
-		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "isRightHanded", () -> true);
 		uniforms.uniform3d(UniformUpdateFrequency.PER_FRAME, "eyePosition", IrisExclusiveUniforms::getEyePosition);
 		uniforms.uniform3d(UniformUpdateFrequency.PER_FRAME, "relativeEyePosition", IrisExclusiveUniforms::getRelativeEyePosition);
 		uniforms.uniform4f(UniformUpdateFrequency.PER_TICK, "lightningBoltPosition", IrisExclusiveUniforms::getLightningBoltPosition);
@@ -184,20 +185,17 @@ public class IrisExclusiveUniforms {
 		return Minecraft.getMinecraft().player.getFoodStats().getFoodLevel() / 20f;
 	}
 
-	private static float getCurrentAir() {
-		if (Minecraft.getMinecraft().player == null || !Minecraft.getMinecraft().playerController.gameIsSurvivalOrAdventure()) {
-			return -1;
-		}
-
-		return (float) Minecraft.getMinecraft().player.getAir() / (float) Minecraft.getMinecraft().player.getAir();
+	static void addPlayerUniforms(UniformHolder uniforms, Minecraft client) {
+		uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "isRightHanded",
+			() -> client.gameSettings.mainHand == EnumHandSide.RIGHT);
+		uniforms.uniform1f(UniformUpdateFrequency.PER_TICK, "currentPlayerAir",
+			() -> hasSurvivalStats(client) ? client.player.getAir() / MAX_AIR : -1.0F);
+		uniforms.uniform1f(UniformUpdateFrequency.PER_TICK, "maxPlayerAir",
+			() -> hasSurvivalStats(client) ? MAX_AIR : -1.0F);
 	}
 
-	private static float getMaxAir() {
-		if (Minecraft.getMinecraft().player == null || !Minecraft.getMinecraft().playerController.gameIsSurvivalOrAdventure()) {
-			return -1;
-		}
-
-		return 300.0F;
+	private static boolean hasSurvivalStats(Minecraft client) {
+		return client.player != null && client.playerController.gameIsSurvivalOrAdventure();
 	}
 
 	private static float getMaxHealth() {
