@@ -20,36 +20,6 @@ class CeleritasTransformer {
         }
     }
 
-    static void connectFrontColor(Map<PatchShaderType, Transformer> stages) {
-        Transformer fragment = stages.get(PatchShaderType.FRAGMENT);
-        if (fragment == null || !fragment.containsCall("iris_FrontColor")) return;
-        String input = "iris_FrontColor";
-        Transformer control = stages.get(PatchShaderType.TESS_CONTROL);
-        if (control != null) {
-            control.injectVariable("in vec4 iris_FrontColor[];");
-            control.injectVariable("out vec4 iris_FrontColorTCS[];");
-            control.prependMain("iris_FrontColorTCS[gl_InvocationID] = iris_FrontColor[gl_InvocationID];");
-            input = "iris_FrontColorTCS";
-        }
-        Transformer evaluation = stages.get(PatchShaderType.TESS_EVAL);
-        if (evaluation != null) {
-            String indexed = input + "[%d]";
-            evaluation.injectVariable("in vec4 " + input + "[];");
-            evaluation.injectVariable("out vec4 iris_FrontColorTES;");
-            evaluation.mutateTree(tree -> evaluation.prependMain("iris_FrontColorTES = "
-                + VaryingTransformer.interpolate(VaryingTransformer.domain(tree), indexed) + ";"));
-            input = "iris_FrontColorTES";
-        }
-        Transformer geometry = stages.get(PatchShaderType.GEOMETRY);
-        if (geometry != null) {
-            geometry.injectVariable("in vec4 " + input + "[];");
-            geometry.injectVariable("out vec4 iris_FrontColorGS;");
-            VaryingTransformer.forwardGeometry(geometry, "iris_FrontColorGS = " + input + "[iris_VaryingVertexIndex];");
-            input = "iris_FrontColorGS";
-        }
-        fragment.rename("iris_FrontColor", input);
-    }
-
     public static void transformVertex(Transformer transformer, Parameters parameters) {
         transformer.injectVariable("uniform vec3 u_RegionOffset;");
         transformer.injectVariable("vec4 iris_LightTexCoord;");

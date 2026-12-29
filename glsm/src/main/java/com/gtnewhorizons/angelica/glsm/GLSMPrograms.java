@@ -52,6 +52,23 @@ public final class GLSMPrograms {
         ctx().ffpInstancing = mode;
     }
 
+    /** The caller owns the topology. Foreign tessellation programs keep their explicit patch size. */
+    public static void registerTrianglePatchProgram(int program) {
+        if (program == 0) throw new IllegalArgumentException("A linked patch program is required");
+        GLContextState context = ctx();
+        context.trianglePatchPrograms.add(program);
+        if (context.effectiveProgram == program && !context.effectiveProgramFfp) {
+            context.effectiveProgramPatches = true;
+        }
+    }
+
+    private static void discardPatchTopology(int program) {
+        GLContextState context = ctx();
+        if (context.trianglePatchPrograms.remove(program) && context.effectiveProgram == program) {
+            context.effectiveProgramPatches = false;
+        }
+    }
+
     public static void glUseProgram(int program) {
         rejectExitCapture();
         final RecordMode mode = DisplayListManager.getRecordMode();
@@ -197,6 +214,9 @@ public final class GLSMPrograms {
         } finally {
             if (generatedVertex != 0) RENDER_BACKEND.detachShader(program, generatedVertex);
         }
+        if (ctx().trianglePatchPrograms.contains(program) && RENDER_BACKEND.getProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_TRUE) {
+            discardPatchTopology(program);
+        }
         CaptureResources.programLinked(program, "link_program");
         ProvokingVertexEmulation.onProgramLinked();
         CompatUniformManager.onLinkProgram(program, linkEpoch);
@@ -214,6 +234,7 @@ public final class GLSMPrograms {
             GLSMHooks.PROGRAM_DELETE.post(GLSMHooks.programDeleteEvent);
         }
         RENDER_BACKEND.deleteProgram(program);
+        ctx().trianglePatchPrograms.remove(program);
         discardDeletedFragments();
         CaptureResources.deleted("program", program);
         programLifetimeGeneration++;
@@ -683,6 +704,7 @@ public final class GLSMPrograms {
         ProvokingVertexEmulation.onProgramLinked();
         CaptureResources.programLinked(program, "program_binary");
         if (RENDER_BACKEND.getProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_TRUE) {
+            discardPatchTopology(program);
             CompatUniformManager.onLinkProgram(program, CompatUniformManager.beforeLinkProgram(program));
         }
     }

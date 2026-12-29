@@ -289,8 +289,7 @@ public class ShaderTransformer {
          final EnumMap<PatchShaderType, String> result = new EnumMap<>(PatchShaderType.class);
          final EnumMap<PatchShaderType, Transformer> types = new EnumMap<>(PatchShaderType.class);
          final EnumMap<PatchShaderType, String> prepatched = new EnumMap<>(PatchShaderType.class);
-        final boolean hasTerrainStages = patchType == Patch.CELERITAS_TERRAIN
-            && (inputs.get(PatchShaderType.GEOMETRY) != null || inputs.get(PatchShaderType.TESS_EVAL) != null);
+        final boolean hasIntermediateStages = inputs.get(PatchShaderType.GEOMETRY) != null || inputs.get(PatchShaderType.TESS_EVAL) != null;
 
         final Stopwatch watch = Stopwatch.createStarted();
 
@@ -369,12 +368,15 @@ public class ShaderTransformer {
             final var extensions = versionPattern.matcher(GlslTransformUtils.getFormattedShader(parsedShader.pre(), "")).replaceFirst("").trim();
 
             // The insertion point may have been removed when pruning unused functions.
-            types.put(type, patchType == Patch.DH_TERRAIN || hasTerrainStages ? new Transformer(parsedShader.full()) : transformer);
+            types.put(type, patchType == Patch.DH_TERRAIN || hasIntermediateStages ? new Transformer(parsedShader.full()) : transformer);
             prepatched.put(type, profileString + (extensions.isEmpty() ? "" : "\n" + extensions));
         }
         // Cross-stage failures belong to the program as a whole.
         parameters.type = null;
-        if (hasTerrainStages) CeleritasTransformer.connectFrontColor(types);
+        if (hasIntermediateStages) VaryingTransformer.connectLegacyInputs(types);
+        if (parameters instanceof AttributeParameters attributes && attributes.hasGeometry) {
+            EntityPatcher.connectGeometry(types, attributes);
+        }
         CompatibilityTransformer.transformGrouped(types, parameters);
         if (patchType == Patch.DH_TERRAIN) {
             DHTerrainTransformer.connectTextureInputs(types);

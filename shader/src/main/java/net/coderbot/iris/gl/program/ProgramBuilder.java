@@ -137,6 +137,7 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 
     private static ProgramBuilder initialize(String name, int program, IntSet reserved, RetainedPrograms.Sources sources) {
         try {
+            if (sources.tessEval() != null) GLSMPrograms.registerTrianglePatchProgram(program);
             initializeFallbackUniforms(program);
             return new ProgramBuilder(name, program, reserved, sources);
         } catch (RuntimeException | Error failure) {

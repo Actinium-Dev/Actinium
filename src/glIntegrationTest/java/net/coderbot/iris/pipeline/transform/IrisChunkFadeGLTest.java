@@ -2,6 +2,7 @@ package net.coderbot.iris.pipeline.transform;
 
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import com.gtnewhorizons.angelica.glsm.TessellationState;
 import dhj.embeddedt.embeddium.impl.gl.arena.staging.FallbackStagingBuffer;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlBufferUsage;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlMutableBuffer;
@@ -23,7 +24,6 @@ import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
 import net.coderbot.iris.celeritas.vertices.QuadRelativeIrisVertexType;
 import net.coderbot.iris.celeritas.vertices.TerrainVertexFormatRequirements;
 import net.coderbot.iris.gl.program.ProgramBuilder;
-import net.coderbot.iris.gl.state.TessellationState;
 import net.coderbot.iris.shaderpack.ProgramSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -92,7 +92,7 @@ class IrisChunkFadeGLTest extends GLStateManagerIntegrationFixture {
             attribute float mc_chunkFade;
             void main() {
                 gl_Position = gl_Vertex;
-                gl_FrontColor = vec4(mc_chunkFade, 0.0, 0.0, 1.0);
+                gl_FrontColor = vec4(max(mc_chunkFade, 0.0), 0.0, float(mc_chunkFade < 0.0), 1.0);
             }
             """;
         String control = """
@@ -161,7 +161,6 @@ class IrisChunkFadeGLTest extends GLStateManagerIntegrationFixture {
             boolean shadow = tessellatedPass != null && tessellatedPass.startsWith("shadow");
             var source = tessellatedPass == null ? TransformPatcher.patchCeleritasTerrain(vertex, null, FRAGMENT)
                 : TransformPatcher.patchCeleritasTerrain(tessellated(tessellatedPass, indirect), !shadow);
-            var tessellation = new TessellationState(source.get(PatchShaderType.TESS_EVAL) != null);
             var attributes = TerrainVertexFormatRequirements.analyze(List.of(source.get(PatchShaderType.VERTEX)));
             ChunkVertexType type = mode.isPulled() ? new QuadRelativeIrisVertexType(attributes) : new ExtendedChunkVertexType(attributes);
             var pass = TerrainRenderPass.builder().name("iris_chunk_fade").vertexType(type)
@@ -204,18 +203,16 @@ class IrisChunkFadeGLTest extends GLStateManagerIntegrationFixture {
                 loadTimes[section ^ 1] = loaded - duration;
                 int previousVertices = GL11.glGetInteger(GL40.GL_PATCH_VERTICES);
                 GLSMDraws.glPatchParameteri(GL40.GL_PATCH_VERTICES, 4);
-                try {
-                    tessellation.setup();
+                try (var tessellation = TessellationState.begin(source.get(PatchShaderType.TESS_EVAL) != null)) {
                     int primitive = tessellation.mode(GL11.GL_TRIANGLES);
                     assertEquals(tessellatedPass == null ? 4 : 3, GL11.glGetInteger(GL40.GL_PATCH_VERTICES));
-                    drawFade(program, primitive, indirect, loadTimes, loaded, loaded - 1, duration, shadow ? 255 : 0);
-                    drawFade(program, primitive, indirect, loadTimes, loaded, loaded + duration / 2, duration, shadow ? 255 : 128);
-                    drawFade(program, primitive, indirect, loadTimes, loaded, loaded + duration / 2, 0, 255);
-                    drawFade(program, primitive, indirect, loadTimes, loaded, loaded, duration, shadow ? 255 : 0);
-                    drawFade(program, primitive, indirect, loadTimes, loaded, loaded + duration * 2, duration, 255);
-                    drawFade(program, primitive, indirect, new long[RenderRegion.REGION_SIZE], 0, loaded, duration, 255);
+                    drawFade(program, primitive, indirect, shadow, loadTimes, loaded, loaded - 1, duration, 0);
+                    drawFade(program, primitive, indirect, shadow, loadTimes, loaded, loaded + duration / 2, duration, 128);
+                    drawFade(program, primitive, indirect, shadow, loadTimes, loaded, loaded + duration / 2, 0, 255);
+                    drawFade(program, primitive, indirect, shadow, loadTimes, loaded, loaded, duration, 0);
+                    drawFade(program, primitive, indirect, shadow, loadTimes, loaded, loaded + duration * 2, duration, 255);
+                    drawFade(program, primitive, indirect, shadow, new long[RenderRegion.REGION_SIZE], 0, loaded, duration, 255);
                 } finally {
-                    tessellation.restore();
                     try {
                         assertEquals(4, GL11.glGetInteger(GL40.GL_PATCH_VERTICES));
                     } finally {
@@ -305,8 +302,8 @@ class IrisChunkFadeGLTest extends GLStateManagerIntegrationFixture {
         }
     }
 
-    private static void drawFade(GlProgram<ChunkFadeUniform> program, int primitive, boolean indirect, long[] loadTimes,
-                                 long newest, long timestamp, long duration, int red) {
+    private static void drawFade(GlProgram<ChunkFadeUniform> program, int primitive, boolean indirect, boolean shadow,
+                                 long[] loadTimes, long newest, long timestamp, long duration, int red) {
         program.getInterface().set(timestamp, loadTimes, newest, duration);
         prepareDraw();
         if (indirect) {
@@ -314,7 +311,7 @@ class IrisChunkFadeGLTest extends GLStateManagerIntegrationFixture {
         } else {
             GL32.glDrawElementsBaseVertex(primitive, 6, GL11.GL_UNSIGNED_INT, 0L, 0);
         }
-        assertColor(red, 0);
+        assertColor(shadow ? 0 : red, shadow ? 255 : 0);
     }
 
     private static void prepareDraw() {

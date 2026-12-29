@@ -2,6 +2,7 @@ package net.coderbot.iris.celeritas;
 
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchGenerator;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.TessellationState;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.gl.blending.AlphaTestOverride;
@@ -11,7 +12,6 @@ import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.program.ProgramImages;
 import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.program.ProgramUniforms;
-import net.coderbot.iris.gl.state.TessellationState;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
 import net.coderbot.iris.samplers.IrisSamplers;
@@ -37,7 +37,6 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
-import org.lwjgl.opengl.GL40;
 
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -62,7 +61,8 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
     private final GlUniformFloat3v uniformRegionOffset;
     private final int handle;
     private final boolean shadowPass;
-    private final TessellationState tessellation;
+    private final boolean tessellated;
+    private TessellationState tessellation;
     private final ChunkFadeUniform chunkFade;
     private long fadeDurationNanos;
 
@@ -94,7 +94,7 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
                                             CeleritasTerrainPipeline.PassInfo info) {
         this.handle = handle;
         this.shadowPass = info.pass().isShadow();
-        this.tessellation = new TessellationState(info.sources().get(PatchShaderType.TESS_EVAL).isPresent());
+        this.tessellated = info.sources().get(PatchShaderType.TESS_EVAL).isPresent();
         this.uniformModelViewMatrix = context.bindUniformIfPresent("iris_ModelViewMatrix", GlUniformMatrix4f::new);
         this.uniformModelViewMatrixInverse = context.bindUniformIfPresent("iris_ModelViewMatrixInverse", GlUniformMatrix4f::new);
         this.uniformProjectionMatrix = context.bindUniformIfPresent("iris_ProjectionMatrix", GlUniformMatrix4f::new);
@@ -131,7 +131,7 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
         this.fadeDurationNanos = TimeUnit.MILLISECONDS.toNanos(pass.chunkFadeInDurationMs());
         bindFramebuffer(pass);
 
-        tessellation.setup();
+        if (tessellation == null) tessellation = TessellationState.begin(tessellated);
 
         if (!depthStateOverridden) {
             previousDepthTestEnabled = GLSMEnable.glIsEnabled(GL11.GL_DEPTH_TEST);
@@ -199,7 +199,10 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
 
     @Override
     public void restoreState() {
-        tessellation.restore();
+        if (tessellation != null) {
+            tessellation.close();
+            tessellation = null;
+        }
         if (depthStateOverridden) {
             if (previousDepthTestEnabled) {
                 GLStateManager.enableDepthTest();
@@ -238,7 +241,7 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
 
     @Override
     public GlPrimitiveType getPrimitiveType() {
-        return tessellation.mode(GL11.GL_TRIANGLES) == GL40.GL_PATCHES ? GlPrimitiveType.PATCHES : GlPrimitiveType.TRIANGLES;
+        return tessellated ? GlPrimitiveType.PATCHES : GlPrimitiveType.TRIANGLES;
     }
 
     @Override

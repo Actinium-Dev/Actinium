@@ -99,11 +99,15 @@ public final class GLSMDraws {
             recordError(GL11.GL_INVALID_VALUE);
             return;
         }
-        final boolean caching = isCachingEnabled();
-        if (caching && glCtx.patchVertices == value) return;
+        if (isCachingEnabled() && glCtx.patchVertices == value) return;
         beforeUncapturedStateChange();
-        RENDER_BACKEND.patchParameteri(pname, value);
-        if (caching) glCtx.patchVertices = value;
+        applyPatchVertices(value);
+    }
+
+    /** Temporary draw state must not record display-list commands or flush another batch mid-submission. */
+    static void applyPatchVertices(int value) {
+        RENDER_BACKEND.patchParameteri(GL40.GL_PATCH_VERTICES, value);
+        if (isCachingEnabled()) ctx().patchVertices = value;
     }
 
     static float[] patchLevels(GLContextState glCtx, int pname) {
@@ -205,6 +209,26 @@ public final class GLSMDraws {
         return true;
     }
 
+    /** Submits an already prepared VBO without running input setup or draw hooks a second time. */
+    public static void drawPreparedArrays(int mode, int first, int count, boolean singleQuadFastPath) {
+        if (ctx().effectiveProgramPatches) {
+            if (drawsConvertedArrays(mode, first, count, 1, false)) return;
+            try (var patch = TessellationState.forDraw(mode)) {
+                RENDER_BACKEND.drawArrays(patch.mode(mode), first, count);
+            }
+            return;
+        }
+        switch (mode) {
+            case GL11.GL_QUADS -> {
+                if (singleQuadFastPath) RENDER_BACKEND.drawArrays(GL11.GL_TRIANGLE_FAN, first, 4);
+                else QuadConverter.drawQuadsAsTriangles(first, count);
+            }
+            case GL11.GL_QUAD_STRIP -> RENDER_BACKEND.drawArrays(GL11.GL_TRIANGLE_STRIP, first, count & ~1);
+            case GL11.GL_POLYGON -> RENDER_BACKEND.drawArrays(GL11.GL_TRIANGLE_FAN, first, count);
+            default -> RENDER_BACKEND.drawArrays(mode, first, count);
+        }
+    }
+
     /** A single multi-draw submission may cover several draw calls. */
     public static void countDraws(int count) {
         if (BatchStateGuard.drawCounter != null && !BatchStateGuard.isSuspended() && GLStateManager.isMainThread()) {
@@ -300,7 +324,9 @@ public final class GLSMDraws {
             }
             recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, indices.remaining());
             if (drawsConvertedClientElements(mode, indices.remaining(), GL11.GL_UNSIGNED_BYTE, indices, indices.remaining())) return;
-            RENDER_BACKEND.drawElements(mode, indices);
+            try (var patch = TessellationState.forDraw(mode)) {
+                RENDER_BACKEND.drawElements(patch.mode(mode), indices);
+            }
         } finally {
             if (savedRecorder != null) {
                 DisplayListManager.resumeRecording(savedRecorder);
@@ -344,7 +370,9 @@ public final class GLSMDraws {
             }
             recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, indices.remaining());
             if (drawsConvertedClientElements(mode, indices.remaining(), GL11.GL_UNSIGNED_INT, indices, (long) indices.remaining() << 2)) return;
-            RENDER_BACKEND.drawElements(mode, indices);
+            try (var patch = TessellationState.forDraw(mode)) {
+                RENDER_BACKEND.drawElements(patch.mode(mode), indices);
+            }
         } finally {
             if (savedRecorder != null) {
                 DisplayListManager.resumeRecording(savedRecorder);
@@ -388,7 +416,9 @@ public final class GLSMDraws {
             }
             recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, indices.remaining());
             if (drawsConvertedClientElements(mode, indices.remaining(), GL11.GL_UNSIGNED_SHORT, indices, (long) indices.remaining() << 1)) return;
-            RENDER_BACKEND.drawElements(mode, indices);
+            try (var patch = TessellationState.forDraw(mode)) {
+                RENDER_BACKEND.drawElements(patch.mode(mode), indices);
+            }
         } finally {
             if (savedRecorder != null) {
                 DisplayListManager.resumeRecording(savedRecorder);
@@ -432,7 +462,9 @@ public final class GLSMDraws {
             }
             recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, count);
             if (drawsConvertedClientElements(mode, count, type, indices, indices.remaining())) return;
-            RENDER_BACKEND.drawElements(mode, count, type, indices);
+            try (var patch = TessellationState.forDraw(mode)) {
+                RENDER_BACKEND.drawElements(patch.mode(mode), count, type, indices);
+            }
         } finally {
             if (savedRecorder != null) {
                 DisplayListManager.resumeRecording(savedRecorder);
@@ -490,7 +522,9 @@ public final class GLSMDraws {
                 }
                 recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, indices_count);
                 if (drawsConvertedElements(ConvertedDraws.DrawKind.PLAIN, mode, indices_count, type, indices_buffer_offset, 0, 1)) return;
-                RENDER_BACKEND.drawElements(mode, indices_count, type, indices_buffer_offset);
+                try (var patch = TessellationState.forDraw(mode)) {
+                    RENDER_BACKEND.drawElements(patch.mode(mode), indices_count, type, indices_buffer_offset);
+                }
             } finally {
                 if (ffpExt) FfpExtendedAttribs.unbind();
             }
@@ -539,7 +573,11 @@ public final class GLSMDraws {
                     GLSMDebug.logDrawArrays("draw-arrays", mode, first, count);
                 }
                 recordGpuCommand(GpuCommandType.DRAW_ARRAYS, mode, count);
-                if (!drawsConvertedArrays(mode, first, count, 1, false)) RENDER_BACKEND.drawArrays(mode, first, count);
+                if (!drawsConvertedArrays(mode, first, count, 1, false)) {
+                    try (var patch = TessellationState.forDraw(mode)) {
+                        RENDER_BACKEND.drawArrays(patch.mode(mode), first, count);
+                    }
+                }
             } finally {
                 if (ffpExt) FfpExtendedAttribs.unbind();
             }
@@ -674,7 +712,9 @@ public final class GLSMDraws {
         if (ConvertedDraws.convertsElementsIndirect(glCtx, mode, type, stride, false)) {
             ConvertedDraws.drawElementsIndirect(glCtx, mode, type, indirect, drawcount, stride);
         } else {
-            RENDER_BACKEND.multiDrawElementsIndirect(mode, type, indirect, drawcount, stride);
+            try (var patch = TessellationState.forDraw(mode)) {
+                RENDER_BACKEND.multiDrawElementsIndirect(patch.mode(mode), type, indirect, drawcount, stride);
+            }
         }
     }
 
@@ -695,7 +735,9 @@ public final class GLSMDraws {
         if (ConvertedDraws.splitsMultiElements(glCtx, mode, type, indices, drawcount)) {
             ConvertedDraws.multiDrawElementsBaseVertex(glCtx, mode, counts, type, indices, drawcount, baseVertices);
         } else {
-            RENDER_BACKEND.multiDrawElementsBaseVertex(mode, counts, type, indices, drawcount, baseVertices);
+            try (var patch = TessellationState.forDraw(mode)) {
+                RENDER_BACKEND.multiDrawElementsBaseVertex(patch.mode(mode), counts, type, indices, drawcount, baseVertices);
+            }
         }
     }
 
@@ -709,7 +751,9 @@ public final class GLSMDraws {
         prepareClientArrays();
         recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, count);
         if (drawsConvertedElements(ConvertedDraws.DrawKind.BASE_VERTEX, mode, count, type, indices, basevertex, 1)) return;
-        RENDER_BACKEND.drawElementsBaseVertex(mode, count, type, indices, basevertex);
+        try (var patch = TessellationState.forDraw(mode)) {
+            RENDER_BACKEND.drawElementsBaseVertex(patch.mode(mode), count, type, indices, basevertex);
+        }
     }
 
     public static void glDrawElementsInstanced(int mode, int count, int type, long indices, int primcount) {
@@ -723,7 +767,9 @@ public final class GLSMDraws {
         prepareClientArrays();
         recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, count);
         if (drawsConvertedElements(ConvertedDraws.DrawKind.INSTANCED, mode, count, type, indices, 0, primcount)) return;
-        RENDER_BACKEND.drawElementsInstanced(mode, count, type, indices, primcount);
+        try (var patch = TessellationState.forDraw(mode)) {
+            RENDER_BACKEND.drawElementsInstanced(patch.mode(mode), count, type, indices, primcount);
+        }
     }
 
     public static void glDrawArraysInstanced(int mode, int first, int count, int primcount) {
@@ -736,7 +782,11 @@ public final class GLSMDraws {
         preDrawFFP();
         prepareClientArrays(first, count);
         recordGpuCommand(GpuCommandType.DRAW_ARRAYS, mode, count);
-        if (!drawsConvertedArrays(mode, first, count, primcount, true)) RENDER_BACKEND.drawArraysInstanced(mode, first, count, primcount);
+        if (!drawsConvertedArrays(mode, first, count, primcount, true)) {
+            try (var patch = TessellationState.forDraw(mode)) {
+                RENDER_BACKEND.drawArraysInstanced(patch.mode(mode), first, count, primcount);
+            }
+        }
     }
 
     public static void glDrawRangeElements(int mode, int start, int end, int count, int type, long indices) {
@@ -756,7 +806,9 @@ public final class GLSMDraws {
         prepareClientArrays();
         recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, count);
         if (drawsConvertedElements(ConvertedDraws.DrawKind.PLAIN, mode, count, type, indices, 0, 1)) return;
-        RENDER_BACKEND.drawRangeElements(mode, start, end, count, type, indices);
+        try (var patch = TessellationState.forDraw(mode)) {
+            RENDER_BACKEND.drawRangeElements(patch.mode(mode), start, end, count, type, indices);
+        }
     }
 
     public static void glDrawRangeElementsBaseVertex(int mode, int start, int end, int count, int type, long indices, int baseVertex) {
@@ -768,7 +820,9 @@ public final class GLSMDraws {
         prepareClientArrays();
         recordGpuCommand(GpuCommandType.DRAW_ELEMENTS, mode, count);
         if (drawsConvertedElements(ConvertedDraws.DrawKind.BASE_VERTEX, mode, count, type, indices, baseVertex, 1)) return;
-        RENDER_BACKEND.drawRangeElementsBaseVertex(mode, start, end, count, type, indices, baseVertex);
+        try (var patch = TessellationState.forDraw(mode)) {
+            RENDER_BACKEND.drawRangeElementsBaseVertex(patch.mode(mode), start, end, count, type, indices, baseVertex);
+        }
     }
 
     public static void glMultiDrawArrays(int mode, IntBuffer firsts, IntBuffer counts) {
@@ -790,7 +844,11 @@ public final class GLSMDraws {
         preDrawFFP();
         prepareClientArrays();
         recordGpuCommand(GpuCommandType.DRAW_ARRAYS, mode, counts.remaining());
-        if (!multiDrawConvertedArrays(mode, firsts, counts)) RENDER_BACKEND.multiDrawArrays(mode, firsts, counts);
+        if (!multiDrawConvertedArrays(mode, firsts, counts)) {
+            try (var patch = TessellationState.forDraw(mode)) {
+                RENDER_BACKEND.multiDrawArrays(patch.mode(mode), firsts, counts);
+            }
+        }
     }
 
     public static void glMultiDrawArrays(int mode, int[] firsts, int[] counts) {
@@ -804,7 +862,9 @@ public final class GLSMDraws {
         prepareClientArrays();
         recordGpuCommand(GpuCommandType.DRAW_ARRAYS, mode, counts.length);
         if (!ConvertedDraws.convertsMode(ctx(), mode)) {
-            RENDER_BACKEND.multiDrawArrays(mode, firsts, counts);
+            try (var patch = TessellationState.forDraw(mode)) {
+                RENDER_BACKEND.multiDrawArrays(patch.mode(mode), firsts, counts);
+            }
         } else {
             multiDrawConvertedArrays(mode, IntBuffer.wrap(firsts), IntBuffer.wrap(counts));
         }
@@ -898,7 +958,9 @@ public final class GLSMDraws {
         if (ConvertedDraws.convertsArraysIndirect(glCtx, mode, false)) {
             ConvertedDraws.drawArraysIndirect(glCtx, mode, indirect, drawcount, stride);
         } else {
-            RENDER_BACKEND.multiDrawArraysIndirect(mode, indirect, drawcount, stride);
+            try (var patch = TessellationState.forDraw(mode)) {
+                RENDER_BACKEND.multiDrawArraysIndirect(patch.mode(mode), indirect, drawcount, stride);
+            }
         }
     }
 
@@ -917,7 +979,9 @@ public final class GLSMDraws {
             countDraws(draws);
             ConvertedDraws.drawArraysIndirect(glCtx, mode, indirect, draws, stride);
         } else {
-            RENDER_BACKEND.multiDrawArraysIndirectCount(mode, indirect, drawcount, maxdrawcount, stride);
+            try (var patch = TessellationState.forDraw(mode)) {
+                RENDER_BACKEND.multiDrawArraysIndirectCount(patch.mode(mode), indirect, drawcount, maxdrawcount, stride);
+            }
         }
     }
 
@@ -936,7 +1000,9 @@ public final class GLSMDraws {
             countDraws(draws);
             ConvertedDraws.drawElementsIndirect(glCtx, mode, type, indirect, draws, stride);
         } else {
-            RENDER_BACKEND.multiDrawElementsIndirectCount(mode, type, indirect, drawcount, maxdrawcount, stride);
+            try (var patch = TessellationState.forDraw(mode)) {
+                RENDER_BACKEND.multiDrawElementsIndirectCount(patch.mode(mode), type, indirect, drawcount, maxdrawcount, stride);
+            }
         }
     }
 

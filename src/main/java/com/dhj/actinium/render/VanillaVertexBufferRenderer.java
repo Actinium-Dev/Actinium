@@ -22,7 +22,6 @@ import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.client.renderer.vertex.VertexFormatElement;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30C;
 
@@ -192,15 +191,7 @@ public final class VanillaVertexBufferRenderer {
     static void drawPreparedArrays(int drawMode, int firstVertex, int vertexCount) {
         if (vertexCount <= 0) return;
         GLSMDraws.countDraws(1);
-        if (drawMode == GL11.GL_QUADS) {
-            QuadConverter.drawQuadsAsTriangles(firstVertex, vertexCount);
-        } else if (drawMode == GL11.GL_QUAD_STRIP) {
-            RENDER_BACKEND.drawArrays(GL11.GL_TRIANGLE_STRIP, firstVertex, vertexCount & ~1);
-        } else if (drawMode == GL11.GL_POLYGON) {
-            RENDER_BACKEND.drawArrays(GL11.GL_TRIANGLE_FAN, firstVertex, vertexCount);
-        } else {
-            RENDER_BACKEND.drawArrays(drawMode, firstVertex, vertexCount);
-        }
+        GLSMDraws.drawPreparedArrays(drawMode, firstVertex, vertexCount, false);
     }
 
     public static int vertexFlags(VertexFormat format) {

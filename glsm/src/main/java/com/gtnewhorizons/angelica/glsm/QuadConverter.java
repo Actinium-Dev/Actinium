@@ -95,10 +95,13 @@ public final class QuadConverter {
             GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, eboId);
             final long offset = (long) (first / 4) * 6 * Integer.BYTES;
             if (GLSMDebug.isEnabled()) GLSMDebug.logQuadConversion(first, vertexCount, eboId, prevEbo, offset);
-            if (instanced) {
-                RENDER_BACKEND.drawElementsInstanced(GL11.GL_TRIANGLES, quadCount * 6, INDEX_TYPE, offset, primcount);
-            } else {
-                RENDER_BACKEND.drawElements(GL11.GL_TRIANGLES, quadCount * 6, INDEX_TYPE, offset);
+            try (var patch = TessellationState.forDraw(GL11.GL_TRIANGLES)) {
+                int mode = patch.mode(GL11.GL_TRIANGLES);
+                if (instanced) {
+                    RENDER_BACKEND.drawElementsInstanced(mode, quadCount * 6, INDEX_TYPE, offset, primcount);
+                } else {
+                    RENDER_BACKEND.drawElements(mode, quadCount * 6, INDEX_TYPE, offset);
+                }
             }
         } finally {
             if (needsSharedEboBind(prevEbo, eboId)) GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, prevEbo);

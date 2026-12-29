@@ -164,6 +164,12 @@ public class TransformPatcher {
     }
 
     private static Map<PatchShaderType, String> transform(ProgramSource source, Parameters parameters) {
+        if (source.getTessControlSource().isPresent() && source.getTessEvalSource().isEmpty()) {
+            throw new ShaderCompileException(source.getName() + ".tcs", "Tessellation control requires an evaluation shader");
+        }
+        if (RenderSystem.isGLES() && source.getTessEvalSource().isPresent() && source.getTessControlSource().isEmpty()) {
+            throw new ShaderCompileException(source.getName() + ".tes", "OpenGL ES requires a matching tessellation control shader");
+        }
         return transform(source.getName(), source.getVertexSource().orElse(null), source.getGeometrySource().orElse(null),
             source.getTessControlSource().orElse(null), source.getTessEvalSource().orElse(null), source.getFragmentSource().orElse(null),
             parameters, glesImageFormats(source.getParent()));
@@ -301,13 +307,14 @@ public class TransformPatcher {
     }
 
     public static Map<PatchShaderType, String> patchAttributes(String vertex, String geometry, String tessControl, String tessEval, String fragment, InputAvailability inputs) {
-        return transform(vertex, geometry, tessControl, tessEval, fragment, new AttributeParameters(Patch.ATTRIBUTES, geometry != null, hasTesselation(tessControl, tessEval), inputs, Instancing.NONE));
+        return patchAttributesInstanced(vertex, geometry, tessControl, tessEval, fragment, inputs, Instancing.NONE);
     }
 
     public static Map<PatchShaderType, String> patchAttributes(ProgramSource source, InputAvailability inputs,
                                                                Instancing instancing, boolean clipDiscard) {
         return transform(source, new AttributeParameters(Patch.ATTRIBUTES, source.getGeometrySource().isPresent(),
-            source.getTessControlSource().isPresent() || source.getTessEvalSource().isPresent(), inputs, instancing, clipDiscard));
+            source.getTessControlSource().isPresent(), source.getTessEvalSource().isPresent(), inputs,
+            instancing, clipDiscard, AttributeParameters.LineMode.NONE));
     }
 
     /**
@@ -320,18 +327,15 @@ public class TransformPatcher {
     }
 
     public static Map<PatchShaderType, String> patchAttributesInstanced(String vertex, String geometry, String tessControl, String tessEval, String fragment, InputAvailability inputs, Instancing instancing, boolean clipDiscard) {
-        return transform(vertex, geometry, tessControl, tessEval, fragment, new AttributeParameters(Patch.ATTRIBUTES, geometry != null, hasTesselation(tessControl, tessEval), inputs, instancing, clipDiscard));
+        return transform(vertex, geometry, tessControl, tessEval, fragment, new AttributeParameters(Patch.ATTRIBUTES,
+            geometry != null, tessControl != null, tessEval != null, inputs, instancing, clipDiscard, AttributeParameters.LineMode.NONE));
     }
 
     public static Map<PatchShaderType, String> patchLine(ProgramSource source, InputAvailability inputs,
                                                         boolean clipDiscard, AttributeParameters.LineMode mode) {
         return transform(source, new AttributeParameters(Patch.ATTRIBUTES, source.getGeometrySource().isPresent(),
-            source.getTessControlSource().isPresent() || source.getTessEvalSource().isPresent(), inputs,
+            source.getTessControlSource().isPresent(), source.getTessEvalSource().isPresent(), inputs,
             Instancing.NONE, clipDiscard, mode));
-    }
-
-    private static boolean hasTesselation(String tessControl, String tessEval) {
-        return tessControl != null || tessEval != null;
     }
 
     public static Map<PatchShaderType, String> patchAttributes(String vertex, String geometry, String fragment, InputAvailability inputs) {
@@ -347,12 +351,6 @@ public class TransformPatcher {
     }
 
     public static Map<PatchShaderType, String> patchCeleritasTerrain(ProgramSource source, boolean chunkFade) {
-        if (source.getTessControlSource().isPresent() && source.getTessEvalSource().isEmpty()) {
-            throw new ShaderCompileException(source.getName() + ".tcs", "Terrain tessellation control requires an evaluation shader");
-        }
-        if (RenderSystem.isGLES() && source.getTessEvalSource().isPresent() && source.getTessControlSource().isEmpty()) {
-            throw new ShaderCompileException(source.getName() + ".tes", "OpenGL ES requires a matching tessellation control shader");
-        }
         return transform(source, new CeleritasTerrainParameters(Patch.CELERITAS_TERRAIN, chunkFade));
     }
 

@@ -11,11 +11,8 @@ public class AttributeParameters extends Parameters {
 	/** Selects the shader-pack line inputs or the width emulation variant. */
 	public final LineMode lineMode;
 	public final boolean hasGeometry;
-	/**
-	 * Whether the program has a tessellation stage. The entity id and overlay varyings are passed on
-	 * with a different name from the evaluation shader than from the vertex shader, so the patcher
-	 * has to know which chain to continue.
-	 */
+	/** Desktop OpenGL permits evaluation shaders to read the vertex outputs directly. */
+	public final boolean hasTessellationControl;
 	public final boolean hasTesselation;
 	public final InputAvailability inputs;
 	/**
@@ -28,25 +25,18 @@ public class AttributeParameters extends Parameters {
 	public final boolean clipDiscard;
 
 	public AttributeParameters(Patch patch, boolean hasGeometry, InputAvailability inputs) {
-		this(patch, hasGeometry, false, inputs, Instancing.NONE);
+		this(patch, hasGeometry, inputs, Instancing.NONE);
 	}
 
 	public AttributeParameters(Patch patch, boolean hasGeometry, InputAvailability inputs, Instancing instancing) {
-		this(patch, hasGeometry, false, inputs, instancing);
+		this(patch, hasGeometry, false, false, inputs, instancing, false, LineMode.NONE);
 	}
 
-	public AttributeParameters(Patch patch, boolean hasGeometry, boolean hasTesselation, InputAvailability inputs, Instancing instancing) {
-		this(patch, hasGeometry, hasTesselation, inputs, instancing, false);
-	}
-
-	public AttributeParameters(Patch patch, boolean hasGeometry, boolean hasTesselation, InputAvailability inputs, Instancing instancing, boolean clipDiscard) {
-		this(patch, hasGeometry, hasTesselation, inputs, instancing, clipDiscard, LineMode.NONE);
-	}
-
-	public AttributeParameters(Patch patch, boolean hasGeometry, boolean hasTesselation, InputAvailability inputs,
-	                           Instancing instancing, boolean clipDiscard, LineMode lineMode) {
+	public AttributeParameters(Patch patch, boolean hasGeometry, boolean hasTessellationControl, boolean hasTesselation,
+	                           InputAvailability inputs, Instancing instancing, boolean clipDiscard, LineMode lineMode) {
 		super(patch, null);
 		this.hasGeometry = hasGeometry;
+		this.hasTessellationControl = hasTessellationControl;
 		this.hasTesselation = hasTesselation;
 		this.inputs = inputs;
 		this.instancing = instancing;
@@ -64,6 +54,7 @@ public class AttributeParameters extends Parameters {
 		final int prime = 31;
 		int result = super.hashCode();
 		result = prime * result + (hasGeometry ? 1231 : 1237);
+		result = prime * result + Boolean.hashCode(hasTessellationControl);
 		result = prime * result + (hasTesselation ? 1231 : 1237);
 		result = prime * result + instancing.ordinal();
 		result = prime * result + Boolean.hashCode(clipDiscard);
@@ -83,7 +74,7 @@ public class AttributeParameters extends Parameters {
 		AttributeParameters other = (AttributeParameters) obj;
 		if (hasGeometry != other.hasGeometry)
 			return false;
-		if (hasTesselation != other.hasTesselation)
+		if (hasTessellationControl != other.hasTessellationControl || hasTesselation != other.hasTesselation)
 			return false;
 		if (instancing != other.instancing || clipDiscard != other.clipDiscard || lineMode != other.lineMode)
 			return false;

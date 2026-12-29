@@ -349,6 +349,8 @@ public class GLContextState {
     int effectiveProgram;
     boolean effectiveProgramFfp;
     boolean effectiveProgramFlat;
+    final IntOpenHashSet trianglePatchPrograms = new IntOpenHashSet();
+    boolean effectiveProgramPatches;
     int seenLinkEpoch;
     boolean provokingConversion;
     public int provokingVertex = GL32.GL_LAST_VERTEX_CONVENTION;
@@ -436,6 +438,7 @@ public class GLContextState {
         effectiveProgram = program;
         effectiveProgramFfp = ffp;
         effectiveProgramFlat = flatFragmentInputs;
+        effectiveProgramPatches = !ffp && !trianglePatchPrograms.isEmpty() && trianglePatchPrograms.contains(program);
         ProvokingVertexEmulation.update(this);
     }
 
