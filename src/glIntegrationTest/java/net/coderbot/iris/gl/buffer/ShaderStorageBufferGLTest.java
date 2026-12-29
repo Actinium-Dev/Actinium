@@ -14,11 +14,13 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL41;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -88,6 +90,33 @@ class ShaderStorageBufferGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void failedResizePreservesTheBufferAndIndirectCommand(@TempDir Path shaders) throws IOException {
+        assumeTrue(GL.getCapabilities().OpenGL44);
+        installDefaultGlsmConfig();
+        GLStateManager.bindDisplayContext(new Object(), context);
+        byte[] seed = {4, 3, 2, 1, 7};
+        Files.write(shaders.resolve("seed.bin"), seed);
+        var buffer = new ShaderStorageBuffer(0, new ShaderStorageInfo(1, true, 1, 1, "seed.bin"), shaders);
+        try {
+            buffer.resizeIfRelative(16, 1);
+            int previous = buffer.getId();
+            var pointer = new FilledIndirectPointer(buffer, Integer.BYTES);
+            assertThrows(UncheckedIOException.class, () -> buffer.resizeIfRelative(4, 1));
+            assertEquals(previous, pointer.buffer());
+            assertEquals(previous, GL11.glGetInteger(GL43.GL_SHADER_STORAGE_BUFFER_BINDING));
+            assertEquals(16, buffer.getSize());
+            var actual = BufferUtils.createByteBuffer(16);
+            GL15.glGetBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, 0, actual);
+            byte[] bytes = new byte[16];
+            actual.get(bytes);
+            assertArrayEquals(Arrays.copyOf(seed, 16), bytes);
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        } finally {
+            buffer.destroy();
+        }
+    }
+
+    @Test
     void uploadsTheExactFileBytesAndZeroFillsTheTail(@TempDir Path shaders) throws IOException {
         assumeTrue(GL.getCapabilities().OpenGL44);
         installDefaultGlsmConfig();
@@ -99,12 +128,12 @@ class ShaderStorageBufferGLTest extends GLStateManagerIntegrationFixture {
         }
     }
 
-    private static void assertFileContents(Path shaders, ShaderStorageInfo info, byte[] seed) throws IOException {
-        final int size = info.size();
-        var buffer = new ShaderStorageBuffer(0, info);
+    private static void assertFileContents(Path shaders, ShaderStorageInfo info, byte[] seed) {
+        final int size = Math.toIntExact(info.size());
+        var buffer = new ShaderStorageBuffer(0, info, shaders);
         try {
-            buffer.allocateFromFile(size, shaders);
-            assertEquals(size, GLSMBuffers.glGetBufferParameteri(GL43.GL_SHADER_STORAGE_BUFFER, GL15.GL_BUFFER_SIZE));
+            buffer.allocate(size);
+            assertEquals(info.size(), GL32.glGetBufferParameteri64(GL43.GL_SHADER_STORAGE_BUFFER, GL15.GL_BUFFER_SIZE));
             var readback = BufferUtils.createByteBuffer(size);
             GL15.glGetBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, 0, readback);
             byte[] contents = new byte[size];

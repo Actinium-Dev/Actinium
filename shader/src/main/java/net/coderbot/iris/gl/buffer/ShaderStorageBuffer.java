@@ -4,13 +4,11 @@ import com.gtnewhorizons.angelica.glsm.GLDebug;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import net.coderbot.iris.shaderpack.ShaderStorageInitializer;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL15;
-import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GL44;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
@@ -18,13 +16,21 @@ import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACK
 public class ShaderStorageBuffer {
 	protected final int index;
 	protected final ShaderStorageInfo info;
+	private final Path shaders;
 	protected int id;
 	private long size;
 
 	public ShaderStorageBuffer(int index, ShaderStorageInfo info) {
-		this.id = RenderSystem.createBuffers();
+		this(index, info, null);
+	}
+
+	ShaderStorageBuffer(int index, ShaderStorageInfo info, Path shaders) {
+		if (info.initializerPath() != null && shaders == null) {
+			throw new IllegalArgumentException("Missing shaders directory for bufferObject." + index);
+		}
 		this.index = index;
 		this.info = info;
+		this.shaders = shaders;
 		this.size = info.size();
 	}
 
@@ -37,8 +43,11 @@ public class ShaderStorageBuffer {
 	}
 
 	protected void destroy() {
+		if (id == 0) return;
 		RenderSystem.bindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, index, 0);
 		RenderSystem.deleteBuffers(id);
+		id = 0;
+		size = 0;
 	}
 
 	public void bind() {
@@ -47,41 +56,47 @@ public class ShaderStorageBuffer {
 
 	public void resizeIfRelative(int width, int height) {
 		if (!info.relative()) return;
-
-		RenderSystem.deleteBuffers(id);
-		id = GLSMBuffers.glGenBuffers();
-
 		allocate(info.allocationBytes(width, height));
 	}
 
-	void allocate(long size) {
-		GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, id);
-		GLDebug.nameObject(GL43.GL_BUFFER, id, "SSBO " + index);
-		RenderSystem.bufferStorage(GL43.GL_SHADER_STORAGE_BUFFER, size, 0);
-		RenderSystem.clearBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, GL30.GL_R8, 0, size, GL11.GL_RED, GL11.GL_UNSIGNED_BYTE, new int[]{0});
-		this.size = size;
-		bind();
+	static void checkBlockSize(int index, long bytes, long limit) {
+		if (bytes <= 0 || bytes > limit) {
+			throw new IllegalArgumentException("bufferObject." + index + " requests " + bytes
+				+ " bytes, device block limit is " + limit + " bytes");
+		}
 	}
 
-	void allocateFromFile(long size, Path shaders) throws IOException {
+	void allocate(long bytes) {
 		final int target = GL43.GL_SHADER_STORAGE_BUFFER;
-		if (RENDER_BACKEND.isOpenGL()) {
-			final int limit = RENDER_BACKEND.getInteger(GL43.GL_MAX_SHADER_STORAGE_BLOCK_SIZE);
-			if (size > limit) {
-				throw new IOException("Storage requires " + size + " bytes but the device supports " + limit + " bytes per block");
+		checkBlockSize(index, bytes, RENDER_BACKEND.getInteger64(GL43.GL_MAX_SHADER_STORAGE_BLOCK_SIZE));
+		ShaderStorageBufferHolder.checkAvailableMemory(bytes, RenderSystem.getVRAM());
+		final int replacement = RenderSystem.createBuffers();
+		if (replacement == 0) throw new IllegalStateException("Cannot create bufferObject." + index);
+		try {
+			try (var initializer = info.initializerPath() == null ? null
+					: ShaderStorageInitializer.open(shaders, info.initializerPath(), bytes)) {
+				GLSMBuffers.glBindBuffer(target, replacement);
+				GLDebug.nameObject(GL43.GL_BUFFER, replacement, "SSBO " + index);
+				RenderSystem.bufferStorage(target, bytes, initializer == null ? 0 : GL44.GL_DYNAMIC_STORAGE_BIT);
+				long actual = RENDER_BACKEND.getBoundBufferSize(target);
+				if (actual != bytes) {
+					throw new IllegalStateException("bufferObject." + index + " allocated " + actual
+						+ " bytes, requested " + bytes);
+				}
+				RENDER_BACKEND.initializeShaderStorage(bytes, initializer == null ? 0 : initializer.length(),
+					initializer == null ? null : initializer.input());
+			} catch (IOException e) {
+				throw new UncheckedIOException("Cannot initialize bufferObject." + index + " from " + info.initializerPath(), e);
 			}
+			RenderSystem.bindBufferBase(target, index, replacement);
+		} catch (RuntimeException | Error failure) {
+			RenderSystem.deleteBuffers(replacement);
+			if (id != 0) bind();
+			throw failure;
 		}
-		try (var initializer = ShaderStorageInitializer.open(shaders, info.initializerPath(), size)) {
-			GLSMBuffers.glBindBuffer(target, id);
-			GLDebug.nameObject(GL43.GL_BUFFER, id, "SSBO " + index);
-			RenderSystem.bufferStorage(target, size, GL44.GL_DYNAMIC_STORAGE_BIT);
-			if (GLSMBuffers.glGetBufferParameteri(target, GL15.GL_BUFFER_SIZE) != size) {
-				throw new IOException("Unable to allocate " + size + " bytes of shader storage");
-			}
-			RENDER_BACKEND.initializeShaderStorage(size, initializer.length(), initializer.input());
-			this.size = size;
-			bind();
-		}
+		if (id != 0) RenderSystem.deleteBuffers(id);
+		id = replacement;
+		size = bytes;
 	}
 
 	public int getId() {

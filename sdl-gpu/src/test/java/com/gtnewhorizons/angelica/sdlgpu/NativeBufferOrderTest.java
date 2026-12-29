@@ -30,6 +30,9 @@ import org.lwjgl.opengl.GL44;
 import org.lwjgl.sdl.SDLHints;
 import org.lwjgl.sdl.SDLInit;
 
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
@@ -38,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("sdl-gpu-device")
@@ -221,6 +225,44 @@ class NativeBufferOrderTest {
     private void draw(int x) {
         half(x);
         backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+    }
+
+    @Test
+    void validatesStorageBeforeAllocationAndExposesTheExactArrayLength() throws IOException {
+        int buffer = newBuffer(SSBO);
+        long maximum = backend.getInteger64(GL43.GL_MAX_SHADER_STORAGE_BLOCK_SIZE);
+        assertThrows(IllegalArgumentException.class, () -> backend.bufferStorage(SSBO, maximum + 1, 0));
+        byte[] seed = {1, 2, 3, 4, 5};
+        int bytes = 5 * Integer.BYTES;
+        backend.bufferStorage(SSBO, bytes, GL44.GL_DYNAMIC_STORAGE_BIT);
+        assertEquals(bytes, backend.getBoundBufferSize(SSBO));
+        try (var input = new DataInputStream(new ByteArrayInputStream(seed))) {
+            backend.initializeShaderStorage(bytes, seed.length, input);
+        }
+        int program = backend.createProgram();
+        try {
+            attach(program, GL43.GL_COMPUTE_SHADER, """
+                #version 430 core
+                layout(local_size_x=1) in;
+                layout(std430, binding=2) buffer Storage { uint result; uint payload[]; };
+                void main() { result = uint(payload.length()); }
+                """);
+            link(program);
+            backend.useProgram(program);
+            backend.bindBufferBase(SSBO, 2, buffer);
+            backend.dispatchCompute(1, 1, 1);
+            ByteBuffer actual = BufferUtils.createByteBuffer(bytes);
+            backend.getBufferSubData(SSBO, 0, actual);
+            assertEquals(4, actual.getInt(0));
+            assertEquals(seed[4], actual.get(4));
+            for (int i = seed.length; i < bytes; i++) assertEquals(0, actual.get(i));
+            backend.initializeShaderStorage(bytes, 0, null);
+            backend.getBufferSubData(SSBO, 0, actual.clear());
+            for (int i = 0; i < bytes; i++) assertEquals(0, actual.get(i));
+        } finally {
+            backend.useProgram(0);
+            backend.deleteProgram(program);
+        }
     }
 
     @Test

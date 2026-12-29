@@ -1029,11 +1029,12 @@ public final class ResourceManager {
     }
 
     /** Preserves the byte count visible to shader runtime arrays in whole-buffer SDL bindings. */
-    public long createExactStorageBuffer(int glId, int usage, int bytes) {
+    public long createExactStorageBuffer(int glId, int usage, long bytes) {
         return createBuffer(glId, usage, bytes, true);
     }
 
     private long createBuffer(int glId, int usage, long size, boolean exact) {
+        final int requested = BufferParams.sdlBytes(size);
         wLock.lock();
         try {
             final long pooled = exact ? 0 : acquirePooledBuffer(usage, size);
@@ -1051,7 +1052,7 @@ public final class ResourceManager {
             try (var stack = stackPush()) {
                 final SDL_GPUBufferCreateInfo ci = SDL_GPUBufferCreateInfo.calloc(stack)
                     .usage(usage)
-                    .size((int) allocSize);
+                    .size(bucket >= 0 ? BufferParams.sdlBytes(allocSize) : requested);
 
                 final long handle = SDL_CreateGPUBuffer(device.getDevice(), ci);
                 if (handle == 0) {

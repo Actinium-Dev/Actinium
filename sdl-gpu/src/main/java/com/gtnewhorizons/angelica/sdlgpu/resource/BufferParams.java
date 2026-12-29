@@ -9,10 +9,19 @@ public final class BufferParams {
     private BufferParams() {}
 
     public static final int MUTABLE_STORE = -1;
+    public static final long MAX_BUFFER_SIZE = 0xffff_ffffL;
+
+    /** SDL_GPUBufferCreateInfo and SDL_GPUBufferRegion carry unsigned 32-bit byte counts. */
+    public static int sdlBytes(long bytes) {
+        if (bytes < 0 || bytes > MAX_BUFFER_SIZE) {
+            throw new IllegalArgumentException("SDL GPU buffer byte count is outside Uint32: " + bytes);
+        }
+        return (int) bytes;
+    }
 
     public static int resolve(int pname, long size, int glUsage, int storageFlags, boolean mapped, int accessFlags, long mapOffset, long mapLength) {
         return switch (pname) {
-            case GL15.GL_BUFFER_SIZE -> (int) size;
+            case GL15.GL_BUFFER_SIZE -> (int) Math.min(size, Integer.MAX_VALUE);
             case GL15.GL_BUFFER_USAGE -> glUsage;
             case GL44.GL_BUFFER_IMMUTABLE_STORAGE -> storageFlags >= 0 ? GL11.GL_TRUE : GL11.GL_FALSE;
             case GL44.GL_BUFFER_STORAGE_FLAGS -> storageFlags >= 0 ? storageFlags : 0;

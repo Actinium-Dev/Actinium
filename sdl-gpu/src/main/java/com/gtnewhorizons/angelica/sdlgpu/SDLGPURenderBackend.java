@@ -4062,10 +4062,11 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int glId = cs.getBoundBuffer(target);
         if (glId == 0) return;
         if (refuseImmutable(glId, "glBufferData on immutable storage")) return;
-        respecifyStore(cs, target, glId, size, usage);
+        respecifyStore(cs, target, glId, size, usage, false);
     }
 
-    private void respecifyStore(ContextState cs, int target, int glId, long size, int usage) {
+    private void respecifyStore(ContextState cs, int target, int glId, long size, int usage, boolean exactStorage) {
+        BufferParams.sdlBytes(size);
         freePlainMappingFor(glId, true);
         if (target == GL31.GL_UNIFORM_BUFFER) {
             final ByteBuffer shadow = replaceUniformStore(cs, glId, size, usage);
@@ -4076,7 +4077,11 @@ public class SDLGPURenderBackend extends RenderBackend {
         readbackShadows.release(glId);
         final boolean trackEbo = tracksEbo(target, glId);
         resourceManager.deleteBuffer(glId);
-        resourceManager.createBuffer(glId, sdlUsage, size);
+        if (exactStorage) {
+            resourceManager.createExactStorageBuffer(glId, sdlUsage, size);
+        } else {
+            resourceManager.createBuffer(glId, sdlUsage, size);
+        }
         resourceManager.recordBufferGlParams(glId, usage, BufferParams.MUTABLE_STORE);
         rebindReplacedStore(cs, glId);
         if (trackEbo) resourceManager.markEboShadowWanted(glId);
@@ -4569,7 +4574,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int glId = cs.getBoundBuffer(target);
         if (glId == 0) return;
         if (refuseImmutable(glId, "glBufferStorage on immutable storage")) return;
-        respecifyStore(cs, target, glId, size, GL15.GL_DYNAMIC_DRAW);
+        respecifyStore(cs, target, glId, size, GL15.GL_DYNAMIC_DRAW, target == GL43.GL_SHADER_STORAGE_BUFFER);
         recordImmutableStorage(glId, flags);
     }
 
@@ -4701,6 +4706,11 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void getBufferSubData(int target, long offset, DoubleBuffer data) {
         getBufferSubData(target, offset, MemoryUtilities.memByteBuffer(data));
+    }
+
+    @Override
+    public long getBoundBufferSize(int target) {
+        return resourceManager.getBufferSize(getBoundBuffer(target));
     }
 
     @Override
@@ -5319,7 +5329,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void namedBufferData(int buffer, long size, int usage) {
         if (buffer == 0 || size <= 0) return;
         if (refuseImmutable(buffer, "glNamedBufferData on immutable storage")) return;
-        respecifyStore(s(), namedStoreTarget(buffer), buffer, size, usage);
+        respecifyStore(s(), namedStoreTarget(buffer), buffer, size, usage, false);
     }
 
     @Override
@@ -5502,6 +5512,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public long getInteger64(int pname) {
+        if (pname == GL43.GL_MAX_SHADER_STORAGE_BLOCK_SIZE) return BufferParams.MAX_BUFFER_SIZE;
         return getInteger(pname);
     }
 
@@ -5526,6 +5537,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     static int deviceLimit(int pname) {
         return switch (pname) {
+            case GL43.GL_MAX_SHADER_STORAGE_BLOCK_SIZE -> Integer.MAX_VALUE;
             case GL20.GL_MAX_VERTEX_UNIFORM_COMPONENTS, GL20.GL_MAX_FRAGMENT_UNIFORM_COMPONENTS ->
                 MAX_UNIFORM_COMPONENTS_PER_STAGE;
             case GL30.GL_MAX_ARRAY_TEXTURE_LAYERS -> MAX_ARRAY_TEXTURE_LAYERS;

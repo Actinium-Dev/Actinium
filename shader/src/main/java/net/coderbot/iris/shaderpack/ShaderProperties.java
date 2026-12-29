@@ -724,16 +724,14 @@ public class ShaderProperties {
 			}
 
 			final String[] parts = value.trim().split("\\s+");
-			final int size = Integer.parseInt(parts[0]);
+			final long size = Long.parseLong(parts[0]);
+			if (size <= 0) return;
 			final ShaderStorageInfo info;
 			if (parts.length == 1 || ((parts.length == 2 || parts.length == 4) && "false".equalsIgnoreCase(parts[1]))) {
 				info = new ShaderStorageInfo(size, false, 1.0f, 1.0f);
 			} else if (parts.length == 4 && "true".equalsIgnoreCase(parts[1])) {
 				float scaleX = Float.parseFloat(parts[2]);
 				float scaleY = Float.parseFloat(parts[3]);
-				if (!Float.isFinite(scaleX) || !Float.isFinite(scaleY) || scaleX <= 0 || scaleY <= 0) {
-					throw new IllegalArgumentException("relative scales must be finite and positive");
-				}
 				info = new ShaderStorageInfo(size, true, scaleX, scaleY);
 			} else if (parts.length == 2 && !"true".equalsIgnoreCase(parts[1])) {
 				info = new ShaderStorageInfo(size, false, 1.0f, 1.0f, parts[1]);
@@ -741,9 +739,7 @@ public class ShaderProperties {
 				throw new IllegalArgumentException("expected <size> [<file> | true <scaleX> <scaleY> | false [<scaleX> <scaleY>]]");
 			}
 
-			if (size > 0) {
-				bufferObjects.put(index, info);
-			}
+			bufferObjects.put(index, info);
 		} catch (IllegalArgumentException e) {
 			Iris.logger.error("Invalid bufferObject.{} value '{}': {}", indexStr, value, e.getMessage());
 		}

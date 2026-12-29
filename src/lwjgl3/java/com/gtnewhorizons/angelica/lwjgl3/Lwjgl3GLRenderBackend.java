@@ -1664,6 +1664,11 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     }
 
     @Override
+    public long getBoundBufferSize(int target) {
+        return GL32C.glGetBufferParameteri64(target, GL15C.GL_BUFFER_SIZE);
+    }
+
+    @Override
     public boolean isBuffer(int buffer) {
         return GL15C.glIsBuffer(buffer);
     }

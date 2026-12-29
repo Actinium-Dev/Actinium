@@ -72,15 +72,30 @@ class ShaderPropertiesTest {
             bufferObject.5=16 true NaN 1
             bufferObject.6=16 true 1 0
             bufferObject.7=16 data/seed.bin extra
-            bufferObject.8=2147483648 data/seed.bin
+            bufferObject.8=9223372036854775808 data/seed.bin
             bufferObject.9=0 data/disabled.bin
             bufferObject.10=16 true Infinity 1
+            bufferObject.11=-1
             """).getBufferObjects();
         assertEquals(Set.of(0, 1, 2), buffers.keySet());
         assertEquals("data/seed.bin", buffers.get(0).initializerPath());
         assertFalse(buffers.get(0).relative());
         assertTrue(buffers.get(1).relative());
         assertEquals(0.25f, buffers.get(1).scaleY());
+    }
+
+    @Test
+    void preservesWideStorageDeclarationsBeforeTheDeviceLimitIsKnown() throws IOException {
+        var buffers = parse("""
+            bufferObject.0=2147483648 data/seed.bin
+            bufferObject.1=4294967296 true 0.5 0.5
+            bufferObject.2=9223372036854775807
+            """).getBufferObjects();
+        assertEquals(1L << 31, buffers.get(0).size());
+        assertEquals("data/seed.bin", buffers.get(0).initializerPath());
+        assertEquals(1L << 32, buffers.get(1).size());
+        assertTrue(buffers.get(1).relative());
+        assertEquals(Long.MAX_VALUE, buffers.get(2).size());
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader;
 
+import com.gtnewhorizons.angelica.sdlgpu.resource.BufferParams;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.ComputeBindingMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
@@ -17,7 +18,7 @@ import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
 /** Typed views of overlapping GL storage ranges sharing one writable SDL descriptor per interval. */
 public final class ComputeStorageAliases {
     /** Offset is relative to the shared interval. Size supplies the original binding's runtime array length. */
-    public record Range(int slot, int backingSlot, int offset, int size) {}
+    public record Range(int slot, int backingSlot, long offset, long size) {}
     private record Descriptor(int set, int binding, Range range) {}
     private record Block(int struct, int pointer, int newStruct, int newPointer, Descriptor descriptor) {}
 
@@ -117,8 +118,10 @@ public final class ComputeStorageAliases {
                 if (block == null) continue;
                 int member = words.get(o + 4);
                 int stride = strides[words.get(types[block.struct] + 2 + member)];
-                int size = Math.max(0, block.descriptor.range.size - offsets.get(block.struct)[member]);
-                int[] constant = {4 << 16 | Spv.SpvOpConstant, words.get(o + 1), words.get(o + 2), size / stride};
+                long start = Integer.toUnsignedLong(offsets.get(block.struct)[member]);
+                long size = Math.max(0L, block.descriptor.range.size - start);
+                int[] constant = {4 << 16 | Spv.SpvOpConstant, words.get(o + 1), words.get(o + 2),
+                    (int) (size / Integer.toUnsignedLong(stride))};
                 lengths.add(o);
                 constants.addElements(constants.size(), constant);
             }
@@ -167,7 +170,8 @@ public final class ComputeStorageAliases {
                         int pos = append(output, words, o);
                         output.set(pos + 1, block.newStruct);
                         if (op == Spv.SpvOpMemberDecorate && decoration == Spv.SpvDecorationOffset)
-                            output.set(pos + 4, Math.addExact(words.get(o + 4), block.descriptor.range.offset));
+                            output.set(pos + 4, BufferParams.sdlBytes(Integer.toUnsignedLong(words.get(o + 4))
+                                + block.descriptor.range.offset));
                     }
                 }
             }

@@ -1,13 +1,10 @@
 package net.coderbot.iris.gl.buffer;
 
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
-import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap;
 import net.coderbot.iris.gl.sampler.SamplerLimits;
 import org.lwjgl.opengl.GL43;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.Collections;
 
@@ -25,7 +22,7 @@ public class ShaderStorageBufferHolder {
 		buffers = new ShaderStorageBuffer[Collections.max(overrides.keySet()) + 1];
 		try {
 			allocateBuffers(overrides, shaders, width, height);
-		} catch (RuntimeException e) {
+		} catch (RuntimeException | Error e) {
 			destroyBuffers();
 			throw e;
 		} finally {
@@ -35,19 +32,8 @@ public class ShaderStorageBufferHolder {
 
 	private void allocateBuffers(Int2ObjectArrayMap<ShaderStorageInfo> overrides, Path shaders, int width, int height) {
 		overrides.forEach((index, bufferInfo) -> {
-			long bytes = bufferInfo.allocationBytes(width, height);
-			checkAvailableMemory(bytes, RenderSystem.getVRAM());
-
-			buffers[index] = new ShaderStorageBuffer(index, bufferInfo);
-			if (bufferInfo.initializerPath() == null) {
-				buffers[index].allocate(bytes);
-			} else {
-				try {
-					buffers[index].allocateFromFile(bytes, shaders);
-				} catch (IOException e) {
-					throw new UncheckedIOException("Cannot initialize bufferObject." + index + " from " + bufferInfo.initializerPath(), e);
-				}
-			}
+			buffers[index] = new ShaderStorageBuffer(index, bufferInfo, shaders);
+			buffers[index].allocate(bufferInfo.allocationBytes(width, height));
 		});
 	}
 
@@ -59,14 +45,15 @@ public class ShaderStorageBufferHolder {
 	}
 
 	public void hasResizedScreen(int width, int height) {
+		if (destroyed) throw new IllegalStateException("Tried to resize destroyed buffer objects");
 		if (width != cachedWidth || height != cachedHeight) {
-			cachedWidth = width;
-			cachedHeight = height;
 			for (ShaderStorageBuffer buffer : buffers) {
 				if (buffer != null) {
 					buffer.resizeIfRelative(width, height);
 				}
 			}
+			cachedWidth = width;
+			cachedHeight = height;
 		}
 	}
 
@@ -96,6 +83,7 @@ public class ShaderStorageBufferHolder {
 	}
 
 	public ShaderStorageBuffer getBuffer(int index) {
+		if (destroyed) throw new IllegalStateException("Tried to use destroyed buffer objects");
 		if (index < 0 || index >= buffers.length || buffers[index] == null) {
 			throw new IllegalArgumentException("Missing SSBO binding for indirect dispatch: " + index);
 		}
@@ -104,6 +92,7 @@ public class ShaderStorageBufferHolder {
 	}
 
 	public void destroyBuffers() {
+		if (destroyed) return;
 		for (ShaderStorageBuffer buffer : buffers) {
 			if (buffer != null) {
 				buffer.destroy();
