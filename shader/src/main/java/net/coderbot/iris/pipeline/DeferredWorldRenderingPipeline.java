@@ -154,6 +154,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -220,8 +221,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         ProgramId.ArmorGlint, ProgramId.SpiderEyes
     };
     private static final InputAvailability LINE_INPUTS = InputAvailability.of(false, false);
-    private static final InputAvailability SHADOW_INPUTS = new InputAvailability(true, true);
-    private static final InputAvailability[] SHADOW_INPUTS_ONLY = { SHADOW_INPUTS };
+    private static final InputAvailability SHADOW_INPUTS = InputAvailability.of(true, true);
+    private static final List<InputAvailability> SHADOW_INPUTS_ONLY = List.of(SHADOW_INPUTS);
     private static final ProgramId[] PARTICLE_PROGRAM_IDS = {
         ProgramId.Particles, ProgramId.ParticlesTrans
     };
@@ -815,15 +816,33 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         return availability;
     }
 
+    private static Map<ProgramId, Set<InputAvailability>> collectProgramInputs() {
+        var inputs = new EnumMap<ProgramId, Set<InputAvailability>>(ProgramId.class);
+        for (RenderCondition condition : RenderCondition.VALUES) {
+            for (InputAvailability live : INPUT_AVAILABILITIES) {
+                var selected = inputsFor(condition, live);
+                var id = gbufferProgramId(PROGRAM_IDS, condition, selected);
+                inputs.computeIfAbsent(id, key -> new LinkedHashSet<>()).add(getTransformInputAvailability(id, selected));
+            }
+        }
+        return inputs;
+    }
+
+    static Iterable<InputAvailability> transformInputs(ProgramId id, Instancing kind) {
+        if (kind == Instancing.NONE) return PROGRAM_INPUTS.getOrDefault(id, Collections.emptySet());
+        // Model layouts are keyed by the live inputs, even when a shared source is used for sky rendering.
+        return id.getGroup() == ProgramGroup.Shadow ? SHADOW_INPUTS_ONLY : INPUT_AVAILABILITIES;
+    }
+
     private static Object2ObjectMap<Pair<String, InputAvailability>, CompletableFuture<Map<PatchShaderType, String>>>
     submitAttributeTransforms(ProgramFallbackResolver resolver, ProgramId[] ids, Instancing instancing, Map<String, Boolean> mvBuiltinsMemo) {
         final boolean matrixInstanced = instancing.hasInstanceHead();
         final Object2ObjectMap<Pair<String, InputAvailability>, CompletableFuture<Map<PatchShaderType, String>>> futures = new Object2ObjectOpenHashMap<>();
-        final Set<String> processedSourceNames = new ObjectOpenHashSet<>();
+        int requests = 0;
         for (ProgramId id : ids) {
-            if (id.getGroup() == ProgramGroup.Dh || id == ProgramId.Line) continue;
+            if (instancing == Instancing.NONE && !PROGRAM_INPUTS.containsKey(id)) continue;
             ProgramSource source = resolver.resolveNullable(id);
-            if (source == null || !processedSourceNames.add(source.getName())) continue;
+            if (source == null) continue;
 
             if (instancing == Instancing.PROJECTED_SHADOW && (source.getGeometrySource().isPresent()
                 || source.getTessControlSource().isPresent() || source.getTessEvalSource().isPresent())) {
@@ -831,9 +850,11 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 continue;
             }
             int before = futures.size();
-            for (InputAvailability avail : id.getGroup() == ProgramGroup.Shadow ? SHADOW_INPUTS_ONLY : INPUT_AVAILABILITIES) {
-                if (id == ProgramId.Lightning && avail != INPUT_NONE) continue;
+            for (InputAvailability avail : transformInputs(id, instancing)) {
+                requests++;
                 Pair<String, InputAvailability> key = Pair.of(source.getName(), avail);
+                // Several program IDs can fall back to the same source with different vertex inputs.
+                if (futures.containsKey(key)) continue;
                 futures.put(key, Iris.ShaderTransformExecutor.submitTracked(() -> {
                     // A stage outside the vertex one that reads the model-view builtins would see the
                     // per-draw matrix instead of the instance one, so that program keeps the CPU path.
@@ -851,8 +872,12 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             }
             if (id == ProgramId.Lightning && GLSMPerfDebug.isEnabled()) {
                 Iris.logger.info("[IrisLightning] source={} transforms={} inputVariants={}",
-                    source.getName(), futures.size() - before, INPUT_AVAILABILITIES.length);
+                    source.getName(), futures.size() - before, INPUT_AVAILABILITIES.size());
             }
+        }
+        if (GLSMPerfDebug.isEnabled()) {
+            Iris.logger.info("[IrisAttributeTransforms] layout={} requests={} submitted={} reused={}",
+                instancing, requests, futures.size(), requests - futures.size());
         }
         return futures;
     }
@@ -2758,17 +2783,11 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		}
 	}
 
-	private static final InputAvailability INPUT_NONE = new InputAvailability(false, false);
-	private static final InputAvailability INPUT_TEXTURE = new InputAvailability(true, false);
-	private static final InputAvailability INPUT_TEXTURE_LIGHTMAP = new InputAvailability(true, true);
-	private static final InputAvailability INPUT_LIGHTMAP = new InputAvailability(false, true);
-	private static final InputAvailability INPUT_TEXTURE_NO_COLOR = new InputAvailability(true, false, false);
-	/**
-	 * Availability keys the attribute transforms are pre-computed for. A build asked for a key that is
-	 * missing here resolves no transform and silently keeps the CPU path, so this must cover every
-	 * combination the batch paths can query.
-	 */
-	static final InputAvailability[] INPUT_AVAILABILITIES = { INPUT_NONE, INPUT_TEXTURE, INPUT_TEXTURE_LIGHTMAP, INPUT_LIGHTMAP, INPUT_TEXTURE_NO_COLOR };
+    private static final InputAvailability INPUT_NONE = InputAvailability.of(false, false);
+    private static final InputAvailability INPUT_TEXTURE_NO_COLOR = new InputAvailability(true, false, false);
+    static final List<InputAvailability> INPUT_AVAILABILITIES = List.of(
+        INPUT_NONE, InputAvailability.of(true, false), InputAvailability.of(true, true), InputAvailability.of(false, true));
+    private static final Map<ProgramId, Set<InputAvailability>> PROGRAM_INPUTS = collectProgramInputs();
 
     public GlFramebuffer createDHFramebufferShadow(ProgramSource sources) {
 

@@ -7,14 +7,21 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
 import net.coderbot.iris.gbuffer_overrides.matching.ProgramTable;
 import net.coderbot.iris.gbuffer_overrides.matching.RenderCondition;
+import net.coderbot.iris.shaderpack.ProgramFallbackResolver;
+import net.coderbot.iris.shaderpack.ProgramSet;
+import net.coderbot.iris.shaderpack.ShaderPack;
+import net.coderbot.iris.shaderpack.ShaderProperties;
+import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.loading.ProgramGroup;
 import net.coderbot.iris.shaderpack.loading.ProgramId;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockMakers;
 
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -22,6 +29,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.withSettings;
 
 class InstancedTransformSelectionTest {
 
@@ -63,8 +72,48 @@ class InstancedTransformSelectionTest {
     }
 
     @Test
+    void skyAndTerrainFallbacksKeepDifferentTransformsOfTheSameSource() {
+        var pack = mock(ShaderPack.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        var sources = Map.of("/gbuffers_textured.vsh", "void main() { gl_Position = ftransform(); }",
+            "/gbuffers_textured.fsh", "void main() { gl_FragColor = gl_Color; }");
+        var programs = new ProgramSet(AbsolutePackPath.fromAbsolutePath("/"), path -> sources.get(path.getPathString()),
+            ShaderProperties.empty(), pack);
+        var resolver = new ProgramFallbackResolver(programs);
+        Set<InputAvailability> inputs = new HashSet<>();
+        for (ProgramId id : DeferredWorldRenderingPipeline.attributeProgramIds(Instancing.NONE)) {
+            if (resolver.resolveNullable(id) != null) {
+                DeferredWorldRenderingPipeline.transformInputs(id, Instancing.NONE).forEach(inputs::add);
+            }
+        }
+        assertTrue(inputs.contains(new InputAvailability(true, false, false)), "sky uses white vertex color");
+        assertTrue(inputs.contains(InputAvailability.of(true, false)), "unlit objects keep vertex color");
+        assertTrue(inputs.contains(InputAvailability.of(true, true)), "terrain also uses the lightmap");
+    }
+
+    @Test
+    void precomputedLayoutsCoverAllProgramTableLookups() {
+        Set<String> submitted = new HashSet<>();
+        for (ProgramId id : DeferredWorldRenderingPipeline.attributeProgramIds(Instancing.NONE)) {
+            for (var inputs : DeferredWorldRenderingPipeline.transformInputs(id, Instancing.NONE)) {
+                submitted.add(id + "/" + inputs);
+            }
+        }
+        Set<String> queried = new HashSet<>();
+        var table = new ProgramTable<>((condition, live) -> {
+            var inputs = DeferredWorldRenderingPipeline.inputsFor(condition, live);
+            var id = DeferredWorldRenderingPipeline.gbufferProgramId(DeferredWorldRenderingPipeline.PROGRAM_IDS, condition, inputs);
+            if (id == ProgramId.SkyTextured && !inputs.lightmap) {
+                inputs = new InputAvailability(true, false, false);
+            }
+            return id + "/" + inputs;
+        });
+        table.forEach(queried::add);
+        assertEquals(queried, submitted);
+    }
+
+    @Test
     void everyAvailabilityTheBatchesCanQueryHasAPrecomputedTransform() {
-        final List<InputAvailability> submitted = Arrays.asList(DeferredWorldRenderingPipeline.INPUT_AVAILABILITIES);
+        final List<InputAvailability> submitted = DeferredWorldRenderingPipeline.INPUT_AVAILABILITIES;
 
         for (boolean texture : new boolean[] { false, true }) {
             for (boolean lightmap : new boolean[] { false, true }) {
