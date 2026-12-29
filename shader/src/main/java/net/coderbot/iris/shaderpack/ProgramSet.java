@@ -30,6 +30,8 @@ public class ProgramSet {
 	private final ShaderProperties shaderProperties;
 
 	private final ProgramSource shadow;
+	private final ProgramSource shadowSolid;
+	private final ProgramSource shadowCutout;
 	private final ProgramSource shadowWater;
 	private final ProgramSource shadowEntities;
 	private final ProgramSource shadowLightning;
@@ -50,6 +52,8 @@ public class ProgramSet {
 	private final ProgramSource gbuffersTextured;
 	private final ProgramSource gbuffersTexturedLit;
 	private final ProgramSource gbuffersTerrain;
+	private final ProgramSource gbuffersTerrainSolid;
+	private final ProgramSource gbuffersTerrainCutout;
 	private ProgramSource gbuffersDamagedBlock;
 	private final ProgramSource gbuffersSkyBasic;
 	private final ProgramSource gbuffersSkyTextured;
@@ -98,26 +102,13 @@ public class ProgramSet {
 			};
 		}
 
-		// Note: Ensure that blending is properly overridden during the shadow pass. By default, blending is disabled
-		//       in the shadow pass. Shader packs expect this for colored shadows from stained glass and nether portals
-		//       to work properly.
-		//
-		// Note: Enabling blending in the shadow pass results in weird results since translucency sorting happens
-		//       relative to the player camera, not the shadow camera, so we can't rely on chunks being properly
-		//       sorted in the shadow pass.
-		//
-		// - https://github.com/IrisShaders/Iris/issues/483
-		// - https://github.com/IrisShaders/Iris/issues/987
-		this.shadow = readProgramSource(directory, sourceProvider, "shadow", this, shaderProperties,
-				BlendModeOverride.OFF);
-		this.shadowWater = readProgramSource(directory, sourceProvider, "shadow_water", this, shaderProperties,
-				BlendModeOverride.OFF);
-		this.shadowEntities = readProgramSource(directory, sourceProvider, "shadow_entities", this, shaderProperties,
-				BlendModeOverride.OFF);
-		this.shadowLightning = readProgramSource(directory, sourceProvider, "shadow_lightning", this, shaderProperties,
-				BlendModeOverride.OFF);
-		this.shadowBlock = readProgramSource(directory, sourceProvider, "shadow_block", this, shaderProperties,
-				BlendModeOverride.OFF);
+		this.shadow = readShadowProgram(directory, sourceProvider, ProgramId.Shadow);
+		this.shadowSolid = readShadowProgram(directory, sourceProvider, ProgramId.ShadowSolid);
+		this.shadowCutout = readShadowProgram(directory, sourceProvider, ProgramId.ShadowCutout);
+		this.shadowWater = readShadowProgram(directory, sourceProvider, ProgramId.ShadowWater);
+		this.shadowEntities = readShadowProgram(directory, sourceProvider, ProgramId.ShadowEntities);
+		this.shadowLightning = readShadowProgram(directory, sourceProvider, ProgramId.ShadowLightning);
+		this.shadowBlock = readShadowProgram(directory, sourceProvider, ProgramId.ShadowBlock);
 		this.shadowCompute = readComputeArray(directory, sourceProvider, "shadow");
 
 		this.shadowcomp = readProgramArray(directory, sourceProvider, "shadowcomp", shaderProperties);
@@ -147,6 +138,8 @@ public class ProgramSet {
 		this.gbuffersTextured = readProgramSource(directory, sourceProvider, "gbuffers_textured", this, shaderProperties);
 		this.gbuffersTexturedLit = readProgramSource(directory, sourceProvider, "gbuffers_textured_lit", this, shaderProperties);
 		this.gbuffersTerrain = readProgramSource(directory, sourceProvider, "gbuffers_terrain", this, shaderProperties);
+		this.gbuffersTerrainSolid = readProgramSource(directory, sourceProvider, ProgramId.TerrainSolid.getSourceName(), this, shaderProperties);
+		this.gbuffersTerrainCutout = readProgramSource(directory, sourceProvider, ProgramId.TerrainCutout.getSourceName(), this, shaderProperties);
 		this.gbuffersDamagedBlock = readProgramSource(directory, sourceProvider, "gbuffers_damagedblock", this, shaderProperties);
 		this.gbuffersSkyBasic = readProgramSource(directory, sourceProvider, "gbuffers_skybasic", this, shaderProperties);
 		this.gbuffersSkyTextured = readProgramSource(directory, sourceProvider, "gbuffers_skytextured", this, shaderProperties);
@@ -230,8 +223,7 @@ public class ProgramSet {
 			if (imageUniforms.contains(name)) formats.put(name, entry.getValue().getInternalFormat());
 		}
 		var shadowSettings = packDirectives.getShadowDirectives().getColorSamplingSettings();
-		int shadowBufferCount = pack.hasFeature(FeatureFlags.HIGHER_SHADOWCOLOR)
-			? PackShadowDirectives.MAX_SHADOW_COLOR_BUFFERS_IRIS : PackShadowDirectives.MAX_SHADOW_COLOR_BUFFERS_OF;
+		int shadowBufferCount = shadowColorBufferCount();
 		for (int i = 0; i < shadowBufferCount; i++) {
 			String name = "shadowcolorimg" + i;
 			if (imageUniforms.contains(name)) formats.put(name, shadowSettings.get(i).getFormat());
@@ -300,6 +292,8 @@ public class ProgramSet {
         ObjectArrayList<ComputeSource> computes = new ObjectArrayList<>();
 
 		programs.add(shadow);
+		programs.add(shadowSolid);
+		programs.add(shadowCutout);
 		programs.add(shadowWater);
 		programs.add(shadowEntities);
 		programs.add(shadowLightning);
@@ -310,6 +304,7 @@ public class ProgramSet {
 
 		programs.addAll (Arrays.asList(
 				gbuffersBasic, gbuffersBeaconBeam, gbuffersTextured, gbuffersTexturedLit, gbuffersTerrain,
+				gbuffersTerrainSolid, gbuffersTerrainCutout,
 				gbuffersDamagedBlock, gbuffersSkyBasic, gbuffersSkyTextured, gbuffersClouds, gbuffersWeather,
 				gbuffersEntities, gbuffersEntitiesTrans, gbuffersEntitiesGlowing, gbuffersGlint, gbuffersEntityEyes, gbuffersBlock, gbuffersBlockTrans,
 				gbuffersHand, dhShadow, dhTerrain, dhGeneric, dhWater
@@ -517,6 +512,8 @@ public class ProgramSet {
 	public Optional<ProgramSource> get(ProgramId programId) {
 		return switch (programId) {
 			case Shadow -> getShadow();
+			case ShadowSolid -> shadowSolid.requireValid();
+			case ShadowCutout -> shadowCutout.requireValid();
 			case ShadowWater -> first(getShadowWater(), getShadow());
 			case ShadowEntities -> shadowEntities.requireValid();
 			case ShadowLightning -> shadowLightning.requireValid();
@@ -529,6 +526,8 @@ public class ProgramSet {
 			case SkyTextured -> getGbuffersSkyTextured();
 			case Clouds -> getGbuffersClouds();
 			case Terrain -> getGbuffersTerrain();
+			case TerrainSolid -> gbuffersTerrainSolid.requireValid();
+			case TerrainCutout -> gbuffersTerrainCutout.requireValid();
 			case DamagedBlock -> getGbuffersDamagedBlock();
 			case Block -> getGbuffersBlock();
             case BlockTrans -> getGbuffersBlockTrans();
@@ -603,6 +602,31 @@ public class ProgramSet {
 
 	public ShaderPack getPack() {
 		return pack;
+	}
+
+	private int shadowColorBufferCount() {
+		return pack.hasFeature(FeatureFlags.HIGHER_SHADOWCOLOR)
+			? PackShadowDirectives.MAX_SHADOW_COLOR_BUFFERS_IRIS : PackShadowDirectives.MAX_SHADOW_COLOR_BUFFERS_OF;
+	}
+
+	private ProgramSource readShadowProgram(AbsolutePackPath directory, Function<AbsolutePackPath, String> sourceProvider, ProgramId id) {
+		// Translucent geometry is sorted relative to the player, not the shadow camera.
+		ProgramSource source = readProgramSource(directory, sourceProvider, id.getSourceName(), this, shaderProperties, BlendModeOverride.OFF);
+		if (!source.isValid()) return source;
+
+		ProgramDirectives directives = source.getDirectives();
+		boolean useDefault = directives.hasUnknownDrawBuffers();
+		if (!useDefault) {
+			int limit = shadowColorBufferCount();
+			for (int buffer : directives.getDrawBuffers()) {
+				if (buffer < 0 || buffer >= limit) {
+					Iris.logger.warn("{} requests unavailable shadowcolor{}, using shadowcolor0 and shadowcolor1", source.getName(), buffer);
+					useDefault = true;
+					break;
+				}
+			}
+		}
+		return useDefault ? source.withDirectiveOverride(directives.withOverriddenDrawBuffers(new int[]{0, 1})) : source;
 	}
 
 	private static ProgramSource readProgramSource(AbsolutePackPath directory,

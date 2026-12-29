@@ -282,7 +282,7 @@ class ShaderPipelineStateIntegrationTest extends GLStateManagerIntegrationFixtur
                 assertSame(failure, assertThrows(IllegalStateException.class, BatchStateGuard::beforeChange));
                 BatchStateGuard.flush = previous;
                 assertEquals(RenderCondition.SKY, conditions.select(WorldRenderingPhase.SKY, false));
-                assertEquals(RenderCondition.TERRAIN_OPAQUE, conditions.select(WorldRenderingPhase.TERRAIN_SOLID, false));
+                assertEquals(RenderCondition.TERRAIN_SOLID, conditions.select(WorldRenderingPhase.TERRAIN_SOLID, false));
                 GLStateManager.disableBlend();
                 assertEquals(RenderCondition.ENTITIES, conditions.select(WorldRenderingPhase.ENTITIES, false));
                 assertEquals(main, GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));

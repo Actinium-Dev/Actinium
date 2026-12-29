@@ -17,8 +17,8 @@ import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.celeritas.IrisTerrainPass;
 import net.coderbot.iris.debug.ShaderRenderCaptures;
-import net.coderbot.iris.gl.program.ComputeProgram;
 import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.program.ProgramUniforms;
 import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
@@ -39,18 +39,17 @@ final class ShadowVoxelizerImpl implements ShadowVoxelizer {
         if (!(Iris.getPipelineManager().getPipelineNullable() instanceof DeferredWorldRenderingPipeline pipeline)) {
             return;
         }
-        ComputeProgram compute = pipeline.getShadowVoxelizationCompute();
+        var compute = pipeline.getShadowVoxelization(IrisTerrainPass.fromTerrainPass(renderPass, true));
         if (compute == null) {
             return;
         }
         int previousProgram = GLSMQueries.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         try {
-            compute.use();
-            pipeline.prepareShadowVoxelizationCompute(matrices.modelView(), format);
+            int programId = compute.bind(matrices.modelView(), format);
             VoxelizationCapture capture = RenderCaptures.isActive() ? new VoxelizationCapture() : null;
             walkPass(renderLists, renderPass, occlusionCamera, camera, useBlockFaceCulling, this.sink, capture);
             try (CaptureScope ignored = capture == null ? CaptureScope.INACTIVE : capture.open(renderPass.name())) {
-                ShaderRenderCaptures.program("compute", compute.getProgramId());
+                ShaderRenderCaptures.program("compute", programId);
                 this.sink.flush();
             }
         } finally {

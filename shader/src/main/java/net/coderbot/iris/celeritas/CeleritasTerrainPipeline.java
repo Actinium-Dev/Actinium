@@ -4,7 +4,6 @@ import com.google.common.primitives.Ints;
 import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.parameters.AlphaCutoffParameter;
-import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.Getter;
 import lombok.experimental.Accessors;
@@ -23,8 +22,8 @@ import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.gl.state.FogMode;
 import net.coderbot.iris.pipeline.PatchedShaderPrinter;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
-import net.coderbot.iris.rendertarget.RenderTargets;
 import net.coderbot.iris.shaderpack.ProgramDirectives;
+import net.coderbot.iris.shaderpack.ProgramFallbackResolver;
 import net.coderbot.iris.shaderpack.ProgramSource;
 import net.coderbot.iris.shaderpack.loading.ProgramId;
 import net.coderbot.iris.uniforms.CommonUniforms;
@@ -39,12 +38,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 import java.util.function.IntFunction;
 
 public class CeleritasTerrainPipeline {
-    // Matches the shared shadow framebuffer created by DeferredWorldRenderingPipeline.
-    private static final int[] SHADOW_DRAW_BUFFERS = {0, 1};
-
     private final EnumMap<IrisTerrainPass, PassInfo> passInfoMap = new EnumMap<>(IrisTerrainPass.class);
 
     @Getter
@@ -86,7 +83,7 @@ public class CeleritasTerrainPipeline {
 
         private String fragmentForPass(@Nullable String fragment) {
             try {
-                return SolidPassAlphaDiscardTransformer.forPass(pass, fragment);
+                return SolidPassAlphaDiscardTransformer.forPass(pass, sourceName, fragment);
             } catch (RuntimeException e) {
                 throw ShaderCompileException.wrap(ShaderType.FRAGMENT.fileName(sourceName), e);
             }
@@ -99,78 +96,37 @@ public class CeleritasTerrainPipeline {
             IntFunction<ProgramImages> createTerrainImages,
             IntFunction<ProgramImages> createShadowImages,
             CustomUniforms customUniforms,
-            Optional<ProgramSource> terrainSource,
-            Optional<ProgramSource> translucentSource,
-            Optional<ProgramSource> shadowSource,
-            Optional<ProgramSource> shadowTranslucentSource,
-            CompletableFuture<Map<PatchShaderType, String>> terrainFuture,
-            CompletableFuture<Map<PatchShaderType, String>> translucentFuture,
-            CompletableFuture<Map<PatchShaderType, String>> shadowFuture,
-            CompletableFuture<Map<PatchShaderType, String>> shadowTranslucentFuture,
-            RenderTargets renderTargets,
-            IntSet flippedAfterPrepare,
-            IntSet flippedAfterTranslucent,
-            @Nullable GlFramebuffer shadowFramebuffer
+            ProgramFallbackResolver resolver,
+            Map<ProgramSource, CompletableFuture<Map<PatchShaderType, String>>> transforms,
+            Function<IrisTerrainPass, GlFramebuffer> framebuffers
     ) {
         this.customUniforms = customUniforms;
         this.createTerrainSamplers = createTerrainSamplers;
         this.createShadowSamplers = createShadowSamplers;
         this.createTerrainImages = createTerrainImages;
         this.createShadowImages = createShadowImages;
-        this.writeStainedGlassDepth = translucentSource
+        this.writeStainedGlassDepth = resolver.resolve(ProgramId.Water)
                 .filter(source -> ProgramId.Water.getSourceName().equals(source.getName()))
                 .flatMap(source -> source.getDirectives().getBlendModeOverride())
                 .orElse(null) == BlendModeOverride.OFF;
 
-        final EnumMap<IrisTerrainPass, Optional<ProgramSource>> gbufferProgramSource = new EnumMap<>(IrisTerrainPass.class);
-        gbufferProgramSource.put(IrisTerrainPass.GBUFFER_SOLID, terrainSource);
-        gbufferProgramSource.put(IrisTerrainPass.GBUFFER_CUTOUT, terrainSource);
-        gbufferProgramSource.put(IrisTerrainPass.GBUFFER_TRANSLUCENT, translucentSource.isPresent() ? translucentSource : terrainSource);
-        gbufferProgramSource.put(IrisTerrainPass.SHADOW, shadowSource);
-        gbufferProgramSource.put(IrisTerrainPass.SHADOW_CUTOUT, shadowSource);
-        gbufferProgramSource.put(IrisTerrainPass.SHADOW_TRANSLUCENT, shadowTranslucentSource.isPresent() ? shadowTranslucentSource : shadowSource);
-
         for (IrisTerrainPass pass : IrisTerrainPass.VALUES) {
-            Optional<ProgramSource> source = gbufferProgramSource.get(pass);
-            PassInfo passInfo = new PassInfo(pass, source.map(ProgramSource::getName).orElse(pass.getName()));
-            passInfoMap.put(pass, passInfo);
-
-            final Optional<ProgramDirectives> directives = source.map(ProgramSource::getDirectives);
-            passInfo.bufferBlendOverrides = Collections.emptyList();
-
-            if (pass.isShadow()) {
-                passInfo.framebuffer = shadowFramebuffer;
-                passInfo.blendModeOverride = directives.flatMap(ProgramDirectives::getBlendModeOverride).orElse(BlendModeOverride.OFF);
-                if (directives.isPresent()) {
-                    passInfo.bufferBlendOverrides = resolveBufferBlendOverrides(directives.get(), SHADOW_DRAW_BUFFERS);
-                }
-            } else {
-                final ProgramId programId = pass == IrisTerrainPass.GBUFFER_TRANSLUCENT ? ProgramId.Water : ProgramId.Terrain;
-                passInfo.blendModeOverride = programId.getBlendModeOverride();
-
-                if (renderTargets != null) {
-                    final IntSet flipped = pass == IrisTerrainPass.GBUFFER_TRANSLUCENT ? flippedAfterTranslucent : flippedAfterPrepare;
-                    if (directives.isPresent()) {
-                        final ProgramDirectives programDirectives = directives.get();
-                        final int[] drawBuffers = programDirectives.getDrawBuffers();
-                        passInfo.framebuffer = renderTargets.createGbufferFramebuffer(flipped, drawBuffers);
-                        passInfo.blendModeOverride = programDirectives.getBlendModeOverride().orElse(passInfo.blendModeOverride);
-                        passInfo.bufferBlendOverrides = resolveBufferBlendOverrides(programDirectives, drawBuffers);
-                    } else {
-                        passInfo.framebuffer = renderTargets.createGbufferFramebuffer(flipped, new int[] {0});
-                    }
-                }
-            }
-
-            passInfo.alphaTestOverride = resolveAlphaTestOverride(directives.flatMap(ProgramDirectives::getAlphaTestOverride), pass);
-            passInfo.alphaReference = passInfo.alphaTestOverride.getReference();
+            Optional<ProgramSource> source = resolver.resolve(pass.program());
+            PassInfo info = new PassInfo(pass, source.map(ProgramSource::getName).orElse(pass.getName()));
+            passInfoMap.put(pass, info);
+            info.framebuffer = framebuffers.apply(pass);
+            Optional<ProgramDirectives> directives = source.map(ProgramSource::getDirectives);
+            info.blendModeOverride = directives.flatMap(ProgramDirectives::getBlendModeOverride)
+                    .orElse(pass.isShadow() ? BlendModeOverride.OFF : pass.program().getBlendModeOverride());
+            info.bufferBlendOverrides = directives.map(CeleritasTerrainPipeline::resolveBufferBlendOverrides)
+                    .orElseGet(Collections::emptyList);
+            Optional<AlphaTestOverride> alpha = directives.flatMap(ProgramDirectives::getAlphaTestOverride);
+            info.alphaTestOverride = resolveAlphaTestOverride(alpha, pass, info.sourceName);
+            info.alphaReference = info.alphaTestOverride.getReference();
         }
 
         List<String> transformedVertexSources = new ObjectArrayList<>();
-        processShaderFuture(terrainFuture, terrainSource, transformedVertexSources, passInfoMap.get(IrisTerrainPass.GBUFFER_SOLID), passInfoMap.get(IrisTerrainPass.GBUFFER_CUTOUT));
-        processShaderFuture(translucentFuture, translucentSource, transformedVertexSources, passInfoMap.get(IrisTerrainPass.GBUFFER_TRANSLUCENT));
-        processShaderFuture(shadowFuture, shadowSource, transformedVertexSources, passInfoMap.get(IrisTerrainPass.SHADOW), passInfoMap.get(IrisTerrainPass.SHADOW_CUTOUT));
-        processShaderFuture(shadowTranslucentFuture, shadowTranslucentSource.isPresent() ? shadowTranslucentSource : shadowSource, transformedVertexSources, passInfoMap.get(IrisTerrainPass.SHADOW_TRANSLUCENT));
+        transforms.forEach((source, future) -> processShaderFuture(future, source.getName(), transformedVertexSources));
         this.vertexFormatRequirements = passInfoMap.values().stream()
                 .anyMatch(info -> info.sources.get(PatchShaderType.COMPUTE).isPresent())
                 ? TerrainVertexFormatRequirements.all()
@@ -178,14 +134,14 @@ public class CeleritasTerrainPipeline {
         updateVertexFormatRequirements(this.vertexFormatRequirements);
     }
 
-    private static List<BufferBlendOverride> resolveBufferBlendOverrides(ProgramDirectives directives, int[] drawBuffers) {
+    private static List<BufferBlendOverride> resolveBufferBlendOverrides(ProgramDirectives directives) {
         if (directives.getBufferBlendOverrides().isEmpty()) {
             return Collections.emptyList();
         }
 
         final List<BufferBlendOverride> overrides = new ObjectArrayList<>();
         directives.getBufferBlendOverrides().forEach(information -> {
-            final int index = Ints.indexOf(drawBuffers, information.getIndex());
+            final int index = Ints.indexOf(directives.getDrawBuffers(), information.getIndex());
             if (index >= 0) {
                 overrides.add(new BufferBlendOverride(index, information.getBlendMode()));
             }
@@ -193,19 +149,16 @@ public class CeleritasTerrainPipeline {
         return overrides;
     }
 
-    private void processShaderFuture(@Nullable CompletableFuture<Map<PatchShaderType, String>> future, Optional<ProgramSource> source,
-                                     List<String> transformedVertexSources, PassInfo... targets) {
-        if (future == null || source.isEmpty()) {
-            return;
-        }
-        final String sourceName = source.get().getName();
+    private void processShaderFuture(CompletableFuture<Map<PatchShaderType, String>> future, String sourceName,
+                                     List<String> transformedVertexSources) {
         try {
             final Map<PatchShaderType, String> result = future.join();
             final String vertexSource = result.get(PatchShaderType.VERTEX);
             final String geometrySource = result.get(PatchShaderType.GEOMETRY);
             final String fragmentSource = result.get(PatchShaderType.FRAGMENT);
             transformedVertexSources.add(vertexSource == null ? "" : vertexSource);
-            for (PassInfo target : targets) {
+            for (PassInfo target : passInfoMap.values()) {
+                if (!sourceName.equals(target.sourceName)) continue;
                 final String targetFragment = target.fragmentForPass(fragmentSource);
                 target.setSource(PatchShaderType.VERTEX, vertexSource);
                 target.setSource(PatchShaderType.GEOMETRY, geometrySource);
@@ -228,11 +181,6 @@ public class CeleritasTerrainPipeline {
         if (provider instanceof IrisCeleritasShaderProvider celeritasProvider) {
             celeritasProvider.setVertexFormatRequirements(requirements);
         }
-    }
-
-    public Optional<String> getShadowVoxelizationComputeSource() {
-        final PassInfo shadow = passInfoMap.get(IrisTerrainPass.SHADOW);
-        return shadow.sources.get(PatchShaderType.COMPUTE);
     }
 
     public PassInfo getPassInfo(IrisTerrainPass pass) {
@@ -274,15 +222,15 @@ public class CeleritasTerrainPipeline {
         return createShadowImages.apply(programId);
     }
 
-    static AlphaTestOverride resolveAlphaTestOverride(Optional<AlphaTestOverride> shaderPackOverride, IrisTerrainPass pass) {
-        if (pass.usesOpaqueAlpha()) {
+    static AlphaTestOverride resolveAlphaTestOverride(Optional<AlphaTestOverride> shaderPackOverride,
+                                                      IrisTerrainPass pass, String sourceName) {
+        if (pass.usesOpaqueAlpha(sourceName)) {
             return AlphaTestOverride.OFF;
         }
         return shaderPackOverride.orElseGet(() -> switch (pass) {
             case GBUFFER_CUTOUT, SHADOW_CUTOUT -> new AlphaTestOverride(
                     new AlphaTest(AlphaTestFunction.GREATER, AlphaCutoffParameter.HALF.cutoff()));
-            case GBUFFER_TRANSLUCENT, SHADOW_TRANSLUCENT -> new AlphaTestOverride(new AlphaTest(AlphaTestFunction.GREATER, 0.0001f));
-            default -> AlphaTestOverride.OFF;
+            default -> pass.program().getDefaultAlphaTestOverride();
         });
     }
 }

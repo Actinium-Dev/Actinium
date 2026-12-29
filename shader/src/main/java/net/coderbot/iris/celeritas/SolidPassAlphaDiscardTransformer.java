@@ -32,12 +32,9 @@ final class SolidPassAlphaDiscardTransformer {
     private SolidPassAlphaDiscardTransformer() {
     }
 
-    /**
-     * Returns the fragment source the given pass must compile. Opaque passes lose their alpha
-     * discards, every other pass receives the source unchanged.
-     */
-    static String forPass(IrisTerrainPass pass, @Nullable String fragmentSource) {
-        if (fragmentSource == null || !pass.usesOpaqueAlpha()) {
+    /** Dedicated solid shaders own their alpha guards even when the atlas has translucent pixels. */
+    static String forPass(IrisTerrainPass pass, String sourceName, @Nullable String fragmentSource) {
+        if (fragmentSource == null || !pass.usesOpaqueAlpha(sourceName)) {
             return fragmentSource;
         }
         return stripAlphaDiscards(pass, fragmentSource);

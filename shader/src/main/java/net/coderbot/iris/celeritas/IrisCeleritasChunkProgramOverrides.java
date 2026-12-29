@@ -90,7 +90,7 @@ public class IrisCeleritasChunkProgramOverrides {
         final BlendModeOverride blendOverride = passInfo.blendModeOverride();
         final List<BufferBlendOverride> bufferOverrides = passInfo.bufferBlendOverrides();
         final Function<ShaderBindingContext, IrisCeleritasChunkShaderInterface> factory = context -> {
-            IrisGlDebug.logCeleritasProgram(pass.getName(), ((GlObject) context).handle(), vertexType.getVertexFormat().getAttributes());
+            IrisGlDebug.logCeleritasProgram(name, ((GlObject) context).handle(), vertexType.getVertexFormat().getAttributes());
             return new IrisCeleritasChunkShaderInterface(((GlObject) context).handle(), context, pipeline, pass.isShadow(), passInfo.alphaTestOverride(), passInfo.alphaReference(), blendOverride, bufferOverrides, pipeline.getCustomUniforms());
         };
 

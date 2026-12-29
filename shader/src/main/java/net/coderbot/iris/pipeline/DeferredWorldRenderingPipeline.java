@@ -46,6 +46,7 @@ import net.coderbot.iris.Iris;
 import net.coderbot.iris.block_rendering.BlockMaterialMapping;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
 import net.coderbot.iris.celeritas.CeleritasTerrainPipeline;
+import net.coderbot.iris.celeritas.IrisTerrainPass;
 import net.coderbot.iris.celeritas.vertices.ChunkVoxelizationLayout;
 import net.coderbot.iris.compat.dh.DHCompat;
 import net.coderbot.iris.debug.IrisGlDebug;
@@ -147,6 +148,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -173,7 +175,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	private ShadowRenderTargets shadowRenderTargets;
 	@Nullable
 	private ComputeProgram[] shadowComputes;
-	@Nullable private ComputeProgram shadowVoxelizationCompute;
+    private final EnumMap<IrisTerrainPass, ShadowVoxelization> shadowVoxelizations = new EnumMap<>(IrisTerrainPass.class);
 	private final VertexWriteReplays vertexWriteReplays = new VertexWriteReplays();
 	private final Supplier<ShadowRenderTargets> shadowTargetsSupplier;
 
@@ -286,9 +288,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     private final IntSet flippedAfterTranslucent;
     private final Matrix3f voxelizationNormalScratch = new Matrix3f();
     private boolean hasRenderedPreparePass = false;
-    private GlUniformMatrix4f voxelizationModelView;
-    private ChunkVoxelizationLayout voxelizationLayout;
-    private GlUniformMatrix3f voxelizationNormalMatrix;
 
     private final IdMap idMap;
     private final BlockMaterialMapping.BlockIdMaps blockIdMaps;
@@ -326,16 +325,13 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             }
         }
 
-        final Optional<ProgramSource> terrainSource = first(programs.getGbuffersTerrain(), programs.getGbuffersTexturedLit(), programs.getGbuffersTextured(), programs.getGbuffersBasic());
-        final Optional<ProgramSource> translucentSource = first(programs.getGbuffersWater(), terrainSource);
-        final Optional<ProgramSource> shadowSource = programs.getShadow();
-        final Optional<ProgramSource> shadowTranslucentSource = first(programs.getShadowWater(), shadowSource);
-
-        // Celeritas terrain transform futures
-        final CompletableFuture<Map<PatchShaderType, String>> celeritasTerrainFuture = terrainSource.map(source -> submitCeleritasTerrainTransform(source, true)).orElse(null);
-        final CompletableFuture<Map<PatchShaderType, String>> celeritasTranslucentFuture = translucentSource.map(source -> submitCeleritasTerrainTransform(source, true)).orElse(null);
-        final CompletableFuture<Map<PatchShaderType, String>> celeritasShadowFuture = shadowSource.map(source -> submitCeleritasTerrainTransform(source, false)).orElse(null);
-        final CompletableFuture<Map<PatchShaderType, String>> celeritasShadowTranslucentFuture = shadowTranslucentSource.map(source -> submitCeleritasTerrainTransform(source, false)).orElse(null);
+        final var terrainTransforms = new LinkedHashMap<ProgramSource, CompletableFuture<Map<PatchShaderType, String>>>();
+        for (IrisTerrainPass pass : IrisTerrainPass.VALUES) {
+            ProgramSource source = resolver.resolveNullable(pass.program());
+            if (source == null) continue;
+            terrainTransforms.computeIfAbsent(source, s -> Iris.ShaderTransformExecutor.submitTracked(
+                () -> TransformPatcher.patchCeleritasTerrain(s, !pass.isShadow())));
+        }
 
         this.cloudSetting = programs.getPackDirectives().getCloudSetting();
         this.shouldRenderUnderwaterOverlay = programs.getPackDirectives().underwaterOverlay();
@@ -595,14 +591,15 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 customTextureManager.getIrisCustomTextures(), customUniforms);
 
             if (programs.getPackDirectives().getShadowDirectives().isShadowEnabled().orElse(true)) {
-                this.shadowRenderer = new ShadowRenderer(programs.getShadow().orElse(null),
+                this.shadowRenderer = new ShadowRenderer(resolver.resolveNullable(ProgramId.ShadowSolid),
                     programs.getPackDirectives(), shadowRenderTargets, shadowCompositeRenderer);
                 boolean usesImages = false;
                 for (RenderCondition condition : RenderCondition.VALUES) {
                     if (!condition.isShadow()) continue;
                     Pass pass = table.match(condition, SHADOW_INPUTS);
                     Program program = pass == null ? null : pass.getProgram();
-                    if (program != null && (program.getActiveImages() > 0 || vertexWriteReplays.writesImages(program))) {
+                    if (program != null && (program.getActiveImages() > 0 || vertexWriteReplays.writesImages(program)
+                        || pass.variantSource.getGeometrySource().isPresent())) {
                         usesImages = true;
                         break;
                     }
@@ -668,7 +665,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             ProgramSamplers.Builder builder = ProgramSamplers.terrainBuilder(programId, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
             ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(TextureStage.GBUFFERS_AND_SHADOW));
 
-            IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, () -> flippedAfterPrepare, renderTargets, false, this);
+            IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, this::getFlippedDuringShadow, renderTargets, false, this);
             IrisSamplers.addLevelSamplers(customTextureSamplerInterceptor, this, whitePixel, new InputAvailability(true, true));
             IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
             IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
@@ -688,7 +685,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         IntFunction<ProgramImages> createShadowTerrainImages = (programId) -> {
             ProgramImages.Builder builder = ProgramImages.builder(programId);
 
-            IrisImages.addRenderTargetImages(builder, () -> flippedAfterPrepare, renderTargets);
+            IrisImages.addRenderTargetImages(builder, this::getFlippedDuringShadow, renderTargets);
             // Bind custom images as image units (for imageLoad/imageStore - voxelization uses this in shadow pass)
             IrisImages.addCustomImages(builder, customImages);
 
@@ -698,30 +695,51 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
             return builder.build();
         };
-        final GlFramebuffer celeritasShadowFb = (shadowRenderTargets != null && shadowRenderer != null)
-            ? shadowRenderTargets.createShadowFramebuffer(shadowRenderTargets.snapshot(), new int[]{0, 1})
-            : null;
-
         this.celeritasTerrainPipeline = new CeleritasTerrainPipeline(createTerrainSamplers,
             shadowRenderer == null ? null : createShadowTerrainSamplers, createTerrainImages,
             shadowRenderer == null ? null : createShadowTerrainImages, this.customUniforms,
-            terrainSource,
-            translucentSource,
-            shadowSource,
-            shadowTranslucentSource,
-            celeritasTerrainFuture, celeritasTranslucentFuture, celeritasShadowFuture, celeritasShadowTranslucentFuture,
-            renderTargets, flippedAfterPrepare, flippedAfterTranslucent,
-            celeritasShadowFb);
-        if (!RenderSystem.supportsGraphicsStageStorageWrites()) {
-            shadowVoxelizationCompute = createShadowVoxelizationCompute();
-            bindVoxelizationMatrixUniforms();
-            if (shadowRenderer != null && shadowVoxelizationCompute != null) shadowRenderer.setUsesImages(true);
+            resolver, terrainTransforms, pass -> {
+                // Reuse the original attachment set from before shadowcomp flips its outputs.
+                Pass selected = table.match(pass.condition(), SHADOW_INPUTS);
+                if (selected == null) return null;
+                return pass == IrisTerrainPass.GBUFFER_TRANSLUCENT
+                    ? selected.framebufferAfterTranslucents : selected.framebufferBeforeTranslucents;
+            });
+        if (shadowRenderer != null && !RenderSystem.supportsGraphicsStageStorageWrites()) {
+            Map<String, ShadowVoxelization> bySource = new Object2ObjectOpenHashMap<>();
+            for (IrisTerrainPass pass : IrisTerrainPass.VALUES) {
+                if (!pass.isShadow()) continue;
+                var info = celeritasTerrainPipeline.getPassInfo(pass);
+                String src = info.sources().get(PatchShaderType.COMPUTE).orElse(null);
+                if (src == null) continue;
+                if (!bySource.containsKey(src)) {
+                    bySource.put(src, createShadowVoxelizationCompute(info.sourceName(), src));
+                }
+                ShadowVoxelization replay = bySource.get(src);
+                if (replay != null) shadowVoxelizations.put(pass, replay);
+            }
+            shadowRenderer.setUsesImages(!shadowVoxelizations.isEmpty());
         }
-
+        if (IrisGlDebug.isEnabled() || ShaderRegressionDebug.isEnabled()) {
+            logTerrainPrograms(terrainTransforms.size());
+        }
 
         this.dhCompat = new DHCompat(this, shadowDirectives.isDhShadowEnabled().orElse(false));
         compileVariants();
         customUniforms.optimise(realtimeSettings);
+    }
+
+    private void logTerrainPrograms(int transforms) {
+        Map<String, String> routes = new LinkedHashMap<>();
+        for (IrisTerrainPass pass : IrisTerrainPass.VALUES) {
+            ProgramSource source = resolver.resolveNullable(pass.program());
+            if (source == null) continue;
+            GlFramebuffer framebuffer = celeritasTerrainPipeline.getPassInfo(pass).framebuffer();
+            routes.put(pass.getName(), source.getName() + " targets=" + Arrays.toString(source.getDirectives().getDrawBuffers())
+                + " worldFbo=" + (framebuffer == null ? "disabled" : framebuffer.getId()));
+        }
+        Iris.logger.info("Celeritas terrain passes={} transforms={} reusedTransforms={} routes={}",
+            routes.size(), transforms, routes.size() - transforms, routes);
     }
 
     private static float resolveAmbientOcclusionLevel(ProgramSet programs) {
@@ -1191,7 +1209,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	static final ProgramId[] PROGRAM_IDS = {
 		ProgramId.Basic, ProgramId.Textured, ProgramId.TexturedLit,
 		ProgramId.SkyBasic, ProgramId.SkyTextured, ProgramId.SkyTextured,
-		null, null, ProgramId.Terrain,
+		null, null, ProgramId.TerrainSolid,
+		null, null, ProgramId.TerrainCutout,
 		null, null, ProgramId.Water,
 		null, ProgramId.Clouds, ProgramId.Clouds,
 		null, ProgramId.DamagedBlock, ProgramId.DamagedBlock,
@@ -1212,6 +1231,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		ProgramId.ShadowEntities, ProgramId.ShadowEntities, ProgramId.ShadowEntities,
 		ProgramId.ShadowLightning, ProgramId.ShadowLightning, ProgramId.ShadowLightning,
 		ProgramId.ShadowBlock, ProgramId.ShadowBlock, ProgramId.ShadowBlock,
+		ProgramId.ShadowSolid, ProgramId.ShadowSolid, ProgramId.ShadowSolid,
+		ProgramId.ShadowCutout, ProgramId.ShadowCutout, ProgramId.ShadowCutout,
 		ProgramId.ShadowWater, ProgramId.ShadowWater, ProgramId.ShadowWater,
 		ProgramId.Shadow, ProgramId.Shadow, ProgramId.Shadow
 	};
@@ -1304,6 +1325,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         return switch (phase) {
             case ENTITIES -> RenderCondition.SHADOW_ENTITIES;
             case BLOCK_ENTITIES -> RenderCondition.SHADOW_BLOCK;
+            case TERRAIN_SOLID -> RenderCondition.SHADOW_SOLID;
+            case TERRAIN_CUTOUT, TERRAIN_CUTOUT_MIPPED -> RenderCondition.SHADOW_CUTOUT;
             case TERRAIN_TRANSLUCENT, TRIPWIRE -> RenderCondition.SHADOW_TRANSLUCENT;
             default -> RenderCondition.SHADOW;
         };
@@ -1366,8 +1389,10 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 return TranslucentBlendMatcher.resolveTranslucency(declaredTranslucent) ? RenderCondition.PARTICLES_TRANSLUCENT : RenderCondition.PARTICLES;
             case SKY, SUNSET, CUSTOM_SKY, SUN, MOON, STARS, VOID:
                 return RenderCondition.SKY;
-            case TERRAIN_SOLID, TERRAIN_CUTOUT, TERRAIN_CUTOUT_MIPPED:
-                return RenderCondition.TERRAIN_OPAQUE;
+            case TERRAIN_SOLID:
+                return RenderCondition.TERRAIN_SOLID;
+            case TERRAIN_CUTOUT, TERRAIN_CUTOUT_MIPPED:
+                return RenderCondition.TERRAIN_CUTOUT;
             case ENTITIES:
                 return TranslucentBlendMatcher.resolveTranslucency(declaredTranslucent)
                     ? RenderCondition.ENTITIES_TRANSLUCENT : RenderCondition.ENTITIES;
@@ -1920,8 +1945,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         GlFramebuffer framebufferAfterTranslucents;
 
         if (shadow) {
-            // Always add both draw buffers on the shadow pass.
-            framebufferBeforeTranslucents = shadowTargetsSupplier.get().createShadowFramebuffer(shadowRenderTargets.snapshot(), new int[]{0, 1});
+            framebufferBeforeTranslucents = shadowTargetsSupplier.get().createShadowFramebuffer(shadowRenderTargets.snapshot(), programDirectives.getDrawBuffers());
             framebufferAfterTranslucents = framebufferBeforeTranslucents;
         } else {
             framebufferBeforeTranslucents = renderTargets.createGbufferFramebuffer(flippedAfterPrepare, programDirectives.getDrawBuffers());
@@ -1951,10 +1975,10 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	public void destroy() {
 		programMatch.clear();
         vertexWriteReplays.destroy();
-        if (shadowVoxelizationCompute != null) {
-            shadowVoxelizationCompute.destroy();
-            shadowVoxelizationCompute = null;
+        for (ShadowVoxelization replay : new ObjectOpenHashSet<>(shadowVoxelizations.values())) {
+            replay.program.destroy();
         }
+        shadowVoxelizations.clear();
 		DepthColorStorage.unlockDepthColor();
 		BlendModeOverride.restore();
 		AlphaTestOverride.restore();
@@ -2023,8 +2047,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     }
 
     @Nullable
-    public ComputeProgram getShadowVoxelizationCompute() {
-        return shadowVoxelizationCompute;
+    public ShadowVoxelization getShadowVoxelization(IrisTerrainPass pass) {
+        return shadowVoxelizations.get(pass);
     }
 
     @Nullable
@@ -2032,13 +2056,34 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         return shadowRenderer;
     }
 
-    private void bindVoxelizationMatrixUniforms() {
-        if (shadowVoxelizationCompute == null) return;
-        final int id = shadowVoxelizationCompute.getProgramId();
-        final int modelView = GLSMPrograms.glGetUniformLocation(id, "iris_ModelViewMatrix");
-        final int normal = GLSMPrograms.glGetUniformLocation(id, "iris_NormalMatrix");
-        this.voxelizationModelView = modelView >= 0 ? new GlUniformMatrix4f(modelView) : null;
-        this.voxelizationNormalMatrix = normal >= 0 ? new GlUniformMatrix3f(normal) : null;
+    /** A replay uses the vertex layout and matrix locations of its own linked compute program. */
+    public final class ShadowVoxelization {
+        private final ComputeProgram program;
+        private final ChunkVoxelizationLayout layout;
+        private final GlUniformMatrix4f modelView;
+        private final GlUniformMatrix3f normalMatrix;
+
+        private ShadowVoxelization(ComputeProgram program, String source) {
+            this.program = program;
+            final int id = program.getProgramId();
+            layout = new ChunkVoxelizationLayout(id, source);
+            final int model = GLSMPrograms.glGetUniformLocation(id, "iris_ModelViewMatrix");
+            final int normal = GLSMPrograms.glGetUniformLocation(id, "iris_NormalMatrix");
+            modelView = model >= 0 ? new GlUniformMatrix4f(model) : null;
+            normalMatrix = normal >= 0 ? new GlUniformMatrix3f(normal) : null;
+        }
+
+        public int bind(Matrix4fc matrix, GlVertexFormat format) {
+            program.use();
+            layout.bind(format);
+            if (modelView != null) modelView.set(matrix);
+            if (normalMatrix != null) {
+                voxelizationNormalScratch.set(matrix).invert().transpose();
+                normalMatrix.set(voxelizationNormalScratch);
+            }
+            customUniforms.push(program);
+            return program.getProgramId();
+        }
     }
 
     public void addGbufferOrShadowSamplers(SamplerHolder samplers, ImageHolder images, Supplier<IntSet> flipped,
@@ -2319,19 +2364,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	// TODO: better way to avoid this global state?
 	private boolean isRenderingWorld = false;
 	private boolean isRenderingFullScreenPass = false;
-
-    public void prepareShadowVoxelizationCompute(Matrix4fc modelView, GlVertexFormat format) {
-        if (shadowVoxelizationCompute == null) return;
-        voxelizationLayout.bind(format);
-        if (voxelizationModelView != null) {
-            voxelizationModelView.set(modelView);
-        }
-        if (voxelizationNormalMatrix != null) {
-            voxelizationNormalScratch.set(modelView).invert().transpose();
-            voxelizationNormalMatrix.set(voxelizationNormalScratch);
-        }
-        customUniforms.push(shadowVoxelizationCompute);
-    }
 
     public IntSet getFlippedAfterPrepare() {
         return flippedAfterPrepare;
@@ -2631,17 +2663,13 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     }
 
     @Nullable
-    private ComputeProgram createShadowVoxelizationCompute() {
-        if (celeritasTerrainPipeline == null) return null;
-        final Optional<String> sourceOpt = celeritasTerrainPipeline.getShadowVoxelizationComputeSource();
-        if (sourceOpt.isEmpty()) return null;
-        final String src = sourceOpt.get();
+    private ShadowVoxelization createShadowVoxelizationCompute(String name, String src) {
         final ProgramBuilder builder;
         try {
-            PatchedShaderPrinter.debugPatchedShaders("shadow_voxelization_compute", null, null, null, src);
-            builder = ProgramBuilder.beginCompute("shadow_voxelization", src, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
+            PatchedShaderPrinter.debugPatchedShaders(name + "_voxelization_compute", null, null, null, src);
+            builder = ProgramBuilder.beginCompute(name + "_voxelization", src, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
         } catch (RuntimeException e) {
-            Iris.logger.error("Voxelization compute shader compilation failed; colored lighting will not render", e);
+            Iris.logger.error("Failed to compile voxelization compute for {}", name, e);
             return null;
         }
         CommonUniforms.addDynamicUniforms(builder, FogMode.PER_VERTEX);
@@ -2668,9 +2696,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                     .sorted(Comparator.comparing(GlImage::getName))
                     .forEach(image -> builder.addTextureImage(image::getId, image.getInternalFormat(), image.getName()));
         final ComputeProgram program = builder.buildCompute();
-        voxelizationLayout = new ChunkVoxelizationLayout(program.getProgramId(), src);
         this.customUniforms.mapholderToPass(builder, program);
-        return program;
+        return new ShadowVoxelization(program, src);
     }
 
     private ProgramBuildContext programBuildContext(TextureStage stage) {
@@ -3145,20 +3172,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 			|| referencesMvBuiltins(source.getTessControlSource().orElse(null))
 			|| referencesMvBuiltins(source.getTessEvalSource().orElse(null))
 			|| referencesMvBuiltins(source.getFragmentSource().orElse(null));
-	}
-
-	private static CompletableFuture<Map<PatchShaderType, String>> submitCeleritasTerrainTransform(ProgramSource source, boolean chunkFade) {
-		return Iris.ShaderTransformExecutor.submitTracked(() -> TransformPatcher.patchCeleritasTerrain(source, chunkFade));
-	}
-
-	@SafeVarargs
-	private static <T> Optional<T> first(Optional<T>... candidates) {
-		for (Optional<T> candidate : candidates) {
-			if (candidate.isPresent()) {
-				return candidate;
-			}
-		}
-		return Optional.empty();
 	}
 
 	private static void logBlockMappingSummary() {
