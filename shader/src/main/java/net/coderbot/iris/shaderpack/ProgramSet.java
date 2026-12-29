@@ -61,6 +61,7 @@ public class ProgramSet {
 	private final ProgramSource gbuffersWeather;
 	private final ProgramSource gbuffersEntities;
 	private final ProgramSource gbuffersEntitiesTrans;
+    private final ProgramSource gbuffersLightning;
 	private final ProgramSource gbuffersEntitiesGlowing;
 	private final ProgramSource gbuffersParticles;
 	private final ProgramSource gbuffersParticlesTrans;
@@ -147,6 +148,7 @@ public class ProgramSet {
 		this.gbuffersWeather = readProgramSource(directory, sourceProvider, "gbuffers_weather", this, shaderProperties);
 		this.gbuffersEntities = readProgramSource(directory, sourceProvider, "gbuffers_entities", this, shaderProperties);
 		this.gbuffersEntitiesTrans = readProgramSource(directory, sourceProvider, "gbuffers_entities_translucent", this, shaderProperties);
+        this.gbuffersLightning = readProgramSource(directory, sourceProvider, "gbuffers_lightning", this, shaderProperties);
 		this.gbuffersEntitiesGlowing = readProgramSource(directory, sourceProvider, "gbuffers_entities_glowing", this, shaderProperties);
 		this.gbuffersParticles = readProgramSource(directory, sourceProvider, "gbuffers_particles", this, shaderProperties);
 		this.gbuffersParticlesTrans = readProgramSource(directory, sourceProvider, "gbuffers_particles_translucent", this, shaderProperties);
@@ -306,7 +308,8 @@ public class ProgramSet {
 				gbuffersBasic, gbuffersBeaconBeam, gbuffersTextured, gbuffersTexturedLit, gbuffersTerrain,
 				gbuffersTerrainSolid, gbuffersTerrainCutout,
 				gbuffersDamagedBlock, gbuffersSkyBasic, gbuffersSkyTextured, gbuffersClouds, gbuffersWeather,
-				gbuffersEntities, gbuffersEntitiesTrans, gbuffersEntitiesGlowing, gbuffersGlint, gbuffersEntityEyes, gbuffersBlock, gbuffersBlockTrans,
+                gbuffersEntities, gbuffersEntitiesTrans, gbuffersLightning, gbuffersEntitiesGlowing,
+                gbuffersGlint, gbuffersEntityEyes, gbuffersBlock, gbuffersBlockTrans,
 				gbuffersHand, dhShadow, dhTerrain, dhGeneric, dhWater
 		));
 
@@ -534,6 +537,7 @@ public class ProgramSet {
 			case BeaconBeam -> getGbuffersBeaconBeam();
 			case Entities -> getGbuffersEntities();
 			case EntitiesTrans -> getGbuffersEntitiesTrans();
+            case Lightning -> gbuffersLightning.requireValid();
 			case EntitiesGlowing -> getGbuffersEntitiesGlowing();
 			case Particles -> getGbuffersParticles();
 			case ParticlesTrans -> getGbuffersParticlesTrans();

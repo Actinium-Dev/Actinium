@@ -12,6 +12,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMEnable;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
@@ -767,6 +768,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     }
 
     static InputAvailability inputsFor(RenderCondition condition, InputAvailability liveInputs) {
+        if (condition == RenderCondition.LIGHTNING) return INPUT_NONE;
         return condition.isShadow() ? SHADOW_INPUTS : liveInputs;
     }
 
@@ -826,7 +828,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 Iris.logger.info("Projected shadow variant: {} uses geometry or tessellation stages", source.getName());
                 continue;
             }
+            int before = futures.size();
             for (InputAvailability avail : id.getGroup() == ProgramGroup.Shadow ? SHADOW_INPUTS_ONLY : INPUT_AVAILABILITIES) {
+                if (id == ProgramId.Lightning && avail != INPUT_NONE) continue;
                 Pair<String, InputAvailability> key = Pair.of(source.getName(), avail);
                 futures.put(key, Iris.ShaderTransformExecutor.submitTracked(() -> {
                     // A stage outside the vertex one that reads the model-view builtins would see the
@@ -842,6 +846,10 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                     }
                     return TransformPatcher.patchAttributes(source, avail, instancing, false);
                 }));
+            }
+            if (id == ProgramId.Lightning && GLSMPerfDebug.isEnabled()) {
+                Iris.logger.info("[IrisLightning] source={} transforms={} inputVariants={}",
+                    source.getName(), futures.size() - before, INPUT_AVAILABILITIES.length);
             }
         }
         return futures;
@@ -1222,6 +1230,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		ProgramId.BeaconBeam, ProgramId.BeaconBeam, ProgramId.BeaconBeam,
 		ProgramId.Entities, ProgramId.Entities, ProgramId.Entities,
 		ProgramId.EntitiesTrans, ProgramId.EntitiesTrans, ProgramId.EntitiesTrans,
+        ProgramId.Lightning, ProgramId.Lightning, ProgramId.Lightning,
 		ProgramId.Particles, ProgramId.Particles, ProgramId.Particles,
 		ProgramId.ParticlesTrans, ProgramId.ParticlesTrans, ProgramId.ParticlesTrans,
 		null, ProgramId.ArmorGlint, ProgramId.ArmorGlint,
@@ -1374,6 +1383,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         }
 
         if (special != null) {
+            if (special == SpecialCondition.LIGHTNING) return RenderCondition.LIGHTNING;
             if (special == SpecialCondition.BEACON_BEAM) {
                 return RenderCondition.BEACON_BEAM;
             } else if (special == SpecialCondition.ENTITY_EYES) {

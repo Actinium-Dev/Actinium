@@ -80,6 +80,18 @@ class DeferredWorldRenderingPipelineInputTest {
     }
 
     @Test
+    void mainLightningAlwaysUsesFullbrightPositionColorVertices() {
+        for (InputAvailability liveInputs : DeferredWorldRenderingPipeline.INPUT_AVAILABILITIES) {
+            var inputs = DeferredWorldRenderingPipeline.inputsFor(RenderCondition.LIGHTNING, liveInputs);
+            assertFalse(inputs.texture);
+            assertFalse(inputs.lightmap);
+            assertTrue(inputs.color);
+            assertEquals(ProgramId.Lightning, DeferredWorldRenderingPipeline.gbufferProgramId(
+                DeferredWorldRenderingPipeline.PROGRAM_IDS, RenderCondition.LIGHTNING, inputs));
+        }
+    }
+
+    @Test
     void nonShadowProgramsKeepLiveInputs() {
         InputAvailability liveInputs = new InputAvailability(true, false, false);
 

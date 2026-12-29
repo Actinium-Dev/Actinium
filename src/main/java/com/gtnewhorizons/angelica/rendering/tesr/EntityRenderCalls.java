@@ -195,8 +195,7 @@ public final class EntityRenderCalls {
 
     static void drawRenderer(Render<?> renderer, Entity entity, double x, double y, double z,
                               float yaw, float partialTicks) {
-        if (EntityIdHelper.isLightningBolt(entity) && IrisApiV0Impl.INSTANCE.isRenderingShadowPass()) {
-            // RenderLightningBolt changes lighting, texturing and additive blending even on the shadow pass.
+        if (EntityIdHelper.isLightningBolt(entity) && IrisApiV0Impl.INSTANCE.isShaderPackInUse()) {
             final int depth = GLSMAttribStack.pushState(StateSet.BATCH);
             try {
                 LIGHTNING.apply();

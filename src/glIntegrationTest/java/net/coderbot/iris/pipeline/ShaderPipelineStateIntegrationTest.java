@@ -211,10 +211,12 @@ class ShaderPipelineStateIntegrationTest extends GLStateManagerIntegrationFixtur
             GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, white);
             GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, entity);
             conditions.setSpecialCondition(SpecialCondition.LIGHTNING, false, white);
+            assertEquals(RenderCondition.LIGHTNING, conditions.select(WorldRenderingPhase.ENTITIES, false));
             assertEquals(entity, GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
             conditions.setSpecialCondition(null, false, white);
 
             conditions.setSpecialCondition(SpecialCondition.LIGHTNING, true, white);
+            assertEquals(RenderCondition.SHADOW_LIGHTNING, conditions.select(WorldRenderingPhase.ENTITIES, true));
             assertEquals(white, GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
             BatchStateGuard.suspend();
             try {
