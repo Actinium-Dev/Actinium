@@ -33,6 +33,7 @@ import org.joml.Vector4f;
 
 import java.util.List;
 import java.util.function.BiFunction;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 public class IrisExclusiveUniforms {
@@ -45,6 +46,12 @@ public class IrisExclusiveUniforms {
 	private static final Vector4f ZERO_VECTOR_4f = new Vector4f(0, 0, 0, 0);
 
 	private static BiFunction<World, BlockPos, IBlockState> boatFluidLookup = World::getBlockState;
+	private static @Nullable Predicate<Entity> swimmingLookup;
+
+	/** Supplies the local player's swimming flag when a movement mod adds it to 1.12.2. */
+	public static void setSwimmingLookup(@Nullable Predicate<Entity> lookup) {
+		swimmingLookup = lookup;
+	}
 
 	/** Registers the host's fluid lookup for boat box samples. Null restores the vanilla lookup. */
 	public static void setBoatFluidLookup(@Nullable BiFunction<World, BlockPos, IBlockState> lookup) {
@@ -83,8 +90,10 @@ public class IrisExclusiveUniforms {
 			return rider == null ? null : rider.getRidingEntity();
 		};
 		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "feetInWater", () -> isFeetInWater(player.get()));
-		// Vanilla 1.12.2 has no swimming pose.
-		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "inSwimmingAnimation", () -> false);
+		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "inSwimmingAnimation", () -> {
+			Entity local = player.get();
+			return local != null && swimmingLookup != null && swimmingLookup.test(local);
+		});
 		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "isRiding", () -> vehicle.get() != null);
 		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "vehicleInWater", () -> isInShallowWater(vehicle.get()));
 		uniforms.uniform1i(UniformUpdateFrequency.PER_TICK, "vehicleId", () -> EntityIdHelper.getVehicleId(vehicle.get()));

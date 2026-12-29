@@ -7,6 +7,7 @@ import com.dhj.actinium.command.ShaderSettingsCommand;
 import com.dhj.actinium.command.UniformReadout;
 import com.dhj.actinium.command.TogglePassCommand;
 import com.dhj.actinium.compat.MissingModelCompat;
+import com.dhj.actinium.compat.aquaacrobatics.AquaAcrobaticsCompat;
 import com.dhj.actinium.compat.chunkanimator.ChunkAnimatorCompat;
 import com.dhj.actinium.compat.fluidlogged.FluidloggedCompat;
 import com.dhj.actinium.compat.glsm.VanillaTextureMirrorCompat;
@@ -164,6 +165,9 @@ public class Actinium {
         CloudAnimationCycle.setTicks(CloudRenderer::cloudCycleTicks);
         if (Mods.FLUIDLOGGED_API) {
             IrisExclusiveUniforms.setBoatFluidLookup(FluidloggedCompat::getFluidOrReal);
+        }
+        if (Loader.isModLoaded("aquaacrobatics")) {
+            IrisExclusiveUniforms.setSwimmingLookup(AquaAcrobaticsCompat::isSwimming);
         }
         DebugEntrypoint.initialize();
         IrisDebugOptions.setBridge(new IrisDebugOptions.Bridge() {

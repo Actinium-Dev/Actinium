@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockMakers;
 
 import java.util.HashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -42,6 +43,40 @@ class WaterUniformsTest {
         Launch.blackboard = new HashMap<>();
         Launch.blackboard.put("fml.deobfuscatedEnvironment", false);
         Bootstrap.register();
+    }
+
+    @Test
+    void swimmingFollowsTheLocalPlayerAcrossStateChangesAndRespawn() {
+        Rider swimmer = new Rider();
+        swimmer.swimming = true;
+        var local = new AtomicReference<>(swimmer);
+        var uniforms = new CustomUniforms.Builder().build(
+            holder -> IrisExclusiveUniforms.addWaterUniforms(holder, local::get));
+        uniforms.update();
+        assertFalse(read(uniforms, "inSwimmingAnimation").booleanReturn);
+
+        IrisExclusiveUniforms.setSwimmingLookup(entity -> ((Rider) entity).swimming);
+        try {
+            uniforms.update();
+            assertTrue(read(uniforms, "inSwimmingAnimation").booleanReturn);
+            swimmer.swimming = false;
+            uniforms.update();
+            assertFalse(read(uniforms, "inSwimmingAnimation").booleanReturn);
+            swimmer.swimming = true;
+            local.set(new Rider());
+            uniforms.update();
+            assertFalse(read(uniforms, "inSwimmingAnimation").booleanReturn);
+            local.set(null);
+            uniforms.update();
+            assertFalse(read(uniforms, "inSwimmingAnimation").booleanReturn);
+            local.set(swimmer);
+            uniforms.update();
+            assertTrue(read(uniforms, "inSwimmingAnimation").booleanReturn);
+        } finally {
+            IrisExclusiveUniforms.setSwimmingLookup(null);
+        }
+        uniforms.update();
+        assertFalse(read(uniforms, "inSwimmingAnimation").booleanReturn);
     }
 
     @Test
@@ -233,6 +268,7 @@ class WaterUniformsTest {
 
     private static final class Rider extends EntityItem {
         Entity mount;
+        boolean swimming;
 
         Rider() {
             super(null);
