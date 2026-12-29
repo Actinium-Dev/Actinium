@@ -7,6 +7,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.parameters.Alp
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.Getter;
 import lombok.experimental.Accessors;
+import net.coderbot.iris.celeritas.IrisCeleritasChunkProgramOverrides.TerrainPrograms;
 import net.coderbot.iris.celeritas.vertices.TerrainVertexFormatRequirements;
 import net.coderbot.iris.gl.blending.AlphaTest;
 import net.coderbot.iris.gl.blending.AlphaTestFunction;
@@ -56,6 +57,8 @@ public class CeleritasTerrainPipeline {
     private final Function<LinkedUniforms, ProgramImages> createTerrainImages;
     private final Function<LinkedUniforms, ProgramImages> createShadowImages;
     private final boolean writeStainedGlassDepth;
+    @Nullable
+    private TerrainPrograms preparedGbuffers;
 
     @Getter
     @Accessors(fluent = true)
@@ -202,8 +205,34 @@ public class CeleritasTerrainPipeline {
         return uniforms;
     }
 
+    /** Terrain vertex inputs can keep a sampler active even when the world variant optimized it out. */
+    public void prepareGbuffers() {
+        if (ShaderProviderHolder.getProvider() instanceof IrisCeleritasShaderProvider provider) {
+            var layout = provider.terrainWarmupPass();
+            preparedGbuffers = new TerrainPrograms(layout, provider.getOverrides().createShaders(this, layout));
+        }
+    }
+
+    @Nullable
+    TerrainPrograms takePreparedGbuffers() {
+        var prepared = preparedGbuffers;
+        preparedGbuffers = null;
+        return prepared;
+    }
+
+    public void discardPreparedGbuffers() {
+        var prepared = takePreparedGbuffers();
+        if (prepared != null) prepared.delete();
+    }
+
+    public void attachShadowFramebuffers(Function<IrisTerrainPass, GlFramebuffer> framebuffers) {
+        for (IrisTerrainPass pass : IrisTerrainPass.VALUES) {
+            if (pass.isShadow()) getPassInfo(pass).framebuffer = framebuffers.apply(pass);
+        }
+    }
+
     public boolean hasShadowPass() {
-        return createShadowSamplers != null;
+        return getPassInfo(IrisTerrainPass.SHADOW).framebuffer != null;
     }
 
     public ProgramSamplers initTerrainSamplers(LinkedUniforms linked) {

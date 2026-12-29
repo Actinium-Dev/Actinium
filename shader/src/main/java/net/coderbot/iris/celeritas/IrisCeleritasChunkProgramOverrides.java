@@ -1,6 +1,7 @@
 package net.coderbot.iris.celeritas;
 
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.shader.ProgramBinaryCache;
 import dhj.embeddedt.embeddium.impl.gl.GlObject;
 import dhj.embeddedt.embeddium.impl.gl.shader.GlProgram;
@@ -34,7 +35,7 @@ public class IrisCeleritasChunkProgramOverrides {
     private final Reference2ObjectOpenHashMap<WorldRenderingPipeline, TerrainPrograms> programsPerPipeline = new Reference2ObjectOpenHashMap<>();
     private int versionCounterForShaderReload = -1;
 
-    private record TerrainPrograms(TerrainRenderPass layout, EnumMap<IrisTerrainPass, GlProgram<IrisCeleritasChunkShaderInterface>> programs) {
+    record TerrainPrograms(TerrainRenderPass layout, EnumMap<IrisTerrainPass, GlProgram<IrisCeleritasChunkShaderInterface>> programs) {
         boolean matches(TerrainRenderPass pass) {
             return layout.vertexType() == pass.vertexType() && layout.primitiveType() == pass.primitiveType()
                     && layout.vertexFetchMode() == pass.vertexFetchMode();
@@ -113,9 +114,6 @@ public class IrisCeleritasChunkProgramOverrides {
         }
     }
 
-    /**
-     * Create shaders for all Iris terrain passes of one pipeline.
-     */
     EnumMap<IrisTerrainPass, GlProgram<IrisCeleritasChunkShaderInterface>> createShaders(CeleritasTerrainPipeline pipeline, RenderPassConfiguration<?> configuration) {
         return createShaders(pipeline, pass -> pass.toTerrainPass(configuration));
     }
@@ -130,16 +128,38 @@ public class IrisCeleritasChunkProgramOverrides {
         Iris.beginFolderTracking(Iris.getCurrentDimensionName());
         try {
             if (pipeline != null) {
+                boolean profile = GLSMPerfDebug.isEnabled();
+                long start = profile ? System.nanoTime() : 0L;
+                int created = 0;
+                int reused = 0;
+                var prepared = pipeline.takePreparedGbuffers();
+                if (prepared != null) {
+                    programs.putAll(prepared.programs());
+                    if (!prepared.matches(terrainPassOf.apply(IrisTerrainPass.GBUFFER_SOLID))) {
+                        deletePrograms(programs);
+                        programs.clear();
+                    }
+                }
                 for (IrisTerrainPass pass : IrisTerrainPass.VALUES) {
+                    if (!pass.isShadow() && programs.containsKey(pass)) {
+                        if (programs.get(pass) != null) reused++;
+                        continue;
+                    }
                     if (pass.isShadow() && !pipeline.hasShadowPass()) {
                         programs.put(pass, null);
                         continue;
                     }
                     try {
-                        programs.put(pass, createShader(pass, pipeline, terrainPassOf.apply(pass)));
+                        var program = createShader(pass, pipeline, terrainPassOf.apply(pass));
+                        programs.put(pass, program);
+                        if (program != null) created++;
                     } catch (RuntimeException e) {
                         throw ShaderCompileException.wrap(pipeline.getPassInfo(pass).sourceName(), e);
                     }
+                }
+                if (profile) {
+                    Iris.logger.info("[IrisTerrainPrograms] shadow={} created={} reused={} elapsedUs={}",
+                        pipeline.hasShadowPass(), created, reused, (System.nanoTime() - start) / 1_000L);
                 }
             }
             return programs;

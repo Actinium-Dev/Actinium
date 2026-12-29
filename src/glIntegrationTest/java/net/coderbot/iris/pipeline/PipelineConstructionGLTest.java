@@ -9,8 +9,16 @@ import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMInitConfig;
 import com.gtnewhorizons.angelica.iris.IrisGLSMBridge;
+import com.seibel.distanthorizons.api.DhApi;
+import com.seibel.distanthorizons.api.interfaces.config.IDhApiConfig;
+import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
+import net.coderbot.iris.celeritas.IrisCeleritasShaderProvider;
+import net.coderbot.iris.celeritas.IrisTerrainPass;
+import net.coderbot.iris.compat.dh.DHCompat;
+import net.coderbot.iris.compat.dh.DHCompatInternal;
+import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.gl.blending.DepthColorStorage;
 import net.coderbot.iris.gl.buffer.ShaderStorageBuffer;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
@@ -32,6 +40,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL;
@@ -44,6 +53,7 @@ import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GLCapabilitiesOverride;
 import org.mockito.MockMakers;
+import org.mockito.MockedStatic;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -51,6 +61,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -59,7 +70,13 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
@@ -104,26 +121,10 @@ class PipelineConstructionGLTest extends GLStateManagerIntegrationFixture.WithDi
     void failedLoadReleasesOnlyTheNewWorld(String stage, @TempDir Path root) throws IOException {
         var good = pack(Files.createDirectory(root.resolve("good")), null);
         var bad = pack(Files.createDirectory(root.resolve("bad")), stage);
-        var depth = new DepthTexture(2, 2, DepthBufferFormat.DEPTH24);
-        var color = RenderTarget.builder().setDimensions(2, 2).build();
-        var world = new GlFramebuffer();
-        world.addColorAttachment(0, color.getMainTexture());
-        var framebuffer = mock(Framebuffer.class, withSettings().mockMaker(MockMakers.SUBCLASS).extraInterfaces(IRenderTargetExt.class));
-        framebuffer.framebufferWidth = framebuffer.framebufferHeight = 2;
-        framebuffer.framebufferObject = world.getId();
-        framebuffer.framebufferTexture = color.getMainTexture();
-        when(((IRenderTargetExt) framebuffer).iris$getDepthTextureId()).thenReturn(depth.getTextureId());
-        var view = mock(WorldView.class, withSettings().mockMaker(MockMakers.PROXY));
-        when(view.framebuffer()).thenReturn(framebuffer);
-        var client = mock(Minecraft.class, withSettings().mockMaker(MockMakers.SUBCLASS));
-        client.gameSettings = new GameSettings();
-        when(client.getFramebuffer()).thenReturn(framebuffer);
-        var previous = WorldViewBridge.setView(view);
-        boolean active = GLSMHooks.consumersActive;
-        try (var printer = mockStatic(PatchedShaderPrinter.class); var minecraft = mockStatic(Minecraft.class)) {
-            minecraft.when(Minecraft::getMinecraft).thenReturn(client);
-            GLSMHooks.consumersActive = true;
-            resetCapture();
+        withWorld(scene -> {
+            var world = scene.framebuffer();
+            var color = scene.color();
+            var depth = scene.depth();
             var first = new DeferredWorldRenderingPipeline(good);
             var originalPrograms = new IntLinkedOpenHashSet(programs);
             int originalBuffer;
@@ -192,6 +193,190 @@ class PipelineConstructionGLTest extends GLStateManagerIntegrationFixture.WithDi
             RetainedPrograms.useConfiguration(null);
             for (int id : originalPrograms) assertFalse(GL20.glIsProgram(id));
             assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        });
+    }
+
+    private static final String VERTEX = "#version 120\nvoid main() { gl_Position = ftransform(); }\n";
+    private static final String FRAGMENT = """
+        #version 120
+        const int shadowMapResolution = 16;
+        uniform sampler2D shadowtex0;
+        void main() { gl_FragColor = %s; }
+        """;
+    private static final String SHADOW_READ = FRAGMENT.formatted("texture2D(shadowtex0, vec2(0.5))");
+
+    private static ProgramSet shadowReaderPack(Path root, String stage, String setting) throws IOException {
+        String name = switch (stage) {
+            case "terrain", "fade" -> "gbuffers_terrain_solid";
+            case "dh" -> "dh_terrain";
+            default -> "gbuffers_line";
+        };
+        if (!setting.equals("auto")) Files.writeString(root.resolve("shaders.properties"), "shadow.enabled=" + setting);
+        Files.writeString(root.resolve("shadow_solid.vsh"), VERTEX);
+        Files.writeString(root.resolve("shadow_solid.fsh"), FRAGMENT.formatted("vec4(1.0)"));
+        Files.writeString(root.resolve(name + ".vsh"), stage.equals("fade") ? """
+            #version 120
+            attribute float mc_chunkFade;
+            uniform sampler2D shadowtex0;
+            void main() {
+                gl_Position = ftransform();
+                if (mc_chunkFade > 0.0) gl_Position.x += texture2D(shadowtex0, vec2(0.5)).x;
+            }
+            """ : VERTEX);
+        Files.writeString(root.resolve(name + ".fsh"), switch (stage) {
+            case "line", "terrain", "dh" -> SHADOW_READ;
+            default -> FRAGMENT.formatted("vec4(1.0)");
+        });
+        return new ShaderPack(root, List.of()).getProgramSetForFolder(null);
+    }
+
+    private static void loadDhPrograms(DHCompat instance, DeferredWorldRenderingPipeline pipeline) {
+        var previous = DhApi.Delayed.configs;
+        try {
+            var options = mock(IDhApiConfig.class, withSettings()
+                .mockMaker(MockMakers.PROXY).defaultAnswer(RETURNS_DEEP_STUBS));
+            when(options.graphics().renderingEnabled().getValue()).thenReturn(true);
+            DhApi.Delayed.configs = options;
+            var programs = new DHCompatInternal(pipeline, false);
+            doAnswer(invocation -> {
+                programs.clear();
+                return null;
+            }).when(instance).clearPipeline();
+        } finally {
+            DhApi.Delayed.configs = previous;
+        }
+    }
+
+    private record TerrainLink(String source, int id) {}
+
+    private static List<TerrainLink> captureTerrainLinks(MockedStatic<IrisGlDebug> debug) {
+        var links = new ArrayList<TerrainLink>();
+        debug.when(() -> IrisGlDebug.logCeleritasProgram(anyString(), anyInt(), anyCollection())).thenAnswer(call -> {
+            int id = call.getArgument(1);
+            assertEquals(GL11.GL_TRUE, GL20.glGetProgrami(id, GL20.GL_LINK_STATUS));
+            links.add(new TerrainLink(call.getArgument(0), id));
+            return null;
+        });
+        return links;
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "line,       auto,  true,  true",
+        "line,       false, true,  false",
+        "line,       true,  true,  true",
+        "unused,     auto,  false, false",
+        "unused,     true,  true,  true",
+        "terrain,    auto,  true,  true",
+        "fade,       auto,  true,  true",
+        "fade,       false, true,  false",
+        "dh,         auto,  true,  true",
+        "dh,         false, true,  false"
+    })
+    void firstLinkedShadowReaderControlsTheShadowPass(String stage, String setting, boolean targets, boolean enabled,
+                                                     @TempDir Path root) throws IOException {
+        var pack = shadowReaderPack(root, stage, setting);
+        withWorld(scene -> {
+            var provider = new IrisCeleritasShaderProvider();
+            try (var holder = mockStatic(ShaderProviderHolder.class);
+                 var debug = mockStatic(IrisGlDebug.class);
+                 var dh = mockConstruction(DHCompat.class, (instance, ctx) -> {
+                     if (!stage.equals("dh")) return;
+                     var pipeline = (DeferredWorldRenderingPipeline) ctx.arguments().get(0);
+                     loadDhPrograms(instance, pipeline);
+                 })) {
+                holder.when(ShaderProviderHolder::getProvider).thenReturn(provider);
+                var links = captureTerrainLinks(debug);
+                var pipeline = new DeferredWorldRenderingPipeline(pack);
+                try {
+                    var chunks = pipeline.getCeleritasTerrainPipeline();
+                    provider.compileTerrainPrograms(chunks);
+                    System.out.printf("[IrisShadowLink] stage=%s setting=%s targets=%s renderer=%s terrain=%s links=%s%n", stage,
+                        setting, pipeline.hasShadowRenderTargets(), pipeline.getShadowRenderer() != null, chunks.hasShadowPass(), links);
+                    assertEquals(targets, pipeline.hasShadowRenderTargets());
+                    assertEquals(enabled, pipeline.getShadowRenderer() != null);
+                    assertEquals(enabled, chunks.hasShadowPass());
+                    for (IrisTerrainPass pass : IrisTerrainPass.VALUES) {
+                        if (pass.isShadow()) assertEquals(enabled, chunks.getPassInfo(pass).framebuffer() != null);
+                    }
+                    var expected = new ArrayList<String>();
+                    if (stage.equals("terrain") || stage.equals("fade")) expected.add("gbuffers_terrain_solid");
+                    if (enabled) expected.add("shadow_solid");
+                    assertEquals(expected, links.stream().map(TerrainLink::source).sorted().toList());
+                    for (var link : links) assertFalse(GL20.glIsProgram(link.id()));
+                } finally {
+                    pipeline.destroy();
+                    RetainedPrograms.useConfiguration(null);
+                }
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            }
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"live", "destroy", "abort"})
+    void prelinkedTerrainHasOneOwnerUntilRelease(String path, @TempDir Path root) throws IOException {
+        if (path.equals("abort")) {
+            Files.writeString(root.resolve("shadowcomp.fsh"), "#version 120\nvoid main() { gl_FragColor = unresolvedFunction(); }\n");
+        }
+        var pack = shadowReaderPack(root, "fade", "auto");
+        withWorld(scene -> {
+            var provider = new IrisCeleritasShaderProvider();
+            try (var holder = mockStatic(ShaderProviderHolder.class); var debug = mockStatic(IrisGlDebug.class)) {
+                holder.when(ShaderProviderHolder::getProvider).thenReturn(provider);
+                var links = captureTerrainLinks(debug);
+                if (path.equals("abort")) {
+                    var error = assertThrows(RuntimeException.class, () -> new DeferredWorldRenderingPipeline(pack));
+                    assertEquals("shadowcomp.fsh", assertInstanceOf(ShaderCompileException.class, error.getCause()).getFile());
+                    assertEquals(List.of("gbuffers_terrain_solid"), links.stream().map(TerrainLink::source).toList());
+                } else {
+                    var pipeline = new DeferredWorldRenderingPipeline(pack);
+                    try {
+                        assertEquals(List.of("gbuffers_terrain_solid"), links.stream().map(TerrainLink::source).toList());
+                        assertTrue(GL20.glGetUniformLocation(links.get(0).id(), "shadowtex0") >= 0);
+                        if (path.equals("live")) {
+                            provider.prepareTerrainPrograms(pipeline);
+                            assertEquals(List.of("gbuffers_terrain_solid", "shadow_solid"), links.stream().map(TerrainLink::source).toList());
+                        }
+                        for (var link : links) assertTrue(GL20.glIsProgram(link.id()));
+                    } finally {
+                        provider.deleteTerrainPrograms(pipeline);
+                        pipeline.destroy();
+                    }
+                }
+                for (var link : links) assertFalse(GL20.glIsProgram(link.id()));
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+                System.out.printf("[IrisShadowLink] path=%s released=%s%n", path, links);
+            } finally {
+                RetainedPrograms.useConfiguration(null);
+            }
+        });
+    }
+
+    private record Scene(GlFramebuffer framebuffer, RenderTarget color, DepthTexture depth) {}
+
+    private static void withWorld(Consumer<Scene> action) {
+        var depth = new DepthTexture(2, 2, DepthBufferFormat.DEPTH24);
+        var color = RenderTarget.builder().setDimensions(2, 2).build();
+        var world = new GlFramebuffer();
+        world.addColorAttachment(0, color.getMainTexture());
+        var framebuffer = mock(Framebuffer.class, withSettings().mockMaker(MockMakers.SUBCLASS).extraInterfaces(IRenderTargetExt.class));
+        framebuffer.framebufferWidth = framebuffer.framebufferHeight = 2;
+        framebuffer.framebufferObject = world.getId();
+        framebuffer.framebufferTexture = color.getMainTexture();
+        when(((IRenderTargetExt) framebuffer).iris$getDepthTextureId()).thenReturn(depth.getTextureId());
+        var view = mock(WorldView.class, withSettings().mockMaker(MockMakers.PROXY));
+        when(view.framebuffer()).thenReturn(framebuffer);
+        var client = mock(Minecraft.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        client.gameSettings = new GameSettings();
+        when(client.getFramebuffer()).thenReturn(framebuffer);
+        var previous = WorldViewBridge.setView(view);
+        boolean active = GLSMHooks.consumersActive;
+        try (var printer = mockStatic(PatchedShaderPrinter.class); var minecraft = mockStatic(Minecraft.class)) {
+            minecraft.when(Minecraft::getMinecraft).thenReturn(client);
+            GLSMHooks.consumersActive = true;
+            resetCapture();
+            action.accept(new Scene(world, color, depth));
         } finally {
             GLSMHooks.consumersActive = active;
             WorldViewBridge.setView(previous);

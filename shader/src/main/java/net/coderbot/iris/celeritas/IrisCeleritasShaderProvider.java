@@ -114,7 +114,7 @@ public class IrisCeleritasShaderProvider implements ShaderProvider {
         overrides.deleteShaders(worldPipeline);
     }
 
-    private TerrainRenderPass terrainWarmupPass() {
+    TerrainRenderPass terrainWarmupPass() {
         return TerrainRenderPass.builder().name("iris_terrain_warmup")
                 .vertexType(this.extendedVertexType()).primitiveType(QuadPrimitiveType.TRIANGULATED).build();
     }

@@ -168,6 +168,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntSupplier;
@@ -578,21 +579,17 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
             final Map<SharedProgramKey, BuiltProgram> builtPrograms = new Object2ObjectOpenHashMap<>();
 
-            this.table = new ProgramTable<>((condition, requested) -> {
+            BiFunction<RenderCondition, InputAvailability, Pass> buildPass = (condition, requested) -> {
                 final InputAvailability availability = inputsFor(condition, requested);
                 final ProgramId finalId = gbufferProgramId(ids, condition, availability);
 
                 return cachedPasses.computeIfAbsent(Pair.of(finalId, availability), p -> {
                     final ProgramSource source = resolver.resolveNullable(p.getLeft());
 
-                    if (condition.isShadow()) {
-                        if (!shadowDirectives.isShadowEnabled().orElse(shadowRenderTargets != null)) {
-                            return null;
-                        } else if (source == null) {
-                            GlFramebuffer shadowFb = shadowTargetsSupplier.get().createShadowFramebuffer(shadowRenderTargets.snapshot(), new int[]{0});
-                            return new Pass(null, shadowFb, shadowFb, null,
-                                BlendModeOverride.OFF, Collections.emptyList(), true);
-                        }
+                    if (condition.isShadow() && source == null) {
+                        GlFramebuffer shadowFb = shadowTargetsSupplier.get().createShadowFramebuffer(shadowRenderTargets.snapshot(), new int[]{0});
+                        return new Pass(null, shadowFb, shadowFb, null,
+                            BlendModeOverride.OFF, Collections.emptyList(), true);
                     }
 
                     if (source == null) {
@@ -606,7 +603,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                             + condition + " specialized to input availability " + availability, e);
                     }
                 });
-            });
+            };
+            this.table = ProgramTable.gbuffers(buildPass);
             final ProgramSource lineSource = resolver.resolveNullable(ProgramId.Line);
             lineMode = programs.get(ProgramId.Line).isPresent() ? LineMode.PACK : LineMode.WIDE;
             if (lineSource == null) {
@@ -614,40 +612,12 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             } else {
                 linePass = createPassInner(null, lineSource.getDirectives(), false, ProgramId.Line);
                 linePass.setVariantSource(lineSource, LINE_INPUTS, LINE_INPUTS, false);
-            }
-
-            if (shadowRenderTargets != null) {
-                this.shadowCompositeRenderer = new ShadowCompositeRenderer(this, programs.getPackDirectives(),
-                    programs.getShadowComposite(), programs.getShadowCompCompute(), this.shadowRenderTargets,
-                    renderTargets, this::getFlippedDuringShadow,
-                    ssboHolder,
-                    customTextureManager.getNoiseTexture(), updateNotifier,
-                    customTextureManager.getCustomTextureIdMap(TextureStage.SHADOWCOMP),
-                    customImages, programs.getPackDirectives().getExplicitFlips("shadowcomp_pre"),
-                    customTextureManager.getIrisCustomTextures(), customUniforms);
-                construction.onFailure(shadowCompositeRenderer::discard);
-
-                if (programs.getPackDirectives().getShadowDirectives().isShadowEnabled().orElse(true)) {
-                    this.shadowRenderer = new ShadowRenderer(resolver.resolveNullable(ProgramId.ShadowSolid),
-                        programs.getPackDirectives(), shadowRenderTargets, shadowCompositeRenderer);
-                    boolean usesImages = false;
-                    for (RenderCondition condition : RenderCondition.VALUES) {
-                        if (!condition.isShadow()) continue;
-                        Pass pass = table.match(condition, SHADOW_INPUTS);
-                        Program program = pass == null ? null : pass.getProgram();
-                        if (program != null && (program.getActiveImages() > 0 || vertexWriteReplays.writesImages(program)
-                            || pass.variantSource.getGeometrySource().isPresent())) {
-                            usesImages = true;
-                            break;
-                        }
-                    }
-                    shadowRenderer.setUsesImages(usesImages);
-                } else {
-                    shadowRenderer = null;
+                final long prewarmToken = RenderProfiling.beginCpu(VARIANT_PREWARM);
+                try {
+                    linePass.lineProgram(lineMode, false);
+                } finally {
+                    RenderProfiling.endCpu(prewarmToken);
                 }
-            } else {
-                this.shadowCompositeRenderer = null;
-                this.shadowRenderer = null;
             }
 
             Supplier<IntSet> flipped = () -> isBeforeTranslucent ? flippedAfterPrepare : flippedAfterTranslucent;
@@ -713,15 +683,53 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 return builder.build();
             };
             this.celeritasTerrainPipeline = new CeleritasTerrainPipeline(createTerrainSamplers,
-                shadowRenderer == null ? null : createShadowTerrainSamplers, createTerrainImages,
-                shadowRenderer == null ? null : createShadowTerrainImages, this.customUniforms,
-                resolver, terrainTransforms, pass -> {
-                    // Reuse the original attachment set from before shadowcomp flips its outputs.
-                    Pass selected = table.match(pass.condition(), SHADOW_INPUTS);
-                    if (selected == null) return null;
-                    return pass == IrisTerrainPass.GBUFFER_TRANSLUCENT
-                        ? selected.framebufferAfterTranslucents : selected.framebufferBeforeTranslucents;
-                });
+                createShadowTerrainSamplers, createTerrainImages, createShadowTerrainImages, this.customUniforms,
+                resolver, terrainTransforms, this::terrainFramebuffer);
+            if (shadowRenderTargets == null && shadowDirectives.isShadowEnabled() == OptionalBoolean.DEFAULT) {
+                celeritasTerrainPipeline.prepareGbuffers();
+                construction.onFailure(celeritasTerrainPipeline::discardPreparedGbuffers);
+            }
+
+            this.dhCompat = new DHCompat(this, shadowDirectives.isDhShadowEnabled().orElse(false));
+            construction.onFailure(dhCompat::clearPipeline);
+            if (shadowDirectives.isShadowEnabled().orElse(shadowRenderTargets != null)) {
+                table.populateShadows(buildPass);
+                celeritasTerrainPipeline.attachShadowFramebuffers(this::terrainFramebuffer);
+            }
+
+            if (shadowRenderTargets != null) {
+                this.shadowCompositeRenderer = new ShadowCompositeRenderer(this, programs.getPackDirectives(),
+                    programs.getShadowComposite(), programs.getShadowCompCompute(), this.shadowRenderTargets,
+                    renderTargets, this::getFlippedDuringShadow,
+                    ssboHolder,
+                    customTextureManager.getNoiseTexture(), updateNotifier,
+                    customTextureManager.getCustomTextureIdMap(TextureStage.SHADOWCOMP),
+                    customImages, programs.getPackDirectives().getExplicitFlips("shadowcomp_pre"),
+                    customTextureManager.getIrisCustomTextures(), customUniforms);
+                construction.onFailure(shadowCompositeRenderer::discard);
+
+                if (shadowDirectives.isShadowEnabled().orElse(true)) {
+                    this.shadowRenderer = new ShadowRenderer(resolver.resolveNullable(ProgramId.ShadowSolid),
+                        programs.getPackDirectives(), shadowRenderTargets, shadowCompositeRenderer);
+                    boolean usesImages = false;
+                    for (RenderCondition condition : RenderCondition.VALUES) {
+                        if (!condition.isShadow()) continue;
+                        Pass pass = table.match(condition, SHADOW_INPUTS);
+                        Program program = pass == null ? null : pass.getProgram();
+                        if (program != null && (program.getActiveImages() > 0 || vertexWriteReplays.writesImages(program)
+                            || pass.variantSource.getGeometrySource().isPresent())) {
+                            usesImages = true;
+                            break;
+                        }
+                    }
+                    shadowRenderer.setUsesImages(usesImages);
+                } else {
+                    shadowRenderer = null;
+                }
+            } else {
+                this.shadowCompositeRenderer = null;
+                this.shadowRenderer = null;
+            }
             if (shadowRenderer != null && !RenderSystem.supportsGraphicsStageStorageWrites()) {
                 Map<String, ShadowVoxelization> bySource = new Object2ObjectOpenHashMap<>();
                 for (IrisTerrainPass pass : IrisTerrainPass.VALUES) {
@@ -741,8 +749,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 logTerrainPrograms(terrainTransforms.size());
             }
 
-            this.dhCompat = new DHCompat(this, shadowDirectives.isDhShadowEnabled().orElse(false));
-            construction.onFailure(dhCompat::clearPipeline);
             compileVariants();
             if (setup.length != 0) {
                 rebuildClearPasses();
@@ -757,6 +763,15 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         } finally {
             construction = null;
         }
+    }
+
+    // Shadow terrain needs the original attachments before shadowcomp flips its outputs.
+    @Nullable
+    private GlFramebuffer terrainFramebuffer(IrisTerrainPass pass) {
+        Pass selected = table.match(pass.condition(), SHADOW_INPUTS);
+        if (selected == null) return null;
+        return pass == IrisTerrainPass.GBUFFER_TRANSLUCENT
+            ? selected.framebufferAfterTranslucents : selected.framebufferBeforeTranslucents;
     }
 
     private void logTerrainPrograms(int transforms) {
@@ -2040,7 +2055,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         final long prewarmToken = RenderProfiling.beginCpu(VARIANT_PREWARM);
         try {
             forEachInstancingTarget(table, Pass::instancedVariant);
-            if (linePass != null) linePass.lineProgram(lineMode, false);
             final Pass shadowPass = table.match(RenderCondition.SHADOW, SHADOW_INPUTS);
             if (shadowPass != null) shadowPass.lineProgram(LineMode.WIDE, false);
         } finally {
@@ -2147,6 +2161,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	@Override
 	public void destroy() {
 		programMatch.clear();
+        celeritasTerrainPipeline.discardPreparedGbuffers();
         vertexWriteReplays.destroy();
         for (ShadowVoxelization replay : new ObjectOpenHashSet<>(shadowVoxelizations.values())) {
             replay.program.destroy();
