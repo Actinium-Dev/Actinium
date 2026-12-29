@@ -110,6 +110,23 @@ class NativeUniformDefaultsTest extends MipSamplingFixture {
     }
 
     @Test
+    void namedComputeBlockIsNotAnOrdinaryUniform() {
+        int program = sampledProgram(Stage.COMPUTE, """
+            layout(std140, binding = 3) uniform Factors { vec4 tint; };
+            """, "tint");
+        int buffer = backend.genBuffers();
+        try {
+            backend.bindBufferBase(GL31.GL_UNIFORM_BUFFER, 3, buffer);
+            backend.bufferData(GL31.GL_UNIFORM_BUFFER, new float[]{.25f, .5f, .75f, 1}, GL15.GL_STATIC_DRAW);
+            assertSample(Stage.COMPUTE, .25f, .5f, .75f, 1);
+            assertEquals(-1, backend.getUniformLocation(program, "tint"));
+        } finally {
+            backend.bindBufferBase(GL31.GL_UNIFORM_BUFFER, 3, 0);
+            backend.deleteBuffers(buffer);
+        }
+    }
+
+    @Test
     void relinkingALargerExternalBlockPushesItsNewLayout() {
         colorTarget();
         String source = """

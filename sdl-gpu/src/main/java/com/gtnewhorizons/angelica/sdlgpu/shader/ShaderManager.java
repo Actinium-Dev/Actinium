@@ -648,7 +648,7 @@ public final class ShaderManager {
             return;
         }
 
-        final StageReflection refl = SpirvReflector.reflectStage(prog.compute.spirv, ShaderType.COMPUTE, DEFAULT_UBO_BINDING);
+        final StageReflection refl = SpirvReflector.reflectStage(prog.compute.spirv, ShaderType.COMPUTE, bindings.defaultUniformBinding());
         prog.computeResources = refl.counts();
 
         prog.samplerUnitsDirty = true;
@@ -1602,6 +1602,14 @@ public final class ShaderManager {
             new String[0], new String[0], new String[0],
             new boolean[0], new int[0],
             new int[0], new int[0], new int[0], new int[0]);
+
+        // The compiler can emit named uniform blocks before the synthesized block, or omit it entirely.
+        int defaultUniformBinding() {
+            for (int i = 0; i < uboIsDefaultBlock.length; i++) {
+                if (uboIsDefaultBlock[i]) return i;
+            }
+            return -1;
+        }
     }
 
     public record GraphicsBindingMap(int[] roStorageTextureGlSlots, int[] rwStorageTextureGlSlots, int[] roSsboGlSlots) {
