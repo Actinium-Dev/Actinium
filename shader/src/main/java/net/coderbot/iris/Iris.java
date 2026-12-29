@@ -724,7 +724,7 @@ public class Iris {
 
         FileSystem fileSystem = null;
         try {
-            fileSystem = FileSystems.newFileSystem(shaderPackRoot, Iris.class.getClassLoader());
+            fileSystem = openZip(shaderPackRoot);
             final @Nullable Path shadersDirectory = findShadersDirectory(fileSystem);
             if (shadersDirectory == null) {
                 closeQuietly(fileSystem);
@@ -751,11 +751,20 @@ public class Iris {
         return properties;
     }
 
+    private static FileSystem openZip(Path archive) throws IOException {
+        try {
+            return FileSystems.newFileSystem(archive, Iris.class.getClassLoader());
+        } catch (InternalError failure) {
+            // ZipFS can report an incomplete archive as InternalError while the file is being copied.
+            throw (ZipException) new ZipException(failure.getMessage()).initCause(failure);
+        }
+    }
+
     @Nullable
     private static Path loadExternalZipShaderpack(Path shaderpackPath) throws IOException {
         FileSystem zipSystem;
         try {
-            zipSystem = FileSystems.newFileSystem(shaderpackPath, Iris.class.getClassLoader());
+            zipSystem = openZip(shaderpackPath);
         } catch (FileSystemAlreadyExistsException e) {
             zipSystem = FileSystems.getFileSystem(URI.create("jar:" + shaderpackPath.toUri()));
         }
@@ -884,17 +893,12 @@ public class Iris {
         }
 
         if (pack.toString().endsWith(".zip")) {
-            try (FileSystem zipSystem = FileSystems.newFileSystem(pack, Iris.class.getClassLoader())) {
+            try (FileSystem zipSystem = openZip(pack)) {
                 final Path root = zipSystem.getRootDirectories().iterator().next();
                 try (Stream<Path> stream = Files.walk(root)) {
                     return stream.filter(Files::isDirectory).anyMatch(path -> path.endsWith("shaders"));
                 }
-            } catch (ZipError zipError) {
-                // Java 8 seems to throw a ZipError instead of a subclass of IOException
-                Iris.logger.warn("The ZIP at " + pack + " is corrupt");
-            } catch (IOException e) {
-                // Same here: a transient read failure (file lock, sync client) hides
-                // the pack from the list, which then silently drops apply requests.
+            } catch (IOException | ZipError e) {
                 Iris.logger.warn("Failed to inspect potential shaderpack zip \"{}\", it will be skipped", pack, e);
             }
         }
@@ -1055,7 +1059,6 @@ public class Iris {
         // The program identifiers probed for the previous pack and the data rebuilt for its attributes are stale.
         GLSMHooks.notifyShaderPackReloaded();
 
-        // Very important - we need to re-create the pipeline straight away.
         // https://github.com/IrisShaders/Iris/issues/1330
         if (Minecraft.getMinecraft().world != null) {
             Iris.getPipelineManager().preparePipeline(Iris.getCurrentDimensionName());
@@ -1413,7 +1416,7 @@ public class Iris {
         try {
             final Path shaders;
             if (root.toString().endsWith(".zip")) {
-                fileSystem = FileSystems.newFileSystem(root, Iris.class.getClassLoader());
+                fileSystem = openZip(root);
                 shaders = findShadersDirectory(fileSystem.getRootDirectories().iterator().next());
             } else {
                 shaders = root.resolve("shaders");

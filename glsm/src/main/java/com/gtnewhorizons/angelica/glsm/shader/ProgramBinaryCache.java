@@ -11,7 +11,6 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.jetbrains.annotations.Nullable;
@@ -51,7 +50,8 @@ public final class ProgramBinaryCache {
     private static volatile String packLayer;
     private static String driverId;
     private static String fullCompileLayer;
-    private static Set<String> keysInUse;
+    private static Map<String, CompletableFuture<Boolean>> programsInUse;
+    private static ObjectArrayList<CompletableFuture<Boolean>> fullCompileWrites;
     private static final Map<String, Object> compileGenerations = new Object2ObjectOpenHashMap<>();
     private static Object fullCompileGeneration;
     private static volatile FolderSession folderSession;
@@ -73,7 +73,6 @@ public final class ProgramBinaryCache {
     private static final Set<String> completedSettingsMarkers = ConcurrentHashMap.newKeySet();
     private static final AtomicBoolean rejectWarned = new AtomicBoolean();
     private static final Object WRITE_LOCK = new Object();
-    private static ObjectArrayList<CompletableFuture<Boolean>> fullCompileWrites;
     private static int deleteCount;
 
     private ProgramBinaryCache() {}
@@ -127,7 +126,8 @@ public final class ProgramBinaryCache {
         try {
             format = Integer.parseInt(blob.tag());
         } catch (NumberFormatException e) {
-            ShaderDiskCache.remove(diskKey);
+            LOGGER.warn("Discarding shader program {} with invalid binary format", diskKey.hex(), e);
+            invalidate(diskKey);
             return 0;
         }
         final int program = GLSMPrograms.glCreateProgram();
@@ -140,21 +140,34 @@ public final class ProgramBinaryCache {
         }
         if (GLSMPrograms.glGetProgrami(program, GL20.GL_LINK_STATUS) != GL11.GL_TRUE) {
             GLSMPrograms.glDeleteProgram(program);
-            ShaderDiskCache.remove(diskKey);
+            invalidate(diskKey);
             if (rejectWarned.compareAndSet(false, true)) LOGGER.error("Driver rejected a saved shader program!! Recompiling rejected programs from source");
             return 0;
         }
-        keep(diskKey);
+        if (programsInUse != null) credit(diskKey, CompletableFuture.completedFuture(true));
         return program;
     }
 
-    public static void save(Key key, int program) {
-        if (!saveBinary(key, program) && fullCompileWrites != null) {
-            fullCompileWrites.add(CompletableFuture.completedFuture(false));
+    private static void invalidate(ShaderDiskCache.Key key) {
+        synchronized (WRITE_LOCK) {
+            if (programsInUse != null) programsInUse.remove(key.hex());
+            ShaderDiskCache.remove(key);
         }
     }
 
-    private static boolean saveBinary(Key key, int program) {
+    public static void save(Key key, int program) {
+        if (!saveBinary(key, program, false)) {
+            credit(key.diskKey, CompletableFuture.completedFuture(false));
+        }
+    }
+
+    private static boolean saveBinary(Key key, int program, boolean retained) {
+        final ShaderDiskCache.Key diskKey = key.diskKey;
+        if (reuseWrite(diskKey)) return true;
+        if (retained && ShaderDiskCache.getBlob(diskKey) != null) {
+            credit(diskKey, CompletableFuture.completedFuture(true));
+            return true;
+        }
         final int length = GLSMPrograms.glGetProgrami(program, GL41.GL_PROGRAM_BINARY_LENGTH);
         if (length <= 0) return false;
         final ByteBuffer data = MemoryUtilities.memAlloc(length);
@@ -166,8 +179,6 @@ public final class ProgramBinaryCache {
             data.limit(written.get(0));
             final byte[] binary = ShaderCacheIO.toHeap(data);
             final String formatTag = Integer.toString(format.get(0));
-            final ShaderDiskCache.Key diskKey = key.diskKey;
-            keep(diskKey);
             final int deletesBefore;
             synchronized (WRITE_LOCK) {
                 deletesBefore = deleteCount;
@@ -177,9 +188,7 @@ public final class ProgramBinaryCache {
                     return deletesBefore == deleteCount && ShaderDiskCache.putBlob(diskKey, formatTag, binary);
                 }
             });
-            final ObjectArrayList<CompletableFuture<Boolean>> writes = fullCompileWrites;
-            if (writes != null) writes.add(write);
-            creditFolder(diskKey, write);
+            credit(diskKey, write);
             return true;
         } finally {
             MemoryUtilities.memFree(data);
@@ -189,16 +198,11 @@ public final class ProgramBinaryCache {
     }
 
     public static boolean isFullCompileRunning() {
-        return keysInUse != null;
+        return programsInUse != null;
     }
 
     public static boolean saveRetained(Key key, int program) {
-        if (ShaderDiskCache.getBlob(key.diskKey) != null) {
-            keep(key.diskKey);
-            creditFolder(key.diskKey, CompletableFuture.completedFuture(true));
-            return true;
-        }
-        return saveBinary(key, program);
+        return saveBinary(key, program, true);
     }
 
     /**
@@ -208,11 +212,11 @@ public final class ProgramBinaryCache {
      */
     public static void beginFullCompile() {
         synchronized (WRITE_LOCK) {
-            if (keysInUse != null) {
-                LOGGER.info("A new whole-pack compile replaced the unfinished one after {} programs", keysInUse.size());
+            if (programsInUse != null) {
+                LOGGER.info("A new whole-pack compile replaced the unfinished one after {} programs", programsInUse.size());
             }
             fullCompileLayer = terrainLayer(packLayer);
-            keysInUse = new ObjectOpenHashSet<>();
+            programsInUse = new Object2ObjectOpenHashMap<>();
             fullCompileWrites = new ObjectArrayList<>();
             fullCompileGeneration = new Object();
             if (fullCompileLayer != null) compileGenerations.put(fullCompileLayer, fullCompileGeneration);
@@ -234,11 +238,11 @@ public final class ProgramBinaryCache {
         final ShaderDiskCache.Key marker;
         synchronized (WRITE_LOCK) {
             layer = fullCompileLayer;
-            used = keysInUse;
+            used = programsInUse == null ? null : programsInUse.keySet();
             writes = fullCompileWrites;
             generation = fullCompileGeneration;
             fullCompileLayer = null;
-            keysInUse = null;
+            programsInUse = null;
             fullCompileWrites = null;
             fullCompileGeneration = null;
             if (layer == null || used == null || writes == null) return;
@@ -264,10 +268,7 @@ public final class ProgramBinaryCache {
                     completedSettingsMarkers.remove(markerHex);
                     return;
                 }
-                final var writes1Size = writes.size();
-                final Object[] writes1Array = writes.elements();
-                for (int writeIndex = 0; writeIndex < writes1Size; writeIndex++) {
-                    CompletableFuture<Boolean> write = (CompletableFuture<Boolean>) writes1Array[writeIndex];
+                for (CompletableFuture<Boolean> write : writes) {
                     if (!write.join()) {
                         completedSettingsMarkers.remove(markerHex);
                         return;
@@ -283,6 +284,7 @@ public final class ProgramBinaryCache {
     public static void deleteAll() {
         synchronized (WRITE_LOCK) {
             deleteCount++;
+            if (programsInUse != null) programsInUse.clear();
             compileGenerations.clear();
             completedFolderMarkers.clear();
             completedSettingsMarkers.clear();
@@ -300,7 +302,7 @@ public final class ProgramBinaryCache {
             packLayer = null;
             driverId = null;
             fullCompileLayer = null;
-            keysInUse = null;
+            programsInUse = null;
             fullCompileWrites = null;
             fullCompileGeneration = null;
             folderSession = null;
@@ -453,6 +455,8 @@ public final class ProgramBinaryCache {
                 return;
             }
             for (String line : body.split("\n")) {
+                // An earlier folder in this run may already have rebuilt this shared program.
+                if (programsInUse != null && programsInUse.containsKey(line)) continue;
                 if (line.isEmpty()) continue;
                 final ShaderDiskCache.Key entry;
                 try {
@@ -467,15 +471,25 @@ public final class ProgramBinaryCache {
         }
     }
 
-    /**
-     * Credits a submitted write to the running folder session. The caller is the thread that issued the
-     * write, so the session map is guarded by {@link #WRITE_LOCK}; the future decides whether the key
-     * ends up in the marker.
-     */
-    private static void creditFolder(ShaderDiskCache.Key diskKey, CompletableFuture<Boolean> write) {
+    private static boolean reuseWrite(ShaderDiskCache.Key diskKey) {
         synchronized (WRITE_LOCK) {
-            final FolderSession session = folderSession;
-            if (session != null) session.writes.put(diskKey.hex(), write);
+            if (programsInUse == null) return false;
+            final CompletableFuture<Boolean> write = programsInUse.get(diskKey.hex());
+            // Pending writes must also gate this folder's marker. Failed writes can be retried.
+            if (write == null || write.isDone() && (write.isCompletedExceptionally() || !write.join())) return false;
+            if (folderSession != null) folderSession.writes.put(diskKey.hex(), write);
+            return true;
+        }
+    }
+
+    private static void credit(ShaderDiskCache.Key diskKey, CompletableFuture<Boolean> write) {
+        synchronized (WRITE_LOCK) {
+            if (programsInUse != null) {
+                programsInUse.put(diskKey.hex(), write);
+                // A successful retry in another folder cannot repair a missing folder marker.
+                fullCompileWrites.add(write);
+            }
+            if (folderSession != null) folderSession.writes.put(diskKey.hex(), write);
         }
     }
 
@@ -512,12 +526,6 @@ public final class ProgramBinaryCache {
             name.append(c < 128 && (Character.isLetterOrDigit(c) || c == '.' || c == '-' || c == '_') ? c : '_');
         }
         return name.toString();
-    }
-
-    private static void keep(ShaderDiskCache.Key diskKey) {
-        final String hex = diskKey.hex();
-        final Set<String> used = keysInUse;
-        if (used != null) used.add(hex);
     }
 
     private static String driverId() {

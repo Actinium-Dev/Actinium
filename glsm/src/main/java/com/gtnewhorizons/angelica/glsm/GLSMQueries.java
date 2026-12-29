@@ -693,8 +693,8 @@ public final class GLSMQueries {
     }
 
     public static int glGetError() {
-        rejectExitCapture();
         if (!RENDER_BACKEND.hasContext()) return 0;
+        rejectExitCapture();
         final GLSMInitConfig config = initConfig;
         if (config != null && config.isNoErrorChecks()) return 0;
         if (isCachingEnabled()) {
@@ -709,14 +709,14 @@ public final class GLSMQueries {
     }
 
     public static String glGetString(int pname) {
-        rejectExitCapture();
         if (!RENDER_BACKEND.hasContext()) return "no valid GL/render context";
+        rejectExitCapture();
         return RENDER_BACKEND.getString(pname);
     }
 
     public static String glGetStringi(int name, int index) {
-        rejectExitCapture();
         if (!RENDER_BACKEND.hasContext()) return "no valid GL/render context";
+        rejectExitCapture();
         return RENDER_BACKEND.getStringi(name, index);
     }
 

@@ -237,6 +237,7 @@ public class GLSMRedirector {
             .add("glFinish")
             .add("glGetError")
             .add("glGetString")
+            .add("glGetStringi")
             .add("glGetTexImage")
             .add("glNormal3f")
             .add("glNormal3i")

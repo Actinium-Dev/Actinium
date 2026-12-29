@@ -9,6 +9,8 @@ final class GLSMOwners {
 
     static String owner(String name) {
         return switch (name) {
+            // Crash reports can query the driver before GLStateManager can initialize.
+            case "glGetError", "glGetString", "glGetStringi" -> GLSM + "GLSMQueries";
             case "glNamedFramebufferReadBuffer", "glNamedFramebufferDrawBuffer", "glNamedFramebufferDrawBuffers", "nglNamedFramebufferDrawBuffers",
                  "glFramebufferReadBufferEXT", "glFramebufferDrawBufferEXT", "glFramebufferDrawBuffersEXT", "nglFramebufferDrawBuffersEXT" -> GLSM + "GLSMFramebuffer";
             case "glBindVertexBuffers", "glVertexBindingDivisor" -> GLSM + "GLSMVertexInput";

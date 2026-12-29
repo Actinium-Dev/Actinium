@@ -27,6 +27,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NativeShaderLifecycleTest extends MipSamplingFixture {
     @Test
+    void computeWorkGroupSizeReturnsAllDimensionsAtTheBufferPosition() {
+        int program = backend.createProgram();
+        attach(program, GL43.GL_COMPUTE_SHADER, """
+            #version 430 core
+            layout(local_size_x=8, local_size_y=4, local_size_z=2) in;
+            void main() {}
+            """);
+        use(program);
+        IntBuffer size = BufferUtils.createIntBuffer(4);
+        size.put(-1);
+        backend.getProgramiv(program, GL43.GL_COMPUTE_WORK_GROUP_SIZE, size);
+        assertEquals(1, size.position());
+        assertEquals(-1, size.get(0));
+        assertEquals(IntBuffer.wrap(new int[]{8, 4, 2}), size);
+    }
+
+    @Test
     void rejectedGlsmProgramBindKeepsExecutableAndFirstError() {
         GLStateManager.markSplashComplete("NativeShaderLifecycleTest");
         colorTarget();
