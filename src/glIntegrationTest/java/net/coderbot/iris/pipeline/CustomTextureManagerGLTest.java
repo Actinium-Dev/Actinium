@@ -1,14 +1,22 @@
 package net.coderbot.iris.pipeline;
 
 import com.gtnewhorizons.angelica.client.rendering.TextureTracker;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResources;
 import com.mojang.authlib.properties.PropertyMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import net.coderbot.iris.gl.texture.InternalTextureFormat;
+import net.coderbot.iris.gl.texture.PixelFormat;
+import net.coderbot.iris.gl.texture.PixelType;
 import net.coderbot.iris.gl.texture.TextureAccess;
+import net.coderbot.iris.shaderpack.PackDirectives;
 import net.coderbot.iris.shaderpack.PackDirectivesTestFixture;
 import net.coderbot.iris.shaderpack.texture.CustomTextureData;
+import net.coderbot.iris.shaderpack.texture.TextureFilteringData;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
 import net.coderbot.iris.texture.pbr.PBRTextureManager;
 import net.minecraft.client.Minecraft;
@@ -50,12 +58,19 @@ import java.util.Optional;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
 
 class CustomTextureManagerGLTest extends GLStateManagerIntegrationFixture {
     private static final String NAMESPACE = "actiniumtest";
@@ -216,6 +231,55 @@ class CustomTextureManagerGLTest extends GLStateManagerIntegrationFixture {
             manager.destroy();
             textureManager.deleteTexture(north);
         }
+    }
+
+    @Test
+    void invalidNoiseSizeReleasesEarlierPngAndRawTexturesButKeepsManagedResources() {
+        var external = new ResourceLocation(NAMESPACE, "textures/custom/already.png");
+        var managed = new SimpleTexture(external);
+        assertTrue(textureManager.loadTexture(external, managed));
+        var stage = singleSamplerMap("atlas", external);
+        var filters = new TextureFilteringData(false, false);
+        stage.put("raw", new CustomTextureData.RawData2D(new byte[4], filters, InternalTextureFormat.RGBA8,
+            PixelFormat.RGBA, PixelType.UNSIGNED_BYTE, 1, 1));
+        var stages = new EnumMap<TextureStage, Object2ObjectMap<String, CustomTextureData>>(TextureStage.class);
+        stages.put(TextureStage.COMPOSITE_AND_FINAL, stage);
+        var custom = new Object2ObjectOpenHashMap<String, CustomTextureData>();
+        custom.put("image", new CustomTextureData.PngData(filters, encodePng(TEXTURE_B_COLOR)));
+
+        var raw = new IntArrayList();
+        var png = new IntArrayList();
+        var options = mock(PackDirectives.class);
+        when(options.getNoiseTextureResolution()).thenAnswer(call -> {
+            png.add(GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
+            return 0;
+        });
+        try {
+            try (var capture = mockStatic(CaptureResources.class)) {
+                capture.when(() -> CaptureResources.created(anyString(), anyInt())).thenAnswer(call -> {
+                    int id = call.getArgument(1);
+                    if ("texture".equals(call.getArgument(0))) raw.add(id);
+                    return id;
+                });
+                var failure = assertThrows(IllegalArgumentException.class,
+                    () -> new CustomTextureManager(options, stages, custom, Optional.empty()));
+                assertEquals(0, failure.getSuppressed().length);
+            }
+            int next = GLSMTextures.glGenTextures();
+            try {
+                System.out.printf("[IrisTextureCleanup] png=%s raw=%s managed=%d%n", png, raw, managed.getGlTextureId());
+                assertFalse(raw.isEmpty());
+                assertTrue(png.getInt(0) > 0);
+                assertFalse(GL11.glIsTexture(png.getInt(0)), "Leaked PNG");
+                for (int id : raw) assertFalse(GL11.glIsTexture(id), "Leaked raw texture " + id);
+                assertTextureColor(managed.getGlTextureId(), 4, 4, TEXTURE_B_COLOR);
+            } finally {
+                GLSMTextures.glDeleteTextures(next);
+            }
+        } finally {
+            textureManager.deleteTexture(external);
+        }
+        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
     }
 
     private static Object2ObjectMap<String, CustomTextureData> singleSamplerMap(String name, ResourceLocation location) {

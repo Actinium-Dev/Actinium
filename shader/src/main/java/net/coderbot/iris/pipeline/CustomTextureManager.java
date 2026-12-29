@@ -31,6 +31,7 @@ import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.client.renderer.texture.TextureUtil;
 import net.minecraft.util.ResourceLocation;
 import org.apache.commons.io.FilenameUtils;
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL11;
 
 import java.io.IOException;
@@ -42,56 +43,58 @@ public class CustomTextureManager {
 	@Getter private final Object2ObjectMap<String, TextureAccess> irisCustomTextures = new Object2ObjectOpenHashMap<>();
 	private final TextureAccess noise;
 
-	/**
-	 * List of all OpenGL texture objects owned by this CustomTextureManager that need to be deleted in order to avoid leaks.
-	 * Make sure any textures added to this list call releaseId from the close method.
-	 */
-    private final ObjectArrayList<AbstractTexture> ownedTextures = new ObjectArrayList<>();
-    private final ObjectArrayList<GlTexture> ownedRawTextures = new ObjectArrayList<>();
+	// Resource textures stay with Minecraft's TextureManager across shader reloads.
+	private final ObjectArrayList<AbstractTexture> ownedTextures = new ObjectArrayList<>();
+	private final ObjectArrayList<GlTexture> ownedRawTextures = new ObjectArrayList<>();
 
 	public CustomTextureManager(PackDirectives packDirectives,
 								EnumMap<TextureStage, Object2ObjectMap<String, CustomTextureData>> customTextureDataMap,
 								Object2ObjectMap<String, CustomTextureData> irisCustomTextureDataMap,
 								Optional<CustomTextureData> customNoiseTextureData) {
-		customTextureDataMap.forEach((textureStage, customTextureStageDataMap) -> {
-			final Object2ObjectMap<String, TextureAccess> customTextureIds = new Object2ObjectOpenHashMap<>();
+		try {
+			customTextureDataMap.forEach((textureStage, customTextureStageDataMap) -> {
+				final Object2ObjectMap<String, TextureAccess> customTextureIds = new Object2ObjectOpenHashMap<>();
 
-			customTextureStageDataMap.forEach((samplerName, textureData) -> {
+				customTextureStageDataMap.forEach((samplerName, textureData) -> {
+					try {
+						customTextureIds.put(samplerName, createCustomTexture(textureData));
+					} catch (IOException e) {
+						Iris.logger.error("Unable to parse the image data for the custom texture on stage "
+								+ textureStage + ", sampler " + samplerName, e);
+					}
+				});
+
+				customTextureIdMap.put(textureStage, customTextureIds);
+			});
+
+			irisCustomTextureDataMap.forEach((name, texture) -> {
 				try {
-					customTextureIds.put(samplerName, createCustomTexture(textureData));
+					irisCustomTextures.put(name, createCustomTexture(texture));
 				} catch (IOException e) {
-					Iris.logger.error("Unable to parse the image data for the custom texture on stage "
-							+ textureStage + ", sampler " + samplerName, e);
+					Iris.logger.error("Unable to parse the image data for the custom texture on sampler " + name, e);
 				}
 			});
 
-			customTextureIdMap.put(textureStage, customTextureIds);
-		});
+			noise = customNoiseTextureData.flatMap(textureData -> {
+				try {
+					return Optional.of(createCustomTexture(textureData));
+				} catch (IOException e) {
+					Iris.logger.error("Unable to parse the image data for the custom noise texture", e);
 
-		irisCustomTextureDataMap.forEach((name, texture) -> {
-			try {
-				irisCustomTextures.put(name, createCustomTexture(texture));
-			} catch (IOException e) {
-				Iris.logger.error("Unable to parse the image data for the custom texture on sampler " + name, e);
-			}
-		});
+					return Optional.empty();
+				}
+			}).orElseGet(() -> {
+				final int noiseTextureResolution = packDirectives.getNoiseTextureResolution();
 
-		noise = customNoiseTextureData.flatMap(textureData -> {
-			try {
-				return Optional.of(createCustomTexture(textureData));
-			} catch (IOException e) {
-				Iris.logger.error("Unable to parse the image data for the custom noise texture", e);
+				final AbstractTexture texture = new NativeImageBackedNoiseTexture(noiseTextureResolution);
+				ownedTextures.add(texture);
 
-				return Optional.empty();
-			}
-		}).orElseGet(() -> {
-			final int noiseTextureResolution = packDirectives.getNoiseTextureResolution();
-
-			final AbstractTexture texture = new NativeImageBackedNoiseTexture(noiseTextureResolution);
-			ownedTextures.add(texture);
-
-			return new TextureWrapper(texture::getGlTextureId, TextureType.TEXTURE_2D);
-		});
+				return new TextureWrapper(texture::getGlTextureId, TextureType.TEXTURE_2D);
+			});
+		} catch (RuntimeException | Error failure) {
+			release(failure);
+			throw failure;
+		}
 	}
 
 	private TextureAccess createCustomTexture(CustomTextureData textureData) throws IOException {
@@ -189,21 +192,18 @@ public class CustomTextureManager {
 		return noise;
 	}
 
-    public void destroy() {
-        final var ownedTexturesSize = ownedTextures.size();
-        final Object[] ownedTexturesArray = ownedTextures.elements();
-        for (int valueIndex = 0; valueIndex < ownedTexturesSize; valueIndex++) {
-            AbstractTexture value = (AbstractTexture) ownedTexturesArray[valueIndex];
-            value.deleteGlTexture();
-        }
-		ownedTextures.clear();
+	public void destroy() {
+		release(null);
+	}
 
-        final var ownedRawTexturesSize = ownedRawTextures.size();
-        final Object[] ownedRawTexturesArray = ownedRawTextures.elements();
-        for (int valueIndex = 0; valueIndex < ownedRawTexturesSize; valueIndex++) {
-            GlTexture value = (GlTexture) ownedRawTexturesArray[valueIndex];
-            value.destroy();
-        }
+	private void release(@Nullable Throwable failure) {
+		for (AbstractTexture texture : ownedTextures) {
+			PipelineConstruction.cleanup(failure, texture::deleteGlTexture);
+		}
+		ownedTextures.clear();
+		for (GlTexture texture : ownedRawTextures) {
+			PipelineConstruction.cleanup(failure, texture::destroy);
+		}
 		ownedRawTextures.clear();
 	}
 }
