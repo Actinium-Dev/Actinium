@@ -840,7 +840,7 @@ public final class ShaderManager {
     private long createComputePipeline(ByteBuffer module, ComputeBindingMap bindings, boolean workgroupCount, int readers, int writers) {
         final int[] localSize = SpirvPatcher.parseLocalSize(module);
         int integerSamplers = IntegerSampledImages.bindings(module);
-        final ByteBuffer images = PackedStorageImages.lower(module, bindings.rwStorageTextureFormats());
+        final ByteBuffer images = StorageImageFormats.lower(module, bindings.rwStorageTextureFormats());
         ByteBuffer split = images;
         CrossCompiled cc = null;
         try (var stack = stackPush()) {

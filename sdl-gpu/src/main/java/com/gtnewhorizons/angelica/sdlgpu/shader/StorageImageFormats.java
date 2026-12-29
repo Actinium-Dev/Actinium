@@ -11,34 +11,62 @@ import org.lwjgl.util.spvc.Spv;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 
-/** Stores RGB10_A2UI in SDL's RGBA16_UINT while preserving the integer range of every image write. */
-final class PackedStorageImages {
+/** Resolves compute image parameters to concrete formats and stores RGB10_A2UI in SDL's RGBA16_UINT. */
+final class StorageImageFormats {
     private static final int GLSL_STD_450_U_MIN = 38;
 
-    private PackedStorageImages() {}
+    private StorageImageFormats() {}
 
     static ByteBuffer lower(ByteBuffer module, int[] formats) {
+        if (formats.length == 0) return module;
+        boolean packed = false;
         for (int format : formats) {
-            if (format != GL33.GL_RGB10_A2UI) continue;
-            var words = module.asIntBuffer();
-            for (int i = SpirvWords.HEADER_WORDS; i < words.limit(); i = SpirvWords.next(words, i)) {
-                if (SpirvWords.opcode(words, i) == Spv.SpvOpFunction) break;
-                // glslang leaves writeonly image parameters untyped even when their arguments have formats.
-                // Inlining exposes the actual pointer for each call before we fix the load type and validate.
-                if (SpirvWords.opcode(words, i) == Spv.SpvOpTypeImage && words.get(i + 7) == 2
-                        && words.get(i + 8) == Spv.SpvImageFormatUnknown) {
-                    return IntegerSampledImages.transform(words, false, PackedStorageImages::rewrite,
-                        "--merge-return", "--inline-entry-points-exhaustive", "--eliminate-dead-functions");
-                }
+            if (format == GL33.GL_RGB10_A2UI) {
+                packed = true;
+                break;
             }
-            return rewrite(words);
         }
-        return module;
+        var words = module.asIntBuffer();
+        if (hasFormatlessImageParameter(words)) {
+            // glslang gives writeonly parameters an Unknown format. After inlining, fix-storage-class
+            // rebuilds each OpAccessChain and OpLoad type from the concrete image at that call site.
+            return IntegerSampledImages.transform(words, false,
+                packed ? StorageImageFormats::rewritePacked : StorageImageFormats::validatedCopy,
+                "--merge-return", "--inline-entry-points-exhaustive", "--eliminate-dead-functions", "--fix-storage-class");
+        }
+        return packed ? rewritePacked(words) : module;
     }
 
-    private static ByteBuffer rewrite(IntBuffer words) {
+    private static boolean hasFormatlessImageParameter(IntBuffer words) {
+        boolean[] formatless = null;
+        for (int i = SpirvWords.HEADER_WORDS; i < words.limit(); i = SpirvWords.next(words, i)) {
+            switch (SpirvWords.opcode(words, i)) {
+                case Spv.SpvOpTypeImage -> {
+                    if (words.get(i + 7) != 2 || words.get(i + 8) != Spv.SpvImageFormatUnknown) continue;
+                    if (formatless == null) formatless = new boolean[words.get(SpirvWords.BOUND_WORD)];
+                    formatless[words.get(i + 1)] = true;
+                }
+                case Spv.SpvOpTypePointer -> {
+                    if (formatless != null) formatless[words.get(i + 1)] = formatless[words.get(i + 3)];
+                }
+                case Spv.SpvOpTypeArray, Spv.SpvOpTypeRuntimeArray -> {
+                    if (formatless != null) formatless[words.get(i + 1)] = formatless[words.get(i + 2)];
+                }
+                case Spv.SpvOpTypeFunction -> {
+                    if (formatless == null) continue;
+                    int end = SpirvWords.next(words, i);
+                    for (int param = i + 3; param < end; ++param) {
+                        if (formatless[words.get(param)]) return true;
+                    }
+                }
+                case Spv.SpvOpFunction -> { return false; }
+            }
+        }
+        return false;
+    }
+
+    private static ByteBuffer rewritePacked(IntBuffer words) {
         int bound = words.get(SpirvWords.BOUND_WORD);
-        int[] image = new int[bound];
         boolean[] packed = new boolean[bound];
         int uint = 0, uint4 = 0, glsl = 0, stores = 0;
         for (int i = SpirvWords.HEADER_WORDS; i < words.limit(); i = SpirvWords.next(words, i)) {
@@ -53,17 +81,10 @@ final class PackedStorageImages {
                 case Spv.SpvOpTypeVector -> {
                     if (words.get(i + 2) == uint && words.get(i + 3) == 4) uint4 = words.get(i + 1);
                 }
-                case Spv.SpvOpTypeImage -> {
-                    int type = words.get(i + 1);
-                    if (words.get(i + 7) == 2) image[type] = type;
-                    packed[type] = words.get(i + 8) == Spv.SpvImageFormatRgb10a2ui;
-                }
-                case Spv.SpvOpTypePointer -> image[words.get(i + 1)] = image[words.get(i + 3)];
-                case Spv.SpvOpVariable, Spv.SpvOpAccessChain, Spv.SpvOpInBoundsAccessChain ->
-                    image[words.get(i + 2)] = image[words.get(i + 1)];
-                case Spv.SpvOpLoad, Spv.SpvOpCopyObject -> image[words.get(i + 2)] = image[words.get(i + 3)];
+                case Spv.SpvOpTypeImage -> packed[words.get(i + 1)] = words.get(i + 8) == Spv.SpvImageFormatRgb10a2ui;
+                case Spv.SpvOpLoad, Spv.SpvOpCopyObject -> packed[words.get(i + 2)] = packed[words.get(i + 1)];
                 case Spv.SpvOpImageWrite -> {
-                    if (packed[image[words.get(i + 1)]]) stores++;
+                    if (packed[words.get(i + 1)]) stores++;
                 }
             }
         }
@@ -87,7 +108,7 @@ final class PackedStorageImages {
                     out.put(4 << 16 | Spv.SpvOpConstant).put(uint).put(alpha).put(3);
                     out.put(7 << 16 | Spv.SpvOpConstantComposite).put(uint4).put(limit).put(rgb).put(rgb).put(rgb).put(alpha);
                 }
-                boolean clamp = op == Spv.SpvOpImageWrite && packed[image[words.get(i + 1)]];
+                boolean clamp = op == Spv.SpvOpImageWrite && packed[words.get(i + 1)];
                 if (clamp) {
                     out.put(7 << 16 | Spv.SpvOpExtInst).put(uint4).put(next++).put(glsl).put(GLSL_STD_450_U_MIN)
                         .put(words.get(i + 3)).put(limit);
@@ -96,11 +117,10 @@ final class PackedStorageImages {
                 out.put(words.slice(i, SpirvWords.length(words.get(i))));
                 if (clamp) out.put(offset + 3, next - 1);
                 if (op == Spv.SpvOpTypeImage && packed[words.get(i + 1)]) out.put(offset + 8, Spv.SpvImageFormatRgba16ui);
-                if (op == Spv.SpvOpLoad && image[words.get(i + 2)] != 0) out.put(offset + 1, image[words.get(i + 2)]);
             }
             out.put(SpirvWords.BOUND_WORD, next);
             // RGB10_A2UI and RGBA16UI can now declare the same non-aggregate type.
-            return IntegerSampledImages.transform(out.flip(), false, PackedStorageImages::validatedCopy, "--remove-duplicates");
+            return IntegerSampledImages.transform(out.flip(), false, StorageImageFormats::validatedCopy, "--remove-duplicates");
         } finally {
             MemoryUtilities.memFree(scratch);
         }
@@ -114,7 +134,7 @@ final class PackedStorageImages {
             if (status != SPV.SPV_SUCCESS) {
                 var diagnostic = SPVDiagnostic.createSafe(message.get(0));
                 try {
-                    throw new IllegalArgumentException("Invalid RGB10_A2UI compute module: "
+                    throw new IllegalArgumentException("Invalid compute image formats: "
                         + (diagnostic == null ? status : diagnostic.errorString()));
                 } finally {
                     if (diagnostic != null) SPV.spvDiagnosticDestroy(diagnostic);
