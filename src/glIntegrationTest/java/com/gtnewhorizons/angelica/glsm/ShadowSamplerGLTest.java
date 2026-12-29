@@ -4,9 +4,11 @@ import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.ints.IntSets;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
+import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
 import net.coderbot.iris.gl.program.Program;
 import net.coderbot.iris.gl.program.ProgramBuilder;
 import net.coderbot.iris.gl.program.ProgramSamplers;
+import net.coderbot.iris.gl.sampler.SamplerHolder;
 import net.coderbot.iris.gl.shader.ProgramCreator;
 import net.coderbot.iris.gl.texture.TextureAccess;
 import net.coderbot.iris.gl.texture.TextureType;
@@ -19,6 +21,7 @@ import net.coderbot.iris.shaderpack.DispatchingDirectiveHolder;
 import net.coderbot.iris.shaderpack.PackShadowDirectives;
 import net.coderbot.iris.shaderpack.ShaderProperties;
 import net.coderbot.iris.shadows.ShadowRenderTargets;
+import net.minecraft.client.renderer.texture.AbstractTexture;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -31,6 +34,7 @@ import org.lwjgl.opengl.GLCapabilitiesOverride;
 import org.mockito.MockMakers;
 
 import java.util.Set;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -38,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
 class ShadowSamplerGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
@@ -253,6 +258,38 @@ class ShadowSamplerGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
         return draw(separate, flipped, fragment, Object2ObjectMaps.emptyMap(), null);
     }
 
+    @Test
+    void levelSamplersUseWorldUnitsAndWhiteForMissingInputs() {
+        setup("");
+        var pipeline = mock(WorldRenderingPipeline.class, withSettings().mockMaker(MockMakers.PROXY));
+        var white = mock(AbstractTexture.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        when(white.getGlTextureId()).thenReturn(targets.getOrCreate(1).getMainTexture());
+        uploadColor(white.getGlTextureId(), 1, 1);
+        var target = targets.get(0);
+        uploadColor(target.getMainTexture(), 0.25f, 0.25f);
+        uploadColor(target.getAltTexture(), 0.75f, 0.75f);
+        String fragment = """
+            uniform sampler2D u_MainSampler, Sampler0, Sampler2, lightmap;
+            void main() {
+                vec2 uv = vec2(0.25);
+                result = vec4(texture(u_MainSampler, uv).r, texture(Sampler0, uv).r,
+                    texture(Sampler2, uv).r, texture(lightmap, uv).r);
+            }
+            """;
+        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE1);
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, target.getAltTexture());
+        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, target.getMainTexture());
+        var world = IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS;
+        Consumer<SamplerHolder> textured = samplers ->
+            IrisSamplers.addLevelSamplers(samplers, pipeline, white, InputAvailability.of(true, true));
+        assertArrayEquals(new float[]{0.25f, 0.25f, 0.75f, 0.75f},
+            draw(fragment, world, Object2ObjectMaps.emptyMap(), textured, null), 0.005f);
+        assertArrayEquals(new float[]{1, 1, 1, 1},
+            draw(fragment, world, Object2ObjectMaps.emptyMap(), samplers ->
+                IrisSamplers.addLevelSamplers(samplers, pipeline, white, InputAvailability.of(false, false)), null), 0.005f);
+    }
+
     private static final String VERTEX = """
             #version 150
             void main() {
@@ -263,14 +300,20 @@ class ShadowSamplerGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
 
     private float[] draw(boolean separate, IntSet flipped, String fragment,
                          Object2ObjectMap<String, TextureAccess> overrides, Runnable betweenDraws) {
-        int program = ProgramBuilder.compileGraphics("shadow_samplers", null, VERTEX,
+        return draw(fragment, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS, overrides,
+            samplers -> IrisSamplers.addShadowSamplers(samplers, targets, flipped, separate), betweenDraws);
+    }
+
+    private float[] draw(String fragment, IntSet reserved, Object2ObjectMap<String, TextureAccess> overrides,
+                         Consumer<SamplerHolder> register, Runnable betweenDraws) {
+        int program = ProgramBuilder.compileGraphics("level_samplers", null, VERTEX,
             null, null, null, "#version 150\nout vec4 result;\n" + fragment,
             GLSMPrograms::glShaderSource, ProgramCreator::bindDefaultAttributes);
         int vao = GLSMVertexInput.glGenVertexArrays();
         try {
-            var builder = ProgramSamplers.builder(program, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
+            var builder = ProgramSamplers.builder(program, reserved);
             var samplers = ProgramSamplers.customTextureSamplerInterceptor(builder, overrides);
-            IrisSamplers.addShadowSamplers(samplers, targets, flipped, separate);
+            register.accept(samplers);
             targets.createColorFramebuffer(IntSets.EMPTY_SET, new int[]{1}).bind();
             GLSMRasterizer.glViewport(0, 0, 2, 2);
             GLSMVertexInput.glBindVertexArray(vao);

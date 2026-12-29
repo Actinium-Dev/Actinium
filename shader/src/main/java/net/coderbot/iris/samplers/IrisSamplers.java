@@ -184,15 +184,15 @@ public class IrisSamplers {
 
 	public static void addLevelSamplers(SamplerHolder samplers, WorldRenderingPipeline pipeline, AbstractTexture whitePixel, InputAvailability availability) {
 		if (availability.texture) {
-			samplers.addExternalSampler(ALBEDO_TEXTURE_UNIT, "tex", "texture", "gtexture");
+			samplers.addExternalSampler(ALBEDO_TEXTURE_UNIT, "tex", "texture", "gtexture", "u_MainSampler", "Sampler0");
 		} else {
-			samplers.addDynamicSampler(whitePixel::getGlTextureId, "tex", "texture", "gtexture", "gcolor", "colortex0");
+			samplers.addDynamicSampler(whitePixel::getGlTextureId, "tex", "texture", "gtexture", "u_MainSampler", "Sampler0", "gcolor", "colortex0");
 		}
 
 		if (availability.lightmap) {
-			samplers.addExternalSampler(LIGHTMAP_TEXTURE_UNIT, "lightmap");
+			samplers.addExternalSampler(LIGHTMAP_TEXTURE_UNIT, "lightmap", "Sampler2");
 		} else {
-			samplers.addDynamicSampler(whitePixel::getGlTextureId, "lightmap");
+			samplers.addDynamicSampler(whitePixel::getGlTextureId, "lightmap", "Sampler2");
 		}
 
 		samplers.addDynamicSampler(pipeline::getCurrentNormalTexture, StateUpdateNotifiers.normalTextureChangeNotifier, "normals");

@@ -1,6 +1,5 @@
 package net.coderbot.iris.pipeline.transform;
 
-import net.coderbot.iris.pipeline.transform.parameter.Parameters;
 import org.antlr.v4.runtime.tree.ParseTree;
 import org.antlr.v4.runtime.tree.TerminalNode;
 import org.taumc.glsl.Transformer;
@@ -13,19 +12,24 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 final class SamplerAliasDeduplicator {
 
-    private static final List<List<String>> GROUPS = List.of(
-        List.of("tex", "gtexture", "texture"),
+    private static final List<List<String>> WORLD = List.of(
+        List.of("tex", "gtexture", "texture", "u_MainSampler", "Sampler0"),
+        List.of("lightmap", "Sampler2")
+    );
+    private static final List<List<String>> COMMON = List.of(
         List.of("depthtex0", "gdepthtex"),
         List.of("dhDepthTex0", "dhDepthTex")
     );
-    private static final Set<String> NAMES = GROUPS.stream().flatMap(List::stream).collect(Collectors.toUnmodifiableSet());
+    private static final Set<String> NAMES = Stream.concat(COMMON.stream(), WORLD.stream())
+        .flatMap(List::stream).collect(Collectors.toUnmodifiableSet());
 
     private SamplerAliasDeduplicator() {}
 
-    static void transformGrouped(Map<PatchShaderType, Transformer> trees, Parameters parameters) {
+    static void transformGrouped(Map<PatchShaderType, Transformer> trees, Patch patch) {
         Map<Transformer, Bindings> stages = new HashMap<>();
         for (Transformer tree : trees.values()) {
             if (tree == null) continue;
@@ -33,8 +37,9 @@ final class SamplerAliasDeduplicator {
             tree.mutateTree(bindings::inspect);
             stages.put(tree, bindings);
         }
-        for (List<String> group : GROUPS) {
-            applyGroup(stages, group);
+        COMMON.forEach(group -> applyGroup(stages, group));
+        if (patch != Patch.COMPOSITE && patch != Patch.COMPUTE) {
+            WORLD.forEach(group -> applyGroup(stages, group));
         }
     }
 

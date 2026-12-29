@@ -405,7 +405,7 @@ public class ShaderTransformer {
             DHTerrainTransformer.connectTextureInputs(types);
         }
         if (RenderSystem.requiresSamplerAliasDedup()) {
-            SamplerAliasDeduplicator.transformGrouped(types, parameters);
+            SamplerAliasDeduplicator.transformGrouped(types, patchType);
         }
         if (canEmitImageOps()) {
             SamplerToStorageImageRewriter.transformGrouped(types, parameters);
