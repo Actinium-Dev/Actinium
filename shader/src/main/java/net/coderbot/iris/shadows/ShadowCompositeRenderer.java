@@ -15,6 +15,7 @@ import it.unimi.dsi.fastutil.ints.Int2BooleanMap;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.features.FeatureFlags;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
 import net.coderbot.iris.gl.buffer.ShaderStorageBufferHolder;
@@ -104,23 +105,24 @@ public class ShadowCompositeRenderer {
             var entry = iterator.next();
             if (entry.getBooleanValue()) {
                 renderTargets.flip(entry.getIntKey());
-                // NB: Flipping deferred_pre or composite_pre does NOT cause the "flippedAtLeastOnce" flag to trigger
+
             }
         }
 
         for (int i = 0, sourcesLength = sources.length; i < sourcesLength; i++) {
             ProgramSource source = sources[i];
 
+            boolean raster = source != null && source.isValid();
+            if (!raster && (computes[i] == null || computes[i].length == 0)) continue;
+
             IntSet flipped = renderTargets.snapshot();
             IntSet flippedAtLeastOnceSnapshot = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flippedAtLeastOnce));
 
-            if (source == null || !source.isValid()) {
-                if (computes[i] != null) {
-                    ComputeOnlyPass pass = new ComputeOnlyPass();
-                    pass.sourceName = source == null ? "shadowcomp:" + i : source.getName();
-                    pass.computes = createComputes(computes[i], flipped, flippedAtLeastOnceSnapshot, renderTargets);
-                    passes.add(pass);
-                }
+            if (!raster) {
+                ComputeOnlyPass pass = new ComputeOnlyPass();
+                pass.sourceName = source == null ? "shadowcomp:" + i : source.getName();
+                pass.computes = createComputes(computes[i], flipped, flippedAtLeastOnceSnapshot, renderTargets);
+                passes.add(pass);
                 continue;
             }
 
@@ -174,6 +176,7 @@ public class ShadowCompositeRenderer {
         }
 
         this.passes = passes.build();
+        IrisGlDebug.logCompositePasses("shadowcomp", sources.length, this.passes.size());
         this.flippedAtLeastOnceFinal = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flippedAtLeastOnce));
 
         GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);

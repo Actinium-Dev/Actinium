@@ -113,25 +113,26 @@ public class CompositeRenderer {
             var entry = iterator.next();
             if (entry.getBooleanValue()) {
                 bufferFlipper.flip(entry.getIntKey());
-				// NB: Flipping deferred_pre or composite_pre does NOT cause the "flippedAtLeastOnce" flag to trigger
+
 			}
         }
 
 		for (int i = 0; i < sources.length; i++) {
 			final ProgramSource source = sources[i];
 
+            boolean raster = source != null && source.isValid();
+            if (!raster && (computes[i] == null || computes[i].length == 0)) continue;
+
             IntSet flipped = bufferFlipper.snapshot();
             IntSet flippedAtLeastOnceSnapshot = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flippedAtLeastOnce));
 
-			if (source == null || !source.isValid()) {
-				if (computes[i] != null) {
-					final ComputeOnlyPass pass = new ComputeOnlyPass();
-                    pass.sourceName = source == null ? stageName + ":" + i : source.getName();
-					pass.computes = createComputes(computes[i], flipped, flippedAtLeastOnceSnapshot, context);
-					passes.add(pass);
-				}
-				continue;
-			}
+            if (!raster) {
+                final ComputeOnlyPass pass = new ComputeOnlyPass();
+                pass.sourceName = source == null ? stageName + ":" + i : source.getName();
+                pass.computes = createComputes(computes[i], flipped, flippedAtLeastOnceSnapshot, context);
+                passes.add(pass);
+                continue;
+            }
 
 			final Pass pass = new Pass();
 			final ProgramDirectives directives = source.getDirectives();
@@ -192,6 +193,7 @@ public class CompositeRenderer {
 		}
 
 		this.passes = passes.build();
+        IrisGlDebug.logCompositePasses(stageName, sources.length, this.passes.size());
         this.flippedAtLeastOnceFinal = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flippedAtLeastOnce));
 
 		GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);

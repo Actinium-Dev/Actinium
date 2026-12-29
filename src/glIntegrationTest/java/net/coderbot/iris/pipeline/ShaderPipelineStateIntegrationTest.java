@@ -12,18 +12,12 @@ import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
-import it.unimi.dsi.fastutil.ints.Int2BooleanOpenHashMap;
 import net.coderbot.iris.gbuffer_overrides.matching.RenderCondition;
 import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
 import net.coderbot.iris.gl.blending.BlendModeStorage;
 import net.coderbot.iris.gl.blending.DepthColorStorage;
-import net.coderbot.iris.postprocess.BufferFlipper;
-import net.coderbot.iris.postprocess.CompositeRenderer;
 import net.coderbot.iris.postprocess.FullScreenQuadRenderer;
-import net.coderbot.iris.postprocess.ProgramBuildContext;
-import net.coderbot.iris.shaderpack.ComputeSource;
-import net.coderbot.iris.shaderpack.ProgramSource;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -170,13 +164,7 @@ class ShaderPipelineStateIntegrationTest extends GLStateManagerIntegrationFixtur
 
     @Test
     void interruptedCompositeReleasesBothMatricesAndQuadBindings() {
-        // One compute-only pass with no work. Resolving its absent stage fails inside the
-        // actual pass loop, after the quad has acquired the projection and model-view stacks.
-        CompositeRenderer composite = new CompositeRenderer(new ProgramSource[]{null},
-            new ComputeSource[][]{new ComputeSource[0]}, new BufferFlipper(),
-            new ProgramBuildContext(null, null, null, null, null, null, null, null, null, null, null),
-            new Int2BooleanOpenHashMap(), null, "interrupted", null);
-        assertTrue(composite.hasPasses());
+        var failure = new IllegalStateException("interrupted fullscreen pass");
         GLStateManager.enableDepthTest();
         GLSMVertexInput.glBindVertexArray(0);
         int projection = GLSMQueries.glGetInteger(GL11.GL_PROJECTION_STACK_DEPTH);
@@ -184,8 +172,10 @@ class ShaderPipelineStateIntegrationTest extends GLStateManagerIntegrationFixtur
         Matrix4f projectionMatrix = new Matrix4f(GLStateManager.getProjectionMatrix());
         Matrix4f viewMatrix = new Matrix4f(GLStateManager.getModelViewMatrix());
         for (int i = 0; i < 3; i++) {
-            NullPointerException failure = assertThrows(NullPointerException.class, composite::renderAll);
-            assertEquals(CompositeRenderer.class.getName(), failure.getStackTrace()[0].getClassName());
+            assertSame(failure, assertThrows(IllegalStateException.class, () ->
+                FullScreenQuadRenderer.INSTANCE.renderPass(quad -> {
+                    throw failure;
+                })));
             assertEquals(0, failure.getSuppressed().length);
             assertAll(
                 () -> assertEquals(projection, GLSMQueries.glGetInteger(GL11.GL_PROJECTION_STACK_DEPTH), "projection"),

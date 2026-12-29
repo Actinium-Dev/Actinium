@@ -27,6 +27,7 @@ import java.util.Set;
 import java.util.function.Function;
 
 public class ProgramSet {
+	private static final ComputeSource[] NO_COMPUTES = new ComputeSource[0];
 	private final PackDirectives packDirectives;
 	private final ShaderProperties shaderProperties;
 
@@ -275,21 +276,21 @@ public class ProgramSet {
 
 	private ComputeSource[] readComputeArray(AbsolutePackPath directory,
 											 Function<AbsolutePackPath, String> sourceProvider, String name) {
+		ComputeSource first = readComputeSource(directory, sourceProvider, name, this);
+		ComputeSource next = readComputeSource(directory, sourceProvider, name + "_a", this);
+		if (next == null) return first == null ? NO_COMPUTES : new ComputeSource[]{first};
+
+		// A pack may start with "_a" and omit the unsuffixed program.
 		ComputeSource[] programs = new ComputeSource[27];
-
-		programs[0] = readComputeSource(directory, sourceProvider, name, this);
-
-		for (char c = 'a'; c <= 'z'; ++c) {
-			String suffix = "_" + c;
-
-			programs[c - 96] = readComputeSource(directory, sourceProvider, name + suffix, this);
-
-			if (programs[c - 96] == null) {
-				break;
-			}
+		programs[0] = first;
+		programs[1] = next;
+		int size = 2;
+		for (char suffix = 'b'; suffix <= 'z'; suffix++) {
+			next = readComputeSource(directory, sourceProvider, name + "_" + suffix, this);
+			if (next == null) break;
+			programs[size++] = next;
 		}
-
-		return programs;
+		return Arrays.copyOf(programs, size);
 	}
 
 	private void locateDirectives() {
