@@ -2,9 +2,21 @@ package net.coderbot.iris.pipeline.transform;
 
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
+import net.coderbot.iris.features.FeatureFlags;
+import net.coderbot.iris.gl.image.ImageInformation;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
+import net.coderbot.iris.gl.texture.PixelFormat;
+import net.coderbot.iris.gl.texture.PixelType;
+import net.coderbot.iris.gl.texture.TextureType;
+import net.coderbot.iris.shaderpack.ProgramSet;
+import net.coderbot.iris.shaderpack.ShaderPack;
+import net.coderbot.iris.shaderpack.ShaderProperties;
+import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
 import org.junit.jupiter.api.Test;
+import org.lwjgl.opengl.GL43;
+import org.mockito.MockMakers;
 import org.taumc.glsl.ShaderParser;
 import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLParser;
@@ -18,6 +30,11 @@ import static net.coderbot.iris.gl.texture.InternalTextureFormat.RGBA16F;
 import static net.coderbot.iris.gl.texture.InternalTextureFormat.RGBA32F;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
 class SdlComputeImageFormatsTest {
     @Test
@@ -82,6 +99,73 @@ class SdlComputeImageFormatsTest {
     }
 
     @Test
+    void shadowComputesUseThePackShadowAndVolumeFormatsWithoutMainAttachments() {
+        String code = """
+            #version 430
+            layout(local_size_x = 1) in;
+            writeonly uniform image2D colorimg0, shadowcolorimg0, shadowcolorimg1;
+            writeonly uniform uimage2D shadowcolorimg7;
+            writeonly uniform image3D skyVolume;
+            layout(r32f) writeonly uniform image2D shadowcolorimg2;
+            void main() {
+                imageStore(shadowcolorimg0, ivec2(0), vec4(1));
+                imageStore(shadowcolorimg7, ivec2(0), uvec4(3));
+                imageStore(skyVolume, ivec3(0), vec4(0.5));
+            }
+            """;
+        String fragment = """
+            #version 430
+            const int shadowcolor0Format = RGBA16F;
+            const int shadowcolor1Format = R16;
+            const int shadowcolor2Format = RGBA32F;
+            const int shadowcolor7Format = R32UI;
+            void main() {}
+            """;
+        var pack = mock(ShaderPack.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        when(pack.hasFeature(FeatureFlags.HIGHER_SHADOWCOLOR)).thenReturn(true);
+        var volume = new ImageInformation("skyVolume", null, TextureType.TEXTURE_3D, PixelFormat.RG,
+            InternalTextureFormat.RG16F, PixelType.FLOAT, 8, 8, 8, true, false, 0, 0);
+        when(pack.getCustomImages()).thenReturn(Object2ObjectMaps.singleton(volume.name(), volume));
+        RenderSystem.initializeGlslCapabilityForTesting(460);
+        var programs = new ProgramSet(AbsolutePackPath.fromAbsolutePath("/"), path -> switch (path.getPathString()) {
+            case "/shadowcomp.csh" -> code;
+            case "/shadow.fsh" -> fragment;
+            default -> null;
+        }, ShaderProperties.empty(), pack);
+        var source = programs.getShadowCompCompute()[0][0];
+        try (var capabilities = mockStatic(RenderSystem.class, CALLS_REAL_METHODS)) {
+            capabilities.when(RenderSystem::requiresSpirvShaders).thenReturn(true);
+            var output = TransformPatcher.patchCompute(source, TextureStage.SHADOWCOMP, null, null);
+            SdlShaderTransformsTest.assertCompiles(output, GL43.GL_COMPUTE_SHADER);
+            var declarations = imageDeclarations(output);
+            assertEquals(List.of("rgba16f", "writeonly", "uniform"), declarations.get("shadowcolorimg0"));
+            assertEquals(List.of("r16", "writeonly", "uniform"), declarations.get("shadowcolorimg1"));
+            assertEquals(List.of("r32f", "writeonly", "uniform"), declarations.get("shadowcolorimg2"));
+            assertEquals(List.of("r32ui", "writeonly", "uniform"), declarations.get("shadowcolorimg7"));
+            assertEquals(List.of("rg16f", "writeonly", "uniform"), declarations.get("skyVolume"));
+            assertEquals(List.of("writeonly", "uniform"), declarations.get("colorimg0"));
+        }
+    }
+
+    @Test
+    void widensThreeChannelImagesToMatchSdlStorage() {
+        String source = """
+            #version 430
+            layout(local_size_x = 1) in;
+            writeonly uniform image2D albedo, hdr;
+            void main() {
+                imageStore(albedo, ivec2(0), vec4(0.5));
+                imageStore(hdr, ivec2(0), vec4(2));
+            }
+            """;
+        var output = patchCompute(source, Map.of("albedo", InternalTextureFormat.RGB16, "hdr", InternalTextureFormat.RGB32F));
+        SdlShaderTransformsTest.assertCompiles(output, GL43.GL_COMPUTE_SHADER);
+        var declarations = imageDeclarations(output);
+        assertEquals(List.of("rgba16", "writeonly", "uniform"), declarations.get("albedo"));
+        assertEquals(List.of("rgba32f", "writeonly", "uniform"), declarations.get("hdr"));
+    }
+
+    @Test
     void cachesComputeSourcesByRenderTargetFormat() {
         String source = """
             #version 430
@@ -113,7 +197,7 @@ class SdlComputeImageFormatsTest {
             final var list = declaration.init_declarator_list();
             final var single = list.single_declaration();
             final var type = single.fully_specified_type();
-            if (!type.type_specifier().getText().endsWith("image2D")) continue;
+            if (!RwImageStoreExtractor.isImageToken(type.type_specifier().getStart().getType())) continue;
 
             final List<String> qualifiers = new ArrayList<>();
             for (var qualifier : type.type_qualifier().single_type_qualifier()) {

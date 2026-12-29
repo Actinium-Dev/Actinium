@@ -491,7 +491,7 @@ public class ProgramSet {
 		return pack;
 	}
 
-	private int shadowColorBufferCount() {
+	public int shadowColorBufferCount() {
 		return pack.hasFeature(FeatureFlags.HIGHER_SHADOWCOLOR)
 			? PackShadowDirectives.MAX_SHADOW_COLOR_BUFFERS_IRIS : PackShadowDirectives.MAX_SHADOW_COLOR_BUFFERS_OF;
 	}

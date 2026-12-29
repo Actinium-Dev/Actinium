@@ -408,25 +408,30 @@ public class TransformPatcher {
         if (RenderSystem.isGLES() && source.getParent() != null) {
             return patchCompute(source.getName(), code, stage, textureMap, glesImageFormats(source.getParent()));
         }
-        return renderTargets == null ? patchCompute(source.getName(), code, stage, textureMap)
-            : patchCompute(source.getName(), code, stage, textureMap, renderTargets);
+        if (!RenderSystem.requiresSpirvShaders() && !RenderSystem.isGLES()) {
+            return patchCompute(source.getName(), code, stage, textureMap);
+        }
+        var formats = new HashMap<String, InternalTextureFormat>();
+        if (renderTargets != null) {
+            for (int i = 0; i < renderTargets.getRenderTargetCount(); i++) {
+                formats.put("colorimg" + i, renderTargets.getColorFormat(i));
+            }
+        }
+        var programs = source.getParent();
+        if (programs != null) {
+            var shadows = programs.getPackDirectives().getShadowDirectives().getColorSamplingSettings();
+            int count = programs.shadowColorBufferCount();
+            for (int i = 0; i < count; i++) formats.put("shadowcolorimg" + i, shadows.get(i).getFormat());
+        }
+        var images = programs == null ? RwImageStoreExtractor.activeCustomImages() : programs.getPack().getCustomImages();
+        for (ImageInformation image : images.values()) formats.put(image.name(), image.internalTextureFormat());
+        return patchCompute(source.getName(), code, stage, textureMap, formats);
     }
 
     public static String patchCompute(String name, String compute, TextureStage stage,
                                       Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap,
                                       RenderTargets renderTargets) {
-        if (!RenderSystem.requiresSpirvShaders() && !RenderSystem.isGLES()) {
-            return patchCompute(name, compute, stage, textureMap);
-        }
-
-        final Map<String, InternalTextureFormat> colorImageFormats = new HashMap<>();
-        for (int i = 0; i < renderTargets.getRenderTargetCount(); i++) {
-            colorImageFormats.put("colorimg" + i, renderTargets.getColorFormat(i));
-        }
-        for (ImageInformation image : RwImageStoreExtractor.activeCustomImages().values()) {
-            colorImageFormats.put(image.name(), image.internalTextureFormat());
-        }
-        return patchCompute(name, compute, stage, textureMap, colorImageFormats);
+        return patchCompute(new ComputeSource(name, compute, null), stage, textureMap, renderTargets);
     }
 
     static String patchCompute(String name, String compute, TextureStage stage,
