@@ -50,6 +50,22 @@ class NativeColorMipChainTest extends MipSamplingFixture {
     }
 
     @Test
+    void oneDimensionalArrayPreservesEveryLayerAboveTheBaseLevel() {
+        int id = texture(GL30.GL_TEXTURE_1D_ARRAY);
+        backend.texStorage2D(GL30.GL_TEXTURE_1D_ARRAY, 4, GL11.GL_RGBA8, 8, 3);
+        backend.texSubImage2D(GL30.GL_TEXTURE_1D_ARRAY, 0, 0, 0, 8, 3, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE,
+            pixels(8, 1, 4, 5, 6));
+        backend.texSubImage2D(GL30.GL_TEXTURE_1D_ARRAY, 1, 0, 0, 4, 3, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE,
+            pixels(4, 1, 1, 2, 3));
+        backend.texParameteri(GL30.GL_TEXTURE_1D_ARRAY, GL12.GL_TEXTURE_BASE_LEVEL, 1);
+        backend.generateMipmap(GL30.GL_TEXTURE_1D_ARRAY);
+        assertSlices(id, 3, 1, 1, 2, 3);
+        var base = BufferUtils.createByteBuffer(8 * 3 * Integer.BYTES);
+        backend.getTextureImage(id, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, base);
+        assertEquals(pixels(8, 1, 4, 5, 6), base);
+    }
+
+    @Test
     void volumeMipsHalveDepthWhileArraysKeepEveryLayer() {
         int volume = texture(GL12.GL_TEXTURE_3D);
         backend.texParameteri(GL12.GL_TEXTURE_3D, GL14.GL_GENERATE_MIPMAP, GL11.GL_TRUE);

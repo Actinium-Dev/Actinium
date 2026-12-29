@@ -880,7 +880,10 @@ public final class ResourceManager {
 
     public boolean generateColorMips(long texture, TextureMeta meta, int base, int last) {
         final int usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
-        if (base == 0 && last == meta.levels - 1 && (meta.usage & usage) == usage) {
+        // SDL D3D12 shifts the framebuffer size without clamping a short edge to one texel.
+        final int shortEdge = Math.min(meta.width, TextureTransfers.mipHeight(meta, 0));
+        final boolean split = needsVolumeViews(meta) || (shortEdge >> last) == 0 && "direct3d12".equals(device.getDriverName());
+        if (!split && base == 0 && last == meta.levels - 1 && (meta.usage & usage) == usage) {
             generateColorMipChain(texture, meta.glTarget, meta.width, TextureTransfers.mipHeight(meta, 0),
                 TextureTransfers.mipDepth(meta, 0), meta.levels);
             return true;
@@ -894,8 +897,9 @@ public final class ResourceManager {
         final int height = TextureTransfers.mipHeight(meta, base);
         final int layers = TextureTransfers.mipDepth(meta, base);
         final int levels = last - base + 1;
-        if (needsVolumeViews(meta)) {
-            generateVolumeMips(texture, meta, base, levels, usage);
+        if (split) {
+            final int firstScratch = (meta.usage & usage) == usage ? PixelOps.defaultMipLevels(shortEdge, 1) : 1;
+            generateD3D12Mips(texture, meta, base, levels, usage, firstScratch);
             return true;
         }
         final boolean array1D = meta.glTarget == GL30.GL_TEXTURE_1D_ARRAY;
@@ -915,7 +919,10 @@ public final class ResourceManager {
         return true;
     }
 
-    private void generateVolumeMips(long texture, TextureMeta meta, int base, int levels, int usage) {
+    private void generateD3D12Mips(long texture, TextureMeta meta, int base, int levels, int usage, int firstScratch) {
+        final int type = mapTextureType(meta.glTarget);
+        final boolean volume = meta.glTarget == GL12.GL_TEXTURE_3D;
+        final boolean array1D = meta.glTarget == GL30.GL_TEXTURE_1D_ARRAY;
         final long[] images = new long[levels];
         try (var stack = stackPush()) {
             final var blit = SDL_GPUBlitInfo.calloc(stack).filter(SDL_GPU_FILTER_LINEAR).load_op(SDL_GPU_LOADOP_DONT_CARE);
@@ -923,31 +930,34 @@ public final class ResourceManager {
             int height = TextureTransfers.mipHeight(meta, base);
             int depth = TextureTransfers.mipDepth(meta, base);
             images[0] = texture;
-            if (base != 0 || (meta.usage & SDL_GPU_TEXTUREUSAGE_SAMPLER) == 0) {
-                images[0] = createMipScratch(SDL_GPU_TEXTURETYPE_3D, meta.sdlFormat, width, height, depth, 1, usage);
-                copyMipRange(frameManager.ensureCopyPass(), texture, base, images[0], 0, meta.glTarget, width, height, depth, 1);
+            if (base >= firstScratch || (meta.usage & SDL_GPU_TEXTUREUSAGE_SAMPLER) == 0) {
+                images[0] = createMipScratch(type, meta.sdlFormat, width, height, depth, 1, usage);
+                copyMipRange(frameManager.ensureCopyPass(), texture, base, images[0], 0, meta.glTarget,
+                    width, array1D ? depth : height, depth, 1);
                 frameManager.endCopyPassIfActive();
             }
             for (int i = 1; i < levels; i++) {
                 final var src = blit.source().texture(images[i - 1]).w(width).h(height);
+                src.mip_level(images[i - 1] == texture ? base + i - 1 : 0);
                 final int srcDepth = depth;
                 width = Math.max(1, width / 2);
                 height = Math.max(1, height / 2);
-                depth = Math.max(1, depth / 2);
-                images[i] = createMipScratch(SDL_GPU_TEXTURETYPE_3D, meta.sdlFormat, width, height, depth, 1, usage);
+                if (volume) depth = Math.max(1, depth / 2);
+                images[i] = base + i < firstScratch ? texture : createMipScratch(type, meta.sdlFormat, width, height, depth, 1, usage);
                 final var dst = blit.destination().texture(images[i]).w(width).h(height);
+                dst.mip_level(images[i] == texture ? base + i : 0);
                 for (int z = 0; z < depth; z++) {
                     // SDL divides the source plane by the full texture depth without adding a texel-center offset.
-                    src.layer_or_depth_plane((2 * z + 1) * srcDepth / (2 * depth));
+                    src.layer_or_depth_plane(volume ? (2 * z + 1) * srcDepth / (2 * depth) : z);
                     dst.layer_or_depth_plane(z);
                     frameManager.noteBlit();
                     SDL_BlitGPUTexture(frameManager.getCommandBuffer(), blit);
                 }
             }
             final long cp = frameManager.ensureCopyPass();
-            for (int i = 1; i < levels; i++) {
+            for (int i = Math.max(1, firstScratch - base); i < levels; i++) {
                 copyMipRange(cp, images[i], 0, texture, base + i, meta.glTarget, PixelOps.mipLevelSize(meta.width, base + i),
-                    TextureTransfers.mipHeight(meta, base + i), TextureTransfers.mipDepth(meta, base + i), 1);
+                    array1D ? meta.height : TextureTransfers.mipHeight(meta, base + i), TextureTransfers.mipDepth(meta, base + i), 1);
             }
             frameManager.endCopyPassIfActive();
         } finally {
