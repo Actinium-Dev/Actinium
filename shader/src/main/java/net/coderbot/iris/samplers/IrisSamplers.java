@@ -113,6 +113,11 @@ public class IrisSamplers {
 		return false;
 	}
 
+	public static void addShadowSamplers(SamplerHolder samplers, Supplier<ShadowRenderTargets> targets,
+			boolean separateHardwareSamplers) {
+		if (hasShadowSamplers(samplers)) addShadowSamplers(samplers, targets.get(), null, separateHardwareSamplers);
+	}
+
 	public static boolean addShadowSamplers(SamplerHolder samplers, ShadowRenderTargets targets, IntSet flipped, boolean separateHardwareSamplers) {
 		var comparisons = comparisonSamplers(samplers);
 		// Legacy packs that sample watershadow expect shadow to select the second depth texture.

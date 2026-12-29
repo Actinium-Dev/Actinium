@@ -233,6 +233,20 @@ class ShadowSamplerGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
         }
     }
 
+    @Test
+    void firstShadowProgramCanReadAnAttachmentBeforeItsFramebufferIsCreated() {
+        float[] color = draw("""
+            uniform sampler2D shadowcolor0;
+            void main() { result = texture(shadowcolor0, vec2(0.25)); }
+            """, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS, Object2ObjectMaps.emptyMap(),
+            samplers -> IrisSamplers.addShadowSamplers(samplers, () -> {
+                setup("");
+                uploadColor(targets.get(0).getMainTexture(), 0.25f, 0.75f);
+                return targets;
+            }, false), null);
+        assertArrayEquals(new float[]{0.25f, 0, 0, 1}, color, 0.005f);
+    }
+
     private static void uploadColor(int texture, float left, float right) {
         var data = BufferUtils.createFloatBuffer(16);
         for (float red : new float[]{left, right, left, right}) data.put(red).put(0).put(0).put(1);
