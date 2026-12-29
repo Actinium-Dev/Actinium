@@ -54,9 +54,12 @@ class MatrixUniformsTest {
             var nether = previousProjection();
             var wide = new Matrix4f().perspective(1.5f, 1.5f, 0.05f, 512);
             var narrow = new Matrix4f().perspective(1.1f, 1.5f, 0.05f, 128);
+            SystemTimeUniforms.COUNTER.beginFrame();
             state.setGbufferProjection(wide);
             assertEquals(new Matrix4f(), read(overworld));
             SystemTimeUniforms.COUNTER.beginFrame();
+            // Building a new dimension resets the pack's frame counter after beginFrame.
+            SystemTimeUniforms.COUNTER.reset();
             state.setGbufferProjection(narrow);
             assertEquals(new Matrix4f(), read(nether));
             SystemTimeUniforms.COUNTER.beginFrame();

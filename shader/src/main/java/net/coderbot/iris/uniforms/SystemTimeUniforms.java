@@ -40,7 +40,7 @@ public final class SystemTimeUniforms {
 		private final Vector3i date = new Vector3i();
 		private final Vector3i time = new Vector3i();
 		private final Vector2i yearTime = new Vector2i();
-		private int frame = -1;
+		private long frame = -1;
 		private long second = Long.MIN_VALUE;
 
 		private CalendarSnapshot(Clock clock) {
@@ -48,8 +48,8 @@ public final class SystemTimeUniforms {
 		}
 
 		private CalendarSnapshot current() {
-			if (frame == COUNTER.getAsInt()) return this;
-			frame = COUNTER.getAsInt();
+			if (frame == COUNTER.getFrameId()) return this;
+			frame = COUNTER.getFrameId();
 			long now = Math.floorDiv(clock.millis(), 1000L);
 			if (now == second) return this;
 			second = now;
@@ -68,10 +68,11 @@ public final class SystemTimeUniforms {
 
 	public static class FrameCounter implements IntSupplier {
 		private int count;
+		// Cached pipelines survive resets and wraparound of the shader-visible counter.
+		@Getter
+		private long frameId;
 
-		private FrameCounter() {
-			this.count = 0;
-		}
+		private FrameCounter() {}
 
 		@Override
 		public int getAsInt() {
@@ -79,6 +80,7 @@ public final class SystemTimeUniforms {
 		}
 
 		public void beginFrame() {
+			frameId++;
 			count = (count + 1) % 720720;
 		}
 

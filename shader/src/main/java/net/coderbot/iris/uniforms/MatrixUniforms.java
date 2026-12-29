@@ -69,7 +69,7 @@ public final class MatrixUniforms {
 		private final Supplier<Matrix4fc> parent;
 		private final Matrix4f previous = new Matrix4f();
 		private final Matrix4f current = new Matrix4f();
-		private int lastFrame = -1;
+		private long lastFrame = -1;
 
 		Previous(Supplier<Matrix4fc> parent) {
 			this.parent = parent;
@@ -77,7 +77,7 @@ public final class MatrixUniforms {
 
 		@Override
 		public Matrix4fc get() {
-			final int frame = SystemTimeUniforms.COUNTER.getAsInt();
+			final long frame = SystemTimeUniforms.COUNTER.getFrameId();
 			if (frame != lastFrame) {
 				lastFrame = frame;
 				previous.set(current);

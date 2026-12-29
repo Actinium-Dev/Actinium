@@ -32,8 +32,8 @@ public class ProgramUniforms {
 	private final ImmutableList<Uniform> dynamic;
 
 	private ImmutableList<Uniform> once;
-	long lastTick = -1;
-	int lastFrame = -1;
+	private long lastTick = -1;
+	private long lastFrame = -1;
 
 	public ProgramUniforms(ImmutableList<Uniform> once, ImmutableList<Uniform> perTick, ImmutableList<Uniform> perFrame,
 							   ImmutableList<Uniform> dynamic) {
@@ -64,31 +64,22 @@ public class ProgramUniforms {
 
 		if (once != null) {
 			updateStage(once);
-			if (!perTick.isEmpty()) {
-				updateStage(perTick);
-				lastTick = getCurrentTick();
-			}
-			updateStage(perFrame);
-
-			once = null;
-			return;
 		}
 
 		if (!perTick.isEmpty()) {
 			final long currentTick = getCurrentTick();
-			if (lastTick != currentTick) {
-				lastTick = currentTick;
+			if (once != null || lastTick != currentTick) {
 				updateStage(perTick);
+				lastTick = currentTick;
 			}
 		}
 
-		int currentFrame = SystemTimeUniforms.COUNTER.getAsInt();
-
+		long currentFrame = SystemTimeUniforms.COUNTER.getFrameId();
 		if (lastFrame != currentFrame) {
-			lastFrame = currentFrame;
-
 			updateStage(perFrame);
+			lastFrame = currentFrame;
 		}
+		once = null;
 	}
 
 	public void removeListeners() {
