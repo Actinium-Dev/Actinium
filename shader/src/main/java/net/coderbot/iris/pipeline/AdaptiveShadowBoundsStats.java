@@ -1,26 +1,23 @@
 package net.coderbot.iris.pipeline;
 
+import com.gtnewhorizons.angelica.glsm.GLDebug;
+import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import net.coderbot.iris.Iris;
-import com.gtnewhorizons.angelica.glsm.GLDebug;
+import net.coderbot.iris.gl.buffer.ShaderStorageBuffer;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 
 import java.nio.IntBuffer;
 import java.util.Map;
-import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 
-/**
- * Owns the optional GPU counters used to measure adaptive shadow bounds checks.
- *
- * <p>The counters are allocated only for a debug-enabled pipeline and use an SSBO binding that
- * is not occupied by the shader pack. The transformer reads the active binding before compiling
- * fragment shaders, while this class reads and resets the counters once per profiling interval.</p>
- */
+/** Per-world counters shared by shadow shader transforms and performance diagnostics. */
 public final class AdaptiveShadowBoundsStats {
     private static final int COUNTER_COUNT = 6;
     private static final int TEXTURE_CALLS = 0;
@@ -51,25 +48,28 @@ public final class AdaptiveShadowBoundsStats {
             if (this.bufferId == 0) {
                 throw new IllegalStateException("Failed to allocate adaptive shadow bounds statistics SSBO");
             }
-            GLDebug.nameObject(GL43.GL_BUFFER, this.bufferId, "Actinium adaptive shadow bounds stats");
-            GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, this.bufferId);
-            GLSMBuffers.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER,
-                (long) COUNTER_COUNT * Integer.BYTES, GL15.GL_DYNAMIC_READ);
-            GLSMBuffers.glBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, 0L, this.zeroes.duplicate());
-            RenderSystem.bindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, binding, this.bufferId);
-            GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+            int previous = currentStorageBuffer();
+            try {
+                GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, bufferId);
+                GLDebug.nameObject(GL43.GL_BUFFER, bufferId, "Actinium adaptive shadow bounds stats");
+                GLSMBuffers.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, zeroes.duplicate(), GL15.GL_DYNAMIC_READ);
+            } catch (RuntimeException | Error failure) {
+                GLSMBuffers.glDeleteBuffers(bufferId);
+                throw failure;
+            } finally {
+                GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, previous);
+            }
         } else {
             this.readback = null;
             this.zeroes = null;
         }
     }
 
-    /**
-     * Creates the per-pipeline counter buffer, reserving the highest free SSBO binding.
-     *
-     * @param occupiedBindings bindings declared by the shader pack
-     * @return an enabled counter buffer when the debug path is supported, otherwise a disabled instance
-     */
+    private static int currentStorageBuffer() {
+        return GLStateManager.shouldBypassCache() ? GLSMQueries.glGetInteger(GL43.GL_SHADER_STORAGE_BUFFER_BINDING)
+            : GLStateManager.ctx().boundStorageBuffer;
+    }
+
     public static AdaptiveShadowBoundsStats create(Int2ObjectMap<?> occupiedBindings) {
         if (!GLSMPerfDebug.isEnabled()) {
             return DISABLED;
@@ -79,7 +79,11 @@ public final class AdaptiveShadowBoundsStats {
             return DISABLED;
         }
 
-        final int binding = findFreeBinding(occupiedBindings);
+        return allocate(occupiedBindings, RenderSystem.getMaxSSBOBindings());
+    }
+
+    static AdaptiveShadowBoundsStats allocate(Int2ObjectMap<?> occupiedBindings, int bindingCount) {
+        final int binding = findFreeBinding(occupiedBindings, bindingCount);
         if (binding < 0) {
             Iris.logger.warn("[AdaptiveShadowBounds] runtime stats disabled: no free SSBO binding");
             return DISABLED;
@@ -88,8 +92,8 @@ public final class AdaptiveShadowBoundsStats {
         return new AdaptiveShadowBoundsStats(binding, true);
     }
 
-    private static int findFreeBinding(Int2ObjectMap<?> occupiedBindings) {
-        for (int binding = RenderSystem.getMaxSSBOBindings() - 1; binding >= 0; binding--) {
+    private static int findFreeBinding(Int2ObjectMap<?> occupiedBindings, int bindingCount) {
+        for (int binding = bindingCount - 1; binding >= 0; binding--) {
             if (!occupiedBindings.containsKey(binding)) {
                 return binding;
             }
@@ -99,7 +103,9 @@ public final class AdaptiveShadowBoundsStats {
 
     /** Makes this pipeline's counter metadata visible to asynchronous shader transforms. */
     public static void activate(AdaptiveShadowBoundsStats stats) {
-        active = stats != null ? stats : DISABLED;
+        if (stats == null) stats = DISABLED;
+        if (stats.enabled) ShaderStorageBuffer.bindForFrame(stats.binding, stats.bufferId);
+        if (active != stats) active = stats;
     }
 
     /** Clears the active pipeline reference when its GL resources are destroyed. */
@@ -179,7 +185,8 @@ public final class AdaptiveShadowBoundsStats {
             throw new IllegalStateException("Adaptive shadow bounds statistics buffer was destroyed");
         }
 
-        RenderSystem.memoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+        int previous = currentStorageBuffer();
+        RenderSystem.imageMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
         GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, bufferId);
         try {
             readback.clear();
@@ -211,8 +218,7 @@ public final class AdaptiveShadowBoundsStats {
             Iris.logger.error("[AdaptiveShadowBounds] failed to read runtime statistics", exception);
             return Map.of("adaptiveShadowBounds.readbackError", 1);
         } finally {
-            RenderSystem.bindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, binding, bufferId);
-            GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+            GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, previous);
         }
     }
 
@@ -226,7 +232,6 @@ public final class AdaptiveShadowBoundsStats {
             return;
         }
         deactivate(this);
-        RenderSystem.bindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, binding, 0);
         GLSMBuffers.glDeleteBuffers(bufferId);
         bufferId = 0;
         destroyed = true;

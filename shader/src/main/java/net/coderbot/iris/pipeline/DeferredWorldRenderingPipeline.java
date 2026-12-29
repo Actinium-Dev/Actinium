@@ -2272,6 +2272,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
     private void prepareRenderTargets() {
         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+        AdaptiveShadowBoundsStats.activate(adaptiveShadowBoundsStats);
         prepareFrameInputs(ssboHolder, imagesToClear, shadowRenderTargets,
             packDirectives.getShadowDirectives().isShadowEnabled() != OptionalBoolean.FALSE, shadowComputes, customUniforms);
         final Framebuffer main = WorldViewBridge.framebuffer();

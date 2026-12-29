@@ -8,6 +8,7 @@ import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMInitConfig;
 import it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.ints.IntSets;
 import net.coderbot.iris.gl.buffer.ShaderStorageBufferHolder;
 import net.coderbot.iris.gl.buffer.ShaderStorageInfo;
@@ -160,6 +161,43 @@ class FrameInputsGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
             second.destroyBuffers();
             shadows.destroy();
             result.destroy();
+        }
+        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+    }
+
+    @Test
+    void shadowCountersBelongToTheActiveWorldAndPreserveOtherStorageBindings() {
+        int bindings = GL11.glGetInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS);
+        var first = AdaptiveShadowBoundsStats.allocate(Int2ObjectMaps.emptyMap(), bindings);
+        var second = AdaptiveShadowBoundsStats.allocate(Int2ObjectMaps.emptyMap(), bindings);
+        int generic = GLSMBuffers.glGenBuffers();
+        AdaptiveShadowBoundsStats.activate(first);
+        GLSMBuffers.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, generic);
+        String kernel = "#version 430\nlayout(local_size_x=1) in;\n" + AdaptiveShadowBoundsStats.declaration()
+            + "void main() {" + AdaptiveShadowBoundsStats.callCounter("SampleFilteredShadow") + "}";
+        try (var builder = ProgramBuilder.beginCompute("shadow", kernel, IntSets.EMPTY_SET)) {
+            ComputeProgram program = builder.buildCompute();
+            try {
+                program.use();
+                program.dispatch(1, 1);
+                AdaptiveShadowBoundsStats.activate(second);
+                program.dispatch(1, 1);
+                program.dispatch(1, 1);
+                assertEquals(2L, AdaptiveShadowBoundsStats.collectStatsAndReset().get("adaptiveShadowBounds.calls"));
+                AdaptiveShadowBoundsStats.activate(first);
+                second.destroy();
+                assertEquals(1L, AdaptiveShadowBoundsStats.collectStatsAndReset().get("adaptiveShadowBounds.calls"));
+                assertEquals(generic, GL11.glGetInteger(GL43.GL_SHADER_STORAGE_BUFFER_BINDING));
+                program.dispatch(1, 1);
+                assertEquals(1L, AdaptiveShadowBoundsStats.collectStatsAndReset().get("adaptiveShadowBounds.calls"));
+            } finally {
+                ComputeProgram.unbind();
+                program.destroy();
+            }
+        } finally {
+            GLSMBuffers.glDeleteBuffers(generic);
+            second.destroy();
+            first.destroy();
         }
         assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
     }
