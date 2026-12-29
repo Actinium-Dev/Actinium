@@ -83,7 +83,7 @@ public class CeleritasTerrainPipeline {
 
         private String fragmentForPass(@Nullable String fragment) {
             try {
-                return SolidPassAlphaDiscardTransformer.forPass(pass, sourceName, fragment);
+                return SolidPassAlphaDiscardTransformer.forPass(pass, sourceName, alphaTestOverride, fragment);
             } catch (RuntimeException e) {
                 throw ShaderCompileException.wrap(ShaderType.FRAGMENT.fileName(sourceName), e);
             }

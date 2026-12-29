@@ -1,6 +1,7 @@
 package net.coderbot.iris.celeritas;
 
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
+import net.coderbot.iris.gl.blending.AlphaTestOverride;
 import org.antlr.v4.runtime.Token;
 import org.antlr.v4.runtime.tree.ParseTree;
 import org.antlr.v4.runtime.tree.ParseTreeWalker;
@@ -63,13 +64,14 @@ class SolidPassAlphaDiscardTransformerTest {
         """;
 
     private static String transformSharedProgram(IrisTerrainPass pass, String fragment) {
-        return SolidPassAlphaDiscardTransformer.forPass(pass, pass.isShadow() ? "shadow" : "gbuffers_terrain", fragment);
+        return SolidPassAlphaDiscardTransformer.forPass(pass, pass.isShadow() ? "shadow" : "gbuffers_terrain",
+            pass.program().getDefaultAlphaTestOverride(), fragment);
     }
 
     @Test
     void keepsAlphaDiscardGuardForDedicatedSolidPrograms() {
         for (IrisTerrainPass pass : List.of(IrisTerrainPass.GBUFFER_SOLID, IrisTerrainPass.SHADOW)) {
-            String patched = SolidPassAlphaDiscardTransformer.forPass(pass, pass.getName(), TERRAIN_FRAGMENT);
+            String patched = SolidPassAlphaDiscardTransformer.forPass(pass, pass.getName(), AlphaTestOverride.OFF, TERRAIN_FRAGMENT);
             assertSameTree(TERRAIN_FRAGMENT, patched);
             assertEquals(1, discards(patched).size());
         }

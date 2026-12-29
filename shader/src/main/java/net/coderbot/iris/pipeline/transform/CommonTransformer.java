@@ -15,6 +15,17 @@ import org.taumc.glsl.grammar.GLSLParser;
 
 public class CommonTransformer {
 
+	// The same entity program can be bound with or without alpha testing between draws.
+	private static final String RUNTIME_ALPHA_DISCARD =
+		"if (iris_currentAlphaTest != -1.0 && iris_FragData0.a <= iris_currentAlphaTest) discard;";
+	private static final String RUNTIME_ALPHA_TOKENS = RUNTIME_ALPHA_DISCARD.replace(" ", "");
+
+	/** Recognizes the injected statement without matching a pack's own alpha comparisons. */
+	public static boolean isRuntimeAlphaDiscard(GLSLParser.Selection_statementContext statement) {
+		var body = statement.selection_rest_statement().statement(0).simple_statement();
+		return body != null && body.jump_statement() != null && RUNTIME_ALPHA_TOKENS.equals(statement.getText());
+	}
+
 	public static void transform(Transformer root, Parameters parameters, boolean core, int glslVersion) {
 		root.rename("gl_FogFragCoord", "iris_FogFragCoord");
 		if (parameters.type == ShaderType.VERTEX) {
@@ -27,11 +38,7 @@ public class CommonTransformer {
 		if (parameters.type == ShaderType.VERTEX) {
 			root.injectVariable("out vec4 iris_FrontColor;");
 			root.rename("gl_FrontColor", "iris_FrontColor");
-			// Legacy packs read gl_Color in the composite vertex stage (e.g. Sildur's
-			// Enhanced Default). The full-screen quad has no color attribute, so map it
-			// to the same white-initialized out variable that gl_FrontColor uses.
-			// Only COMPOSITE: other patches map gl_Color themselves (ATTRIBUTES to the
-			// vertex color / modulator, Celeritas and DH terrain to _vert_color).
+			// Composite quads have no vertex color attribute.
 			if (parameters.patch == Patch.COMPOSITE) {
 				root.rename("gl_Color", "iris_FrontColor");
 			}
@@ -47,7 +54,6 @@ public class CommonTransformer {
 			}
 
 			if (core) {
-				// Core profile: gl_FragData doesn't exist. Flatten gl_FragData[N] → iris_FragDataN with layout-qualified out declarations.
                 IntSet found = new IntOpenHashSet();
 				root.renameArray("gl_FragData", "iris_FragData", found);
 
@@ -56,11 +62,9 @@ public class CommonTransformer {
 					root.injectVariable("layout (location = " + i + ") out vec4 iris_FragData" + i + ";");
 				}
 
-				// Core profile: GL_ALPHA_TEST is removed. 1.7.10 engine relies on alpha test to discard transparent fragments. Inject
-				// runtime discard using the GLSM-tracked alpha reference value.
 				if (found.contains(0) && parameters.patch != Patch.COMPOSITE && parameters.patch != Patch.COMPUTE) {
 					root.injectVariable("uniform float iris_currentAlphaTest;");
-					root.appendMain("if (iris_FragData0.a <= iris_currentAlphaTest) discard;");
+					root.appendMain(RUNTIME_ALPHA_DISCARD);
 				}
 			}
 		}

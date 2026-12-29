@@ -3,6 +3,8 @@ package net.coderbot.iris.celeritas;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.gl.blending.AlphaTestOverride;
+import net.coderbot.iris.pipeline.transform.CommonTransformer;
 import org.antlr.v4.runtime.ParserRuleContext;
 import org.antlr.v4.runtime.tree.ParseTreeWalker;
 import org.jetbrains.annotations.Nullable;
@@ -14,17 +16,7 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * Drops fragment alpha discards from the opaque terrain passes.
- *
- * <p>Vanilla brackets the solid terrain layer with {@code disableAlpha()} and only enables the
- * alpha test for the cutout layers, so leaves at the fast graphics level land in
- * {@code GBUFFER_SOLID} with their atlas alpha ignored. Shader packs read that same atlas alpha
- * and discard fragments below their own threshold, which opens holes vanilla never showed. Only
- * guards that read the alpha channel and whose branches hold nothing but {@code discard} and a
- * bare {@code return} are removed; the cutout passes keep the pack guard because vanilla applies
- * an alpha test there.</p>
- */
+/** Specializes the cached fragment source after each terrain pass has resolved its alpha state. */
 final class SolidPassAlphaDiscardTransformer {
     private static final String ALPHA_SWIZZLE = "a";
     private static final Pattern VERSION_DIRECTIVE = Pattern.compile("#version\\s+(\\d+)");
@@ -32,21 +24,23 @@ final class SolidPassAlphaDiscardTransformer {
     private SolidPassAlphaDiscardTransformer() {
     }
 
-    /** Dedicated solid shaders own their alpha guards even when the atlas has translucent pixels. */
-    static String forPass(IrisTerrainPass pass, String sourceName, @Nullable String fragmentSource) {
-        if (fragmentSource == null || !pass.usesOpaqueAlpha(sourceName)) {
+    /** Shared opaque fallbacks ignore atlas alpha. Other passes retain all pack-authored discards. */
+    static String forPass(IrisTerrainPass pass, String sourceName, AlphaTestOverride alphaTest,
+                          @Nullable String fragmentSource) {
+        if (fragmentSource == null) return null;
+        boolean opaqueFallback = pass.usesOpaqueAlpha(sourceName);
+        if (!opaqueFallback && (!alphaTest.isDisabled() || !fragmentSource.contains("iris_currentAlphaTest"))) {
             return fragmentSource;
         }
-        return stripAlphaDiscards(pass, fragmentSource);
+        return stripAlphaDiscards(pass, fragmentSource, opaqueFallback);
     }
 
-    private static String stripAlphaDiscards(IrisTerrainPass pass, String fragmentSource) {
+    private static String stripAlphaDiscards(IrisTerrainPass pass, String fragmentSource, boolean opaqueFallback) {
         final int version = readVersion(pass, fragmentSource);
-        // Identifiers such as "sample" are keyword tokens for the grammar; renaming them before the
-        // parse keeps a valid pipeline output from turning into a recovered, corrupted tree.
+        // Legacy shaders can use newer keywords such as "sample" as identifiers.
         final ShaderParser.ParsedShader parsed = parse(pass,
             GlslTransformUtils.renameReservedWords(fragmentSource, version));
-        final ObjectArrayList<GLSLParser.Selection_statementContext> guards = collectGuards(parsed.full());
+        final ObjectArrayList<GLSLParser.Selection_statementContext> guards = collectGuards(parsed.full(), opaqueFallback);
         if (guards.isEmpty()) {
             return fragmentSource;
         }
@@ -56,7 +50,7 @@ final class SolidPassAlphaDiscardTransformer {
             GLSLParser.Selection_statementContext guard = (GLSLParser.Selection_statementContext) guardsArray[guardIndex];
             detachStatement(guard);
         }
-        Iris.logger.debug("[SolidAlphaDiscard] pass={} removed={}", pass, guards.size());
+        Iris.logger.debug("[TerrainAlpha] pass={} opaqueFallback={} removed={}", pass, opaqueFallback, guards.size());
 
         GlslTransformUtils.restoreReservedWordsInTree(parsed.full());
         final String header = GlslTransformUtils.restoreReservedWords(
@@ -75,10 +69,7 @@ final class SolidPassAlphaDiscardTransformer {
         return Integer.parseInt(version.group(1));
     }
 
-    /**
-     * Parses the source and rejects any recovery tree: printing a partially recovered shader would
-     * hand the driver broken GLSL instead of reporting the parse failure.
-     */
+    /** A recovered parse tree can drop tokens when printed back to GLSL. */
     private static ShaderParser.ParsedShader parse(IrisTerrainPass pass, String source) {
         final ShaderParser.ParsedShader parsed = ShaderParser.parseShader(source);
         final int directiveErrors = parsed.preParser().getNumberOfSyntaxErrors();
@@ -90,17 +81,14 @@ final class SolidPassAlphaDiscardTransformer {
         return parsed;
     }
 
-    private static ObjectArrayList<GLSLParser.Selection_statementContext> collectGuards(GLSLParser.Translation_unitContext root) {
-        final GuardCollector collector = new GuardCollector();
+    private static ObjectArrayList<GLSLParser.Selection_statementContext> collectGuards(
+            GLSLParser.Translation_unitContext root, boolean opaqueFallback) {
+        final GuardCollector collector = new GuardCollector(opaqueFallback);
         ParseTreeWalker.DEFAULT.walk(collector, root);
         return collector.guards;
     }
 
-    /**
-     * Returns the statement that owns the guard, or {@code null} when the guard is not a complete
-     * statement of a statement list. An unbraced {@code if} that is the whole body of another
-     * {@code if} would take that outer condition down with it, so it is left in place.
-     */
+    /** Removing the only unbraced statement of an outer condition would invalidate that branch. */
     @Nullable
     private static ParserRuleContext owningStatement(GLSLParser.Selection_statementContext guard) {
         final ParserRuleContext simpleStatement = guard.getParent();
@@ -191,10 +179,16 @@ final class SolidPassAlphaDiscardTransformer {
 
     private static final class GuardCollector extends GLSLParserBaseListener {
         private final ObjectArrayList<GLSLParser.Selection_statementContext> guards = new ObjectArrayList<>();
+        private final boolean opaqueFallback;
+
+        private GuardCollector(boolean opaqueFallback) {
+            this.opaqueFallback = opaqueFallback;
+        }
 
         @Override
         public void enterSelection_statement(GLSLParser.Selection_statementContext context) {
-            if (owningStatement(context) != null && isAlphaDiscardGuard(context)) {
+            if (owningStatement(context) != null && (opaqueFallback
+                    ? isAlphaDiscardGuard(context) : CommonTransformer.isRuntimeAlphaDiscard(context))) {
                 guards.add(context);
             }
         }
