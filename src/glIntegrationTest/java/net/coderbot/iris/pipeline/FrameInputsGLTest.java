@@ -6,7 +6,9 @@ import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMInitConfig;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchGenerator;
 import it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.ints.IntSets;
@@ -38,6 +40,7 @@ import org.mockito.MockMakers;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -200,6 +203,33 @@ class FrameInputsGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
             first.destroy();
         }
         assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+    }
+
+    @Test
+    void shadowCountersLeaveTerrainAndSharedModelStorageAvailable() {
+        int bindings = Math.min(GL11.glGetInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS),
+            VertexFetchGenerator.VERTEX_DATA_STORAGE_BINDING + 1);
+        var occupied = new Int2ObjectArrayMap<String>();
+        int free = InstancedAttribs.CUBE_PART_BINDING - 1;
+        for (int slot = 0; slot < bindings; slot++) {
+            if (slot != free && slot != InstancedAttribs.CUBE_PART_BINDING && slot != InstancedAttribs.CUBE_DESCRIPTION_BINDING
+                && slot != VertexFetchGenerator.VERTEX_DATA_STORAGE_BINDING) occupied.put(slot, "pack");
+        }
+        var stats = AdaptiveShadowBoundsStats.allocate(occupied, bindings);
+        try {
+            AdaptiveShadowBoundsStats.activate(stats);
+            assertEquals(free, AdaptiveShadowBoundsStats.getActiveBinding());
+        } finally {
+            stats.destroy();
+        }
+        occupied.put(free, "pack");
+        stats = AdaptiveShadowBoundsStats.allocate(occupied, bindings);
+        try {
+            AdaptiveShadowBoundsStats.activate(stats);
+            assertFalse(AdaptiveShadowBoundsStats.isInstrumentationEnabled());
+        } finally {
+            stats.destroy();
+        }
     }
 
     private static GlImage image(String name, boolean clear) {

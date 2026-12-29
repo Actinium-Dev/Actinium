@@ -6,6 +6,9 @@ import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
+import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
+import com.gtnewhorizons.angelica.glsm.ffp.ProjectedShadowInstancedAttribs;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchGenerator;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.gl.buffer.ShaderStorageBuffer;
@@ -94,9 +97,10 @@ public final class AdaptiveShadowBoundsStats {
 
     private static int findFreeBinding(Int2ObjectMap<?> occupiedBindings, int bindingCount) {
         for (int binding = bindingCount - 1; binding >= 0; binding--) {
-            if (!occupiedBindings.containsKey(binding)) {
-                return binding;
-            }
+            if (binding == VertexFetchGenerator.VERTEX_DATA_STORAGE_BINDING
+                || binding == ProjectedShadowInstancedAttribs.STORAGE_BINDING
+                || binding == InstancedAttribs.CUBE_PART_BINDING || binding == InstancedAttribs.CUBE_DESCRIPTION_BINDING) continue;
+            if (!occupiedBindings.containsKey(binding)) return binding;
         }
         return -1;
     }
