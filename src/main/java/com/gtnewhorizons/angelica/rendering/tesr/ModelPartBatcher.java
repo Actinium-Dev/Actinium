@@ -1541,7 +1541,7 @@ public final class ModelPartBatcher {
             state.setCurrentEntityAndItem(entry.entity, entry.item);
             state.setInlineGlint(entry.glint);
             state.setCurrentBlockEntity(entry.blockEntity);
-            state.setCurrentEntityColor(entry.red, entry.green, entry.blue, entry.alpha);
+            state.setEntityOverlay(entry.red, entry.green, entry.blue, entry.alpha, entry.overlayUv);
             activeGroups.streamVertices(layer, entry.entityId, entry.vertices, entry.vertexCount, replayView);
         } finally {
             state.popEntityState();

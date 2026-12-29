@@ -308,6 +308,39 @@ class RetainedTesrGroupsTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
+    void overlayCoordinatesArePartOfTheDrawKeyOnlyForNonInstancedGroups(boolean instanced) {
+        var state = CapturedRenderingState.INSTANCE;
+        try (var ignored = new CapturedStateScope()) {
+            if (instanced) {
+                groups.beginPass(new Matrix4f(), 0, 0, 0, new InstancedTemplateRenderer(ring),
+                    new RetainedTesrTestSupport.CountingPipeline(true, true));
+            } else {
+                groups.beginPass(new Matrix4f(), 0, 0, 0);
+            }
+            state.setInlineGlint(GlintMode.ARMOR);
+            int[] coordinates = {0x30, 0, 0x3E, 0x30};
+            for (int uv : coordinates) {
+                state.setEntityOverlay(1, 0, 0, 0.3F, uv);
+                int color = AngelicaBufferSource.packEntityColor(state.getCurrentEntityColor());
+                groups.queue(SCOPE, template(), layer, instanced ? STREAM : TesrMaterial.CURRENT_STATE, new Matrix4f(),
+                    0, -1, color, state.entityInfo(0), 5, null);
+            }
+            if (instanced) {
+                var columns = onlyGroup(groups).templateColumns;
+                assertEquals(coordinates.length, columns.size);
+                for (int i = 0; i < coordinates.length; i++) {
+                    long info = columns.infos.getLong(i);
+                    assertEquals(coordinates[i], CapturedRenderingState.overlayUv(info));
+                    assertEquals(GlintMode.ARMOR, GlintMode.fromEntityInfo(info));
+                }
+            } else {
+                assertEquals(3, groups.groupCount());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
     void glintChangesSplitRetainedDrawsButStayPerInstanceWithAnInstanceBuffer(boolean instanced) {
         final var state = CapturedRenderingState.INSTANCE;
         try (CapturedStateScope ignored = new CapturedStateScope()) {

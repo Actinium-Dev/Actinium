@@ -127,7 +127,7 @@ final class GlintTransformer {
             """);
         shader.prependMain("""
             {
-                int mode = int(round(%1$s.w * 65535.0));
+                int mode = %1$s.w == 1.0 ? 0 : int(round(%1$s.w * 65535.0)) & 255;
                 vec2 uv = %2$s.xy;
                 if (mode == %3$d) uv *= 8.0;
                 if (mode == %4$d) uv *= 0.16;

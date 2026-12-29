@@ -1,6 +1,6 @@
 package net.coderbot.iris.uniforms;
 
-/** The fourth unsigned short in the entity attribute selects the glint UV projection. */
+/** The low byte of the fourth entity component selects the glint UV projection. */
 public enum GlintMode {
     NONE,
     ITEM,
@@ -12,6 +12,6 @@ public enum GlintMode {
     private static final GlintMode[] MODES = values();
 
     public static GlintMode fromEntityInfo(long info) {
-        return MODES[(int) (info >>> 48)];
+        return MODES[(int) (info >>> 48) & 255];
     }
 }

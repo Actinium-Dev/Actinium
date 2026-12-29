@@ -310,16 +310,18 @@ public class AngelicaBufferSource implements Groupable {
             int currentItem = Integer.MIN_VALUE;
             GlintMode currentGlint = GlintMode.NONE;
             int currentColor = 0;
+            int currentOverlayUv = 0;
             boolean colorSet = false;
             final var segmentsSize = segments.size();
             final Object[] segmentsArray = segments.elements();
             for (int i = 0, n = segmentsSize; i < n; i++) {
                 final BufferSegment segment = (BufferSegment) segmentsArray[i];
                 boolean inputsChanged = false;
-                if (!colorSet || segment.getEntityColor() != currentColor) {
+                if (!colorSet || segment.getEntityColor() != currentColor || segment.getOverlayUv() != currentOverlayUv) {
                     colorSet = true;
                     currentColor = segment.getEntityColor();
-                    setEntityColor(currentColor);
+                    currentOverlayUv = segment.getOverlayUv();
+                    setEntityOverlay(currentColor, currentOverlayUv);
                     inputsChanged = true;
                 }
                 if (segment.getEntityId() != currentEntity || segment.getRenderedBlockEntityId() != currentBlock
@@ -477,7 +479,12 @@ public class AngelicaBufferSource implements Groupable {
     }
 
     public static void setEntityColor(int abgr) {
-        CapturedRenderingState.INSTANCE.setCurrentEntityColor((abgr & 0xFF) / 255f, ((abgr >>> 8) & 0xFF) / 255f, ((abgr >>> 16) & 0xFF) / 255f, (abgr >>> 24) / 255f);
+        setEntityOverlay(abgr, 0);
+    }
+
+    public static void setEntityOverlay(int abgr, int overlayUv) {
+        CapturedRenderingState.INSTANCE.setEntityOverlay((abgr & 0xFF) / 255f, ((abgr >>> 8) & 0xFF) / 255f,
+            ((abgr >>> 16) & 0xFF) / 255f, (abgr >>> 24) / 255f, overlayUv);
     }
 
     public static void rebindPass() {

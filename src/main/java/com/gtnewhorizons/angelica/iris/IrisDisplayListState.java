@@ -169,9 +169,9 @@ public final class IrisDisplayListState {
         if (DisplayListManager.isRecording()) record(new BlockEntityScopeCmd(push));
     }
 
-    public static void recordEntityColor(float r, float g, float b, float a) {
+    public static void recordEntityColor(float r, float g, float b, float a, int overlayUv) {
         if (DisplayListManager.isRecording()) {
-            DisplayListManager.recordStateCommandIfChanged(new EntityColorCmd(r, g, b, a));
+            DisplayListManager.recordStateCommandIfChanged(new EntityColorCmd(r, g, b, a, overlayUv));
         }
     }
 
@@ -219,9 +219,9 @@ public final class IrisDisplayListState {
         }
     }
 
-    private record EntityColorCmd(float r, float g, float b, float a) implements DisplayListCommand {
+    private record EntityColorCmd(float r, float g, float b, float a, int overlayUv) implements DisplayListCommand {
         @Override
-        public void execute() { CapturedRenderingState.INSTANCE.setCurrentEntityColor(r, g, b, a); }
+        public void execute() { CapturedRenderingState.INSTANCE.setEntityOverlay(r, g, b, a, overlayUv); }
     }
 
     private record EntityColorScopeCmd(boolean push) implements DisplayListCommand {

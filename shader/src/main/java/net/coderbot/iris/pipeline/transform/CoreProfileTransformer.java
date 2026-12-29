@@ -100,6 +100,15 @@ final class CoreProfileTransformer {
         if (used.contains("vaColor") && modulateColor(parameters)) {
             ShaderTransformer.addIfNotExists(transformer, "iris_ColorModulator", "uniform vec4 iris_ColorModulator;");
         }
+        if (used.contains("vaUV1") && overlayInput(parameters) != null) {
+            // Zero is an unmodified draw. An unset generic attribute has w = 1.0.
+            transformer.injectFunction("""
+                vec4 iris_overlayUV(float material) {
+                    int uv = int(round(material * 65535.0)) >> 8;
+                    return uv == 0 || uv == 255 ? vec4(0, 10, 0, 1) : vec4(uv & 15, uv >> 4, 0, 1);
+                }
+                """);
+        }
         if (used.contains("chunkOffset") && parameters.type != ShaderType.VERTEX) {
             if (parameters.patch == Patch.CELERITAS_TERRAIN) {
                 ShaderTransformer.addIfNotExists(transformer, "u_RegionOffset", "uniform vec3 u_RegionOffset;");
@@ -156,6 +165,13 @@ final class CoreProfileTransformer {
             && attributes.inputs.color && attributes.lineMode == AttributeParameters.LineMode.NONE;
     }
 
+    private static String overlayInput(Parameters parameters) {
+        if (!(parameters instanceof AttributeParameters attributes)
+            || attributes.lineMode != AttributeParameters.LineMode.NONE) return null;
+        if (attributes.instancing == Instancing.NONE) return "iris_Entity";
+        return attributes.instancing.hasInstanceMaterial() ? "iris_InstEntity" : null;
+    }
+
     private static String vertexInput(String name, String type, Parameters parameters) {
         Patch patch = parameters.patch;
         String value = switch (name) {
@@ -167,7 +183,10 @@ final class CoreProfileTransformer {
             case "vaNormal" -> patch == Patch.COMPOSITE ? "vec4(0,0,1,0)" : "vec4(gl_Normal, 0.0)";
             case "vaColor" -> modulateColor(parameters) ? "(gl_Color * iris_ColorModulator)" : "gl_Color";
             case "vaUV0" -> patch == Patch.DH_TERRAIN ? "vec4(iris_dh.modelUv, 0.0, 1.0)" : "gl_MultiTexCoord0";
-            case "vaUV1" -> "vec4(0,10,0,1)";
+            case "vaUV1" -> {
+                String input = overlayInput(parameters);
+                yield input == null ? "vec4(0,10,0,1)" : "iris_overlayUV(" + input + ".w)";
+            }
             case "vaUV2" -> switch (patch) {
                 case DH_TERRAIN, DH_GENERIC -> "vec4(_vert_tex_light_coord * 256.0 - 8.0, 0.0, 1.0)";
                 case COMPOSITE -> "vec4(240,240,0,1)";

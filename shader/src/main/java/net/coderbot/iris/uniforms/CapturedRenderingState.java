@@ -109,11 +109,8 @@ public class CapturedRenderingState {
 		/** Records pushing ({@code true}) or popping ({@code false}) the entity and item scope. */
 		void recordEntityScope(boolean push);
 
-		/**
-		 * Records the entity color. Record only when the color differs from the tail of the
-		 * recorded stream.
-		 */
-		void recordEntityColor(float r, float g, float b, float a);
+		/** Records the overlay color and its independent core shader texture coordinates. */
+		void recordEntityColor(float r, float g, float b, float a, int overlayUv);
 
 		/** Records pushing ({@code true}) or popping ({@code false}) the entity color scope. */
 		void recordEntityColorScope(boolean push);
@@ -206,6 +203,8 @@ public class CapturedRenderingState {
 
     @Getter
     private final Vector4f currentEntityColor = new Vector4f();
+    @Getter
+    private int overlayUv;
     private final MultiListenerNotifier entityColorListener = new MultiListenerNotifier();
 
 	private final IntArrayList itemStack = new IntArrayList();
@@ -364,13 +363,18 @@ public class CapturedRenderingState {
 		}
 	}
 
-    public void setCurrentEntityColor(float r, float g, float b, float a) {
+	public void setCurrentEntityColor(float r, float g, float b, float a) {
+		setEntityOverlay(r, g, b, a, 0);
+	}
+
+	/** Legacy renderers can supply any RGBA multiplier without selecting a vanilla overlay texel. */
+	public void setEntityOverlay(float r, float g, float b, float a, int uv) {
 		final StateRecorder recorder = this.stateRecorder;
 		if (recorder != null) {
-			recorder.recordEntityColor(r, g, b, a);
+			recorder.recordEntityColor(r, g, b, a, uv);
 		}
-		applyCurrentEntityColor(r, g, b, a);
-    }
+		applyEntityOverlay(r, g, b, a, uv);
+	}
 
 	public void pushCurrentEntityColor() {
 		final StateRecorder recorder = this.stateRecorder;
@@ -381,6 +385,7 @@ public class CapturedRenderingState {
 		entityColorStack.push(currentEntityColor.y);
 		entityColorStack.push(currentEntityColor.z);
 		entityColorStack.push(currentEntityColor.w);
+		entityColorStack.push(overlayUv);
 	}
 
 	public void popCurrentEntityColor() {
@@ -388,22 +393,23 @@ public class CapturedRenderingState {
 		if (recorder != null) {
 			recorder.recordEntityColorScope(false);
 		}
+		final int uv = (int) entityColorStack.popFloat();
 		final float a = entityColorStack.popFloat();
 		final float b = entityColorStack.popFloat();
 		final float g = entityColorStack.popFloat();
 		final float r = entityColorStack.popFloat();
-		applyCurrentEntityColor(r, g, b, a);
+		applyEntityOverlay(r, g, b, a, uv);
 	}
 
-	private void applyCurrentEntityColor(float r, float g, float b, float a) {
-		if (currentEntityColor.equals(r, g, b, a)) {
-			return;
-		}
-
+	private void applyEntityOverlay(float r, float g, float b, float a, int uv) {
+		boolean colorChanged = !currentEntityColor.equals(r, g, b, a);
+		boolean uvChanged = overlayUv != uv;
+		if (!colorChanged && !uvChanged) return;
 		ModelDrawInputs.invalidateCurrent();
+		overlayUv = uv;
 		this.currentEntityColor.set(r, g, b, a);
-
-		this.entityColorListener.run();
+		if (uvChanged) notifyEntityIdsChanged();
+		if (colorChanged) this.entityColorListener.run();
 	}
 
 	/** Pushes the entity, block entity and color scopes a nested renderer has to restore. */
@@ -491,9 +497,14 @@ public class CapturedRenderingState {
 		notifyEntityIdsChanged();
 	}
 
+	/** The last unsigned short holds the glint mode below two four-bit overlay coordinates. */
 	public long entityInfo(int item) {
 		return InstancedAttribs.packEntityInfo(currentRenderedEntity, currentRenderedBlockEntity, item)
-			| ((long) inlineGlint.ordinal() << 48);
+			| ((long) inlineGlint.ordinal() << 48) | ((long) overlayUv << 56);
+	}
+
+	public static int overlayUv(long info) {
+		return (int) (info >>> 56);
 	}
 
 	public void setInlineGlint(GlintMode mode) {

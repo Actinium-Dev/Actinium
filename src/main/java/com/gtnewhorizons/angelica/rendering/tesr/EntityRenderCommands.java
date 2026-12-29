@@ -351,7 +351,7 @@ final class EntityRenderCommands {
     static final class Stream extends Draw {
         final Matrix4f modelView = new Matrix4f();
         int[] vertices;
-        int vertexCount, entity, blockEntity, item;
+        int vertexCount, entity, blockEntity, item, overlayUv;
         GlintMode glint = GlintMode.NONE;
         float red, green, blue, alpha;
 
@@ -369,6 +369,7 @@ final class EntityRenderCommands {
             blockEntity = state.getCurrentRenderedBlockEntity();
             item = state.getCurrentRenderedItem();
             glint = state.getInlineGlint();
+            overlayUv = state.getOverlayUv();
             final Vector4fc color = state.getCurrentEntityColor();
             red = color.x();
             green = color.y();

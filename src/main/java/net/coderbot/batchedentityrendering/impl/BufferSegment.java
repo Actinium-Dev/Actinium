@@ -19,6 +19,8 @@ public class BufferSegment {
     @Getter
     private final int entityColor;
     @Getter
+    private final int overlayUv;
+    @Getter
     private final int firstVertex;
     @Getter
     private final int vertexCount;
@@ -26,7 +28,7 @@ public class BufferSegment {
     private final SegmentedBufferBuilder.LayerBuffer owner;
 
     public BufferSegment(RenderLayer type, int blockEntityId, int entityId, int renderedBlockEntityId, int itemId, GlintMode glint,
-                         int entityColor, int firstVertex, int vertexCount, SegmentedBufferBuilder.LayerBuffer owner) {
+                         int entityColor, int overlayUv, int firstVertex, int vertexCount, SegmentedBufferBuilder.LayerBuffer owner) {
         this.type = type;
         this.blockEntityId = blockEntityId;
         this.itemId = itemId;
@@ -34,6 +36,7 @@ public class BufferSegment {
         this.entityId = entityId;
         this.renderedBlockEntityId = renderedBlockEntityId;
         this.entityColor = entityColor;
+        this.overlayUv = overlayUv;
         this.firstVertex = firstVertex;
         this.vertexCount = vertexCount;
         this.owner = owner;

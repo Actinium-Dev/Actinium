@@ -3,14 +3,19 @@ package net.coderbot.iris.pipeline.transform;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
 import net.coderbot.iris.gl.shader.GlShader;
 import net.coderbot.iris.gl.shader.ProgramCreator;
 import net.coderbot.iris.gl.shader.ShaderType;
+import net.coderbot.iris.uniforms.CapturedRenderingState;
+import net.coderbot.iris.uniforms.CapturedStateScope;
+import net.coderbot.iris.uniforms.GlintMode;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
@@ -78,6 +83,89 @@ class CoreProfileGLTest extends GLStateManagerIntegrationFixture {
             setTranslation(program, "iris_TextureMatrix", 0.125f);
             draw(64, 128, 191);
         });
+    }
+
+    @Test
+    void terrainHasNoEntityOverlay() {
+        var stages = TransformPatcher.patchCeleritasTerrain("""
+            #version 330 core
+            in ivec2 vaUV1;
+            out vec4 tint;
+            void main() {
+                %s
+                tint = vec4(vec2(vaUV1) / 10.0, 0.0, 1.0);
+            }
+            """.formatted(TRIANGLE), null, FRAGMENT);
+        withProgram(stages, program -> draw(0, 255, 0));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Instancing.class, names = {"NONE", "TEMPLATE", "TEMPLATE_ATLAS", "CUBE"})
+    void overlayTexelsAndLegacyColorsStayIndependentOfIdsAndGlint(Instancing layout) {
+        var stages = TransformPatcher.patchAttributesInstanced("""
+            #version 330 core
+            in ivec2 vaUV1;
+            out vec2 overlay;
+            vec2 saved = vec2(vaUV1);
+            void main() {
+                %s
+                overlay = saved;
+            }
+            """.formatted(TRIANGLE), null, null, null, """
+            #version 330 core
+            in vec2 overlay;
+            uniform vec4 entityColor;
+            uniform int entityId, blockEntityId, currentRenderedItemId;
+            out vec4 outColor0;
+            void main() {
+                vec3 albedo = mix(vec3(0, 0, 1), entityColor.rgb, entityColor.a);
+                if (entityId != 274 || blockEntityId != -1 || currentRenderedItemId != 512) discard;
+                outColor0 = vec4(albedo.r, overlay.x / 15.0, overlay.y / 10.0 * (mc_hasGlint() ? 0.5 : 1.0), 1.0);
+            }
+            """, TransformTestSupport.TEX_LM, layout);
+        withProgram(stages, program -> {
+            boolean instanced = layout != Instancing.NONE;
+            int material = attribute(program, instanced ? "iris_InstEntity" : "iris_Entity");
+            int color = instanced ? attribute(program, "iris_InstOverlay") : uniform(program, "entityColor");
+            GL20.glUniform4f(uniform(program, "iris_GlintTransform"), 0, 0, 1, 0);
+            var state = CapturedRenderingState.INSTANCE;
+            try (var ignored = new CapturedStateScope()) {
+                state.setCurrentEntityAndItem(274, 512);
+                state.setCurrentBlockEntity(-1);
+                state.setInlineGlint(GlintMode.NONE);
+                state.setCurrentEntityColor(0, 0, 0, 0);
+                bindOverlay(state, material, color, instanced);
+                draw(0, 0, 255);
+                GL20.glVertexAttrib3f(material, 274 / 65535.0F, 1, 512 / 65535.0F);
+                draw(0, 0, 255);
+                state.setEntityOverlay(1, 0, 0, 77 / 255.0F, 0x30);
+                bindOverlay(state, material, color, instanced);
+                draw(77, 0, 77);
+                state.setEntityOverlay(1, 0, 0, 77 / 255.0F, 0x3E);
+                bindOverlay(state, material, color, instanced);
+                draw(77, 238, 77);
+                state.setInlineGlint(GlintMode.ARMOR);
+                state.setEntityOverlay(1, 1, 1, 90 / 255.0F, 0xA7);
+                bindOverlay(state, material, color, instanced);
+                draw(90, 119, 128);
+                state.setInlineGlint(GlintMode.NONE);
+                state.setCurrentEntityColor(0.5F, 0, 1, 0.5F);
+                bindOverlay(state, material, color, instanced);
+                draw(64, 0, 255);
+            } finally {
+                GL20.glVertexAttrib4f(material, 0, 0, 0, 1);
+                if (instanced) GL20.glVertexAttrib4f(color, 0, 0, 0, 1);
+            }
+        });
+    }
+
+    private static void bindOverlay(CapturedRenderingState state, int material, int color, boolean instanced) {
+        long info = state.entityInfo(state.getCurrentRenderedItem());
+        GL20.glVertexAttrib4f(material, InstancedAttribs.normalizedId(info, 0), InstancedAttribs.normalizedId(info, 16),
+            InstancedAttribs.normalizedId(info, 32), InstancedAttribs.normalizedId(info, 48));
+        var rgba = state.getCurrentEntityColor();
+        if (instanced) GL20.glVertexAttrib4f(color, rgba.x, rgba.y, rgba.z, rgba.w);
+        else GL20.glUniform4f(color, rgba.x, rgba.y, rgba.z, rgba.w);
     }
 
     @Test

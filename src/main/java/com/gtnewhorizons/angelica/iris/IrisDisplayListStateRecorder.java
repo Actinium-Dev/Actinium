@@ -79,8 +79,8 @@ public final class IrisDisplayListStateRecorder implements CapturedRenderingStat
     }
 
     @Override
-    public void recordEntityColor(float r, float g, float b, float a) {
-        IrisDisplayListState.recordEntityColor(r, g, b, a);
+    public void recordEntityColor(float r, float g, float b, float a, int overlayUv) {
+        IrisDisplayListState.recordEntityColor(r, g, b, a, overlayUv);
     }
 
     @Override

@@ -83,6 +83,23 @@ class SegmentedBufferBuilderTest {
     }
 
     @Test
+    void distinctOverlayCoordinatesSplitEqualColorsWithoutSplittingRepeatedVertices() {
+        var state = CapturedRenderingState.INSTANCE;
+        try (var ignored = new CapturedStateScope()) {
+            var builder = new SegmentedBufferBuilder();
+            var layer = layer("entity_overlay", TransparencyType.OPAQUE);
+            for (int uv : new int[]{0, 0x30, 0x30, 0x3E, 0}) {
+                state.setEntityOverlay(1, 0, 0, 0.3F, uv);
+                builder.begin(layer, 12);
+                builder.addQuad(quad());
+            }
+            var segments = builder.getSegments();
+            assertEquals(List.of(0, 0x30, 0x3E, 0), segments.stream().map(BufferSegment::getOverlayUv).toList());
+            assertEquals(8, segments.get(1).getVertexCount());
+        }
+    }
+
+    @Test
     void adjacentModelsSharingAnItemIdSplitOnlyWhenGlintChanges() {
         var state = CapturedRenderingState.INSTANCE;
         try (var ignored = new CapturedStateScope()) {

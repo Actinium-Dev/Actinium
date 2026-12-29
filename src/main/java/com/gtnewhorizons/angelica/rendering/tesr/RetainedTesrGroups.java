@@ -473,15 +473,16 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
 
     /** Mutable lookup avoids allocating a key for each queued model part. Stored keys are never mutated. */
     private static final class DrawStateKey {
-        int entity, block, item, color, segment;
+        int entity, block, item, color, overlayUv, segment;
         GlintMode glint;
 
-        DrawStateKey set(int entity, int block, int item, GlintMode glint, int color, int segment) {
+        DrawStateKey set(int entity, int block, int item, GlintMode glint, int color, int overlayUv, int segment) {
             this.entity = entity;
             this.block = block;
             this.item = item;
             this.glint = glint;
             this.color = color;
+            this.overlayUv = overlayUv;
             this.segment = segment;
             return this;
         }
@@ -489,11 +490,14 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         @Override
         public boolean equals(Object other) {
             return other instanceof DrawStateKey key && entity == key.entity && block == key.block
-                && item == key.item && glint == key.glint && color == key.color && segment == key.segment;
+                && item == key.item && glint == key.glint && color == key.color && overlayUv == key.overlayUv && segment == key.segment;
         }
 
         @Override
-        public int hashCode() { return ((((entity * 31 + block) * 31 + item) * 31 + glint.ordinal()) * 31 + color) * 31 + segment; }
+        public int hashCode() {
+            int ids = (entity * 31 + block) * 31 + item;
+            return (((ids * 31 + glint.ordinal()) * 31 + color) * 31 + overlayUv) * 31 + segment;
+        }
     }
 
     private final DrawStateKey lookupState = new DrawStateKey();
@@ -533,7 +537,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
             group = byState.get(lookupState);
             if (group == null) {
                 final DrawStateKey key = new DrawStateKey().set(lookupState.entity, lookupState.block, lookupState.item,
-                    lookupState.glint, lookupState.color, lookupState.segment);
+                    lookupState.glint, lookupState.color, lookupState.overlayUv, lookupState.segment);
                 group = new Group(layer, material, perInstance ? 0 : id, key);
                 group.lastUsedMs = nowMs;
                 byState.put(key, group);
@@ -550,13 +554,14 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
 
     private void keyLookup(boolean perInstance, int id) {
         if (perInstance) {
-            lookupState.set(0, 0, 0, GlintMode.NONE, 0, 0);
+            lookupState.set(0, 0, 0, GlintMode.NONE, 0, 0, 0);
             return;
         }
         final CapturedRenderingState captured = CapturedRenderingState.INSTANCE;
         final boolean entityKind = source.effectiveIdKind() == AngelicaBufferSource.GroupIdKind.ENTITY;
         lookupState.set(entityKind ? id : captured.getCurrentRenderedEntity(), entityKind ? captured.getCurrentRenderedBlockEntity() : id,
-            captured.getCurrentRenderedItem(), captured.getInlineGlint(), AngelicaBufferSource.packEntityColor(captured.getCurrentEntityColor()), segment);
+            captured.getCurrentRenderedItem(), captured.getInlineGlint(), AngelicaBufferSource.packEntityColor(captured.getCurrentEntityColor()),
+            captured.getOverlayUv(), segment);
     }
 
     void forceStreaming(RenderLayer layer, TesrMaterial material, int blockEntityId) {
@@ -970,7 +975,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
         state.setCurrentEntityAndItem(InstancedAttribs.unpackId(entityInfo, 0), InstancedAttribs.unpackId(entityInfo, 32));
         state.setInlineGlint(GlintMode.fromEntityInfo(entityInfo));
         state.setCurrentBlockEntity(InstancedAttribs.unpackId(entityInfo, 16));
-        AngelicaBufferSource.setEntityColor(overlay);
+        AngelicaBufferSource.setEntityOverlay(overlay, CapturedRenderingState.overlayUv(entityInfo));
         storeModel(0, template, cubes, scale, layer, material, modelView, light, color, overlay, entityInfo, id, texMatrix, atlasSlot, replayed);
     }
 
@@ -1535,7 +1540,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
 
     private void drawRetained(Group group) {
         source.applyIdsAndRebind(group.state.entity, group.state.block, group.state.item, group.state.glint);
-        AngelicaBufferSource.setEntityColor(group.entityColor);
+        AngelicaBufferSource.setEntityOverlay(group.entityColor, group.state.overlayUv);
         if (peelReplaying) {
             draw(group);
             return;
@@ -1821,7 +1826,7 @@ final class RetainedTesrGroups implements AngelicaBufferSource.LayerDrawHook {
                         subEnd++;
                     }
                     source.applyIdsAndRebind(entityFromInfo(info), blockEntityFromInfo(info), itemFromInfo(info), GlintMode.fromEntityInfo(info));
-                    AngelicaBufferSource.setEntityColor(overlay);
+                    AngelicaBufferSource.setEntityOverlay(overlay, CapturedRenderingState.overlayUv(info));
                     final SoftwareVertexTransforms transforms = TesrBatchRenderer.INSTANCE.softwareTransforms(format);
                     int start = sub;
                     while (start < subEnd) {
