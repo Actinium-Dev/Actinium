@@ -43,6 +43,7 @@ import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -295,6 +296,41 @@ class ShadowSamplerGLTest extends GLStateManagerIntegrationFixture.WithDisplay {
         } finally {
             nearest.delete();
         }
+    }
+
+    @Test
+    void onlyLivePbrInputsRequireAlbedoMaps() {
+        setup("");
+        var pipeline = mock(WorldRenderingPipeline.class, withSettings().mockMaker(MockMakers.PROXY));
+        var white = mock(AbstractTexture.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        var target = targets.get(0);
+        uploadColor(target.getMainTexture(), 0.25f, 0.25f);
+        uploadColor(target.getAltTexture(), 0.75f, 0.75f);
+        when(pipeline.getCurrentSpecularTexture()).thenReturn(target.getMainTexture());
+        when(pipeline.getCurrentNormalTexture()).thenReturn(target.getMainTexture());
+        var override = new TextureWrapper(target::getAltTexture, TextureType.TEXTURE_2D);
+        var overrides = Object2ObjectMaps.<String, TextureAccess>singleton("specular", override);
+        String fragment = """
+            uniform sampler2D specular, normals;
+            void main() {
+                result = vec4(texture(specular, vec2(0.25)).r, %s, 0, 1);
+            }
+            """;
+        var units = IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS;
+        var availability = InputAvailability.of(true, true);
+        assertArrayEquals(new float[]{0.75f, 0, 0, 1}, draw(fragment.formatted("0"), units, overrides, samplers -> {
+            assertFalse(IrisSamplers.hasPBRSamplers(samplers));
+            IrisSamplers.addLevelSamplers(samplers, pipeline, white, availability);
+        }, null), 0.005f);
+        assertArrayEquals(new float[]{0.75f, 0.25f, 0, 1}, draw(fragment.formatted("texture(normals, vec2(0.25)).r"),
+            units, overrides, samplers -> {
+                assertTrue(IrisSamplers.hasPBRSamplers(samplers));
+                IrisSamplers.addLevelSamplers(samplers, pipeline, white, availability);
+            }, null), 0.005f);
+        assertArrayEquals(new float[]{0.25f, 0, 0, 1}, draw(fragment.formatted("0"), units, Object2ObjectMaps.emptyMap(), samplers -> {
+            assertTrue(IrisSamplers.hasPBRSamplers(samplers));
+            IrisSamplers.addLevelSamplers(samplers, pipeline, white, availability);
+        }, null), 0.005f);
     }
 
     @Test

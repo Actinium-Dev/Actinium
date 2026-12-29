@@ -188,7 +188,12 @@ public class IrisSamplers {
 	}
 
 	public static boolean hasPBRSamplers(SamplerHolder samplers) {
-		return samplers.hasSampler("normals") || samplers.hasSampler("specular");
+		return requiresAlbedoMap(samplers, "normals") || requiresAlbedoMap(samplers, "specular");
+	}
+
+	private static boolean requiresAlbedoMap(SamplerHolder samplers, String name) {
+		return samplers.hasSampler(name)
+			&& !(samplers instanceof ProgramSamplers.CustomTextureSamplerInterceptor custom && custom.hasOverride(name));
 	}
 
 	public static void addLevelSamplers(SamplerHolder samplers, WorldRenderingPipeline pipeline, AbstractTexture whitePixel, InputAvailability availability) {

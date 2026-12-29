@@ -627,7 +627,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(TextureStage.GBUFFERS_AND_SHADOW));
 
             IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, flipped, renderTargets, false, this);
-            IrisSamplers.addLevelSamplers(customTextureSamplerInterceptor, this, whitePixel, new InputAvailability(true, true));
+            addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(true, true));
             IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
             IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
 
@@ -659,7 +659,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(TextureStage.GBUFFERS_AND_SHADOW));
 
             IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, this::getFlippedDuringShadow, renderTargets, false, this);
-            IrisSamplers.addLevelSamplers(customTextureSamplerInterceptor, this, whitePixel, new InputAvailability(true, true));
+            addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(true, true));
             IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
             IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
 
@@ -1994,6 +1994,17 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         return (shouldRenderPrepareBeforeShadow || hasRenderedPreparePass) ? flippedAfterPrepare : flippedBeforeShadow;
     }
 
+    private void addLevelSamplers(ProgramSamplers.CustomTextureSamplerInterceptor samplers, InputAvailability availability) {
+        if (!shouldBindPBR) {
+            shouldBindPBR = IrisSamplers.hasPBRSamplers(samplers);
+            if (GLSMPerfDebug.isEnabled() && (shouldBindPBR || samplers.hasSampler("normals") || samplers.hasSampler("specular"))) {
+                Iris.logger.info("[IrisPBR] program={} loadAlbedoMaps={} overrideNormals={} overrideSpecular={}",
+                    samplers.getProgramId(), shouldBindPBR, samplers.hasOverride("normals"), samplers.hasOverride("specular"));
+            }
+        }
+        IrisSamplers.addLevelSamplers(samplers, this, whitePixel, availability);
+    }
+
     private void wireGbufferResources(SamplerHolder samplers, ImageHolder images, InputAvailability availability, boolean shadow) {
         final Supplier<IntSet> flipped;
 
@@ -2012,11 +2023,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, flipped, renderTargets, false, this);
         IrisImages.addRenderTargetImages(images, flipped, renderTargets);
 
-        if (!shouldBindPBR) {
-            shouldBindPBR = IrisSamplers.hasPBRSamplers(customTextureSamplerInterceptor);
-        }
-
-        IrisSamplers.addLevelSamplers(customTextureSamplerInterceptor, this, whitePixel, availability);
+        addLevelSamplers(customTextureSamplerInterceptor, availability);
         GlintUniforms.addSampler(customTextureSamplerInterceptor, shadow, whitePixel::getGlTextureId);
 
         IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
@@ -2205,11 +2212,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, flipped, renderTargets, false, this);
         IrisImages.addRenderTargetImages(images, flipped, renderTargets);
 
-        if (!shouldBindPBR) {
-            shouldBindPBR = IrisSamplers.hasPBRSamplers(customTextureSamplerInterceptor);
-        }
-
-        IrisSamplers.addLevelSamplers(customTextureSamplerInterceptor, this, whitePixel, new InputAvailability(hasTexture, hasLightmap));
+        addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(hasTexture, hasLightmap));
         IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
         IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
         IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
@@ -2776,7 +2779,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureManager.getCustomTextureIdMap(textureStage));
         IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, flipped, renderTargets, false, this);
         IrisImages.addRenderTargetImages(builder, flipped, renderTargets);
-        IrisSamplers.addLevelSamplers(customTextureSamplerInterceptor, this, whitePixel, new InputAvailability(true, true));
+        addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(true, true));
         IrisSamplers.addWorldDepthSamplers(customTextureSamplerInterceptor, renderTargets);
         IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
         IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
@@ -2836,7 +2839,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, flipped, renderTargets, false, this);
                 IrisImages.addRenderTargetImages(builder, flipped, renderTargets);
 
-                IrisSamplers.addLevelSamplers(customTextureSamplerInterceptor, this, whitePixel, new InputAvailability(true, true));
+                addLevelSamplers(customTextureSamplerInterceptor, InputAvailability.of(true, true));
 
                 IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, customTextureManager.getNoiseTexture());
 
