@@ -90,8 +90,7 @@ public final class ComputeProgram extends LinkedProgram {
 	}
 
 	public static void unbind() {
-		ProgramUniforms.clearActiveUniforms();
-		GLSMPrograms.glUseProgram(0);
+		Program.unbind();
 	}
 
 	/**

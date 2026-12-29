@@ -11,6 +11,7 @@ import it.unimi.dsi.fastutil.ints.IntSets;
 import net.coderbot.iris.gl.buffer.ShaderStorageBufferHolder;
 import net.coderbot.iris.gl.image.ImageLimits;
 import net.coderbot.iris.gl.sampler.SamplerLimits;
+import net.coderbot.iris.gl.state.MultiListenerNotifier;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.rendertarget.RenderTarget;
 import net.coderbot.iris.shaderpack.ComputeSource;
@@ -20,10 +21,12 @@ import net.coderbot.iris.shaderpack.ShaderProperties;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.include.IncludeGraph;
 import net.coderbot.iris.shaderpack.option.ShaderPackOptions;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
@@ -36,6 +39,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -55,8 +59,8 @@ class ComputeDispatchGLTest extends GLStateManagerIntegrationFixture {
         }
         """;
 
-    @Test
-    void dispatchesOnlyTheNamedPassIndirectlyAndWritesDefaultColorStorage(@TempDir Path shaders) throws IOException {
+    @BeforeAll
+    static void initialize() {
         assumeTrue(GL.getCapabilities().OpenGL44);
         installDefaultGlsmConfig();
         GLStateManager.bindDisplayContext(new Object(), context);
@@ -64,6 +68,54 @@ class ComputeDispatchGLTest extends GLStateManagerIntegrationFixture {
         RenderSystem.initializeGlslCapabilityForTesting(430);
         RenderSystem.initializeFormatFallbackSupportForTesting(true, true);
         RenderSystem.initializeImageLoadStoreSupportForTesting(true);
+    }
+
+    @Test
+    void unboundComputeStopsRebindingTexturesOnSamplerUpdates() {
+        var limits = mock(SamplerLimits.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        when(limits.getMaxTextureUnits()).thenReturn(GL11.glGetInteger(GL20.GL_MAX_TEXTURE_IMAGE_UNITS));
+        var target = RenderTarget.builder().setDimensions(1, 1).build();
+        var texture = new AtomicInteger(target.getMainTexture());
+        var changes = new MultiListenerNotifier();
+        try (var samplers = mockStatic(SamplerLimits.class)) {
+            samplers.when(SamplerLimits::get).thenReturn(limits);
+            try (var builder = ProgramBuilder.beginCompute("setup", """
+                #version 430
+                layout(local_size_x = 1) in;
+                layout(std430, binding = 0) buffer Result { vec4 pixel; };
+                uniform sampler2D sourceTexture;
+                void main() { pixel = texelFetch(sourceTexture, ivec2(0), 0); }
+                """, IntSets.EMPTY_SET)) {
+                builder.addDynamicSampler(texture::get, changes, "sourceTexture");
+                var program = builder.buildCompute();
+                try {
+                    program.use();
+                    int id = program.getProgramId();
+                    int unit = GL20.glGetUniformi(id, GL20.glGetUniformLocation(id, "sourceTexture"));
+                    GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + unit);
+                    assertEquals(target.getMainTexture(), GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
+                    texture.set(target.getAltTexture());
+                    changes.run();
+                    assertEquals(target.getAltTexture(), GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
+                    ComputeProgram.unbind();
+                    texture.set(target.getMainTexture());
+                    changes.run();
+                    assertEquals(target.getAltTexture(), GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
+                } finally {
+                    ComputeProgram.unbind();
+                    program.destroy();
+                }
+            }
+        } finally {
+            GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+            target.destroy();
+            RetainedPrograms.useConfiguration(null);
+        }
+        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+    }
+
+    @Test
+    void dispatchesOnlyTheNamedPassIndirectlyAndWritesDefaultColorStorage(@TempDir Path shaders) throws IOException {
         Files.writeString(shaders.resolve("final.csh"), COMPUTE);
         Files.write(shaders.resolve("groups.bin"), ByteBuffer.allocate(16).order(ByteOrder.nativeOrder())
             .putInt(0).putInt(2).putInt(1).putInt(1).array());
