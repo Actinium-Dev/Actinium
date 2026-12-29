@@ -375,7 +375,8 @@ public class CompositeRenderer {
                         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
 
                         for (int index : renderPass.mipmappedBuffers) {
-                            setupMipmapping(CompositeRenderer.this.renderTargets.get(index), renderPass.stageReadsFromAlt.contains(index));
+                            RenderTarget target = CompositeRenderer.this.renderTargets.get(index);
+                            if (target != null) setupMipmapping(target, renderPass.stageReadsFromAlt.contains(index));
                         }
                     }
 

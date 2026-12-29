@@ -10,6 +10,7 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import net.coderbot.iris.compat.dh.DHCompat;
 import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
 import net.coderbot.iris.gl.image.GlImage;
+import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.sampler.GlSampler;
 import net.coderbot.iris.gl.sampler.SamplerHolder;
 import net.coderbot.iris.gl.state.StateUpdateNotifiers;
@@ -70,16 +71,12 @@ public class IrisSamplers {
 
 			final String name = "colortex" + i;
 
-			if (i < PackRenderTargetDirectives.LEGACY_RENDER_TARGETS.size()) {
-				final String legacyName = PackRenderTargetDirectives.LEGACY_RENDER_TARGETS.get(i);
-
-				if (i == 0 && isFullscreenPass) {
-					samplers.addDefaultSampler(texture, name, legacyName);
-				} else {
-					samplers.addDynamicSampler(texture, name, legacyName);
-				}
-			} else {
-				samplers.addDynamicSampler(texture, name);
+			String[] names = i < PackRenderTargetDirectives.LEGACY_RENDER_TARGETS.size()
+				? new String[]{name, PackRenderTargetDirectives.LEGACY_RENDER_TARGETS.get(i)}
+				: new String[]{name};
+			boolean used = i == 0 ? samplers.addDefaultSampler(texture, names) : samplers.addDynamicSampler(texture, names);
+			if (used && !(samplers instanceof ProgramSamplers.CustomTextureSamplerInterceptor interceptor && interceptor.hasOverride(names))) {
+				renderTargets.getOrCreate(i);
 			}
 		}
 

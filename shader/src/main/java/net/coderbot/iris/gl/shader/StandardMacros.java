@@ -12,6 +12,7 @@ import net.coderbot.iris.debug.IrisDebugOptions;
 import net.coderbot.iris.parsing.BiomeCategories;
 import net.coderbot.iris.pipeline.HandRenderer;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
+import net.coderbot.iris.shaderpack.IrisLimits;
 import net.coderbot.iris.shaderpack.StringPair;
 import net.coderbot.iris.texture.format.TextureFormat;
 import net.coderbot.iris.texture.format.TextureFormatLoader;
@@ -127,6 +128,7 @@ public class StandardMacros {
 			define(standardDefines, "IRIS_VERSION", "11005");
 		}
 		addConnectedTextureDefine(standardDefines, defineIsIris, connectedTexturesEnabled.getAsBoolean());
+		define(standardDefines, "MAX_COLOR_BUFFERS", String.valueOf(IrisLimits.MAX_COLOR_BUFFERS));
 		define(standardDefines, "IRIS_TAG_SUPPORT", "2");
 		define(standardDefines, "IRIS_PARTICLE_PROPERTIES_SUPPORT");
 

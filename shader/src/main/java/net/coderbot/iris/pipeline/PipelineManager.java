@@ -18,6 +18,7 @@ import net.coderbot.iris.celeritas.CeleritasTerrainPipeline;
 import net.coderbot.iris.celeritas.IrisCeleritasShaderProvider;
 import net.coderbot.iris.debug.flight.GlFlightRecording;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
+import net.coderbot.iris.gl.sampler.SamplerLimits;
 import net.coderbot.iris.texture.pbr.PBRTextureManager;
 import net.coderbot.iris.uniforms.SystemTimeUniforms;
 import org.jetbrains.annotations.Nullable;
@@ -214,7 +215,7 @@ public class PipelineManager {
 
 	private void resetTextureState() {
 		// Release render target bindings before the pipeline deletes their textures.
-		for (int i = 0; i < 16; i++) {
+		for (int i = 0; i < SamplerLimits.get().getMaxTextureUnits(); i++) {
             GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + i);
 			GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
 		}

@@ -3,6 +3,7 @@ package net.coderbot.iris.rendertarget;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack.*;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack;
+import com.gtnewhorizons.angelica.glsm.DeferredTextureBinding;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import lombok.Getter;
@@ -48,6 +49,8 @@ public class RenderTarget {
 	}
 
 	private void createTextures(int width, int height) {
+		DeferredTextureBinding.consume();
+		int previousTexture = GLSMTextures.getBoundTextureForServerState();
 		try (MemoryStack stack = stackPush()) {
 			IntBuffer textures = stack.mallocInt(2);
 			GLSMTextures.glGenTextures(textures);
@@ -58,7 +61,7 @@ public class RenderTarget {
 				GLSMTextures.glDeleteTextures(textures);
 				throw failure;
 			} finally {
-				GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+				GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, previousTexture);
 			}
 			this.mainTexture = textures.get(0);
 			this.altTexture = textures.get(1);

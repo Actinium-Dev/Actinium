@@ -33,22 +33,9 @@ public class ClearPassCreator {
             final int buffer = entry.getIntKey();
             PackRenderTargetDirectives.RenderTargetSettings settings = entry.getValue();
 
-			if (fullClear || settings.shouldClear()) {
-				Vector4f defaultClearColor;
-
-				if (buffer == 0) {
-					// colortex0 is cleared to the fog color (with 1.0 alpha) by default.
-					defaultClearColor = null;
-				} else if (buffer == 1) {
-					// colortex1 is cleared to solid white (with 1.0 alpha) by default.
-					defaultClearColor = new Vector4f(1.0f, 1.0f, 1.0f, 1.0f);
-				} else {
-					// all other buffers are cleared to solid black (with 0.0 alpha) by default.
-					defaultClearColor = new Vector4f(0.0f, 0.0f, 0.0f, 0.0f);
-				}
-
-				RenderTarget target = renderTargets.get(buffer);
-				Vector4f clearColor = settings.getClearColor().orElse(defaultClearColor);
+			RenderTarget target = renderTargets.get(buffer);
+			if (target != null && (fullClear || settings.shouldClear())) {
+				Vector4f clearColor = settings.getClearColor(buffer);
                 clearByColor.computeIfAbsent(new Vector2i(target.getWidth(), target.getHeight()), size -> new Object2ObjectOpenHashMap<>()).computeIfAbsent(new ClearPassInformation(clearColor, target.getWidth(), target.getHeight()), color -> new IntArrayList()).add(buffer);
 			}
         }

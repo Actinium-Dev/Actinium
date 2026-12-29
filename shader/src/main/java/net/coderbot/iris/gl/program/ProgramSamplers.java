@@ -255,7 +255,7 @@ public class ProgramSamplers {
 			return existing;
 		}
 
-		private boolean hasOverride(String... names) {
+		public boolean hasOverride(String... names) {
 			for (String name : names) {
 				if (customTextureIds.containsKey(name) && !deactivatedOverrides.contains(name)) {
 					return true;
