@@ -2267,8 +2267,10 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         renderTargets.logAllocation(clearPassesFull.size(), clearPasses.size());
     }
 
-	private void prepareRenderTargets() {
-		GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+    private void prepareRenderTargets() {
+        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
+        prepareFrameInputs(imagesToClear, shadowRenderTargets,
+            packDirectives.getShadowDirectives().isShadowEnabled() != OptionalBoolean.FALSE, shadowComputes, customUniforms);
         final Framebuffer main = WorldViewBridge.framebuffer();
 
         final boolean changed = renderTargets.resizeIfNeeded(main, packDirectives);
@@ -2294,19 +2296,18 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         final Vector3d fogColor3 = GLStateManager.getFogColor();
         // Sildur's Vibrant Shaders needs opaque fog to avoid pink reflections.
         final Vector4f fogColor = new Vector4f((float) fogColor3.x, (float) fogColor3.y, (float) fogColor3.z, 1.0F);
-        // A shadow compute can read the previous frame, or setup's output after a resize.
-        boolean initialize = setup.length != 0 && renderTargets.isFullClearRequired();
-        if (shadowRenderTargets != null && !initialize) prepareShadowTargets();
         clearRenderTargets(renderTargets, clearPassesFull, clearPasses, fogColor,
             () -> runSetupPrograms(RealtimeSettings.NONE));
-        if (shadowRenderTargets != null && initialize) {
-            prepareShadowTargets();
-            MinecraftFramebufferHelper.restoreWorldFramebuffer(true);
-        }
     }
 
-    private void prepareShadowTargets() {
-        if (packDirectives.getShadowDirectives().isShadowEnabled() == OptionalBoolean.FALSE) {
+    static void prepareFrameInputs(GlImage[] imagesToClear, ShadowRenderTargets shadowRenderTargets, boolean shadowsEnabled,
+                                   ComputeProgram[] shadowComputes, CustomUniforms customUniforms) {
+        if (imagesToClear.length != 0) {
+            RenderSystem.imageMemoryBarrier(GL42.GL_TEXTURE_UPDATE_BARRIER_BIT);
+            for (GlImage image : imagesToClear) image.clear();
+        }
+        if (shadowRenderTargets == null) return;
+        if (!shadowsEnabled) {
             if (!shadowRenderTargets.isFullClearRequired()) return;
         } else {
             shadowRenderTargets.getDepthSourceFb().bind();
@@ -2318,8 +2319,8 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             for (ComputeProgram computeProgram : shadowComputes) {
                 if (computeProgram != null) {
                     computeProgram.use();
-                    this.customUniforms.push(computeProgram);
-                    computeProgram.dispatch(shadowMapResolution, shadowMapResolution);
+                    customUniforms.push(computeProgram);
+                    computeProgram.dispatch(shadowRenderTargets.getResolution(), shadowRenderTargets.getResolution());
                 }
             }
         }
@@ -2977,10 +2978,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
         renderTargets.onLevelRenderStart();
         prepareRenderTargets();
-
-        for (GlImage image : imagesToClear) {
-            image.clear();
-        }
 
         if (!isRenderingFullScreenPass) {
             ModelDrawInputs.invalidateCurrent();
