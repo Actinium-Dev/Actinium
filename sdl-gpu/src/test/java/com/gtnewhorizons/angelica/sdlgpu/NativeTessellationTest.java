@@ -8,6 +8,7 @@ import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL40;
@@ -49,6 +50,50 @@ class NativeTessellationTest extends MipSamplingFixture {
             assertEquals(GL11.GL_NO_ERROR, GLSMQueries.glGetError());
         } finally {
             GLSMDraws.glPatchParameteri(GL40.GL_PATCH_VERTICES, original);
+        }
+    }
+
+    @Test
+    void evaluationPreservesVertexImageStoresBeforeRasterization() {
+        colorTarget();
+        int program = backend.createProgram();
+        attach(program, GL20.GL_VERTEX_SHADER, """
+            #version 430 core
+            layout(location = 0) in vec2 position;
+            layout(binding = 0, r32i) uniform writeonly iimage2D marks;
+            void main() {
+                imageStore(marks, ivec2(gl_VertexID, 0), ivec4(int(position.x + 2.0)));
+                gl_Position = vec4(position, 0, 1);
+            }
+            """);
+        attach(program, GL40.GL_TESS_EVALUATION_SHADER, """
+            #version 430 core
+            layout(triangles, equal_spacing, ccw) in;
+            out vec4 evaluated;
+            void main() {
+                vec3 w = gl_TessCoord;
+                gl_Position = w.x * gl_in[0].gl_Position + w.y * gl_in[1].gl_Position + w.z * gl_in[2].gl_Position;
+                evaluated = vec4(1);
+            }
+            """);
+        attach(program, GL20.GL_FRAGMENT_SHADER, FRAGMENT);
+        use(program);
+        int image = backend.genTextures();
+        try {
+            backend.bindTexture(GL11.GL_TEXTURE_2D, image);
+            backend.texStorage2D(GL11.GL_TEXTURE_2D, 1, GL30.GL_R32I, 3, 1);
+            backend.bindImageTexture(0, image, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_R32I);
+            backend.drawArrays(GL40.GL_PATCHES, 0, 3);
+            backend.memoryBarrier(GL42.GL_TEXTURE_UPDATE_BARRIER_BIT);
+            var marks = BufferUtils.createIntBuffer(3);
+            backend.getTexImage(GL11.GL_TEXTURE_2D, 0, GL30.GL_RED_INTEGER, GL11.GL_INT, marks);
+            int[] values = new int[3];
+            marks.rewind().get(values);
+            assertArrayEquals(new int[]{1, 5, 1}, values);
+            assertPixels(1, 1, 1, 1, 1, 1, 1, 1);
+        } finally {
+            backend.bindImageTexture(0, 0, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_R32I);
+            backend.deleteTextures(image);
         }
     }
 

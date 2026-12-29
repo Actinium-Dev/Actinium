@@ -405,6 +405,29 @@ class SdlShaderTransformsTest {
     }
 
     @ParameterizedTest
+    @EnumSource(value = Patch.class, names = {"ATTRIBUTES", "CELERITAS_TERRAIN", "COMPOSITE", "DH_TERRAIN", "DH_GENERIC"})
+    void tessellatedVertexStoresRunWithTheOriginalPatchInputs(Patch patch) {
+        var stages = new EnumMap<PatchShaderType, String>(PatchShaderType.class);
+        stages.put(PatchShaderType.VERTEX, """
+            #version 460 core
+            layout(location = 0) in vec3 position;
+            layout(r32i) uniform writeonly iimage2D marks;
+            void main() {
+                imageStore(marks, ivec2(gl_VertexID, 0), ivec4(int(position.x)));
+                gl_Position = vec4(position, 1.0);
+            }
+            """);
+        stages.put(PatchShaderType.TESS_EVAL, """
+            #version 460 core
+            layout(triangles) in;
+            void main() { gl_Position = gl_in[0].gl_Position; }
+            """);
+        ShaderTransformer.extractRwImageStores(stages, patch, image -> true);
+        assertTrue(calls(stages.get(PatchShaderType.VERTEX)).contains("imageStore"));
+        assertNull(stages.get(PatchShaderType.COMPUTE));
+    }
+
+    @ParameterizedTest
     @EnumSource(value = PatchShaderType.class, names = {"VERTEX", "FRAGMENT"})
     void compositeImageWritesGetAnExecutableComputePrepass(PatchShaderType stage) {
         String input = stage == PatchShaderType.VERTEX ? "gl_VertexID" : "int(gl_FragCoord.x)";

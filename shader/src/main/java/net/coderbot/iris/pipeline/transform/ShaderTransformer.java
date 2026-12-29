@@ -458,19 +458,21 @@ public class ShaderTransformer {
 
     static void extractRwImageStores(EnumMap<PatchShaderType, String> result, Patch patchType, Predicate<String> imageAtomics) {
         if (result.containsKey(PatchShaderType.COMPUTE)) return;
+        // SDL executes the original vertex shader in compute before tessellation or geometry expansion.
+        String vertex = result.containsKey(PatchShaderType.GEOMETRY) || result.containsKey(PatchShaderType.TESS_EVAL)
+            ? null : result.get(PatchShaderType.VERTEX);
         if (patchType == Patch.ATTRIBUTES) {
-            extractVertexReplay(result, imageAtomics);
+            extractVertexReplay(result, vertex, imageAtomics);
             return;
         }
 
-        final String vsh = result.containsKey(PatchShaderType.GEOMETRY) ? null : result.get(PatchShaderType.VERTEX);
         final String fsh = result.get(PatchShaderType.FRAGMENT);
         final RwImageStoreExtractor.RwExtractMode vertexMode = switch (patchType) {
             case CELERITAS_TERRAIN -> RwImageStoreExtractor.RwExtractMode.CHUNK;
             case COMPOSITE -> RwImageStoreExtractor.RwExtractMode.COMPOSITE_VSH;
             default -> null;
         };
-        final RwImageStoreExtractor.Result vshResult = (vsh != null) ? RwImageStoreExtractor.tryExtract(vsh, PatchShaderType.VERTEX, patchType.name(), vertexMode) : null;
+        final RwImageStoreExtractor.Result vshResult = vertex != null ? RwImageStoreExtractor.tryExtract(vertex, PatchShaderType.VERTEX, patchType.name(), vertexMode) : null;
         final RwImageStoreExtractor.Result fshResult = (fsh != null) ? RwImageStoreExtractor.tryExtract(fsh, PatchShaderType.FRAGMENT, patchType.name()) : null;
 
         if (vshResult != null && fshResult != null) {
@@ -494,7 +496,7 @@ public class ShaderTransformer {
         return !extracted.atomicImages().stream().allMatch(imageAtomics);
     }
 
-    private static void extractVertexReplay(EnumMap<PatchShaderType, String> result, Predicate<String> imageAtomics) {
+    private static void extractVertexReplay(EnumMap<PatchShaderType, String> result, String vertex, Predicate<String> imageAtomics) {
         final String fsh = result.get(PatchShaderType.FRAGMENT);
         final RwImageStoreExtractor.Result fshResult = (fsh != null) ? RwImageStoreExtractor.tryExtract(fsh, PatchShaderType.FRAGMENT, Patch.ATTRIBUTES.name()) : null;
         if (fshResult != null) {
@@ -502,8 +504,7 @@ public class ShaderTransformer {
             Iris.logger.info("[RwImageStoreExtractor] Dropped fragment image writes from ATTRIBUTES (written={})", fshResult.writtenImages());
         }
 
-        final String vsh = result.containsKey(PatchShaderType.GEOMETRY) ? null : result.get(PatchShaderType.VERTEX);
-        final RwImageStoreExtractor.Result vshResult = (vsh != null) ? RwImageStoreExtractor.tryExtractVertexReplay(vsh) : null;
+        final RwImageStoreExtractor.Result vshResult = vertex != null ? RwImageStoreExtractor.tryExtractVertexReplay(vertex) : null;
         if (vshResult == null) return;
         result.put(PatchShaderType.VERTEX, vshResult.strippedSource());
         if (vshResult.computeSource() == null) {
