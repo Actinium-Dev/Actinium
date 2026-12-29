@@ -8,6 +8,7 @@ import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileCache.Output;
 import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileUtil;
 import com.gtnewhorizons.angelica.spirv.reflect.SpirvReflector;
 import com.gtnewhorizons.angelica.spirv.util.SpirvWords;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.PointerBuffer;
@@ -21,6 +22,7 @@ import org.lwjgl.util.spvc.SpvcReflectedResource;
 
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.regex.Pattern;
 
@@ -34,9 +36,9 @@ public final class DxbcCrossCompile {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
     private static final String BACKEND = "DXBC";
 
-    private static final CrossCompileCache CACHE = new CrossCompileCache("dxbc-v2", () -> CrossCompileUtil.spvcId() + '|' + D3DCompiler.LIBRARY_ID, DxbcCrossCompile::crossCompileUncached);
+    private static final CrossCompileCache CACHE = new CrossCompileCache("dxbc-v3", () -> CrossCompileUtil.spvcId() + '|' + D3DCompiler.LIBRARY_ID, DxbcCrossCompile::crossCompileUncached);
 
-    private static final CrossCompileCache DXIL = new CrossCompileCache("dxil-texture-v2", () ->
+    private static final CrossCompileCache DXIL = new CrossCompileCache("dxil-texture-v3", () ->
         CrossCompileUtil.spvcId() + '|' + DxilCompiler.LIBRARY_ID, DxbcCrossCompile::compileDxilUncached);
 
     private DxbcCrossCompile() {}
@@ -146,6 +148,7 @@ public final class DxbcCrossCompile {
                 }
                 final long resources = pResources.get(0);
 
+                if (glShaderType != GL43.GL_COMPUTE_SHADER) markReadOnlyGraphicsBuffers(compiler, resources, spirvWords, stack);
                 int commandSlot = groups == 0 ? 0 : bindGroupCount(compiler, resources, groups, stack);
                 addStageBindings(compiler, resources, layoutFor(glShaderType), stack);
 
@@ -163,6 +166,71 @@ public final class DxbcCrossCompile {
             } finally {
                 Spvc.spvc_context_destroy(ctx);
             }
+        }
+    }
+
+    /** SDL binds graphics SSBOs as SRVs. HLSL also requires SRV loads for implicit texture gradients. */
+    static void markReadOnlyGraphicsBuffers(long compiler, long resources, IntBuffer words, MemoryStack stack) {
+        var candidates = new BitSet();
+        SpirvReflector.forEachResource(resources, Spvc.SPVC_RESOURCE_TYPE_STORAGE_BUFFER, stack, (index, block) -> {
+            if (!SpirvReflector.isStorageBufferReadOnly(compiler, block.id(), stack)) candidates.set(block.id());
+        });
+        if (candidates.isEmpty()) return;
+
+        var reads = new BitSet();
+        var otherUses = new BitSet();
+        var chains = new IntArrayList();
+        int bound = words.get(SpirvWords.BOUND_WORD);
+        boolean inFunctions = false;
+        for (int i = SpirvWords.HEADER_WORDS; i < words.limit(); i = SpirvWords.next(words, i)) {
+            int op = SpirvWords.opcode(words, i);
+            int end = SpirvWords.next(words, i);
+            if (op == Spv.SpvOpVariable) {
+                if (end > i + 4) otherUses.set(words.get(i + 4));
+                continue;
+            }
+            if (op == Spv.SpvOpFunction) inFunctions = true;
+            if (!inFunctions) continue;
+            switch (op) {
+                case Spv.SpvOpAccessChain, Spv.SpvOpInBoundsAccessChain, Spv.SpvOpPtrAccessChain,
+                    Spv.SpvOpInBoundsPtrAccessChain, Spv.SpvOpCopyObject -> chains.add(i);
+                case Spv.SpvOpLoad, Spv.SpvOpArrayLength -> reads.set(words.get(i + 3));
+                case Spv.SpvOpCopyMemory, Spv.SpvOpCopyMemorySized -> {
+                    otherUses.set(words.get(i + 1));
+                    reads.set(words.get(i + 2));
+                }
+                case Spv.SpvOpStore -> {
+                    otherUses.set(words.get(i + 1));
+                    otherUses.set(words.get(i + 2));
+                }
+                case Spv.SpvOpCompositeInsert -> otherUses.set(words.get(i + 3));
+                case Spv.SpvOpFunction, Spv.SpvOpLine, Spv.SpvOpCompositeExtract, Spv.SpvOpVectorShuffle,
+                    Spv.SpvOpSwitch, Spv.SpvOpBranchConditional, Spv.SpvOpLoopMerge, Spv.SpvOpSelectionMerge -> { }
+                default -> {
+                    // Image operand masks and extended instruction numbers are literals, not pointer IDs.
+                    if (op >= Spv.SpvOpImageSampleImplicitLod && op <= Spv.SpvOpImageWrite
+                        || op >= Spv.SpvOpImageSparseSampleImplicitLod && op <= Spv.SpvOpImageSparseDrefGather
+                        || op == Spv.SpvOpImageSparseRead) continue;
+                    int first = op == Spv.SpvOpExtInst ? i + 5 : i + 1;
+                    for (int j = first; j < end; j++) {
+                        int id = words.get(j);
+                        if (id > 0 && id < bound) otherUses.set(id);
+                    }
+                }
+            }
+        }
+        // Propagate loads and potential writes back through aliases, including pointers used by a loop's OpPhi.
+        for (int j = chains.size() - 1; j >= 0; j--) {
+            int offset = chains.getInt(j);
+            int pointer = words.get(offset + 2);
+            int base = words.get(offset + 3);
+            if (reads.get(pointer)) reads.set(base);
+            if (otherUses.get(pointer)) otherUses.set(base);
+        }
+        candidates.and(reads);
+        candidates.andNot(otherUses);
+        for (int id = candidates.nextSetBit(0); id >= 0; id = candidates.nextSetBit(id + 1)) {
+            Spvc.spvc_compiler_set_decoration(compiler, id, Spv.SpvDecorationNonWritable, 0);
         }
     }
 
