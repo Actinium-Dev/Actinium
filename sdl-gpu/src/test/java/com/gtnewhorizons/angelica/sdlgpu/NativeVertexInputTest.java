@@ -15,6 +15,36 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class NativeVertexInputTest extends MipSamplingFixture {
     @Test
+    void retypedVertexInputsKeepFragmentCoordinatesAcrossUnusedOutputs() {
+        colorTarget();
+        var corners = BufferUtils.createShortBuffer(6).put(new short[]{-1, -1, 3, -1, -1, 3});
+        backend.bufferData(GL15.GL_ARRAY_BUFFER, corners.flip(), GL15.GL_STATIC_DRAW);
+        backend.vertexAttribPointer(0, 2, GL11.GL_SHORT, false, 2 * Short.BYTES, 0);
+        int program = backend.createProgram();
+        attach(program, GL20.GL_VERTEX_SHADER, """
+            #version 430 core
+            layout(location=0) in vec2 position;
+            layout(location=1) in vec4 unusedAttribute;
+            flat out vec2 scratch[2];
+            out vec2 payload;
+            void main() {
+                gl_Position = vec4(position, 0, 1);
+                scratch[0] = vec2(0.25, 0.75);
+                scratch[1] = scratch[0].yx;
+                payload = scratch[1];
+            }
+            """);
+        attach(program, GL20.GL_FRAGMENT_SHADER, """
+            #version 430 core
+            in vec2 payload;
+            layout(location=0) out vec4 color;
+            void main() { color = vec4(payload, gl_FragCoord.xy); }
+            """);
+        use(program);
+        assertSample(Stage.VERTEX, 0.75f, 0.25f, 0.5f, 0.5f);
+    }
+
+    @Test
     void bindingDivisorChangesSharedStateWhileAttribDivisorRebindsOnlyItsAttribute() {
         int first = backend.genVertexArrays();
         int second = backend.genVertexArrays();

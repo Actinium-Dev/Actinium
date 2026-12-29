@@ -902,6 +902,7 @@ public final class ShaderManager {
                 program, Integer.toHexString(v.inputMask), Integer.toHexString(prog.vertexInputMask));
             return null;
         }
+        if (device.supportsDxbc()) v.spirv = D3DVertexOutputs.link(v.spirv, refl, prog.fragment);
         v.sdlShader = createSDLShader(v.spirv, prog.advancedD3DTextures, SDL_GPU_SHADERSTAGE_VERTEX, prog.vertexResources.numSamplers(), prog.vertexResources.numUBOs(), prog.vertexResources.numStorageBuffers(), prog.vertexResources.numStorageTextures());
         if (v.sdlShader == 0) {
             memFree(v.spirv);
@@ -1681,6 +1682,9 @@ public final class ShaderManager {
             prog.infoLog = conflict.getMessage();
             LOG.error("Program {}: {}", program, prog.infoLog);
             return;
+        }
+        if (device.supportsDxbc()) {
+            prog.vertexSpirv = prog.vertex.spirv = D3DVertexOutputs.link(prog.vertexSpirv, vs.reflection, prog.fragment);
         }
         prog.vertexInputSetId = internVertexInputSet(prog.vertexInputMask, prog.vertexInputVecSize, prog.vertexInputBaseType);
 

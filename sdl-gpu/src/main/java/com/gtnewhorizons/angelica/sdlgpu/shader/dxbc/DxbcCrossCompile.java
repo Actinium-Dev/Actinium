@@ -33,9 +33,9 @@ public final class DxbcCrossCompile {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
     private static final String BACKEND = "DXBC";
 
-    private static final CrossCompileCache CACHE = new CrossCompileCache("dxbc", () -> CrossCompileUtil.spvcId() + '|' + D3DCompiler.LIBRARY_ID, DxbcCrossCompile::crossCompileUncached);
+    private static final CrossCompileCache CACHE = new CrossCompileCache("dxbc-v2", () -> CrossCompileUtil.spvcId() + '|' + D3DCompiler.LIBRARY_ID, DxbcCrossCompile::crossCompileUncached);
 
-    private static final CrossCompileCache DXIL = new CrossCompileCache("dxil-texture", () ->
+    private static final CrossCompileCache DXIL = new CrossCompileCache("dxil-texture-v2", () ->
         CrossCompileUtil.spvcId() + '|' + DxilCompiler.LIBRARY_ID, DxbcCrossCompile::compileDxilUncached);
 
     private DxbcCrossCompile() {}
@@ -114,11 +114,11 @@ public final class DxbcCrossCompile {
                     throw CrossCompileUtil.spvcError(ctx, BACKEND, "create_compiler(HLSL)");
                 }
                 final long compiler = pCompiler.get(0);
-                if (glShaderType == GL20.GL_FRAGMENT_SHADER) {
+                if (glShaderType == GL20.GL_VERTEX_SHADER || glShaderType == GL20.GL_FRAGMENT_SHADER) {
                     final PointerBuffer active = stack.mallocPointer(1);
                     if (Spvc.spvc_compiler_get_active_interface_variables(compiler, active) != Spvc.SPVC_SUCCESS
                         || Spvc.spvc_compiler_set_enabled_interface_variables(compiler, active.get(0)) != Spvc.SPVC_SUCCESS) {
-                        throw CrossCompileUtil.spvcError(ctx, BACKEND, "select active fragment interface");
+                        throw CrossCompileUtil.spvcError(ctx, BACKEND, "select active graphics interface");
                     }
                 }
                 if (lod != null) lod.nameHelpers(compiler);
