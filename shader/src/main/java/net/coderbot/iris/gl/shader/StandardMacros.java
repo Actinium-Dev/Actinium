@@ -130,7 +130,8 @@ public class StandardMacros {
 		define(standardDefines, "MC_SHADOW_QUALITY", "1.0");
 		define(standardDefines, "IS_ACTINIUM");
 		addIrisDefines(standardDefines, defineIsIris, translucencySorting.getAsBoolean());
-		addShaderCompatibilityDefines(standardDefines, defineIsIris, Iris.getIrisConfig().shouldAllowUnknownShaders());
+		addShaderCompatibilityDefines(standardDefines, defineIsIris,
+			Iris.getIrisConfig().shouldAllowUnknownShaders(), Loader.isModLoaded("monocle"));
 		addConnectedTextureDefine(standardDefines, defineIsIris, connectedTexturesEnabled.getAsBoolean());
 		define(standardDefines, "MAX_COLOR_BUFFERS", String.valueOf(IrisLimits.MAX_COLOR_BUFFERS));
 		define(standardDefines, "IRIS_TAG_SUPPORT", "2");
@@ -233,8 +234,11 @@ public class StandardMacros {
 		if (sorting) define(defines, "IRIS_HAS_TRANSLUCENCY_SORTING");
 	}
 
-	static void addShaderCompatibilityDefines(List<StringPair> defines, boolean defineIsIris, boolean allowUnknownShaders) {
-		if (defineIsIris && allowUnknownShaders) define(defines, "ALLOWS_UNKNOWN_SHADERS");
+	static void addShaderCompatibilityDefines(List<StringPair> defines, boolean defineIsIris,
+											 boolean allowUnknownShaders, boolean monocle) {
+		if (!defineIsIris) return;
+		if (allowUnknownShaders) define(defines, "ALLOWS_UNKNOWN_SHADERS");
+		if (monocle) define(defines, "IS_MONOCLE");
 	}
 
 	static void addConnectedTextureDefine(List<StringPair> defines, boolean defineIsIris, boolean connectedTextures) {

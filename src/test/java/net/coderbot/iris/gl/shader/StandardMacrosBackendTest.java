@@ -55,7 +55,7 @@ class StandardMacrosBackendTest {
 
     private static void assertUnknownShaderBranch(IrisConfig config, boolean iris, String expected) throws IOException {
         var defines = new ArrayList<StringPair>();
-        StandardMacros.addShaderCompatibilityDefines(defines, iris, config.shouldAllowUnknownShaders());
+        StandardMacros.addShaderCompatibilityDefines(defines, iris, config.shouldAllowUnknownShaders(), false);
         String branches = """
             #ifdef ALLOWS_UNKNOWN_SHADERS
             %1$scustom
@@ -64,6 +64,24 @@ class StandardMacrosBackendTest {
             #endif
             """;
         assertBranch(defines, branches, expected);
+    }
+
+    @Test
+    void monocleBranchRequiresBothTheModAndIrisCompatibility() throws IOException {
+        String branches = """
+            #ifdef IS_MONOCLE
+            %1$smonocle
+            #else
+            %1$sstandard
+            #endif
+            """;
+        for (boolean iris : new boolean[]{true, false}) {
+            var defines = new ArrayList<StringPair>();
+            StandardMacros.addShaderCompatibilityDefines(defines, iris, false, false);
+            assertBranch(defines, branches, "standard");
+            StandardMacros.addShaderCompatibilityDefines(defines, iris, false, true);
+            assertBranch(defines, branches, iris ? "monocle" : "standard");
+        }
     }
 
     @Test
