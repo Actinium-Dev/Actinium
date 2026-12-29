@@ -1,5 +1,8 @@
 package com.gtnewhorizons.angelica.sdlgpu;
 
+import com.gtnewhorizons.angelica.glsm.GLSMDraws;
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
@@ -32,6 +35,22 @@ class NativeTessellationTest extends MipSamplingFixture {
         layout(location=0) out vec4 color;
         void main() { color = evaluated; }
         """;
+
+    @Test
+    void invalidPatchSizePreservesPreviousDrawState() {
+        GLStateManager.markSplashComplete("NativeTessellationTest");
+        int original = backend.getInteger(GL40.GL_PATCH_VERTICES);
+        int limit = backend.getInteger(GL40.GL_MAX_PATCH_VERTICES);
+        try {
+            GLSMDraws.glPatchParameteri(GL40.GL_PATCH_VERTICES, limit);
+            GLSMDraws.glPatchParameteri(GL40.GL_PATCH_VERTICES, limit + 1);
+            assertEquals(GL11.GL_INVALID_VALUE, GLSMQueries.glGetError());
+            assertEquals(limit, backend.getInteger(GL40.GL_PATCH_VERTICES));
+            assertEquals(GL11.GL_NO_ERROR, GLSMQueries.glGetError());
+        } finally {
+            GLSMDraws.glPatchParameteri(GL40.GL_PATCH_VERTICES, original);
+        }
+    }
 
     @Test
     void evaluationAloneInterpolatesThreeInputsAtDefaultLevels() {

@@ -92,10 +92,10 @@ public final class GLSMDraws {
             return;
         }
         final GLContextState glCtx = ctx();
-        if (glCtx.maxPatchVertices < 0 && RENDER_BACKEND.isOpenGL()) {
+        if (glCtx.maxPatchVertices < 0) {
             glCtx.maxPatchVertices = RENDER_BACKEND.getInteger(GL40.GL_MAX_PATCH_VERTICES);
         }
-        if (value < 1 || (glCtx.maxPatchVertices >= 0 && value > glCtx.maxPatchVertices)) {
+        if (value < 1 || value > glCtx.maxPatchVertices) {
             recordError(GL11.GL_INVALID_VALUE);
             return;
         }
