@@ -36,6 +36,12 @@ public class IrisCeleritasShaderProvider implements ShaderProvider {
                 : this.renderPassConfiguration.defaultSolidMaterial().pass.atlasAnisotropy();
     }
 
+    /** Matches the duration used by the active terrain program when updating section fades. */
+    public int getChunkFadeInDurationMs() {
+        return this.renderPassConfiguration == null ? 0
+                : this.renderPassConfiguration.defaultSolidMaterial().pass.chunkFadeInDurationMs();
+    }
+
     @Override
     public boolean isShadersEnabled() {
         return Iris.getCurrentPack().isPresent();

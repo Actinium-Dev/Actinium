@@ -86,7 +86,7 @@ public final class CommonUniforms {
             HardcodedCustomUniforms.addHardcodedCustomUniforms(uniforms, updateNotifier);
         }
 
-        addTextureFilteringUniforms(uniforms);
+        addTerrainUniforms(uniforms);
         CommonUniforms.generalCommonUniforms(uniforms, updateNotifier, directives);
     }
 
@@ -185,8 +185,13 @@ public final class CommonUniforms {
 			.uniform1i(PER_FRAME, "dhRenderDistance", DHCompat::getRenderDistance);
 	}
 
-    // Iris exposes the global terrain quality policy to every program, including fullscreen passes.
-    static void addTextureFilteringUniforms(UniformHolder uniforms) {
+    static void addTerrainUniforms(UniformHolder uniforms) {
+        uniforms.uniform1f(PER_FRAME, "chunkFadeTimeInv", () -> {
+            int duration = ShaderProviderHolder.getProvider() instanceof IrisCeleritasShaderProvider provider
+                    ? provider.getChunkFadeInDurationMs() : 0;
+            // Iris reports positive infinity when a zero duration disables the fade.
+            return 1.0f / duration;
+        });
         uniforms.uniform1i(PER_FRAME, "anisotropicFiltering", CommonUniforms::getAnisotropicFiltering);
         // Active shader packs use native terrain sampling without the built-in RGSS variant.
         uniforms.uniform1i(PER_FRAME, "textureFilteringMode", () -> getAnisotropicFiltering() > 0 ? 2 : 0);
