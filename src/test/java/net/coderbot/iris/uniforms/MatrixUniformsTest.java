@@ -2,13 +2,21 @@ package net.coderbot.iris.uniforms;
 
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.gtnewhorizons.angelica.rendering.RenderingState;
+import kroppeb.stareval.function.FunctionReturn;
+import net.coderbot.iris.shaderpack.PackDirectives;
+import net.coderbot.iris.uniforms.custom.CustomUniformFixedInputUniformsHolder;
+import net.coderbot.iris.uniforms.custom.cached.CachedUniform;
 import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockMakers;
 
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.withSettings;
 
 class MatrixUniformsTest {
     @Test
@@ -34,6 +42,44 @@ class MatrixUniformsTest {
             RenderingState.INSTANCE.setModelViewMatrix(savedRaw);
             Camera.INSTANCE.getCoordinates().update(new Matrix4f(), 0, 0, 0, 0);
         }
+    }
+
+    @Test
+    void interleavedWorldsAndReloadsHaveIndependentProjectionHistory() {
+        var state = CapturedRenderingState.INSTANCE;
+        var saved = new Matrix4f(state.getGbufferProjection());
+        SystemTimeUniforms.COUNTER.reset();
+        try {
+            var overworld = previousProjection();
+            var nether = previousProjection();
+            var wide = new Matrix4f().perspective(1.5f, 1.5f, 0.05f, 512);
+            var narrow = new Matrix4f().perspective(1.1f, 1.5f, 0.05f, 128);
+            state.setGbufferProjection(wide);
+            assertEquals(new Matrix4f(), read(overworld));
+            SystemTimeUniforms.COUNTER.beginFrame();
+            state.setGbufferProjection(narrow);
+            assertEquals(new Matrix4f(), read(nether));
+            SystemTimeUniforms.COUNTER.beginFrame();
+            assertEquals(wide, read(overworld));
+            assertEquals(narrow, read(nether));
+            assertEquals(new Matrix4f(), read(previousProjection()));
+        } finally {
+            state.setGbufferProjection(saved);
+            SystemTimeUniforms.COUNTER.reset();
+        }
+    }
+
+    private static CachedUniform previousProjection() {
+        var inputs = new CustomUniformFixedInputUniformsHolder.Builder();
+        MatrixUniforms.addMatrixUniforms(inputs, mock(PackDirectives.class, withSettings().mockMaker(MockMakers.SUBCLASS)));
+        return inputs.build().getUniform("gbufferPreviousProjection");
+    }
+
+    private static Matrix4fc read(CachedUniform input) {
+        input.update();
+        var result = new FunctionReturn();
+        input.writeTo(result);
+        return (Matrix4fc) result.objectReturn;
     }
 
     @Test
