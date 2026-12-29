@@ -20,6 +20,7 @@ import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.ShaderTransformPostProcessor;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.glsm.shader.ConstantInts;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import com.gtnewhorizons.angelica.glsm.texture.ProxyTexture;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
@@ -153,6 +154,7 @@ import static org.lwjgl.sdl.SDLGPU.SDL_CancelGPUCommandBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_EndGPUCopyPass;
 import static org.lwjgl.sdl.SDLGPU.SDL_CopyGPUBufferToBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_CopyGPUTextureToTexture;
+import static org.lwjgl.sdl.SDLGPU.SDL_DrawGPUIndexedPrimitives;
 import static org.lwjgl.sdl.SDLGPU.SDL_DrawGPUIndexedPrimitivesIndirect;
 import static org.lwjgl.sdl.SDLGPU.SDL_DrawGPUPrimitives;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COLORCOMPONENT_A;
@@ -165,6 +167,7 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FILLMODE_FILL;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FILLMODE_LINE;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FRONTFACE_CLOCKWISE;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_INDEXELEMENTSIZE_32BIT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERSTAGE_FRAGMENT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERSTAGE_VERTEX;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_INVALID;
@@ -761,7 +764,9 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override public boolean supportsGraphicsStageStorageWrites() { return false; }
     @Override public boolean supportsSeparateVertexFormat() { return true; }
     @Override public boolean supportsIntegerTextureSampling() { return false; }
-    @Override public boolean supportsTessellationShaders() { return false; }
+    @Override public boolean supportsTessellationShaders() {
+        return device.supportsSpirv() || device.supportsDxil() || device.supportsDxbc();
+    }
 
     // A glslang extension is usable only when SDL can also execute the resulting SPIR-V.
     private static final List<String> VULKAN_PACK_MACROS = List.of(
@@ -770,7 +775,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         "MC_GL_ARB_uniform_buffer_object", "MC_GL_ARB_shader_bit_encoding", "MC_GL_ARB_shader_texture_lod",
         "MC_GL_ARB_shading_language_420pack", "MC_GL_ARB_shading_language_packing", "MC_GL_ARB_derivative_control",
         "MC_GL_ARB_texture_gather", "MC_GL_ARB_texture_query_lod", "MC_GL_ARB_shader_image_size",
-        "MC_GL_ARB_conservative_depth", "MC_GL_EXT_shader_integer_mix",
+        "MC_GL_ARB_conservative_depth", "MC_GL_ARB_tessellation_shader", "MC_GL_EXT_shader_integer_mix",
         "MC_GL_EXT_shader_explicit_arithmetic_types_int32", "MC_GL_EXT_shader_explicit_arithmetic_types_float32");
 
     @Override
@@ -1692,14 +1697,15 @@ public class SDLGPURenderBackend extends RenderBackend {
                               int instances, int baseVertex, int baseInstance, int drawId) {
         if (count <= 0 || instances <= 0 || !frameManager.isFrameActive()) return;
         var geometry = st.boundProgramObj.geometry;
-        if (GeometryPrimitives.topology(mode) != geometry.plan().inputTopology()) {
+        boolean patches = geometry.tessellation() != null;
+        if (patches != (mode == GL40.GL_PATCHES) || !patches && GeometryPrimitives.topology(mode) != geometry.plan().inputTopology()) {
             LOG.error("Program {} expects geometry input {}, draw mode was 0x{}", st.boundProgram,
-                geometry.plan().inputTopology(), Integer.toHexString(mode));
+                patches ? "patches" : geometry.plan().inputTopology(), Integer.toHexString(mode));
             return;
         }
         GeometryPrimitives.Batch batch;
         if (type == 0) {
-            batch = GeometryPrimitives.arrays(mode, first, count);
+            batch = GeometryPrimitives.arrays(mode, first, count, st.patchVertices);
         } else {
             if (st.currentVao.elementBuffer == 0) {
                 LOG.error("Indexed geometry draw has no element buffer");
@@ -1717,16 +1723,16 @@ public class SDLGPURenderBackend extends RenderBackend {
                     default -> throw new IllegalArgumentException("Invalid index type " + type);
                 } : st.primitiveRestartSentinel;
                 batch = GeometryPrimitives.indexed(mode, data, type, count, baseVertex,
-                    fixed || st.primitiveRestartEnabled, sentinel);
+                    fixed || st.primitiveRestartEnabled, sentinel, st.patchVertices);
             } finally {
                 MemoryUtilities.memFree(data);
             }
         }
         geometryDispatcher.dispatch(st, geometry, batch, instances, baseInstance, baseVertex, drawId,
-            slots -> drawGeometryOutput(st, geometry, slots));
+            (slots, elements) -> drawGeometryOutput(st, geometry, slots, elements));
     }
 
-    private void drawGeometryOutput(ContextState st, GeometryProgram geometry, int slots) {
+    private void drawGeometryOutput(ContextState st, GeometryProgram geometry, int slots, long elements) {
         int owner = st.boundProgram;
         var ownerObject = st.boundProgramObj;
         int raster = geometry.rasterProgram();
@@ -1745,7 +1751,13 @@ public class SDLGPURenderBackend extends RenderBackend {
             pipelineApplier.ensureDrawRenderPass(st);
             if (!frameManager.isRenderPassActive() || !pipelineApplier.applyPipelineAndState(st))
                 throw new IllegalStateException("Could not bind raster stage for geometry program " + owner);
-            SDL_DrawGPUPrimitives(frameManager.getRenderPass(), slots, 1, 0, 0);
+            long pass = frameManager.getRenderPass();
+            if (elements == 0) {
+                SDL_DrawGPUPrimitives(pass, slots, 1, 0, 0);
+            } else {
+                drawDispatch.bindIndexBufferIfChanged(st, pass, elements, SDL_GPU_INDEXELEMENTSIZE_32BIT, 0);
+                SDL_DrawGPUIndexedPrimitives(pass, slots, 1, 0, 0, 0);
+            }
         } finally {
             st.boundProgram = owner;
             st.boundProgramObj = ownerObject;
@@ -5587,6 +5599,9 @@ public class SDLGPURenderBackend extends RenderBackend {
             case GL43.GL_MAX_VERTEX_ATTRIB_RELATIVE_OFFSET -> 2047;
             case GL44.GL_MAX_VERTEX_ATTRIB_STRIDE -> 2048;
             case GL20.GL_MAX_DRAW_BUFFERS -> ContextState.MAX_COLOR_ATTACHMENTS;
+            case GL40.GL_PATCH_VERTICES -> cs.patchVertices;
+            case GL40.GL_MAX_PATCH_VERTICES -> ConstantInts.MAX_PATCH_VERTICES;
+            case GL40.GL_MAX_TESS_GEN_LEVEL -> 64;
             case GL41.GL_MAX_VIEWPORTS -> 1;
             case GL32.GL_MAX_SAMPLE_MASK_WORDS -> 1;
             case GL30.GL_MAX_COLOR_ATTACHMENTS -> 8;
@@ -5729,7 +5744,9 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void getFloat(int pname, FloatBuffer params) {
         if (params == null || params.remaining() == 0) return;
-        if (pname == GL12.GL_ALIASED_LINE_WIDTH_RANGE || pname == GL11.GL_LINE_WIDTH_RANGE || pname == GL12.GL_ALIASED_POINT_SIZE_RANGE || pname == GL11.GL_POINT_SIZE_RANGE) {
+        if (pname == GL40.GL_PATCH_DEFAULT_INNER_LEVEL || pname == GL40.GL_PATCH_DEFAULT_OUTER_LEVEL) {
+            params.duplicate().put(patchLevels(pname));
+        } else if (pname == GL12.GL_ALIASED_LINE_WIDTH_RANGE || pname == GL11.GL_LINE_WIDTH_RANGE || pname == GL12.GL_ALIASED_POINT_SIZE_RANGE || pname == GL11.GL_POINT_SIZE_RANGE) {
             if (params.remaining() >= 2) {
                 params.put(params.position(), 1.0f);
                 params.put(params.position() + 1, 1.0f);
@@ -5809,12 +5826,22 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void patchParameteri(int pname, int value) {
-        throw new UnsupportedOperationException("SDL GPU does not support tessellation patches");
+        if (pname != GL40.GL_PATCH_VERTICES || value < 1 || value > ConstantInts.MAX_PATCH_VERTICES)
+            throw new IllegalArgumentException("Invalid patch parameter " + pname + " = " + value);
+        s().patchVertices = value;
     }
 
     @Override
     public void patchParameterfv(int pname, FloatBuffer values) {
-        throw new UnsupportedOperationException("SDL GPU does not support tessellation patch levels");
+        values.duplicate().get(patchLevels(pname));
+    }
+
+    private static float[] patchLevels(int pname) {
+        return switch (pname) {
+            case GL40.GL_PATCH_DEFAULT_OUTER_LEVEL -> s().patchOuter;
+            case GL40.GL_PATCH_DEFAULT_INNER_LEVEL -> s().patchInner;
+            default -> throw new IllegalArgumentException("Invalid patch level parameter " + pname);
+        };
     }
 
     @Override

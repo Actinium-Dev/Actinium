@@ -28,6 +28,7 @@ import com.gtnewhorizons.angelica.sdlgpu.shader.dxbc.DxbcCrossCompile;
 import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryProgram;
 import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryShaderCompiler;
 import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryVertexCompiler;
+import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.TessellationShaderCompiler;
 import com.gtnewhorizons.angelica.sdlgpu.shader.msl.MslCrossCompile;
 import com.gtnewhorizons.angelica.spirv.link.BindingAssignment;
 import com.gtnewhorizons.angelica.spirv.link.BindingPolicy;
@@ -1657,14 +1658,11 @@ public final class ShaderManager {
             linkComputeProgram(program, prog, cs);
             return;
         }
-        for (ShaderType stage : stages.keySet()) {
-            if (stage == ShaderType.TESSELATION_CONTROL || stage == ShaderType.TESSELATION_EVAL) {
-                LOG.warn("Program {} ignores unsupported SDL GPU shader stage {}", program, stage);
-            }
-        }
         final ShaderObject vs = stages.get(ShaderType.VERTEX);
         final ShaderObject fs = stages.get(ShaderType.FRAGMENT);
         final ShaderObject gs = stages.get(ShaderType.GEOMETRY);
+        final ShaderObject control = stages.get(ShaderType.TESSELATION_CONTROL);
+        final ShaderObject evaluation = stages.get(ShaderType.TESSELATION_EVAL);
 
         final boolean vertexBad = vs == null || vs.compiledSource == null;
         final boolean fragmentBad = fs == null || fs.compiledSource == null;
@@ -1673,14 +1671,17 @@ public final class ShaderManager {
             return;
         }
 
-        if (gs != null && gs.compiledSource == null) {
-            prog.infoLog = "Geometry shader not compiled: " + gs.infoLog;
+        if (control != null && evaluation == null) {
+            prog.infoLog = "Tessellation control requires an evaluation shader";
             return;
         }
 
         final Map<String, int[]> defaults = new LinkedHashMap<>();
-        for (ShaderObject stage : new ShaderObject[]{vs, gs, fs}) {
-            if (stage == null) continue;
+        for (ShaderObject stage : stages.values()) {
+            if (stage.compiledSource == null) {
+                prog.infoLog = stageLinkError(stage.stage.name(), stage);
+                return;
+            }
             final String conflict = UniformDefaults.mergeOrConflict(defaults, stage.compiledSource.uniformDefaults());
             if (conflict != null) {
                 prog.infoLog = conflict;
@@ -1690,8 +1691,8 @@ public final class ShaderManager {
         }
 
         prog.uniformDefaults = defaults;
-        if (gs != null) {
-            linkGeometryProgram(program, prog, vs, gs, fs);
+        if (gs != null || evaluation != null) {
+            linkGeometryProgram(program, prog, vs, control, evaluation, gs, fs);
             return;
         }
         try {
@@ -1781,22 +1782,40 @@ public final class ShaderManager {
         prog.infoLog = "";
     }
 
-    private void linkGeometryProgram(int program, ProgramObject prog, ShaderObject vs, ShaderObject gs, ShaderObject fs) {
+    private void linkGeometryProgram(int program, ProgramObject prog, ShaderObject vs, ShaderObject control,
+                                     ShaderObject evaluation, ShaderObject gs, ShaderObject fs) {
         try {
             prog.vertex.spirv = copyBuffer(vs.spirv);
             ProgramLinker.applyAttribLocationsAndInputMask(prog, vs.reflection);
             memFree(prog.vertex.spirv);
             prog.vertex.spirv = null;
             prog.vertex.applyReflection(vs.reflection);
-            prog.geometryStage.applyReflection(SpirvReflector.reflectStage(gs.spirv, ShaderType.GEOMETRY, DEFAULT_UBO_BINDING));
+            for (ShaderObject stage : new ShaderObject[]{control, evaluation, gs}) {
+                if (stage == null) continue;
+                prog.stages[stage.stage.ordinal()].applyReflection(
+                    SpirvReflector.reflectStage(stage.spirv, stage.stage, DEFAULT_UBO_BINDING));
+                prog.boolUniforms.addAll(stage.compiledSource.boolUniforms());
+            }
             prog.vertexInputSetId = internVertexInputSet(prog.vertexInputMask, prog.vertexInputVecSize, prog.vertexInputBaseType);
             String vertexSource = vs.compiledOriginalSource;
-            String geometrySource = gs.compiledOriginalSource;
+            String geometrySource = gs == null ? null : gs.compiledOriginalSource;
             String fragmentSource = preprocessed(fs.compiledOriginalSource, fs.stage.id);
             var bindings = geometryBindings(gs, fs);
             int[] vertexSlots = freeStorageBindings(new IntOpenHashSet(vs.graphicsBindingMap.roSsboGlSlots()), 3, "Vertex compute");
             var vertexBindings = new GeometryVertexCompiler.Bindings(0, vertexSlots[0], 0, vertexSlots[1], 0, vertexSlots[2]);
-            prog.geometry = new GeometryProgram(this, prog, vertexSource, geometrySource, fragmentSource, bindings, vertexBindings);
+            TessellationShaderCompiler.Bindings patchBindings = null;
+            TessellationShaderCompiler.Plan tessellation = null;
+            if (evaluation != null) {
+                var used = new IntOpenHashSet();
+                if (control != null) collectStorageBindings(control, used);
+                collectStorageBindings(evaluation, used);
+                int[] slots = freeStorageBindings(used, 4, "Tessellation compute");
+                patchBindings = new TessellationShaderCompiler.Bindings(slots[0], slots[1], slots[2], slots[3]);
+                tessellation = TessellationShaderCompiler.compile(vertexSource, control == null ? null : control.compiledOriginalSource,
+                    evaluation.compiledOriginalSource, geometrySource, fragmentSource, patchBindings, bindings);
+            }
+            prog.geometry = new GeometryProgram(this, prog, vertexSource, geometrySource, fragmentSource, bindings,
+                vertexBindings, tessellation, patchBindings);
             prog.vertexSource = vertexSource;
             prog.vertexReflection = vs.reflection;
             prog.fragmentSource = fragmentSource;
@@ -1804,16 +1823,21 @@ public final class ShaderManager {
             prog.fragment.applyReflection(raster.fragment.reflection);
             prog.maxFragOutputLocation = raster.maxFragOutputLocation;
             prog.boolUniforms.addAll(vs.compiledSource.boolUniforms());
-            prog.boolUniforms.addAll(gs.compiledSource.boolUniforms());
             prog.boolUniforms.addAll(fs.compiledSource.boolUniforms());
             mergeGeometryUniforms(prog, getProgram(prog.geometry.vertexComputeProgram()), false);
-            mergeGeometryUniforms(prog, getProgram(prog.geometry.computeProgram()), true);
+            if (control != null) mergeGeometryUniforms(prog, getProgram(prog.geometry.controlProgram()), false);
+            if (evaluation != null) mergeGeometryUniforms(prog, getProgram(prog.geometry.evaluationProgram()), false);
+            if (gs != null) mergeGeometryUniforms(prog, getProgram(prog.geometry.computeProgram()), true);
             mergeGeometryUniforms(prog, getProgram(prog.geometry.rasterProgram()), false);
             prog.buildUniformSlotArrays();
             prog.geometry.linkUniforms();
             if (!prog.allImageNames.isEmpty() || !prog.allSamplerNames.isEmpty()) {
-                prog.geometry.linkOpaqueUniforms(preprocessed(vertexSource, vs.stage.id),
-                    preprocessed(geometrySource, gs.stage.id), fragmentSource);
+                var sources = new ObjectArrayList<String>();
+                for (ShaderObject stage : new ShaderObject[]{vs, control, evaluation, gs}) {
+                    if (stage != null) sources.add(preprocessed(stage.compiledOriginalSource, stage.stage.id));
+                }
+                sources.add(fragmentSource);
+                prog.geometry.linkOpaqueUniforms(sources.toArray(String[]::new));
             }
             prog.linked = true;
             prog.infoLog = "";
@@ -1823,14 +1847,18 @@ public final class ShaderManager {
         }
     }
 
-    private static GeometryShaderCompiler.Bindings geometryBindings(ShaderObject gs, ShaderObject fs) {
-        var used = new IntOpenHashSet();
-        boolean reflected = SpirvReflector.withSpvc(gs.spirv, false, (compiler, resources, stack) -> {
+    private static void collectStorageBindings(ShaderObject stage, IntOpenHashSet used) {
+        boolean reflected = SpirvReflector.withSpvc(stage.spirv, false, (compiler, resources, stack) -> {
             SpirvReflector.forEachResource(resources, Spvc.SPVC_RESOURCE_TYPE_STORAGE_BUFFER, stack, (i, resource) ->
                 used.add(Spvc.spvc_compiler_get_decoration(compiler, resource.id(), Spv.SpvDecorationBinding)));
             return true;
         });
-        if (!reflected) throw new IllegalArgumentException("Geometry SSBO reflection failed");
+        if (!reflected) throw new IllegalArgumentException("SSBO reflection failed for " + stage.stage);
+    }
+
+    private static GeometryShaderCompiler.Bindings geometryBindings(ShaderObject gs, ShaderObject fs) {
+        var used = new IntOpenHashSet();
+        if (gs != null) collectStorageBindings(gs, used);
         int[] free = freeStorageBindings(used, 3, "Geometry compute");
         int[] raster = freeStorageBindings(new IntOpenHashSet(fs.graphicsBindingMap.roSsboGlSlots()), 1, "Geometry raster");
         return new GeometryShaderCompiler.Bindings(0, free[0], 0, free[1], 0, free[2], 0, raster[0]);

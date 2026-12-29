@@ -147,7 +147,7 @@ class NativeGeometryDispatchTest {
             int index = offset == 512 ? 0 : writeWord - 4;
             uniforms.putUniform(state, location, new float[]{Float.intBitsToFloat(index)});
             dispatcher.dispatch(state, owner.geometry, new Batch(new int[]{0}, new int[]{0}),
-                1, 0, 0, 0, count -> fail("Discarded draw reached raster"));
+                1, 0, 0, 0, (count, elements) -> fail("Discarded draw reached raster"));
             initial[writeWord] = 18;
             assertArrayEquals(initial, read(buffer, initial.length));
             assertArrayEquals(new int[]{initial[4 + index], 124, (int) state.ssboRangeSize[5] / 8}, read(result, 3));
@@ -190,7 +190,7 @@ class NativeGeometryDispatchTest {
         state.boundSsboByIndex[7] = result;
         state.rasterizerDiscard = true;
         dispatcher.dispatch(state, state.boundProgramObj.geometry, new Batch(new int[]{0}, new int[]{0}),
-            1, 0, 0, 0, count -> fail("Discarded draw reached raster"));
+            1, 0, 0, 0, (count, elements) -> fail("Discarded draw reached raster"));
         assertArrayEquals(new int[]{12, 28, 204}, read(result, 3));
         initial[128] = 16;
         initial[192] = 28;
@@ -227,7 +227,7 @@ class NativeGeometryDispatchTest {
         state.rasterizerDiscard = true;
         for (int result : new int[]{8, 18}) {
             dispatcher.dispatch(state, state.boundProgramObj.geometry, new Batch(new int[]{0}, new int[]{0}),
-                1, 0, 0, 0, count -> fail("Discarded draw reached raster"));
+                1, 0, 0, 0, (count, elements) -> fail("Discarded draw reached raster"));
             int[] values = new int[3];
             shadow.asIntBuffer().get(values);
             assertArrayEquals(new int[]{100, result, 101}, values);
@@ -271,7 +271,7 @@ class NativeGeometryDispatchTest {
         assertTrue(bias >= 0);
         for (int delta : new int[]{1, 3}) {
             uniforms.putUniform(state, bias, new float[]{Float.intBitsToFloat(delta)});
-            dispatcher.dispatch(state, owner.geometry, batch, 2, 5, -1, 7, slots -> {
+            dispatcher.dispatch(state, owner.geometry, batch, 2, 5, -1, 7, (slots, elements) -> {
                 assertSame(owner, state.boundProgramObj);
                 assertEquals(6, slots);
             });
@@ -328,7 +328,7 @@ class NativeGeometryDispatchTest {
             state.bindTexture(unit, GL11.GL_TEXTURE_2D, texture);
             state.bindTexture(unit, GL30.GL_TEXTURE_2D_ARRAY, resources.genTexture());
             dispatcher.dispatch(state, owner.geometry, new Batch(new int[]{0}, new int[]{0}),
-                1, 0, 0, 0, slots -> fail("Discarded draw reached raster"));
+                1, 0, 0, 0, (slots, elements) -> fail("Discarded draw reached raster"));
         }
         assertArrayEquals(new int[]{27}, read(result, 1));
     }
@@ -359,7 +359,7 @@ class NativeGeometryDispatchTest {
         for (int i = 0; i < 2; i++) {
             state.firstProvoking = i == 1;
             int offset = i * Integer.BYTES;
-            dispatcher.dispatch(state, geometry, new Batch(new int[]{1}, new int[]{0}), 1, 0, 0, 0, count -> {
+            dispatcher.dispatch(state, geometry, new Batch(new int[]{1}, new int[]{0}), 1, 0, 0, 0, (count, elements) -> {
                 assertEquals(3, count);
                 long src = resources.getBufferHandle(state.boundSsboByIndex[slot]);
                 try (var stack = MemoryStack.stackPush()) {
@@ -394,9 +394,9 @@ class NativeGeometryDispatchTest {
         state.rasterizerDiscard = true;
         int count = InvocationDispatch.MAX_GROUPS_PER_DISPATCH + 1;
         dispatcher.dispatch(state, state.boundProgramObj.geometry,
-            new Batch(new int[]{0}, new int[count]), 1, 0, 0, 0, slots -> fail("Discarded draw reached raster"));
+            new Batch(new int[]{0}, new int[count]), 1, 0, 0, 0, (slots, elements) -> fail("Discarded draw reached raster"));
         dispatcher.dispatch(state, state.boundProgramObj.geometry,
-            new Batch(new int[]{0}, new int[]{0}), count, 0, 0, 0, slots -> fail("Discarded draw reached raster"));
+            new Batch(new int[]{0}, new int[]{0}), count, 0, 0, 0, (slots, elements) -> fail("Discarded draw reached raster"));
         assertArrayEquals(new int[]{1, 1}, read(result, 2));
     }
 

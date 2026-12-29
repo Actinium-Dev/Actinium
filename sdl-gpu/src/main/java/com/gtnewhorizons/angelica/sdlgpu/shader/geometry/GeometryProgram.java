@@ -23,7 +23,7 @@ import java.util.Map;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERSTAGE_FRAGMENT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERSTAGE_VERTEX;
 
-/** Owns the two compute executables and the raster executable of a linked geometry program. */
+/** Owns the compute stages and raster executable of a linked patch or geometry program. */
 public final class GeometryProgram implements AutoCloseable {
     private final ShaderManager shaders;
     private final ProgramObject owner;
@@ -31,7 +31,11 @@ public final class GeometryProgram implements AutoCloseable {
     private final GeometryShaderCompiler.Plan plan;
     private final GeometryShaderCompiler.Bindings bindings;
     private final GeometryVertexCompiler.Bindings vertexBindings;
+    private final TessellationShaderCompiler.Bindings patchBindings;
+    private final TessellationShaderCompiler.Plan tessellation;
     private final int vertexComputeProgram;
+    private final int controlProgram;
+    private final int evaluationProgram;
     private final int computeProgram;
     private final int rasterProgram;
     private final boolean rasterUsesExternalBlock;
@@ -39,14 +43,18 @@ public final class GeometryProgram implements AutoCloseable {
 
     public GeometryProgram(ShaderManager shaders, ProgramObject owner, String vertexSource, String geometrySource,
                            String fragmentSource, GeometryShaderCompiler.Bindings bindings,
-                           GeometryVertexCompiler.Bindings vertexBindings) {
+                           GeometryVertexCompiler.Bindings vertexBindings, TessellationShaderCompiler.Plan tessellation,
+                           TessellationShaderCompiler.Bindings patchBindings) {
         this.shaders = shaders;
         this.owner = owner;
         this.vertexSource = vertexSource;
         this.bindings = bindings;
         this.vertexBindings = vertexBindings;
-        plan = GeometryShaderCompiler.compile(vertexSource, geometrySource, fragmentSource, bindings);
-        String computeVertex = GeometryVertexCompiler.compile(vertexSource, plan.inputRecord(), owner.resolvedAttribLocations, vertexBindings);
+        this.tessellation = tessellation;
+        this.patchBindings = patchBindings;
+        plan = tessellation == null ? GeometryShaderCompiler.compile(vertexSource, geometrySource, fragmentSource, bindings)
+            : tessellation.raster();
+        String computeVertex = GeometryVertexCompiler.compile(vertexSource, vertexRecord(), owner.resolvedAttribLocations, vertexBindings);
         String rasterVertex = plan.vertexSource();
         String varying = plan.primitiveIdVarying();
         if (varying != null && fragmentSource.contains(varying)) {
@@ -62,13 +70,15 @@ public final class GeometryProgram implements AutoCloseable {
             .anyMatch(d -> d != null && d.struct_declaration_list() != null
                 && ShaderIndex.hasStorageQualifier(d.type_qualifier(), "uniform"));
         vertexComputeProgram = shaders.createProgram();
-        computeProgram = shaders.createProgram();
+        controlProgram = tessellation != null && tessellation.controlSource() != null ? shaders.createProgram() : 0;
+        evaluationProgram = tessellation != null ? shaders.createProgram() : 0;
+        computeProgram = geometrySource != null ? shaders.createProgram() : 0;
         rasterProgram = shaders.createProgram();
         try {
-            int vertex = attach(vertexComputeProgram, GL43.GL_COMPUTE_SHADER, computeVertex, "vertex compute");
-            link(vertexComputeProgram, "vertex compute", vertex);
-            int geometry = attach(computeProgram, GL43.GL_COMPUTE_SHADER, plan.computeSource(), "geometry compute");
-            link(computeProgram, "geometry compute", geometry);
+            linkCompute(vertexComputeProgram, "vertex compute", computeVertex);
+            if (controlProgram != 0) linkCompute(controlProgram, "tessellation control", tessellation.controlSource());
+            if (evaluationProgram != 0) linkCompute(evaluationProgram, "tessellation evaluation", tessellation.evaluationSource());
+            if (computeProgram != 0) linkCompute(computeProgram, "geometry compute", plan.computeSource());
             int vertexShader = attach(rasterProgram, GL20.GL_VERTEX_SHADER, rasterVertex, "raster vertex");
             int fragmentShader = attach(rasterProgram, GL20.GL_FRAGMENT_SHADER, rasterFragment, "raster fragment");
             link(rasterProgram, "raster", vertexShader, fragmentShader);
@@ -125,7 +135,18 @@ public final class GeometryProgram implements AutoCloseable {
         for (int shader : attached) shaders.detachShader(program, shader);
     }
 
+    private void linkCompute(int program, String stage, String source) {
+        link(program, stage, attach(program, GL43.GL_COMPUTE_SHADER, source, stage));
+    }
+
     public GeometryShaderCompiler.Plan plan() { return plan; }
+    public GeometryShaderCompiler.RecordLayout vertexRecord() {
+        return tessellation == null ? plan.inputRecord() : tessellation.inputRecord();
+    }
+    public TessellationShaderCompiler.Plan tessellation() { return tessellation; }
+    public TessellationShaderCompiler.Bindings patchBindings() { return patchBindings; }
+    public int controlProgram() { return controlProgram; }
+    public int evaluationProgram() { return evaluationProgram; }
     public GeometryShaderCompiler.Bindings bindings() { return bindings; }
     public GeometryVertexCompiler.Bindings vertexBindings() { return vertexBindings; }
     public String vertexSource() { return vertexSource; }
@@ -138,9 +159,10 @@ public final class GeometryProgram implements AutoCloseable {
             || name.equals(plan.primitiveCountUniform()) || name.equals(plan.firstProvokingUniform());
     }
 
-    /** Resolves the public uniform locations once after all three executables have linked. */
+    /** Resolves public uniform locations once after linking all stages. */
     public void linkUniforms() {
-        for (int id : new int[]{vertexComputeProgram, computeProgram, rasterProgram}) {
+        for (int id : new int[]{vertexComputeProgram, controlProgram, evaluationProgram, computeProgram, rasterProgram}) {
+            if (id == 0) continue;
             ProgramObject stage = shaders.getProgram(id);
             int[] locations = new int[owner.uniformSlotCount];
             for (int i = 0; i < locations.length; i++) {
@@ -249,7 +271,9 @@ public final class GeometryProgram implements AutoCloseable {
     @Override
     public void close() {
         shaders.releaseProgramFinal(rasterProgram);
-        shaders.releaseProgramFinal(computeProgram);
+        if (computeProgram != 0) shaders.releaseProgramFinal(computeProgram);
+        if (evaluationProgram != 0) shaders.releaseProgramFinal(evaluationProgram);
+        if (controlProgram != 0) shaders.releaseProgramFinal(controlProgram);
         shaders.releaseProgramFinal(vertexComputeProgram);
     }
 }

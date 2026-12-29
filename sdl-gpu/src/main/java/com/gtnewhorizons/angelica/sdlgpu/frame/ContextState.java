@@ -165,6 +165,9 @@ public final class ContextState extends ThreadRegistry.Owned {
     public boolean primitiveRestartEnabled;
     public boolean fixedIndexRestart;
     public boolean firstProvoking;
+    public int patchVertices = 3;
+    public final float[] patchOuter = {1, 1, 1, 1};
+    public final float[] patchInner = {1, 1};
     public int primitiveRestartSentinel;
 
     public boolean viewportDirty = true;
