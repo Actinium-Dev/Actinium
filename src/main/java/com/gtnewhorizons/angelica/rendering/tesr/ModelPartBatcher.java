@@ -447,7 +447,12 @@ public final class ModelPartBatcher {
 
     void drawOpaque() {
         invalidateModelSubmission();
-        if (active && mode == Mode.BLOCK_ENTITIES && !shadow) activeSource.endBatchWithType(TransparencyType.OPAQUE, activeGroups);
+        if (!active || mode != Mode.BLOCK_ENTITIES || shadow) return;
+        try {
+            activeSource.endBatchWithType(TransparencyType.OPAQUE, activeGroups);
+        } finally {
+            activeSource.pauseBatch();
+        }
     }
 
     boolean beginPeel() {
