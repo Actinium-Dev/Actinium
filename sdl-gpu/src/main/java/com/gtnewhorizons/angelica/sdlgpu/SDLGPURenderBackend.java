@@ -91,6 +91,7 @@ import com.gtnewhorizons.angelica.sdlgpu.util.DebugLabels;
 import com.gtnewhorizons.angelica.sdlgpu.util.DebugMessageRelay;
 import com.gtnewhorizons.angelica.glsm.threading.ThreadRegistry;
 import com.gtnewhorizons.angelica.spirv.link.UniformMemberInfo;
+import com.gtnewhorizons.angelica.spirv.patch.SpirvPatcher;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -3457,6 +3458,15 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void getProgramiv(int program, int pname, IntBuffer params) {
+        if (pname == GL43.GL_COMPUTE_WORK_GROUP_SIZE) {
+            final ShaderManager.ProgramObject prog = shaderManager.getProgram(program);
+            if (prog == null || !prog.linked || prog.compute.spirv == null) {
+                s().recordError(prog == null ? GL11.GL_INVALID_VALUE : GL11.GL_INVALID_OPERATION);
+                return;
+            }
+            params.duplicate().put(SpirvPatcher.parseLocalSize(prog.compute.spirv));
+            return;
+        }
         if (params.remaining() > 0) params.put(params.position(), getProgrami(program, pname));
     }
 
