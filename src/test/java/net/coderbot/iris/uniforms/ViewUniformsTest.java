@@ -7,6 +7,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.gui.GuiBossOverlay;
 import net.minecraft.client.gui.GuiIngame;
+import net.minecraft.client.multiplayer.ChunkProviderClient;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.monster.EntityBlaze;
@@ -14,7 +15,16 @@ import net.minecraft.init.Bootstrap;
 import net.minecraft.init.MobEffects;
 import net.minecraft.launchwrapper.Launch;
 import net.minecraft.potion.PotionEffect;
+import net.minecraft.profiler.Profiler;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.DimensionType;
+import net.minecraft.world.EnumDifficulty;
+import net.minecraft.world.EnumSkyBlock;
+import net.minecraft.world.GameType;
+import net.minecraft.world.WorldSettings;
+import net.minecraft.world.WorldType;
+import net.minecraft.world.chunk.Chunk;
+import net.minecraft.world.chunk.IChunkProvider;
 import org.joml.Vector2i;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -93,6 +103,98 @@ class ViewUniformsTest {
     }
 
     @Test
+    void darknessResetsTheCaveSoundCycleButKeepsConstantMood() {
+        var game = game();
+        game.player.world = game.world = new LightWorld();
+        game.player.addedToChunk = true;
+        game.player.posY = 48;
+        when(game.getRenderViewEntity()).thenReturn(game.player);
+        var uniforms = uniforms(game, new FrameUpdateNotifier());
+        try {
+            advance(game.player, 3000);
+            assertEquals(0.5F, read(uniforms, "playerMood").floatReturn, 0.0001F);
+            assertEquals(0.5F, read(uniforms, "constantMood").floatReturn, 0.0001F);
+            advance(game.player, 3001);
+            assertEquals(0.0F, read(uniforms, "playerMood").floatReturn, 0.0002F);
+            assertEquals(1.0F, read(uniforms, "constantMood").floatReturn);
+        } finally {
+            PlayerMood.LOCAL.tick(null);
+        }
+    }
+
+    @Test
+    void moodUsesLocalLightOncePerPlayerTickEvenWhenSpectating() {
+        var game = game();
+        var world = new LightWorld();
+        game.player.world = game.world = world;
+        game.player.addedToChunk = true;
+        game.player.posX = -0.25;
+        game.player.posY = 48;
+        game.player.posZ = -16.25;
+        when(game.getRenderViewEntity()).thenReturn(game.player);
+        var uniforms = uniforms(game, new FrameUpdateNotifier());
+        try {
+            advance(game.player, 60);
+            float dark = read(uniforms, "playerMood").floatReturn;
+            var mob = mock(EntityBlaze.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+            when(game.getRenderViewEntity()).thenReturn(mob);
+            world.sky = world.block = 15;
+            advance(game.player, 1);
+            assertEquals(0.0F, read(uniforms, "playerMood").floatReturn);
+            assertEquals(0.0F, read(uniforms, "constantMood").floatReturn);
+            when(game.getRenderViewEntity()).thenReturn(game.player);
+            PlayerMood.LOCAL.tick(game.player);
+            assertEquals(dark - 0.001F, read(uniforms, "playerMood").floatReturn);
+            world.sky = 0;
+            world.block = 1;
+            advance(game.player, 1);
+            assertEquals(dark - 0.001F, read(uniforms, "constantMood").floatReturn);
+            world.loaded = false;
+            advance(game.player, 1);
+            assertEquals(dark - 0.002F, read(uniforms, "constantMood").floatReturn, 0.000001F);
+            assertEquals(game.player.ticksExisted, world.lookups);
+            game.world = null;
+            assertEquals(0.0F, read(uniforms, "playerMood").floatReturn);
+        } finally {
+            PlayerMood.LOCAL.tick(null);
+        }
+    }
+
+    @Test
+    void aWorldChangeOrRespawnClearsMoodBeforeTheNextTick() {
+        var game = game();
+        game.player.world = game.world = new LightWorld();
+        game.player.addedToChunk = true;
+        when(game.getRenderViewEntity()).thenAnswer(call -> game.player);
+        var uniforms = uniforms(game, new FrameUpdateNotifier());
+        try {
+            advance(game.player, 3);
+            float previous = read(uniforms, "constantMood").floatReturn;
+            game.world = new LightWorld();
+            assertEquals(0.0F, read(uniforms, "constantMood").floatReturn);
+            game.player.world = game.world;
+            advance(game.player, 1);
+            float fresh = read(uniforms, "constantMood").floatReturn;
+            assertTrue(fresh > 0 && fresh < previous);
+            game.player = mock(EntityPlayerSP.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+            game.player.world = game.world;
+            game.player.addedToChunk = true;
+            assertEquals(0.0F, read(uniforms, "playerMood").floatReturn);
+            advance(game.player, 1);
+            assertEquals(fresh, read(uniforms, "playerMood").floatReturn);
+        } finally {
+            PlayerMood.LOCAL.tick(null);
+        }
+    }
+
+    private static void advance(EntityPlayerSP player, int ticks) {
+        for (int i = 0; i < ticks; i++) {
+            player.ticksExisted++;
+            PlayerMood.LOCAL.tick(player);
+        }
+    }
+
+    @Test
     void bossOverlayControlsFogOnlyWhileTheWorldIsLoaded() {
         var game = game();
         var overlay = mock(GuiBossOverlay.class, withSettings().mockMaker(MockMakers.SUBCLASS));
@@ -125,5 +227,47 @@ class ViewUniformsTest {
         var result = new FunctionReturn();
         value.writeTo(result);
         return result;
+    }
+
+    private static final class LightWorld extends WorldClient {
+        int sky;
+        int block;
+        int lookups;
+        boolean loaded = true;
+        BlockPos lastSample;
+
+        LightWorld() {
+            super(null, new WorldSettings(0L, GameType.SURVIVAL, false, false, WorldType.DEFAULT),
+                DimensionType.OVERWORLD.getId(), EnumDifficulty.NORMAL, new Profiler());
+        }
+
+        @Override
+        protected IChunkProvider createChunkProvider() {
+            return new ChunkProviderClient(this) {
+                final Chunk chunk = new Chunk(LightWorld.this, 0, 0) {
+                    @Override
+                    public int getLightFor(EnumSkyBlock layer, BlockPos pos) {
+                        lastSample = pos.toImmutable();
+                        return layer == EnumSkyBlock.SKY ? sky : block;
+                    }
+                };
+
+                @Override
+                public Chunk getLoadedChunk(int x, int z) {
+                    lookups++;
+                    return loaded ? chunk : null;
+                }
+
+                @Override
+                public Chunk provideChunk(int x, int z) {
+                    throw new AssertionError("Mood sampling must only read loaded chunks");
+                }
+            };
+        }
+
+        @Override
+        protected boolean isChunkLoaded(int x, int z, boolean allowEmpty) {
+            throw new AssertionError("The client chunk check may supply an empty column");
+        }
     }
 }

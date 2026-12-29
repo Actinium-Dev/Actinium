@@ -53,6 +53,7 @@ import net.coderbot.iris.shaderpack.option.values.MutableOptionValues;
 import net.coderbot.iris.shaderpack.option.values.OptionValues;
 import net.coderbot.iris.texture.pbr.PBRTextureManager;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
+import net.coderbot.iris.uniforms.PlayerMood;
 import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiScreen;
@@ -431,6 +432,9 @@ public class Iris {
     @SubscribeEvent
     public void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
+        final Minecraft game = Minecraft.getMinecraft();
+        if (game.world == null || game.player == null || game.player.world != game.world) PlayerMood.LOCAL.tick(null);
+        else if (!game.isGamePaused()) PlayerMood.LOCAL.tick(game.player);
         if (terrainFailure != null) {
             if (isWorldReadyForShaderpackLoad()) {
                 getPipelineManager().destroyPipeline();
@@ -440,7 +444,7 @@ public class Iris {
                 terrainFailure = null;
             }
         }
-        ShaderLoadFailure.onClientTick(Minecraft.getMinecraft());
+        ShaderLoadFailure.onClientTick(game);
     }
 
     @SubscribeEvent

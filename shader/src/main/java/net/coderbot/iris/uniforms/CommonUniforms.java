@@ -173,8 +173,6 @@ public final class CommonUniforms {
             .uniform1b(PER_FRAME, "is_on_ground", CommonUniforms::isOnGround)
 			.uniform1f(PER_FRAME, "screenBrightness", () -> client.gameSettings.gammaSetting)
 			.uniform1f(ONCE, "pi", () -> PI)
-            .uniform1f(PER_TICK, "playerMood", CommonUniforms::getPlayerMood)
-            .uniform1f(PER_TICK, "constantMood", CommonUniforms::getPlayerMood)
 			.uniform1f(PER_TICK, "rainStrength", CommonUniforms::getRainStrength)
 			.uniform1f(PER_TICK, "wetness", new SmoothedFloat(directives.getWetnessHalfLife(), directives.getDrynessHalfLife(), CommonUniforms::getRainStrength, updateNotifier))
 			.uniform3d(PER_FRAME, "skyColor", CommonUniforms::getSkyColor)
@@ -235,6 +233,7 @@ public final class CommonUniforms {
 
 	/** Spectating changes the viewpoint and its effects while the fire flag still belongs to the player. */
 	static void addViewUniforms(UniformHolder uniforms, Minecraft game, FrameUpdateNotifier updates, float halfLife) {
+		PlayerMood.LOCAL.addUniforms(uniforms, game);
 		var smooth = new SmoothedVec2f(halfLife, halfLife, () -> getEyeBrightness(game), updates);
 		uniforms.uniform1b(PER_FRAME, "is_burning", () -> game.player != null && game.player.isBurning());
 		uniforms.uniform1f(PER_FRAME, "blindness", () -> getBlindness(game.getRenderViewEntity()));
@@ -252,17 +251,12 @@ public final class CommonUniforms {
 		return effect == null ? 0.0F : Math.clamp(0.0F, 1.0F, effect.getDuration() / 20.0F);
 	}
 
-	private static float getPlayerMood() {
-        // Minecraft 1.12.2 lacks the modern ambient mood accumulator.
-        return 0.0F;
-	}
-
 	static float getRainStrength() {
         if (client.world == null) {
 			return 0f;
 		}
 
-		// Note: Ensure this is in the range of 0 to 1 - some custom servers send out of range values.
+		// Custom servers can send out-of-range weather values.
         return Math.clamp(0.0F, 1.0F, client.world.getRainStrength(CapturedRenderingState.INSTANCE.getTickDelta()));
 
 	}
