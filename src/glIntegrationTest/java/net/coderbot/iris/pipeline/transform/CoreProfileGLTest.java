@@ -357,6 +357,39 @@ class CoreProfileGLTest extends GLStateManagerIntegrationFixture {
         });
     }
 
+    @ParameterizedTest
+    @EnumSource(value = Instancing.class, names = {"NONE", "TEMPLATE"})
+    void compatibilityProfileSharesNamedInputsWithLegacyAttributes(Instancing layout) {
+        String vertex = """
+            #version 330 compatibility
+            in vec4 vaColor;
+            in vec3 vaPosition;
+            in vec2 vaUV0;
+            in ivec2 vaUV2;
+            out vec4 tint;
+            void main() {
+                %s
+                tint = vec4(vaColor.r, gl_Color.g, vaPosition.x * vaUV0.y + float(vaUV2.x) / 256.0, 1.0);
+            }
+            """.formatted(TRIANGLE);
+        var stages = TransformPatcher.patchAttributesInstanced(vertex, null, null, null, FRAGMENT,
+            TransformTestSupport.TEX_LM, layout);
+        withProgram(stages, program -> {
+            GL20.glVertexAttrib3f(0, 0.5f, 0, 0);
+            GL20.glVertexAttrib4f(1, 0.5f, 0.25f, 1, 1);
+            GL20.glVertexAttrib2f(2, 0, 0.25f);
+            if (layout == Instancing.NONE) {
+                GL20.glVertexAttrib2f(3, 64, 192);
+                draw(128, 64, 96);
+            } else {
+                GL20.glVertexAttrib2f(InstancedAttribs.LOC_LIGHTMAP, 64, 192);
+                GL20.glVertexAttrib4f(InstancedAttribs.LOC_COLOR, 0.5f, 0.5f, 1, 1);
+                GL20.glUniform4f(uniform(program, "iris_ColorModulator"), 0.5f, 1, 1, 1);
+                draw(32, 32, 96);
+            }
+        });
+    }
+
     private static void setTranslation(int program, String name, float x) {
         GL20.glUniformMatrix4fv(uniform(program, name), false,
             new float[]{1,0,0,0, 0,1,0,0, 0,0,1,0, x,0,0,1});

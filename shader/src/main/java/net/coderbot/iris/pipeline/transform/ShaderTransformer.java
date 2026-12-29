@@ -358,7 +358,7 @@ public class ShaderTransformer {
             }
 
             final var parsedShader = ShaderParser.parseShader(input);
-            if (coreInputs) CoreProfileTransformer.transform(input, parsedShader.full(), parameters);
+            CoreProfileTransformer.transform(input, parsedShader.full(), parameters, coreInputs);
             final var transformer = new Transformer(parsedShader.full());
 
             boolean patchGlint = glint != null || GlintTransformer.mentionsGlint(input);

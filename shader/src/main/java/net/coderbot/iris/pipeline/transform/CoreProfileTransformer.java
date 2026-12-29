@@ -21,7 +21,8 @@ import java.util.regex.Pattern;
 
 /** Maps shader-pack core inputs before the active vertex layout expands the legacy built-ins. */
 final class CoreProfileTransformer {
-    private static final Pattern NAMES = Pattern.compile("\\b(?:va(?:Position|Color|Normal|UV[012])|"
+    private static final Pattern ATTRIBUTES = Pattern.compile("va(?:Position|Color|Normal|UV[012])");
+    private static final Pattern NAMES = Pattern.compile("\\b(?:" + ATTRIBUTES.pattern() + "|"
         + "(?:modelView|projection)Matrix(?:Inverse)?|normalMatrix|textureMatrix|chunkOffset|outColor[0-7])\\b");
     private static final String IDENTITY = "mat4(1.0)";
     private static final String QUAD_PROJECTION =
@@ -36,21 +37,24 @@ final class CoreProfileTransformer {
             || parameters instanceof AttributeParameters attributes && attributes.lineMode != AttributeParameters.LineMode.NONE;
     }
 
-    static void transform(String source, GLSLParser.Translation_unitContext tree, Parameters parameters) {
-        var names = NAMES.matcher(source);
+    static void transform(String source, GLSLParser.Translation_unitContext tree, Parameters parameters, boolean coreInputs) {
+        if (!coreInputs && (parameters.patch != Patch.ATTRIBUTES || parameters.type != ShaderType.VERTEX)) return;
+        if (!coreInputs && !ATTRIBUTES.matcher(source).find()) return;
+        boolean modulate = coreInputs && modulateColor(parameters);
         Map<String, String> replacements = new HashMap<>();
         boolean outputs = false;
-        while (names.find()) {
+        var names = NAMES.matcher(source);
+        while (coreInputs && names.find()) {
             String name = names.group();
             if (name.startsWith("outColor")) {
                 outputs = parameters.type == ShaderType.FRAGMENT;
             } else if (name.startsWith("va")) {
-                if (parameters.type == ShaderType.VERTEX) replacements.put(name, vertexInput(name, null, parameters));
+                if (parameters.type == ShaderType.VERTEX) replacements.put(name, vertexInput(name, null, parameters, modulate));
             } else {
                 replacements.put(name, uniform(name, parameters.patch));
             }
         }
-        if (replacements.isEmpty() && !outputs) return;
+        if (coreInputs && replacements.isEmpty() && !outputs) return;
 
         List<String> declarations = new ArrayList<>();
         for (var external : tree.external_declaration()) {
@@ -61,6 +65,10 @@ final class CoreProfileTransformer {
             var qualifiers = type.type_qualifier();
             boolean input = ShaderIndex.hasStorageQualifier(qualifiers, "in")
                 || ShaderIndex.hasStorageQualifier(qualifiers, "attribute");
+            // Compatibility packs can assign custom locations to inputs that share a core name.
+            if (!coreInputs && (!input || qualifiers.single_type_qualifier().stream().anyMatch(q -> q.layout_qualifier() != null))) {
+                continue;
+            }
             boolean uniform = ShaderIndex.hasStorageQualifier(qualifiers, "uniform");
             boolean output = outputs && ShaderIndex.hasStorageQualifier(qualifiers, "out")
                 && qualifiers.single_type_qualifier().stream().noneMatch(q -> q.layout_qualifier() != null);
@@ -70,14 +78,18 @@ final class CoreProfileTransformer {
                 if (output && name.matches("outColor[0-7]")) {
                     declarations.add("layout(location=" + name.charAt(8) + ") "
                         + ShaderPrinter.getFormattedShader(type) + " " + ShaderPrinter.getFormattedShader(variable) + ";");
-                } else if (replacements.containsKey(name)) {
+                } else if (coreInputs ? replacements.containsKey(name) : ATTRIBUTES.matcher(name).matches()) {
                     boolean attribute = name.startsWith("va");
                     if (!(attribute ? input : uniform) || variable.array_specifier() != null
                         || type.type_specifier().array_specifier() != null) {
                         replacements.remove(name);
                         continue;
                     }
-                    if (attribute) replacements.put(name, vertexInput(name, type.type_specifier().getText(), parameters));
+                    if (attribute) {
+                        String inputType = type.type_specifier().getText();
+                        if (!coreInputs && !inputType.matches("[iu]?vec[234]")) continue;
+                        replacements.put(name, vertexInput(name, inputType, parameters, modulate));
+                    }
                 } else {
                     continue;
                 }
@@ -85,6 +97,7 @@ final class CoreProfileTransformer {
             }
         }
 
+        if (replacements.isEmpty() && declarations.isEmpty()) return;
         var transformer = new Transformer(tree);
         if (parameters.type == ShaderType.VERTEX && !replacements.isEmpty()) {
             // Instanced and terrain values become available only in the generated main prologue.
@@ -97,7 +110,7 @@ final class CoreProfileTransformer {
                 replaceReferences(external, replacements, new HashSet<>(), used);
             }
         }
-        if (used.contains("vaColor") && modulateColor(parameters)) {
+        if (used.contains("vaColor") && modulate) {
             ShaderTransformer.addIfNotExists(transformer, "iris_ColorModulator", "uniform vec4 iris_ColorModulator;");
         }
         if (used.contains("vaUV1") && overlayInput(parameters) != null) {
@@ -172,7 +185,7 @@ final class CoreProfileTransformer {
         return attributes.instancing.hasInstanceMaterial() ? "iris_InstEntity" : null;
     }
 
-    private static String vertexInput(String name, String type, Parameters parameters) {
+    private static String vertexInput(String name, String type, Parameters parameters, boolean modulate) {
         Patch patch = parameters.patch;
         String value = switch (name) {
             case "vaPosition" -> switch (patch) {
@@ -181,7 +194,7 @@ final class CoreProfileTransformer {
                 default -> "gl_Vertex";
             };
             case "vaNormal" -> patch == Patch.COMPOSITE ? "vec4(0,0,1,0)" : "vec4(gl_Normal, 0.0)";
-            case "vaColor" -> modulateColor(parameters) ? "(gl_Color * iris_ColorModulator)" : "gl_Color";
+            case "vaColor" -> modulate ? "(gl_Color * iris_ColorModulator)" : "gl_Color";
             case "vaUV0" -> patch == Patch.DH_TERRAIN ? "vec4(iris_dh.modelUv, 0.0, 1.0)" : "gl_MultiTexCoord0";
             case "vaUV1" -> {
                 String input = overlayInput(parameters);
