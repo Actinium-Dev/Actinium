@@ -14,10 +14,6 @@ import org.taumc.glsl.grammar.GLSLLexer;
 
 import java.util.Map;
 
-/**
- * Implements AttributeShaderTransformer using glsl-transformer AST
- * transformation methods.
- */
 class AttributeTransformer {
 	public static void transform(Transformer transformer, AttributeParameters parameters, int version) {
 		if (parameters.instancing == Instancing.SHARED_CUBE) CoreTransformHelper.checkSharedCubeBindings(transformer);
@@ -113,7 +109,6 @@ class AttributeTransformer {
 			transformer.renameFunctionCall("ftransform", "iris_ftransform");
 			transformer.injectFunction("vec4 iris_ftransform() { return (iris_ProjectionMatrix * iris_ModelViewMatrix) * iris_Vertex; }");
 
-			// gl_MultiTexCoord1 and gl_MultiTexCoord2 are both lightmap
 			if (parameters.inputs.lightmap) {
 				transformer.rename("gl_MultiTexCoord2", "gl_MultiTexCoord1");
 			}
@@ -124,7 +119,7 @@ class AttributeTransformer {
 				texCoordReplacements.put("gl_MultiTexCoord2", "vec4(240.0, 240.0, 0.0, 1.0)");
 			}
 			if (!parameters.inputs.texture) {
-				texCoordReplacements.put("gl_MultiTexCoord0", "vec4(240.0, 240.0, 0.0, 1.0)");
+				texCoordReplacements.put("gl_MultiTexCoord0", "vec4(0.5, 0.5, 0.0, 1.0)");
 			}
 			texCoordReplacements.forEach(transformer::replaceExpression);
 
@@ -172,7 +167,6 @@ class AttributeTransformer {
 				} else {
 					init.append("iris_ModelViewMatrix = ").append(InstancedGlslHelpers.mat4FromRows("iris_InstRow0", "iris_InstRow1", "iris_InstRow2")).append(';');
 					init.append(" iris_NormalMatrix = ").append(InstancedGlslHelpers.mat3FromRows("iris_InstRow0", "iris_InstRow1", "iris_InstRow2")).append(';');
-					// The inverse is only rebuilt when the pack reads it, matching the uniform path's upload.
 					if (transformer.containsCall("iris_ModelViewMatrixInverse")) {
 						init.append(" iris_ModelViewMatrixInverse = inverse(iris_ModelViewMatrix);");
 					}

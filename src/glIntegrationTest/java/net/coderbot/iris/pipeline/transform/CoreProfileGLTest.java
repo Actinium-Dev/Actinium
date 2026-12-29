@@ -7,6 +7,7 @@ import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
+import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
 import net.coderbot.iris.gl.shader.GlShader;
 import net.coderbot.iris.gl.shader.ProgramCreator;
 import net.coderbot.iris.gl.shader.ShaderType;
@@ -147,6 +148,35 @@ class CoreProfileGLTest extends GLStateManagerIntegrationFixture {
             }
             """.formatted(TRIANGLE), null, FRAGMENT);
         withProgram(stages, program -> draw(0, 255, 0));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Instancing.class, names = {"NONE", "TEMPLATE"})
+    void untexturedDrawsUseCenteredCoordinatesAndRetainLightmapInput(Instancing layout) {
+        for (boolean textured : new boolean[]{false, true}) {
+            for (boolean core : new boolean[]{false, true}) {
+                String vertex = """
+                    #version 330 %s
+                    %s
+                    out vec4 tint;
+                    void main() {
+                        %s
+                        tint = vec4(%s, %s / 256.0, 1.0);
+                    }
+                    """.formatted(core ? "core" : "compatibility", core ? "in vec2 vaUV0; in ivec2 vaUV2;" : "",
+                    TRIANGLE, core ? "vaUV0" : "gl_MultiTexCoord0.xy",
+                    core ? "float(vaUV2.y)" : "gl_MultiTexCoord1.y");
+                var stages = TransformPatcher.patchAttributesInstanced(vertex, null, null, null, FRAGMENT,
+                    InputAvailability.of(textured, true), layout);
+                withProgram(stages, program -> {
+                    int light = attribute(program, layout == Instancing.NONE ? "iris_MultiTexCoord1" : "iris_InstLightmap");
+                    GL20.glVertexAttrib2f(light, 64, 192);
+                    GL20.glVertexAttrib2f(2, 0.25f, 0.125f);
+                    if (textured) draw(64, 32, 191);
+                    else draw(128, 128, 191);
+                });
+            }
+        }
     }
 
     @ParameterizedTest

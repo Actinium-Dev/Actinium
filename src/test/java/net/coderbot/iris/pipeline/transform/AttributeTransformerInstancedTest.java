@@ -398,24 +398,6 @@ class AttributeTransformerInstancedTest {
         assertLacks(cube, "layout(location = 2) in vec4 iris_MultiTexCoord0");
     }
 
-    @Test
-    void lightmapOnlyAvailabilityStillBuildsAnInstancedVariant() {
-        final Map<PatchShaderType, String> result = TransformPatcher.patchAttributesInstanced(
-            VERTEX, null, null, null, FRAGMENT, InputAvailability.of(false, true), Instancing.TEMPLATE);
-        assertNotNull(result, "the lightmap-only availability is queried by untextured batched draws");
-
-        final String v = result.get(PatchShaderType.VERTEX);
-        assertHas(v, "iris_MultiTexCoord1 = vec4(iris_InstLightmap, 0.0, 1.0)");
-        assertHas(v, "layout(location = " + InstancedAttribs.LOC_LIGHTMAP + ") in vec2 iris_InstLightmap");
-        assertHas(v, "iris_TextureMatrix * vec4(240.0, 240.0, 0.0, 1.0)");
-        assertLacks(v, "iris_TextureMatrix * iris_MultiTexCoord0");
-
-        final Map<PatchShaderType, String> textured = TransformPatcher.patchAttributesInstanced(
-            VERTEX, null, null, null, FRAGMENT, TEX_LM, Instancing.TEMPLATE);
-        assertFalse(squash(v).equals(squash(textured.get(PatchShaderType.VERTEX))),
-            "the lightmap-only key must not reuse the textured transform");
-    }
-
     private static final String TES_VERTEX = """
         #version 150
         uniform int entityId;
