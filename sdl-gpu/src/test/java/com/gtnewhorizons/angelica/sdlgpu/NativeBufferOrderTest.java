@@ -973,6 +973,39 @@ class NativeBufferOrderTest {
     }
 
     @Test
+    void extendedProductsWriteBothHalvesInGlslOrder() {
+        int program = backend.createProgram();
+        try {
+            attach(program, GL43.GL_COMPUTE_SHADER, """
+                #version 430 core
+                layout(local_size_x = 1) in;
+                layout(std430, binding = 2) readonly buffer Factors { uvec2 a; uvec2 b; };
+                layout(std430, binding = 3) writeonly buffer Products { uvec2 data[]; };
+                void main() {
+                    ivec2 hi, lo;
+                    imulExtended(ivec2(a), ivec2(b), hi, lo);
+                    umulExtended(a, b, data[0], data[1]);
+                    data[2] = uvec2(hi);
+                    data[3] = uvec2(lo);
+                }
+                """);
+            link(program);
+            backend.useProgram(program);
+            int a = 0x8000ffff, b = Integer.MAX_VALUE;
+            backend.bindBufferBase(SSBO, 2, store(SSBO, words(-1, a, -1, b)));
+            backend.bindBufferBase(SSBO, 3, store(SSBO, words(new int[8])));
+            backend.dispatchCompute(1, 1, 1);
+            long unsigned = Integer.toUnsignedLong(a) * b;
+            long signed = (long) a * b;
+            assertBufferWords(SSBO, -2, (int) (unsigned >>> 32), 1, (int) unsigned,
+                0, (int) (signed >>> 32), 1, (int) signed);
+        } finally {
+            backend.useProgram(0);
+            backend.deleteProgram(program);
+        }
+    }
+
+    @Test
     void computeWritesShaderPackBuffersAlongsideVoxelizationInputs() {
         int program = backend.createProgram();
         try {

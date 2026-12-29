@@ -151,6 +151,7 @@ public final class DxbcCrossCompile {
                     throw CrossCompileUtil.spvcError(ctx, BACKEND, "compile");
                 }
                 String source = mergeStorageAliases(memUTF8(memByteBufferNT1(pSrc.get(0))));
+                if (source.contains("mulExtended(")) source = addExtendedProducts(compiler, spirvWords, source);
                 if (glShaderType == GL43.GL_COMPUTE_SHADER && source.contains("writeonly RWTexture"))
                     source = WriteOnlyImageHelpers.specialize(compiler, spirvWords, source);
                 return lod == null ? source : lod.restoreLod(compiler, source);
@@ -158,6 +159,51 @@ public final class DxbcCrossCompile {
                 Spvc.spvc_context_destroy(ctx);
             }
         }
+    }
+
+    // SPIRV-Cross emits GLSL extended multiplies verbatim. Split each word so the two cross products retain their carries.
+    private static String addExtendedProducts(long compiler, IntBuffer words, String source) {
+        StringBuilder prelude = new StringBuilder();
+        for (int offset = 5; offset < words.limit(); offset += words.get(offset) >>> 16) {
+            int op = words.get(offset) & 0xffff;
+            if (op != Spv.SpvOpUMulExtended && op != Spv.SpvOpSMulExtended) continue;
+            int result = words.get(offset + 1);
+            long pair = Spvc.spvc_compiler_get_type_handle(compiler, result);
+            long part = Spvc.spvc_compiler_get_type_handle(compiler, Spvc.spvc_type_get_member_type(pair, 0));
+            if (Spvc.spvc_type_get_bit_width(part) != 32) continue;
+            String base = op == Spv.SpvOpUMulExtended ? "uint" : "int";
+            String function = base.charAt(0) + "mulExtended";
+            int size = Spvc.spvc_type_get_vector_size(part);
+            String type = size == 1 ? base : base + size;
+            if (Spvc.spvc_compiler_has_decoration(compiler, result, Spv.SpvDecorationBufferBlock)
+                || Spvc.spvc_compiler_has_decoration(compiler, result, Spv.SpvDecorationBlock)) {
+                declareProductPair(compiler, result, type, prelude, source);
+            }
+            String declaration = "void " + function + "(" + type + " ";
+            if (prelude.indexOf(declaration) >= 0 || source.contains(declaration)) continue;
+            prelude.append("""
+                void MUL(TYPE a, TYPE b, out TYPE high, out TYPE low) {
+                    TYPE a0 = a & 65535, a1 = a >> 16;
+                    TYPE b0 = b & 65535, b1 = b >> 16;
+                    TYPE t = a1 * b0 + (asuint(a0 * b0) >> 16);
+                    TYPE u = a0 * b1 + (t & 65535);
+                    high = a1 * b1 + (t >> 16) + (u >> 16);
+                    low = a * b;
+                }
+                """.replace("MUL", function).replace("TYPE", type));
+        }
+        return prelude.length() == 0 ? source : prelude.append(source).toString();
+    }
+
+    // Glslang can reuse a two-field storage block for the result. HLSL byte-address buffers omit its struct.
+    private static void declareProductPair(long compiler, int result, String type, StringBuilder prelude, String source) {
+        String name = Spvc.spvc_compiler_get_name(compiler, result);
+        String declaration = "struct " + (name.isEmpty() ? "_" + result : name);
+        if (prelude.indexOf(declaration + " ") >= 0 || source.contains(declaration + "\n")) return;
+        String low = Spvc.spvc_compiler_get_member_name(compiler, result, 0);
+        String high = Spvc.spvc_compiler_get_member_name(compiler, result, 1);
+        prelude.append(declaration).append(" { ").append(type).append(' ').append(low.isEmpty() ? "_m0" : low)
+            .append(", ").append(high.isEmpty() ? "_m1" : high).append("; };\n");
     }
 
     private static final Pattern STORAGE_UAV = Pattern.compile(
