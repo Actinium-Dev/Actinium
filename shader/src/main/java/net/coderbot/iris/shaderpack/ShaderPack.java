@@ -94,6 +94,7 @@ public class ShaderPack {
 
 	private final ProgramSet base;
 	private final Set<FeatureFlags> activeFeatures;
+	@Getter private final boolean translucencySorting;
 	@Getter private final List<String> missingFeatures;
 
 	private final Map<String, String> dimensionMap;
@@ -307,6 +308,8 @@ public class ShaderPack {
 		declared.retainAll(available);
 		this.activeFeatures = Collections.unmodifiableSet(declared);
 		final var finalEnvironmentDefines = sourceDefines.build();
+		this.translucencySorting = finalEnvironmentDefines.stream()
+			.anyMatch(define -> define.getKey().equals("IRIS_HAS_TRANSLUCENCY_SORTING"));
 		Iris.logger.info("Shader pack features: available={}, active={}", available, activeFeatures);
 
 		this.profiles = ProfileSet.fromTree(shaderProperties.getProfiles(), this.shaderPackOptions.getOptionSet());

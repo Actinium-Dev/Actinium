@@ -37,10 +37,16 @@ import java.util.stream.Collectors;
 public class StandardMacros {
 
 	private static volatile BooleanSupplier connectedTexturesEnabled = () -> false;
+	private static volatile BooleanSupplier translucencySorting = () -> false;
 
 	/** Supplies the host's current setting for standard connected texture rules. */
 	public static void setConnectedTexturesEnabledProvider(BooleanSupplier provider) {
 		connectedTexturesEnabled = Objects.requireNonNull(provider);
+	}
+
+	/** Matches the terrain and entity sorting mode selected by the host. */
+	public static void setTranslucencySortingProvider(BooleanSupplier provider) {
+		translucencySorting = Objects.requireNonNull(provider);
 	}
 
 	private static void define(List<StringPair> defines, String key) {
@@ -123,15 +129,11 @@ public class StandardMacros {
 		define(standardDefines, "MC_RENDER_QUALITY", "1.0");
 		define(standardDefines, "MC_SHADOW_QUALITY", "1.0");
 		define(standardDefines, "IS_ACTINIUM");
-		if (defineIsIris) {
-			define(standardDefines, "IS_IRIS");
-			define(standardDefines, "IRIS_VERSION", "11005");
-		}
+		addIrisDefines(standardDefines, defineIsIris, translucencySorting.getAsBoolean());
 		addConnectedTextureDefine(standardDefines, defineIsIris, connectedTexturesEnabled.getAsBoolean());
 		define(standardDefines, "MAX_COLOR_BUFFERS", String.valueOf(IrisLimits.MAX_COLOR_BUFFERS));
 		define(standardDefines, "IRIS_TAG_SUPPORT", "2");
 		define(standardDefines, "IRIS_PARTICLE_PROPERTIES_SUPPORT");
-		define(standardDefines, "IRIS_INLINE_GLINT");
 
 		if (DHCompat.hasRenderingEnabled()) {
 			define(standardDefines, "DISTANT_HORIZONS");
@@ -219,6 +221,15 @@ public class StandardMacros {
 
 	public static String getGlVersion(int name) {
 		return RenderSystem.parseGlVersionString(GLSMQueries.glGetString(name));
+	}
+
+	static void addIrisDefines(List<StringPair> defines, boolean defineIsIris, boolean sorting) {
+		if (!defineIsIris) return;
+		define(defines, "IS_IRIS");
+		define(defines, "IRIS_VERSION", "11205");
+		define(defines, "IRIS_REQUIRES_SEPARATE_ENTITY_DRAWS");
+		define(defines, "IRIS_INLINE_GLINT");
+		if (sorting) define(defines, "IRIS_HAS_TRANSLUCENCY_SORTING");
 	}
 
 	static void addConnectedTextureDefine(List<StringPair> defines, boolean defineIsIris, boolean connectedTextures) {

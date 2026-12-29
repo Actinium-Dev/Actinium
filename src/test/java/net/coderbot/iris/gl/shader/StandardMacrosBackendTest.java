@@ -7,6 +7,7 @@ import net.coderbot.iris.shaderpack.preprocessor.PropertiesPreprocessor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.lwjgl.LWJGLUtil;
 
@@ -52,6 +53,25 @@ class StandardMacrosBackendTest {
             Arguments.of(sdlVulkan, false, "sdl"),
             Arguments.of(List.of("IS_ANGELICA_SDLGPU"), true, "sdl"),
             Arguments.of(List.of(), true, "opengl"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,true,sorted", "true,false,unsorted", "false,true,legacy", "false,false,legacy"})
+    void enablesPackBranchesForTheActiveSortingMode(boolean iris, boolean sorting, String expected) {
+        var defines = new ArrayList<StringPair>();
+        StandardMacros.addIrisDefines(defines, iris, sorting);
+        String source = """
+            #if defined(IS_IRIS) && IRIS_VERSION >= 11205 && defined(IRIS_REQUIRES_SEPARATE_ENTITY_DRAWS)
+            #ifdef IRIS_HAS_TRANSLUCENCY_SORTING
+            sorted
+            #else
+            unsorted
+            #endif
+            #else
+            legacy
+            #endif
+            """;
+        assertEquals(expected, JcppProcessor.glslPreprocessSource(source, defines).trim());
     }
 
     @ParameterizedTest

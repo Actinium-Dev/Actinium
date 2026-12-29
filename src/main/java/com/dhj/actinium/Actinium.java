@@ -116,6 +116,7 @@ public class Actinium {
         }
         ResourcePackOptions.importContinuityOptions(Loader.instance().getConfigDir().toPath());
         StandardMacros.setConnectedTexturesEnabledProvider(() -> ResourcePackOptions.enabled("connectedTextures"));
+        StandardMacros.setTranslucencySortingProvider(() -> ActiniumRuntime.options().performance.translucencyMode.sorts());
         TerrainPackRules.register();
         ResourcePackItemFeatures.register();
         ResourcePackColors.register();
