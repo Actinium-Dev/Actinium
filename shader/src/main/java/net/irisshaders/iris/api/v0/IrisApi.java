@@ -1,6 +1,7 @@
 package net.irisshaders.iris.api.v0;
 
 import net.coderbot.iris.apiimpl.IrisApiV0Impl;
+import net.coderbot.iris.layer.RenderLayer;
 
 import java.nio.ByteBuffer;
 import java.util.function.IntFunction;
@@ -30,7 +31,12 @@ public interface IrisApi {
     /** Reports whether geometry is being drawn into a shadow map. */
     boolean isRenderingShadowPass();
 
-    /** Creates the shader selection screen with a GuiScreen parent, or null for no parent. */
+    /** Assigns the main program once for geometry submitted via {@link RenderLayer#draw}. */
+    void assignPipeline(RenderLayer layer, IrisProgram program);
+
+    /** Assigns the shadow program independently of the main pass. */
+    void assignPipelineShadow(RenderLayer layer, IrisShadowProgram program);
+
     /**
      * Registers a renderer for every shadow pass, in registration order.
      * Registrations made during a callback take effect on the next pass.
@@ -40,6 +46,7 @@ public interface IrisApi {
      */
     void registerShadowRenderCallback(IrisShadowRenderCallback callback);
 
+    /** Creates the shader selection screen with a GuiScreen parent, or null for no parent. */
     Object openMainIrisScreenObj(Object parent);
 
     /** Returns the translation key for the shader pack button. */

@@ -82,6 +82,7 @@ import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.gui.option.IrisVideoSettings;
 import net.coderbot.iris.helpers.Tri;
 import net.coderbot.iris.layer.GbufferPrograms;
+import net.coderbot.iris.layer.RenderLayer;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
 import net.coderbot.iris.pipeline.transform.parameter.AttributeParameters.LineMode;
@@ -1351,21 +1352,64 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         };
     }
 
-    /** Per-pipeline declarations can outlive the layer that supplied them if its RETURN hook is skipped. */
+    public void drawLayer(RenderLayer layer, Runnable geometry) {
+        conditions.drawLayer(layer, isRenderingShadow, whitePixel.getGlTextureId(), programMatch::request, geometry);
+    }
+
     static final class PassConditions {
         private SpecialCondition special;
         private Boolean declaredTranslucent;
         private int textureBeforeShadowLightning;
+        private RenderLayer activeLayer;
 
-        void setSpecialCondition(SpecialCondition condition, boolean shadow, int whiteTexture) {
-            final boolean lightning = condition == SpecialCondition.LIGHTNING;
+        void drawLayer(RenderLayer layer, boolean shadow, int whiteTexture, Runnable match, Runnable geometry) {
+            if (layer.binding(shadow) == null) {
+                geometry.run();
+                return;
+            }
+            BatchStateGuard.beforeChange();
+            RenderLayer previous = activeLayer;
+            try {
+                setLayer(layer, shadow, whiteTexture);
+                match.run();
+                try {
+                    geometry.run();
+                } finally {
+                    BatchStateGuard.beforeChange();
+                }
+            } finally {
+                setLayer(previous, shadow, whiteTexture);
+                match.run();
+            }
+        }
+
+        private void setLayer(RenderLayer layer, boolean shadow, int whiteTexture) {
+            boolean wasLightning = shadow && shadowLightning();
+            activeLayer = layer;
+            if (shadow) updateLightningTexture(wasLightning, whiteTexture);
+            ModelDrawInputs.invalidateCurrent();
+        }
+
+        private boolean shadowLightning() {
+            var binding = activeLayer == null ? null : activeLayer.binding(true);
+            return binding == null ? special == SpecialCondition.LIGHTNING
+                : binding.condition() == RenderCondition.SHADOW_LIGHTNING;
+        }
+
+        private void updateLightningTexture(boolean wasLightning, int whiteTexture) {
+            boolean lightning = shadowLightning();
             // A batch can temporarily replay another condition while the bolt owns the albedo binding.
-            if (shadow && !BatchStateGuard.isSuspended() && lightning != (special == SpecialCondition.LIGHTNING)) {
+            if (!BatchStateGuard.isSuspended() && lightning != wasLightning) {
                 if (lightning) textureBeforeShadowLightning = GLSMTextures.getBoundTextureForServerState(IrisSamplers.ALBEDO_TEXTURE_UNIT);
                 RenderSystem.bindTextureToUnit(IrisSamplers.ALBEDO_TEXTURE_UNIT, lightning ? whiteTexture : textureBeforeShadowLightning);
             }
+        }
+
+        void setSpecialCondition(SpecialCondition condition, boolean shadow, int whiteTexture) {
+            boolean wasLightning = shadow && shadowLightning();
             if (special != condition) ModelDrawInputs.invalidateCurrent();
             special = condition;
+            if (shadow) updateLightningTexture(wasLightning, whiteTexture);
         }
 
         void setDeclaredTranslucency(Boolean translucent) {
@@ -1376,10 +1420,23 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         void clear() {
             special = null;
             declaredTranslucent = null;
+            activeLayer = null;
         }
 
         RenderCondition select(WorldRenderingPhase phase, boolean shadow) {
+            if (activeLayer != null) {
+                var binding = activeLayer.binding(shadow);
+                if (binding != null) return binding.condition();
+            }
             return getCondition(phase, shadow, special, declaredTranslucent);
+        }
+
+        InputAvailability inputs(RenderCondition condition, InputAvailability liveInputs) {
+            if (activeLayer != null) {
+                var binding = activeLayer.binding(condition.isShadow());
+                if (binding != null) return binding.inputs();
+            }
+            return inputsFor(condition, liveInputs);
         }
     }
 
@@ -1762,7 +1819,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         }
 
         final RenderCondition condition = conditions.select(getPhase(), isRenderingShadow);
-        final Pass matched = table.match(condition, inputsFor(condition, inputs));
+        final Pass matched = table.match(condition, conditions.inputs(condition, inputs));
         beginPass(matched);
         IrisGlDebug.logPipelineMatch(
             "match-pass",
@@ -1792,7 +1849,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     public boolean readsParticleMaterial() {
         if (!isRenderingWorld || isRenderingFullScreenPass || isPostChain || (!isMainBound && !isRenderingShadow)) return false;
         final RenderCondition condition = conditions.select(getPhase(), isRenderingShadow);
-        final Pass pass = table.match(condition, inputsFor(condition, InputAvailability.of(true, true)));
+        final Pass pass = table.match(condition, conditions.inputs(condition, InputAvailability.of(true, true)));
         final Program program = pass == null ? null : pass.getProgram();
         return program != null && program.readsCurrentEntityAttribute();
     }
@@ -1803,7 +1860,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         RenderCondition condition = conditions.select(getPhase(), false);
         return switch (condition) {
             case ENTITIES, ENTITIES_TRANSLUCENT, BLOCK_ENTITIES, BLOCK_ENTITIES_TRANSLUCENT, HAND_OPAQUE, HAND_TRANSLUCENT -> {
-                Pass pass = table.match(condition, InputAvailability.of(true, true));
+                Pass pass = table.match(condition, conditions.inputs(condition, InputAvailability.of(true, true)));
                 Program program = pass == null ? null : pass.getProgram();
                 yield program != null && program.readsInlineGlint();
             }
