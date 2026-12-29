@@ -271,6 +271,8 @@ public class CompatUniformManager {
                     RENDER_BACKEND.uniformMatrix3(locs[LOC_NORMAL], false, buffers.mat3Buf);
                 }
                 if (locs[LOC_IRIS_NORMAL] != -1) {
+                    // A collapsed axis can leave a visible plane even though the inverse is undefined.
+                    if (!buffers.normalMatrix.isFinite()) mv.cofactor3x3(buffers.normalMatrix).get(buffers.mat3Buf);
                     RENDER_BACKEND.uniformMatrix3(locs[LOC_IRIS_NORMAL], false, buffers.mat3Buf);
                 }
             }

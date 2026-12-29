@@ -166,10 +166,7 @@ class AttributeTransformer {
 					assignMidTexCoord(transformer, init, "vec4(0.5, 0.5, 0.0, 1.0)");
 				} else {
 					init.append("iris_ModelViewMatrix = ").append(InstancedGlslHelpers.mat4FromRows("iris_InstRow0", "iris_InstRow1", "iris_InstRow2")).append(';');
-					init.append(" iris_NormalMatrix = ").append(InstancedGlslHelpers.mat3FromRows("iris_InstRow0", "iris_InstRow1", "iris_InstRow2")).append(';');
-					if (transformer.containsCall("iris_ModelViewMatrixInverse")) {
-						init.append(" iris_ModelViewMatrixInverse = inverse(iris_ModelViewMatrix);");
-					}
+					appendInstanceMatrices(transformer, init, cubeVertex);
 					init.append(" iris_MultiTexCoord1 = vec4(").append(cubeVertex ? "iris_InstLightmapScale.xy" : "iris_InstLightmap").append(", 0.0, 1.0);");
 					if (cubeVertex) {
 						appendCubeTexCoords(transformer, init);
@@ -180,6 +177,36 @@ class AttributeTransformer {
 				init.append(" }");
 				transformer.prependMain(init.toString());
 			}
+		}
+	}
+
+	private static void appendInstanceMatrices(Transformer transformer, StringBuilder init, boolean cube) {
+		boolean inverse = transformer.containsCall("iris_ModelViewMatrixInverse");
+		if (inverse) init.append(" iris_ModelViewMatrixInverse = inverse(iris_ModelViewMatrix);");
+		if (!transformer.containsCall("iris_NormalMatrix")) return;
+
+		// The cofactor columns are the oriented areas of the other two transformed axes.
+		init.append("""
+			mat3 iris_basis = mat3(iris_ModelViewMatrix);
+			mat3 iris_area = mat3(cross(iris_basis[1], iris_basis[2]), cross(iris_basis[2], iris_basis[0]),
+			                      cross(iris_basis[0], iris_basis[1]));
+			float iris_volume = dot(iris_basis[0], iris_area[0]);
+			""");
+		if (cube) {
+			// The cube rows include the box dimensions, but its normals and tangents are unit axes.
+			transformer.injectFunction("""
+				vec3 iris_unitAxis(vec3 axis) {
+				    float squared = dot(axis, axis);
+				    return squared > 0.0 ? axis * inversesqrt(squared) : vec3(0.0);
+				}
+				""");
+			init.append("""
+				iris_NormalMatrix = mat3(iris_unitAxis(iris_area[0]), iris_unitAxis(iris_area[1]), iris_unitAxis(iris_area[2]));
+				if (iris_volume < 0.0) iris_NormalMatrix = -iris_NormalMatrix;
+				""");
+		} else {
+			init.append(" iris_NormalMatrix = iris_volume == 0.0 ? iris_area : ")
+				.append(inverse ? "transpose(mat3(iris_ModelViewMatrixInverse));" : "iris_area / iris_volume;");
 		}
 	}
 

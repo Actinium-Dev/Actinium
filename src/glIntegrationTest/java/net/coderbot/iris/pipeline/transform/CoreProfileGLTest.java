@@ -1,12 +1,16 @@
 package net.coderbot.iris.pipeline.transform;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.CompatUniformManager;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import com.gtnewhorizons.angelica.glsm.ffp.CubeParams;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
+import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeDescriptors;
+import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeLayout;
 import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
 import net.coderbot.iris.gl.shader.GlShader;
 import net.coderbot.iris.gl.shader.ProgramCreator;
@@ -14,6 +18,9 @@ import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.coderbot.iris.uniforms.CapturedStateScope;
 import net.coderbot.iris.uniforms.GlintMode;
+import org.joml.Matrix3f;
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -21,16 +28,19 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL43;
 
 import java.util.Map;
 import java.util.function.IntConsumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class CoreProfileGLTest extends GLStateManagerIntegrationFixture {
     private static final String FRAGMENT = """
@@ -50,7 +60,7 @@ class CoreProfileGLTest extends GLStateManagerIntegrationFixture {
     static void initialize() {
         installDefaultGlsmConfig();
         GLStateManager.bindDisplayContext(new Object(), context);
-        previous = TransformTestSupport.pinGlslVersion(330);
+        previous = TransformTestSupport.pinGlslVersion(GL.getCapabilities().OpenGL43 ? 430 : 330);
     }
 
     @AfterAll
@@ -148,6 +158,114 @@ class CoreProfileGLTest extends GLStateManagerIntegrationFixture {
             }
             """.formatted(TRIANGLE), null, FRAGMENT);
         withProgram(stages, program -> draw(0, 255, 0));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Instancing.class, names = {"NONE", "TEMPLATE", "TEMPLATE_ATLAS", "CUBE", "SHARED_CUBE"})
+    void transformedNormalsTrackRotatedScaledAndMirroredFaces(Instancing layout) {
+        assumeTrue(layout != Instancing.SHARED_CUBE || GL.getCapabilities().OpenGL43);
+        for (boolean inverse : new boolean[]{false, true}) {
+            String vertex = """
+                #version 330 core
+                in vec3 vaNormal;
+                uniform mat3 normalMatrix;
+                uniform mat4 modelViewMatrix, modelViewMatrixInverse, projectionMatrix, projectionMatrixInverse;
+                uniform vec3 expected;
+                uniform bool recoverLocal;
+                out vec4 tint;
+                vec3 n = normalMatrix * vaNormal;
+                void main() {
+                    %s
+                    vec4 point = vec4(0.25, 0.5, 0.75, 1.0);
+                    vec4 clip = projectionMatrix * modelViewMatrix * point;
+                    vec4 view = projectionMatrixInverse * clip;
+                    vec3 recovered = (%s).xyz;
+                    bool valid = all(lessThan(abs(recovered - expected), vec3(0.001))) && !any(isnan(n)) && !any(isinf(n));
+                    tint = valid ? vec4(0.5 + 0.25 * n, 1.0) : vec4(1, 0, 1, 1);
+                }
+                """.formatted(TRIANGLE, inverse ? "recoverLocal ? modelViewMatrixInverse * view : view" : "view");
+            var stages = TransformPatcher.patchAttributesInstanced(vertex, null, null, null, FRAGMENT, TransformTestSupport.TEX_LM, layout);
+            withProgram(stages, program -> {
+                var originalView = new Matrix4f(GLSMMatrices.getModelViewMatrix());
+                var originalProjection = new Matrix4f(GLSMMatrices.getProjectionMatrix());
+                int active = GLSMPrograms.getActiveProgram();
+                try {
+                    GLSMMatrices.setProjectionMatrix(new Matrix4f().perspective(1.1f, 1.6f, 0.1f, 512));
+                    GLSMPrograms.glUseProgram(program);
+                    if (inverse) GL20.glUniform1i(uniform(program, "recoverLocal"), 1);
+                    for (float x : new float[]{2, -2}) {
+                        Matrix4f pose = new Matrix4f().translate(1, -0.75f, -5).rotateY(0.47f).scale(x, 1.25f, 1.5f).rotateZ(0.65f);
+                        checkNormals(program, layout, pose, inverse, pose.normal(new Matrix3f()));
+                    }
+                    if (inverse) GL20.glUniform1i(uniform(program, "recoverLocal"), 0);
+                    var flat = new Matrix4f().translation(1, 2, -5).rotateY(0.6f).scale(1, 1.25f, 0);
+                    checkNormals(program, layout, flat, false, flat.cofactor3x3(new Matrix3f()));
+                    checkNormals(program, layout, new Matrix4f().translation(0, 0, -5).scale(0), false, new Matrix3f().zero());
+                } finally {
+                    GLSMMatrices.setModelViewMatrix(originalView);
+                    GLSMMatrices.setProjectionMatrix(originalProjection);
+                    GLSMPrograms.glUseProgram(active);
+                }
+            });
+        }
+    }
+
+    private static void checkNormals(int program, Instancing layout, Matrix4f pose, boolean inverse, Matrix3f reference) {
+        CubeParams cube = CubeParams.of(64, 64, false, 0, 0, 0, 0, 0, 8, 16, 24, 0);
+        float scale = 1.0f / 16;
+        var parts = BufferUtils.createByteBuffer(GpuCubeLayout.PART_STRIDE);
+        long address = MemoryUtilities.memAddress(parts);
+        var descriptors = new GpuCubeDescriptors();
+        int partBuffer = 0;
+        int descriptorBuffer = 0;
+        try {
+            if (layout == Instancing.NONE) {
+                GLSMMatrices.setModelViewMatrix(pose);
+                CompatUniformManager.onUseProgram(program);
+            } else if (layout == Instancing.SHARED_CUBE) {
+                descriptors.register(new CubeParams[]{cube}, null, 0, 0, 1, 1);
+                GpuCubeLayout.writePart(address, pose, 0, -1, 0, 0, scale);
+                partBuffer = GL15.glGenBuffers();
+                descriptorBuffer = GL15.glGenBuffers();
+                GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, partBuffer);
+                GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, parts, GL15.GL_STATIC_DRAW);
+                GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 6, partBuffer);
+                GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, descriptorBuffer);
+                GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, descriptors.buffer(), GL15.GL_STATIC_DRAW);
+                GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 7, descriptorBuffer);
+                GL30.glVertexAttribI2ui(InstancedAttribs.LOC_ROW0, 0, 0);
+            } else {
+                if (layout.isCube()) cube.writeRows(address, pose, scale);
+                else InstancedAttribs.writeHead(address, pose.get(new float[16]), 0, -1, 0, 0);
+                for (int row = 0; row < 3; row++) {
+                    int offset = row * 16;
+                    GL20.glVertexAttrib4f(InstancedAttribs.LOC_ROW0 + row, parts.getFloat(offset),
+                        parts.getFloat(offset + 4), parts.getFloat(offset + 8), parts.getFloat(offset + 12));
+                }
+            }
+            Vector3f expected = new Vector3f(0.25f, 0.5f, 0.75f);
+            if (!inverse) {
+                if (layout.isCube()) expected.mul(cube.spanX() * scale, cube.spanY() * scale, cube.spanZ() * scale);
+                pose.transformPosition(expected);
+            }
+            GL20.glUniform3f(uniform(program, "expected"), expected.x, expected.y, expected.z);
+            for (int axis = 0; axis < 3; axis++) {
+                Vector3f normal = new Vector3f().setComponent(axis, 1);
+                GL20.glVertexAttrib3f(4, normal.x, normal.y, normal.z);
+                reference.transform(normal);
+                if (layout.isCube() && normal.lengthSquared() > 0) normal.normalize();
+                normal.mul(0.25f).add(0.5f, 0.5f, 0.5f).mul(255);
+                draw(Math.round(normal.x), Math.round(normal.y), Math.round(normal.z));
+            }
+        } finally {
+            if (layout == Instancing.SHARED_CUBE) {
+                GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 6, 0);
+                GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 7, 0);
+                GL15.glDeleteBuffers(partBuffer);
+                GL15.glDeleteBuffers(descriptorBuffer);
+                descriptors.destroy();
+            }
+        }
     }
 
     @ParameterizedTest
