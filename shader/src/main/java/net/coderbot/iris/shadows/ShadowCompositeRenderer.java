@@ -138,7 +138,7 @@ public class ShadowCompositeRenderer {
                     flipped, flippedAtLeastOnceSnapshot, renderTargets);
             }
             pass.computes = createComputes(computes[i], flipped, flippedAtLeastOnceSnapshot, renderTargets);
-            int[] drawBuffers = directives.hasUnknownDrawBuffers() ? new int[] { 0, 1 } : directives.getDrawBuffers();
+            int[] drawBuffers = directives.getDrawBuffers();
 
             GlFramebuffer framebuffer = renderTargets.createColorFramebuffer(flipped, drawBuffers);
 

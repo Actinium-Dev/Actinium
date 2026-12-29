@@ -120,6 +120,7 @@ public class ProgramSet {
 
 		this.shadowCompCompute = new ComputeSource[shadowcomp.length][];
 		for (int i = 0; i < shadowcomp.length; i++) {
+			this.shadowcomp[i] = validateShadowTargets(this.shadowcomp[i]);
 			this.shadowCompCompute[i] = readComputeArray(directory, sourceProvider, "shadowcomp" + ((i == 0) ? "" : i));
 		}
 
@@ -625,7 +626,10 @@ public class ProgramSet {
 
 	private ProgramSource readShadowProgram(AbsolutePackPath directory, Function<AbsolutePackPath, String> sourceProvider, ProgramId id) {
 		// Translucent geometry is sorted relative to the player, not the shadow camera.
-		ProgramSource source = readProgramSource(directory, sourceProvider, id.getSourceName(), this, shaderProperties, BlendModeOverride.OFF);
+		return validateShadowTargets(readProgramSource(directory, sourceProvider, id.getSourceName(), this, shaderProperties, BlendModeOverride.OFF));
+	}
+
+	private ProgramSource validateShadowTargets(ProgramSource source) {
 		if (!source.isValid()) return source;
 
 		ProgramDirectives directives = source.getDirectives();

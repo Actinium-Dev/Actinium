@@ -136,6 +136,36 @@ class CompositeStagesGLTest extends GLStateManagerIntegrationFixture.WithDisplay
         }
     }
 
+    private static ProgramSet shadowRaster(String outputs, ShaderProperties properties) {
+        return programs(Map.of("/shadowcomp.vsh", """
+            #version 120
+            void main() { gl_Position = ftransform(); }
+            """, "/shadowcomp.fsh", """
+            #version 120
+            /* RENDERTARGETS: %s */
+            void main() {
+                gl_FragData[0] = vec4(0.2, 0.0, 0.0, 1.0);
+                gl_FragData[1] = vec4(0.4, 0.0, 0.0, 1.0);
+            }
+            """.formatted(outputs)), properties);
+    }
+
+    private int red(int index) {
+        var pixels = BufferUtils.createByteBuffer(SIZE * SIZE * 4);
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, targets.getColorTextureId(index));
+        GLSMTextures.glGetTexImage(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
+        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        return Byte.toUnsignedInt(pixels.get(0));
+    }
+
+    @Test
+    void unavailableShadowAttachmentFallsBackToBothDefaultTextures() {
+        setupShadow(shadowRaster("1,6", ShaderProperties.empty()));
+        renderer.renderAll();
+        assertEquals(51, red(0));
+        assertEquals(102, red(1));
+    }
+
     private static ProgramSet programs(Map<String, String> sources, ShaderProperties properties) {
         return new ProgramSet(AbsolutePackPath.fromAbsolutePath("/"), path -> sources.get(path.getPathString()),
             properties, mock(ShaderPack.class, withSettings().mockMaker(MockMakers.SUBCLASS)));
