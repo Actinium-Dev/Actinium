@@ -375,6 +375,8 @@ public class ShaderTransformer {
         }
         // Cross-stage failures belong to the program as a whole.
         parameters.type = null;
+        String vertex = inputs.get(PatchShaderType.VERTEX);
+        if (vertex != null && vertex.contains("gl_TexCoord")) VaryingTransformer.connectTextureCoords(types);
         if (hasIntermediateStages) VaryingTransformer.connectLegacyInputs(types);
         if (parameters instanceof AttributeParameters attributes && attributes.hasGeometry) {
             EntityPatcher.connectGeometry(types, attributes);

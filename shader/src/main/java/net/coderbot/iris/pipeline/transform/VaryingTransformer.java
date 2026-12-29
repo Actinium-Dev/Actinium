@@ -12,6 +12,76 @@ import java.util.Map;
 final class VaryingTransformer {
     private VaryingTransformer() {}
 
+    private static int textureCoordCount(Transformer vertex) {
+        // The default vertex writes three sets. A dynamic writer can use any legacy texture unit.
+        int[] count = {0};
+        vertex.mutateTree(tree -> {
+            for (var access : GlslAstHelpers.collectAll(tree, GLSLParser.Postfix_expressionContext.class)) {
+                if (access.integer_expression() == null || !access.postfix_expression().getText().equals("gl_TexCoord")) continue;
+                String index = access.integer_expression().getText();
+                if (index.length() != 1 || index.charAt(0) < '0' || index.charAt(0) > '7') {
+                    count[0] = 8;
+                    return;
+                }
+                count[0] = Math.max(count[0], index.charAt(0) - '0' + 1);
+            }
+        });
+        return count[0] == 0 ? 8 : count[0];
+    }
+
+    static void connectTextureCoords(Map<PatchShaderType, Transformer> stages) {
+        Transformer vertex = stages.get(PatchShaderType.VERTEX);
+        if (!vertex.containsCall("gl_TexCoord")) return;
+        Transformer fragment = stages.get(PatchShaderType.FRAGMENT);
+        int count = textureCoordCount(vertex);
+        String declaration = "vec4[" + count + "] iris_TexCoord;";
+        vertex.rename("gl_TexCoord", "iris_TexCoord");
+        if (fragment == null || !fragment.containsCall("gl_TexCoord")) {
+            vertex.injectVariable(declaration);
+            return;
+        }
+        fragment.rename("gl_TexCoord", "iris_TexCoord");
+        Transformer control = stages.get(PatchShaderType.TESS_CONTROL);
+        Transformer evaluation = stages.get(PatchShaderType.TESS_EVAL);
+        Transformer geometry = stages.get(PatchShaderType.GEOMETRY);
+        if (control == null && evaluation == null && geometry == null) {
+            vertex.injectVariable("out " + declaration);
+            fragment.injectVariable("in " + declaration);
+            return;
+        }
+
+        // Interface blocks keep the per-vertex array indexable before GLSL 4.30 arrays of arrays.
+        String fields = " { " + declaration + " }";
+        String input = "IrisTexVertex";
+        vertex.injectVariable("out " + input + fields + ";");
+        if (control != null) {
+            control.injectVariable("in " + input + fields + " iris_TexIn[];");
+            input = "IrisTexControl";
+            control.injectVariable("out " + input + fields + " iris_TexOut[];");
+            control.prependMain("iris_TexOut[gl_InvocationID].iris_TexCoord = iris_TexIn[gl_InvocationID].iris_TexCoord;");
+        }
+        if (evaluation != null) {
+            evaluation.injectVariable("in " + input + fields + " iris_TexIn[];");
+            input = "IrisTexEval";
+            evaluation.injectVariable("out " + input + fields + ";");
+            evaluation.mutateTree(tree -> {
+                // Dynamic indexing here can corrupt neighboring varyings on NVIDIA without a control stage.
+                String domain = domain(tree);
+                for (int i = 0; i < count; i++) {
+                    String value = interpolate(domain, "iris_TexIn[%d].iris_TexCoord[" + i + "]");
+                    evaluation.prependMain("iris_TexCoord[" + i + "] = " + value + ";");
+                }
+            });
+        }
+        if (geometry != null) {
+            geometry.injectVariable("in " + input + fields + " iris_TexIn[];");
+            input = "IrisTexGeometry";
+            geometry.injectVariable("out " + input + fields + ";");
+            forwardGeometry(geometry, "iris_TexCoord = iris_TexIn[iris_VaryingVertexIndex].iris_TexCoord;");
+        }
+        fragment.injectVariable("in " + input + fields + ";");
+    }
+
     static void connectLegacyInputs(Map<PatchShaderType, Transformer> stages) {
         Transformer fragment = stages.get(PatchShaderType.FRAGMENT);
         if (fragment == null) return;

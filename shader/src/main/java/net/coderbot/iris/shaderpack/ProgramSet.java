@@ -548,6 +548,20 @@ public class ProgramSet {
 		AbsolutePackPath fragmentPath = directory.resolve(program + ".fsh");
 		String fragmentSource = sourceProvider.apply(fragmentPath);
 
+		if (vertexSource == null && fragmentSource != null) {
+			Iris.logger.warn("Using fixed-function vertex inputs for fragment-only shader " + program);
+			vertexSource = """
+				#version 120
+				void main() {
+				    gl_Position = ftransform();
+				    gl_TexCoord[0] = gl_TextureMatrix[0] * gl_MultiTexCoord0;
+				    gl_TexCoord[1] = gl_TextureMatrix[1] * gl_MultiTexCoord1;
+				    gl_TexCoord[2] = gl_TextureMatrix[1] * gl_MultiTexCoord2;
+				    gl_FrontColor = gl_Color;
+				}
+				""";
+		}
+
 		return new ProgramSource(program, vertexSource, geometrySource, tessControlSource, tessEvalSource,
 				fragmentSource, programSet, properties, defaultBlendModeOverride);
 	}

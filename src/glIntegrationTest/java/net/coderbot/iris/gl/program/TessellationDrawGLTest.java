@@ -134,6 +134,7 @@ class TessellationDrawGLTest extends GLStateManagerIntegrationFixture.WithDispla
                 void main() {
                     const vec2 corners[4] = vec2[4](vec2(-1,-1), vec2(1,-1), vec2(-1,1), vec2(1,1));
                     gl_Position = vec4(corners[gl_VertexID], 0, 1);
+                    gl_TexCoord[5] = gl_Position * 0.5 + 0.5;
                     gl_FrontColor = vec4(0.5, 0.0, 0.0, 1.0);
                     gl_FogFragCoord = 2.0;
                 }
@@ -156,8 +157,11 @@ class TessellationDrawGLTest extends GLStateManagerIntegrationFixture.WithDispla
                 #version 400 compatibility
                 uniform int entityId;
                 uniform vec4 entityColor;
-                void main() { gl_FragColor = gl_Color * gl_FogFragCoord * %s; }
-                """.formatted(multiplier);
+                void main() {
+                    float x = gl_TexCoord[5].x * %d.0;
+                    gl_FragColor = gl_Color * gl_FogFragCoord * %s * float(abs(x - gl_FragCoord.x) < 0.01);
+                }
+                """.formatted(WINDOW_WIDTH, multiplier);
             var stages = composite
                 ? TransformPatcher.patchComposite(vertex, geometry, CONTROL, EVALUATION, fragment,
                     TextureStage.COMPOSITE_AND_FINAL, null)

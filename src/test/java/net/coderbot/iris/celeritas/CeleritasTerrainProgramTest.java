@@ -60,20 +60,30 @@ class CeleritasTerrainProgramTest {
         assertEquals(1536, programs.getPackDirectives().getShadowDirectives().getResolution());
     }
 
-    @Test
-    void incompleteShadersShareTheClosestValidFallbackAndKeepLayerAlphaRules() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void fragmentOnlyShadersKeepTheirDirectivesAndVertexOnlyShadersUseFallbacks(boolean withFragments) {
         ShaderProperties properties = ShaderProperties.empty();
         var alpha = new AlphaTestOverride(new AlphaTest(AlphaTestFunction.GREATER, 0.2F));
+        var dedicatedAlpha = new AlphaTestOverride(new AlphaTest(AlphaTestFunction.LESS, 0.6F));
         properties.getAlphaTestOverrides().put("gbuffers_textured_lit", alpha);
         properties.getAlphaTestOverrides().put("shadow", alpha);
+        properties.getAlphaTestOverrides().put("gbuffers_terrain_cutout", dedicatedAlpha);
+        properties.getAlphaTestOverrides().put("shadow_solid", dedicatedAlpha);
+        String extension = withFragments ? ".fsh" : ".vsh";
         ProgramSet programs = programs(properties, false, Map.of(
-            "/gbuffers_terrain_solid.vsh", MAIN, "/gbuffers_terrain_cutout.fsh", MAIN,
+            "/gbuffers_terrain_solid.vsh", MAIN, "/gbuffers_terrain_cutout" + extension, MAIN,
             "/gbuffers_textured_lit.vsh", MAIN, "/gbuffers_textured_lit.fsh", MAIN,
-            "/shadow_solid.fsh", MAIN, "/shadow_cutout.vsh", MAIN,
+            "/shadow_solid" + extension, MAIN, "/shadow_cutout.vsh", MAIN,
             "/shadow.vsh", MAIN, "/shadow.fsh", MAIN));
         var pipeline = terrain(programs);
         for (IrisTerrainPass pass : IrisTerrainPass.VALUES) {
             var info = pipeline.getPassInfo(pass);
+            if (withFragments && (pass == IrisTerrainPass.GBUFFER_CUTOUT || pass == IrisTerrainPass.SHADOW)) {
+                assertEquals(pass.isShadow() ? "shadow_solid" : "gbuffers_terrain_cutout", info.sourceName());
+                assertSame(dedicatedAlpha, info.alphaTestOverride());
+                continue;
+            }
             assertEquals(pass.isShadow() ? "shadow" : "gbuffers_textured_lit", info.sourceName());
             assertSame(pass == IrisTerrainPass.GBUFFER_SOLID || pass == IrisTerrainPass.SHADOW
                 ? AlphaTestOverride.OFF : alpha, info.alphaTestOverride());
