@@ -10,6 +10,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -35,6 +36,21 @@ class IrisConfigTest {
         } finally {
             IrisVideoSettings.colorSpace = previous;
         }
+    }
+
+    @Test
+    void unrelatedChangesPreserveUnknownShaderPreference() throws IOException {
+        Path path = tempDir.resolve("shaders.properties");
+        Files.writeString(path, "allowUnknownShaders=true\nshaderPack=Example.zip\n");
+        IrisConfig config = new IrisConfig(path);
+        config.load();
+        config.setShaderSettingsInScreenshots(false);
+        var saved = new Properties();
+        try (var input = Files.newInputStream(path)) {
+            saved.load(input);
+        }
+        assertEquals("true", saved.getProperty("allowUnknownShaders"));
+        assertEquals("Example.zip", saved.getProperty("shaderPack"));
     }
 
     @Test
@@ -72,9 +88,11 @@ class IrisConfigTest {
 
             assertThrows(IOException.class, () -> config.setShaderSettingsInScreenshots(false));
             assertThrows(IOException.class, () -> config.setDebugOptionsEnabled(true));
+            assertThrows(IOException.class, () -> config.setUnknown(true));
             assertThrows(IOException.class, () -> config.setSaveCompiledShaders(false));
             assertTrue(config.shouldEmbedShaderSettingsInScreenshots());
             assertFalse(config.areDebugOptionsEnabled());
+            assertFalse(config.shouldAllowUnknownShaders());
             assertTrue(config.shouldSaveCompiledShaders());
             assertTrue(ProgramBinaryCache.wasCompiledFor("settings"));
         } finally {

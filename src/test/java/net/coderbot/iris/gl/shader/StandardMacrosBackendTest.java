@@ -1,10 +1,12 @@
 package net.coderbot.iris.gl.shader;
 
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import net.coderbot.iris.config.IrisConfig;
 import net.coderbot.iris.shaderpack.StringPair;
 import net.coderbot.iris.shaderpack.preprocessor.JcppProcessor;
 import net.coderbot.iris.shaderpack.preprocessor.PropertiesPreprocessor;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -13,6 +15,7 @@ import org.lwjgl.LWJGLUtil;
 
 import java.io.IOException;
 import java.io.StringReader;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
@@ -33,6 +36,35 @@ class StandardMacrosBackendTest {
         windows
         #endif
         """;
+
+    @Test
+    void unknownShaderChoiceSurvivesReloadAndUsesIrisCompatibility(@TempDir Path directory) throws IOException {
+        var path = directory.resolve("shaders.properties");
+        var config = new IrisConfig(path);
+        config.initialize();
+        assertUnknownShaderBranch(config, true, "known");
+        config.setUnknown(true);
+        var reopened = new IrisConfig(path);
+        reopened.load();
+        assertUnknownShaderBranch(reopened, true, "custom");
+        assertUnknownShaderBranch(reopened, false, "known");
+        reopened.setUnknown(false);
+        config.load();
+        assertUnknownShaderBranch(config, true, "known");
+    }
+
+    private static void assertUnknownShaderBranch(IrisConfig config, boolean iris, String expected) throws IOException {
+        var defines = new ArrayList<StringPair>();
+        StandardMacros.addShaderCompatibilityDefines(defines, iris, config.shouldAllowUnknownShaders());
+        String branches = """
+            #ifdef ALLOWS_UNKNOWN_SHADERS
+            %1$scustom
+            #else
+            %1$sknown
+            #endif
+            """;
+        assertBranch(defines, branches, expected);
+    }
 
     @Test
     void backendDefinesAndMacOsOverrideReachPackConditionalsIndependently() {
@@ -92,6 +124,10 @@ class StandardMacrosBackendTest {
             %1$sopengl
             #endif
             """;
+        assertBranch(defines, branches, expected);
+    }
+
+    private static void assertBranch(List<StringPair> defines, String branches, String expected) throws IOException {
         assertEquals(expected, JcppProcessor.glslPreprocessSource(branches.formatted(""), defines).trim());
         var properties = new Properties();
         properties.load(new StringReader(PropertiesPreprocessor.preprocessSource(branches.formatted("profile.driver="), defines)));

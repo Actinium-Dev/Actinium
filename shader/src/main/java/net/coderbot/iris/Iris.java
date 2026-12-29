@@ -133,6 +133,7 @@ public class Iris {
     private static ShaderpackDirectoryManager shaderpacksDirectoryManager;
 
     private static ShaderPack currentPack;
+    private static boolean currentPackAllowsUnknownShaders;
     @Getter
     private static String currentPackName;
     @Getter
@@ -647,6 +648,7 @@ public class Iris {
             final String packState = describeSettings(name, shaderPackRoot, toProperties(changedConfigs), environmentDefines, false);
             final PreparedPack prepared = takePreparedPack(name, packState);
             currentPack = prepared != null ? prepared.pack() : new ShaderPack(shaderPackPath, changedConfigs, environmentDefines);
+            currentPackAllowsUnknownShaders = irisConfig.shouldAllowUnknownShaders();
             if (prepared != null) currentPack.useShaderStorageDirectory(shaderPackPath);
             currentPackState = packState;
             final var options = currentPack.getShaderPackOptions();
@@ -976,7 +978,9 @@ public class Iris {
     public static boolean applySelection(@Nullable String name, boolean enabled) throws IOException {
         final String previousName = irisConfig.getShaderPackName().orElse(null);
         final boolean previouslyEnabled = irisConfig.areShadersEnabled();
-        final boolean packLoaded = currentPack != null && (!enabled || Objects.equals(name, currentPackName));
+        final boolean compatible = !IrisDebugOptions.defineIsIris()
+            || currentPackAllowsUnknownShaders == irisConfig.shouldAllowUnknownShaders();
+        final boolean packLoaded = currentPack != null && (!enabled || compatible && Objects.equals(name, currentPackName));
         if (!ShaderPackApplyLogic.shouldReloadOnApply(name, previousName, enabled, previouslyEnabled,
                 shaderPackOptionQueue.isEmpty(), resetShaderPackOptions, packLoaded, fallback)) {
             return false;

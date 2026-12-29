@@ -20,35 +20,13 @@ public class IrisConfig {
 	private static final String COMMENT =
 		"This file stores configuration options for " + Iris.MODNAME + ", such as the currently active shaderpack";
 
-	/**
-	 * The path to the current shaderpack. Null if the internal shaderpack is being used.
-	 */
 	private String shaderPackName;
-
-	/**
-	 * Whether or not shaders are used for rendering. False to disable all shader-based rendering, true to enable it.
-	 */
 	private boolean enableShaders;
-
-	/**
-	 * Set by button/API toggles before a reload. initialize() must keep
-	 * this value instead of re-deriving it from the on-disk properties.
-	 */
+	// A button or API toggle must survive initialize() rereading the previous selection.
 	private boolean enableShadersExplicitlySet;
-
-	/**
-	 * If the update notification should be disabled or not.
-	 */
 	private boolean disableUpdateMessage;
-
-	/**
-	 * If debug features should be enabled. Gives much more detailed OpenGL error outputs at the cost of performance.
-	 */
 	private boolean enableDebugOptions;
-
-	/**
-	 * Whether compiled programs are kept on disk so a later launch can skip the compile.
-	 */
+	private boolean allowUnknownShaders;
 	private boolean saveCompiledShaders;
 	private boolean shaderSettingsInScreenshots;
 
@@ -64,15 +42,8 @@ public class IrisConfig {
 		this.propertiesPath = propertiesPath;
 	}
 
-	/**
-	 * Initializes the configuration, loading it if it is present and creating a default config otherwise.
-	 *
-	 * @throws IOException file exceptions
-	 */
 	public void initialize() throws IOException {
 		load();
-		// With no shader pack selected there is nothing to render, so keep the
-		// enable switch off instead of inheriting the "enabled by default" state.
 		if (shaderPackName == null && !enableShadersExplicitlySet) {
 			enableShaders = false;
 		}
@@ -81,23 +52,14 @@ public class IrisConfig {
 		}
 	}
 
-	/**
-	 * returns whether or not the current shaderpack is internal
-	 */
 	public boolean isInternal() {
 		return false;
 	}
 
-	/**
-	 * Returns the name of the current shaderpack
-	 */
 	public Optional<String> getShaderPackName() {
 		return Optional.ofNullable(shaderPackName);
 	}
 
-	/**
-	 * Sets the name of the current shaderpack
-	 */
 	public void setShaderPackName(String name) {
 		if (name == null || name.equals("(internal)") || name.isEmpty()) {
 			this.shaderPackName = null;
@@ -106,11 +68,6 @@ public class IrisConfig {
 		}
 	}
 
-	/**
-	 * Determines whether or not shaders are used for rendering.
-	 *
-	 * @return False to disable all shader-based rendering, true to enable shader-based rendering.
-	 */
 	public boolean areShadersEnabled() {
 		return enableShaders;
 	}
@@ -119,9 +76,6 @@ public class IrisConfig {
 		return disableUpdateMessage;
 	}
 
-	/**
-	 * Sets whether shaders should be used for rendering.
-	 */
 	public void setShadersEnabled(boolean enabled) {
 		this.enableShaders = enabled;
 		this.enableShadersExplicitlySet = true;
@@ -132,8 +86,18 @@ public class IrisConfig {
 	}
 
 	public void setDebugOptionsEnabled(boolean enabled) throws IOException {
-		save(enabled, saveCompiledShaders, shaderSettingsInScreenshots);
+		saveOption("enableDebugOptions", enabled);
 		this.enableDebugOptions = enabled;
+	}
+
+	public boolean shouldAllowUnknownShaders() {
+		return allowUnknownShaders;
+	}
+
+	/** Controls the ALLOWS_UNKNOWN_SHADERS conditional seen by shader packs. */
+	public void setUnknown(boolean allowed) throws IOException {
+		saveOption("allowUnknownShaders", allowed);
+		this.allowUnknownShaders = allowed;
 	}
 
 	public boolean shouldEmbedShaderSettingsInScreenshots() {
@@ -141,7 +105,7 @@ public class IrisConfig {
 	}
 
 	public void setShaderSettingsInScreenshots(boolean embed) throws IOException {
-		save(enableDebugOptions, saveCompiledShaders, embed);
+		saveOption("shaderSettingsInScreenshots", embed);
 		this.shaderSettingsInScreenshots = embed;
 	}
 
@@ -150,7 +114,7 @@ public class IrisConfig {
 	}
 
 	public void setSaveCompiledShaders(boolean save) throws IOException {
-		save(enableDebugOptions, save, shaderSettingsInScreenshots);
+		saveOption("saveCompiledShaders", save);
 		this.saveCompiledShaders = save;
 		ProgramBinaryCache.setEnabled(save);
 		if (!save) {
@@ -158,9 +122,6 @@ public class IrisConfig {
 		}
 	}
 
-	/**
-	 * @throws IOException if the file cannot be loaded
-	 */
 	public void load() throws IOException {
 		if (!Files.exists(propertiesPath)) {
 			return;
@@ -171,12 +132,11 @@ public class IrisConfig {
 			properties.load(is);
 		}
 		shaderPackName = properties.getProperty("shaderPack");
-		// A toggle issued before a reload (button/API) wins over the on-disk value;
-		// only derive the flag from disk when no explicit value is pending.
 		if (!enableShadersExplicitlySet) {
 			enableShaders = !"false".equals(properties.getProperty("enableShaders"));
 		}
 		enableDebugOptions = "true".equals(properties.getProperty("enableDebugOptions"));
+		allowUnknownShaders = "true".equals(properties.getProperty("allowUnknownShaders"));
 		disableUpdateMessage = "true".equals(properties.getProperty("disableUpdateMessage"));
 		saveCompiledShaders = "true".equals(properties.getProperty("saveCompiledShaders"));
 		shaderSettingsInScreenshots = !"false".equals(properties.getProperty("shaderSettingsInScreenshots"));
@@ -226,14 +186,22 @@ public class IrisConfig {
 	}
 
 	public void save() throws IOException {
-		save(enableDebugOptions, saveCompiledShaders, shaderSettingsInScreenshots);
+		storeProperties(propertiesPath, properties(), COMMENT);
 	}
 
-	private void save(boolean enableDebugOptions, boolean saveCompiledShaders, boolean shaderSettingsInScreenshots) throws IOException {
+	// Publish a changed preference in memory only after the atomic file replacement succeeds.
+	private void saveOption(String key, boolean value) throws IOException {
+		var properties = properties();
+		properties.setProperty(key, Boolean.toString(value));
+		storeProperties(propertiesPath, properties, COMMENT);
+	}
+
+	private Properties properties() {
 		final Properties properties = new Properties();
 		properties.setProperty("shaderPack", getShaderPackName().orElse(""));
 		properties.setProperty("enableShaders", enableShaders ? "true" : "false");
 		properties.setProperty("enableDebugOptions", enableDebugOptions ? "true" : "false");
+		properties.setProperty("allowUnknownShaders", Boolean.toString(allowUnknownShaders));
 		properties.setProperty("disableUpdateMessage", disableUpdateMessage ? "true" : "false");
 		properties.setProperty("saveCompiledShaders", saveCompiledShaders ? "true" : "false");
 		properties.setProperty("shaderSettingsInScreenshots", Boolean.toString(shaderSettingsInScreenshots));
@@ -241,7 +209,7 @@ public class IrisConfig {
 		properties.setProperty("maxShadowRenderDistance", String.valueOf(IrisVideoSettings.shadowDistance));
 		properties.setProperty("shadowGraphAngleMilliDegrees", String.valueOf(IrisVideoSettings.shadowGraphAngleMilliDegrees));
 		properties.setProperty("shadowGraphHorizonPercent", String.valueOf(IrisVideoSettings.shadowGraphHorizonPercent));
-		storeProperties(propertiesPath, properties, COMMENT);
+		return properties;
 	}
 
 	public static void storeProperties(Path path, Properties properties, String comment) throws IOException {
