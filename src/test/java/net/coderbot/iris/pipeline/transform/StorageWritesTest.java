@@ -118,6 +118,30 @@ class StorageWritesTest {
     }
 
     @Test
+    void terrainKeepsBatchingWhenOnlyTheStorageHelperReadsOldValues() {
+        String shader = """
+            #version 460 core
+            layout(std430, binding=0) buffer Faces { int bits[]; };
+            layout(location=0) in vec3 a_PosId;
+            int previous(int i) { return bits[i]; }
+            void storeFace(int i) {
+                int value = previous(i);
+                bits[i] = value + 1;
+            }
+            void main() {
+                storeFace(gl_VertexID);
+                gl_Position = vec4(a_PosId, 1.0);
+            }
+            """;
+        var replay = RwImageStoreExtractor.tryExtract(shader, PatchShaderType.VERTEX, "shadow", RwImageStoreExtractor.RwExtractMode.CHUNK);
+        assertEquals(Set.of("Faces"), replay.writtenBuffers());
+        SdlShaderTransformsTest.assertCompiles(replay.computeSource(), GL43.GL_COMPUTE_SHADER);
+        String exposed = shader.replace("void storeFace", "flat out int value; void storeFace")
+            .replace("int value = previous(i);", "value = previous(i);");
+        assertNull(RwImageStoreExtractor.tryExtract(exposed, PatchShaderType.VERTEX, "shadow", RwImageStoreExtractor.RwExtractMode.CHUNK));
+    }
+
+    @Test
     void compositeExecutesVertexWritesOnceWhenItsFragmentAlsoWrites() {
         var stages = new EnumMap<PatchShaderType, String>(PatchShaderType.class);
         String vertex = """

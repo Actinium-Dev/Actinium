@@ -68,7 +68,9 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
         if (analyzer.blocks.isEmpty()) return NONE;
         analyzer.scan(declarations);
         if (analyzer.writes.isEmpty()) return NONE;
-        return new StorageWrites(List.copyOf(analyzer.writes), analyzer.reads.stream().anyMatch(analyzer.targets::contains));
+        var visited = new ObjectOpenHashSet<Effects>();
+        boolean readsModified = analyzer.roots.stream().anyMatch(entry -> entry.readsModifiedField(analyzer.targets, visited));
+        return new StorageWrites(List.copyOf(analyzer.writes), readsModified);
     }
 
     private record Signature(String name, int arity) {}
@@ -77,21 +79,36 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
         final List<GLSLParser.Parameter_declarationContext> params;
         final BitSet outputs = new BitSet();
         final Set<Effects> callees = new ObjectOpenHashSet<>();
+        final boolean returnsValue;
+        Set<String> reads;
         boolean external;
+        boolean storage;
 
-        Effects(List<GLSLParser.Parameter_declarationContext> params) {
+        Effects(List<GLSLParser.Parameter_declarationContext> params, boolean returnsValue) {
             this.params = params;
+            this.returnsValue = returnsValue;
             for (int i = 0; i < params.size(); i++) {
                 var q = params.get(i).type_qualifier();
                 if (ShaderIndex.hasStorageQualifier(q, "out") || ShaderIndex.hasStorageQualifier(q, "inout")) outputs.set(i);
             }
         }
 
-        boolean changesState(Set<Effects> visited) {
-            if (external) return true;
+        boolean readsModifiedField(Set<String> targets, Set<Effects> visited) {
+            if (!visited.add(this)) return false;
+            // A void helper whose only effects are storage updates cannot change raster outputs.
+            if (!returnsValue && outputs.isEmpty() && !changesState(new ObjectOpenHashSet<>(), false)) return false;
+            if (reads != null && reads.stream().anyMatch(targets::contains)) return true;
+            for (var callee : callees) {
+                if (callee.readsModifiedField(targets, visited)) return true;
+            }
+            return false;
+        }
+
+        boolean changesState(Set<Effects> visited, boolean includeStorage) {
+            if (external || includeStorage && storage) return true;
             if (!visited.add(this)) return false;
             for (var callee : callees) {
-                if (callee.changesState(visited)) return true;
+                if (callee.changesState(visited, includeStorage)) return true;
             }
             return false;
         }
@@ -105,7 +122,7 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
         final List<Write> writes = new ObjectArrayList<>();
         final Map<Signature, List<Effects>> functions = new Object2ObjectOpenHashMap<>();
         final Set<String> targets = new ObjectOpenHashSet<>();
-        final Set<String> reads = new ObjectOpenHashSet<>();
+        final List<Effects> roots = new ObjectArrayList<>();
         final List<Dependency> dependencies = new ObjectArrayList<>();
         Effects current;
 
@@ -114,6 +131,7 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
                 if (external.function_definition() != null) {
                     var definition = external.function_definition();
                     current = register(definition.function_prototype());
+                    if ("main".equals(definition.function_prototype().IDENTIFIER().getText())) roots.add(current);
                     visit(definition, null);
                 } else if (external.declaration() != null) {
                     var declaration = external.declaration();
@@ -121,14 +139,15 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
                     if (declaration.init_declarator_list() != null) {
                         for (var d : ShaderIndex.declarators(declaration.init_declarator_list())) {
                             if (d.initializer() == null) continue;
-                            current = new Effects(List.of());
+                            current = new Effects(List.of(), true);
+                            roots.add(current);
                             visit(d.initializer(), null);
                         }
                     }
                 }
             }
             for (var d : dependencies) {
-                if (d.effects.changesState(new ObjectOpenHashSet<>())) {
+                if (d.effects.changesState(new ObjectOpenHashSet<>(), true)) {
                     throw unsupported(d.write.block, d.write.statement, d.call + " can change raster state");
                 }
             }
@@ -143,7 +162,7 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
             for (var earlier : overloads) {
                 if (sameTypes(earlier.params, args)) return earlier;
             }
-            var effects = new Effects(args);
+            var effects = new Effects(args, prototype.fully_specified_type().type_specifier().getStart().getType() != GLSLLexer.VOID);
             overloads.add(effects);
             return effects;
         }
@@ -171,7 +190,10 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
             } else if (node instanceof GLSLParser.Postfix_expressionContext p) {
                 if (enclosing == null && p.primary_expression() != null && p.primary_expression().variable_identifier() != null) {
                     String name = p.primary_expression().variable_identifier().getText();
-                    if (blocks.containsKey(name) && !locals.contains(name)) reads.add(field(p, name));
+                    if (blocks.containsKey(name) && !locals.contains(name)) {
+                        if (current.reads == null) current.reads = new ObjectOpenHashSet<>();
+                        current.reads.add(field(p, name));
+                    }
                 }
                 if (p.INC_OP() != null || p.DEC_OP() != null) {
                     enclosing = inspect(node, p.postfix_expression(), enclosing);
@@ -316,9 +338,13 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
         String writtenBlock(ParseTree target) {
             var name = reference(target, false);
             if (locals.contains(name)) return null;
-            current.external = true;
             var block = blocks.get(name);
-            return block == null ? null : block.IDENTIFIER(0).getText();
+            if (block == null) {
+                current.external = true;
+                return null;
+            }
+            current.storage = true;
+            return block.IDENTIFIER(0).getText();
         }
 
         Write inspect(ParserRuleContext op, ParserRuleContext target, Write enclosing) {
