@@ -163,11 +163,12 @@ public final class SpirvReflector {
         if (spirv == null) return StageReflection.EMPTY;
         final InterfaceLocations locations = InterfaceLocations.scan(spirv, stage);
         return withSpvc(spirv, StageReflection.EMPTY,
-            (compiler, resources, stack) -> reflectStageImpl(compiler, resources, stack, stage, defaultUboBinding, explicitInputs, locations));
+            (compiler, resources, stack) -> reflectStageImpl(compiler, resources, stack, stage, defaultUboBinding, explicitInputs, locations, spirv));
     }
 
     private static StageReflection reflectStageImpl(long compiler, long resources, MemoryStack stack, ShaderType stage,
-                                                     int defaultUboBinding, Set<String> explicitInputs, InterfaceLocations locations) {
+                                                     int defaultUboBinding, Set<String> explicitInputs, InterfaceLocations locations,
+                                                     ByteBuffer spirv) {
         final int numUBOs = countResources(resources, Spvc.SPVC_RESOURCE_TYPE_UNIFORM_BUFFER, stack);
         final int[] roRwBuf = countStorageBuffersSplit(resources, compiler, stack);
         final int[] roRwImg = countStorageImagesSplit(resources, compiler, stack);
@@ -204,7 +205,7 @@ public final class SpirvReflector {
                 if (Spvc.spvc_compiler_get_declared_struct_size(compiler, baseTypeHandle, pSize) == Spvc.SPVC_SUCCESS) {
                     uboSize = (int) pSize.get(0);
                 }
-                collectBlockMembers(compiler, ubo, baseTypeHandle, pOffset, pStride, pSize, uboMembers);
+                new UniformFields(compiler, pOffset, pStride, pSize, uboMembers).collect(spirv, ubo, baseTypeHandle);
             }
         }
 
@@ -326,6 +327,60 @@ public final class SpirvReflector {
         for (int m = 0; m < memberCount; m++) {
             final UboMember member = reflectMember(compiler, block.base_type_id(), baseTypeHandle, m, pOffset, pStride, pSize);
             if (member != null) out.add(member);
+        }
+    }
+
+    private record UniformFields(long compiler, IntBuffer offset, IntBuffer stride, PointerBuffer size, List<UboMember> out) {
+        void collect(ByteBuffer spirv, SpvcReflectedResource block, long type) {
+            UniformAccess access = null;
+            int count = Spvc.spvc_type_get_num_member_types(type);
+            for (int i = 0; i < count; i++) {
+                var member = reflectMember(compiler, block.base_type_id(), type, i, offset, stride, size);
+                if (member == null) continue;
+                long field = Spvc.spvc_compiler_get_type_handle(compiler, Spvc.spvc_type_get_member_type(type, i));
+                int dimensions = Spvc.spvc_type_get_num_array_dimensions(field);
+                if (member.baseType() != Spvc.SPVC_BASETYPE_STRUCT && dimensions <= 1) {
+                    out.add(member);
+                    continue;
+                }
+                if (access == null) access = UniformAccess.scan(spirv, block.id());
+                var reads = access.child(i);
+                if (reads != null) expand(field, dimensions, member.name(), member.offset(), member.size(), reads);
+            }
+        }
+
+        private void expand(long type, int dimensions, String name, int start, int bytes, UniformAccess reads) {
+            boolean structure = Spvc.spvc_type_get_basetype(type) == Spvc.SPVC_BASETYPE_STRUCT;
+            // SPIRV-Cross numbers array dimensions from the innermost dimension.
+            int length = dimensions == 0 ? 1 : Spvc.spvc_type_get_array_dimension(type, dimensions - 1);
+            if (dimensions != 0 && (!Spvc.spvc_type_array_dimension_is_literal(type, dimensions - 1)
+                || length <= 0 || bytes % length != 0)) {
+                throw new IllegalArgumentException("Invalid default uniform array layout for " + name);
+            }
+            int elementSize = bytes / length;
+            if (dimensions > 1 || (structure && dimensions > 0)) {
+                for (int i = 0; i < length; i++) {
+                    var element = reads.child(i);
+                    if (element != null) expand(type, dimensions - 1, name + "[" + i + "]", start + i * elementSize, elementSize, element);
+                }
+            } else if (structure) {
+                int baseId = Spvc.spvc_type_get_base_type_id(type);
+                long base = Spvc.spvc_compiler_get_type_handle(compiler, baseId);
+                int count = Spvc.spvc_type_get_num_member_types(base);
+                for (int i = 0; i < count; i++) {
+                    var fieldReads = reads.child(i);
+                    if (fieldReads == null) continue;
+                    var member = reflectMember(compiler, baseId, base, i, offset, stride, size);
+                    if (member == null) continue;
+                    long field = Spvc.spvc_compiler_get_type_handle(compiler, Spvc.spvc_type_get_member_type(base, i));
+                    expand(field, Spvc.spvc_type_get_num_array_dimensions(field), name + "." + member.name(),
+                        start + member.offset(), member.size(), fieldReads);
+                }
+            } else {
+                out.add(new UboMember(name, start, bytes, dimensions == 0 ? 0 : elementSize,
+                    Spvc.spvc_type_get_vector_size(type), Spvc.spvc_type_get_columns(type),
+                    Spvc.spvc_type_get_basetype(type), length));
+            }
         }
     }
 

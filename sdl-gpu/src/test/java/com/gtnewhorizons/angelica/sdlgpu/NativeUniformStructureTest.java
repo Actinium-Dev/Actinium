@@ -1,0 +1,189 @@
+package com.gtnewhorizons.angelica.sdlgpu;
+
+import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
+import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL20;
+
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class NativeUniformStructureTest extends MipSamplingFixture {
+    private record Uniform(int size, int type) {}
+
+    @ParameterizedTest
+    @EnumSource(Stage.class)
+    void nestedArraysExposeOnlyAddressableLeaves(Stage stage) {
+        if (stage != Stage.COMPUTE) colorTarget();
+        int program = sampledProgram(stage, """
+            struct Weather { bvec2 layers[2]; uint count; };
+            struct Frame { Weather weather[2]; bool enabled; };
+            uniform Frame frames[2], extra;
+            uniform bool enabled;
+            uniform float weights[2][3];
+            uniform bvec2 toggles[2][2];
+            """, """
+            vec4(frames[1].weather[0].layers[1], frames[0].enabled, enabled)
+                + vec4(weights[1][2], extra.weather[1].count, toggles[0][1])
+                + vec4(frames[0].weather[1].layers[1], frames[1].weather[1].count, 1)""");
+        var flags = new Uniform(2, GL20.GL_BOOL_VEC2);
+        var count = new Uniform(1, GL11.GL_UNSIGNED_INT);
+        var enabled = new Uniform(1, GL20.GL_BOOL);
+        assertEquals(Map.of("enabled", enabled, "frames[0].enabled", enabled,
+            "frames[0].weather[1].layers[0]", flags, "frames[1].weather[0].layers[0]", flags,
+            "extra.weather[1].count", count, "frames[1].weather[1].count", count,
+            "toggles[0][0]", flags, "weights[1][0]", new Uniform(3, GL11.GL_FLOAT)), activeUniforms(program));
+        for (String name : new String[]{"frames", "frames[0]", "frames[0].weather", "frames[1].weather[0].layers[2]",
+            "frames[1].weather[1].layers", "weights", "weights[0]", "weights[1][3]", "toggles[1][0]"}) {
+            assertEquals(-1, backend.getUniformLocation(program, name), name);
+        }
+        String base = "frames[1].weather[0].layers";
+        assertEquals(slot(program, base + "[0]"), slot(program, base));
+        backend.uniform2f(slot(program, base + "[1]"), -0f, -2.25f);
+        backend.uniform2i(slot(program, "frames[0].weather[1].layers[1]"), 1, 0);
+        backend.uniform1ui(slot(program, "extra.weather[1].count"), 7);
+        backend.uniform1ui(slot(program, "frames[1].weather[1].count"), 4);
+        backend.uniform1i(slot(program, "frames[0].enabled"), 1);
+        backend.uniform1fv(slot(program, "weights[1]"), new float[]{3, 0, .25f});
+        backend.uniform2f(slot(program, "toggles[0][1]"), -0f, 1);
+        assertSample(stage, 1.25f, 8, 5, 2);
+        var read = BufferUtils.createIntBuffer(2);
+        backend.getUniformiv(program, slot(program, base + "[1]"), read);
+        assertEquals(0, read.get(0));
+        assertEquals(1, read.get(1));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Stage.class)
+    void dynamicIndicesAndReservedFieldNamesPreserveTheStructureStride(Stage stage) {
+        if (stage != Stage.COMPUTE) colorTarget();
+        int program = sampledProgram(stage, """
+            uniform struct { mat2 basis; bvec2 bitand; float gain; } entries[2];
+            uniform int selected;
+            """, "vec4(entries[selected].basis[1] * entries[selected].gain, entries[selected].bitand)");
+        for (int i = 0; i < 2; i++) {
+            String prefix = "entries[" + i + "].";
+            backend.uniformMatrix2(slot(program, prefix + "basis"), false,
+                BufferUtils.createFloatBuffer(4).put(new float[]{0, 0, 2, 3}).flip());
+            backend.uniform1f(slot(program, prefix + "gain"), i + 1);
+            backend.uniform2f(slot(program, prefix + "bitand"), i, 1 - i);
+        }
+        assertEquals(new Uniform(1, GL20.GL_BOOL_VEC2), activeUniforms(program).get("entries[1].bitand"));
+        assertSample(stage, 2, 3, 0, 1);
+        backend.uniform1i(slot(program, "selected"), 1);
+        assertSample(stage, 4, 6, 1, 0);
+    }
+
+    @Test
+    void prewarmedStagesShareFieldsAtDifferentOffsets(@TempDir Path directory) {
+        colorTarget();
+        String vertex = """
+            #version 430 core
+            layout(location=0) in vec2 position;
+            uniform vec4 offset;
+            struct Frame { bvec2 options; float gain; };
+            uniform Frame frames[2];
+            flat out vec2 flags;
+            void main() {
+                gl_Position = vec4(position, 0, 1) + offset;
+                flags = vec2(frames[1].options);
+            }
+            """;
+        String fragment = """
+            #version 430 core
+            struct Frame { bvec2 options; float gain; };
+            uniform Frame frames[2];
+            flat in vec2 flags;
+            out vec4 color;
+            void main() { color = vec4(flags, vec2(frames[1].options) * frames[0].gain); }
+            """;
+        ShaderManager.clearPrewarmCache();
+        try {
+            ShaderDiskCache.configure(directory, "nested-uniforms");
+            for (int pass = 0; pass < 2; pass++) {
+                ShaderManager.clearPrewarmCache();
+                ShaderManager.prewarmSpirv(vertex, GL20.GL_VERTEX_SHADER);
+                ShaderManager.prewarmSpirv(fragment, GL20.GL_FRAGMENT_SHADER);
+            }
+            int program = backend.createProgram();
+            attach(program, GL20.GL_VERTEX_SHADER, vertex);
+            attach(program, GL20.GL_FRAGMENT_SHADER, fragment);
+            use(program);
+            backend.uniform2f(slot(program, "frames[1].options"), -.5f, -0f);
+            backend.uniform1f(slot(program, "frames[0].gain"), 2);
+            assertSample(Stage.FRAGMENT, 1, 0, 2, 0);
+            backend.linkProgram(program);
+            assertEquals(GL11.GL_TRUE, backend.getProgrami(program, GL20.GL_LINK_STATUS), () -> backend.getProgramInfoLog(program, 4096));
+            assertSample(Stage.FRAGMENT, 0, 0, 0, 0);
+        } finally {
+            ShaderManager.clearPrewarmCache();
+            ShaderDiskCache.resetForTesting();
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Stage.class)
+    void reservedArrayNamesExposeOnlyTheInnermostArray(Stage stage) {
+        if (stage != Stage.COMPUTE) colorTarget();
+        int program = sampledProgram(stage, "uniform bvec2 bitand[2][2][4];", "vec4(bitand[0][1][1],bitand[1][0][0])");
+        var pairs = new Uniform(4, GL20.GL_BOOL_VEC2);
+        assertEquals(Map.of("bitand[0][1][0]", pairs, "bitand[1][0][0]", pairs), activeUniforms(program));
+        assertEquals(-1, backend.getUniformLocation(program, "bitand[0][0]"));
+        assertEquals(-1, backend.getUniformLocation(program, "bitand[0]"));
+        backend.uniform2f(slot(program, "bitand[0][1][1]"), 1, -0f);
+        backend.uniform2f(slot(program, "bitand[1][0]"), 0, -1);
+        assertSample(stage, 1, 0, 0, 1);
+    }
+
+    @Test
+    void nestedBooleanAndUnsignedFieldsConflictAcrossStages() {
+        int program = backend.createProgram();
+        try {
+            attach(program, GL20.GL_VERTEX_SHADER, """
+                #version 430 core
+                struct Frame { bvec2 options; };
+                uniform Frame frame;
+                void main() { gl_Position = vec4(frame.options, false, true); }
+                """);
+            attach(program, GL20.GL_FRAGMENT_SHADER, """
+                #version 430 core
+                struct Frame { uvec2 options; };
+                uniform Frame frame;
+                out vec4 color;
+                void main() { color = vec4(frame.options, 0, 1); }
+                """);
+            backend.linkProgram(program);
+            assertEquals(GL11.GL_FALSE, backend.getProgrami(program, GL20.GL_LINK_STATUS));
+            assertTrue(backend.getProgramInfoLog(program, 4096).contains("frame.options"));
+        } finally {
+            backend.deleteProgram(program);
+        }
+    }
+
+    private int slot(int program, String name) {
+        int location = backend.getUniformLocation(program, name);
+        assertTrue(location >= 0, name);
+        return location;
+    }
+
+    private Map<String, Uniform> activeUniforms(int program) {
+        var result = new HashMap<String, Uniform>();
+        var info = BufferUtils.createIntBuffer(2);
+        int count = backend.getProgrami(program, GL20.GL_ACTIVE_UNIFORMS);
+        for (int i = 0; i < count; i++) {
+            String name = backend.getActiveUniform(program, i, 128, info);
+            result.put(name, new Uniform(info.get(0), info.get(1)));
+            slot(program, name);
+        }
+        return result;
+    }
+}

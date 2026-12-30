@@ -128,7 +128,8 @@ public final class ProgramLinker {
 
     private static UboMember declaredMember(UboMember member, Set<String> boolUniforms) {
         // Shaderc stores boolean block members as uint. Resolve the type before comparing stages.
-        if (member.baseType() != Spvc.SPVC_BASETYPE_UINT32 || !boolUniforms.contains(member.name())) return member;
+        if (member.baseType() != Spvc.SPVC_BASETYPE_UINT32
+            || !boolUniforms.contains(UniformNames.declaration(member.name()))) return member;
         return new UboMember(member.name(), member.offset(), member.size(), member.arrayStride(), member.vectorSize(),
             member.columns(), Spvc.SPVC_BASETYPE_BOOLEAN, member.arrayLen());
     }

@@ -3646,7 +3646,9 @@ public class SDLGPURenderBackend extends RenderBackend {
                     glType = GL20.GL_FLOAT_VEC4;
                 }
             }
-            result.add(new UniformEntry(GlslVulkanPreprocess.sourceName(name), glType, arrayLen));
+            String sourceName = GlslVulkanPreprocess.sourceName(name);
+            if (prog.arrayLenBySlot[loc] > 0) sourceName += "[0]";
+            result.add(new UniformEntry(sourceName, glType, arrayLen));
         }
         result.sort(Comparator.comparing(UniformEntry::name));
         final List<UniformEntry> immutable = Collections.unmodifiableList(result);

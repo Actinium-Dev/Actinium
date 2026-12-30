@@ -41,8 +41,8 @@ class NativeBooleanUniformTest extends MipSamplingFixture {
             types.put(name, info.get(1));
             assertTrue(backend.getUniformLocation(program, name) >= 0, name);
         }
-        assertEquals(Map.of("try", GL20.GL_BOOL, "bitand", GL20.GL_BOOL_VEC2, "other", GL20.GL_BOOL_VEC2,
-            "flags", GL20.GL_BOOL_VEC3, "mask", GL20.GL_BOOL_VEC4, "actinium_renamed_data", GL30.GL_UNSIGNED_INT_VEC2), types);
+        assertEquals(Map.of("try", GL20.GL_BOOL, "bitand[0]", GL20.GL_BOOL_VEC2, "other", GL20.GL_BOOL_VEC2,
+            "flags[0]", GL20.GL_BOOL_VEC3, "mask", GL20.GL_BOOL_VEC4, "actinium_renamed_data", GL30.GL_UNSIGNED_INT_VEC2), types);
         assertTrue(backend.getUniformLocation(program, "bitand[1]") >= 0);
         assertEquals(-1, backend.getUniformLocation(program, "bitand[2]"));
     }

@@ -21,6 +21,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 
 public final class GlslVulkanPreprocess {
@@ -154,6 +155,7 @@ public final class GlslVulkanPreprocess {
                                          List<Edit> edits, boolean renameIdentifiers, boolean relativeInstanceId) {
         final boolean isVertex = glShaderType == GL20.GL_VERTEX_SHADER;
         final Set<String> bools = new ObjectOpenHashSet<>();
+        Map<String, List<String>> structures = Map.of();
         Map<String, int[]> defaults = Map.of();
         ConstantValues constants = null;
         final Set<String> explicitInputs = new ObjectOpenHashSet<>();
@@ -171,6 +173,17 @@ public final class GlslVulkanPreprocess {
             if (single == null || single.fully_specified_type() == null) continue;
 
             final GLSLParser.Fully_specified_typeContext fst = single.fully_specified_type();
+            if (fst.type_specifier() == null || fst.type_specifier().type_specifier_nonarray() == null) continue;
+            final var specifier = fst.type_specifier().type_specifier_nonarray();
+            final var structure = specifier.struct_specifier();
+            List<String> fields = null;
+            if (renameIdentifiers && structure != null) {
+                fields = booleanFields(structure, structures);
+                if (structure.IDENTIFIER() != null && !fields.isEmpty()) {
+                    if (structures.isEmpty()) structures = new Object2ObjectOpenHashMap<>();
+                    structures.put(structure.IDENTIFIER().getText(), fields);
+                }
+            }
             final GLSLParser.Type_qualifierContext tq = fst.type_qualifier();
             if (tq == null) continue;
 
@@ -195,15 +208,20 @@ public final class GlslVulkanPreprocess {
                 }
             }
 
-            final boolean boolDecl = hasUniform && isBool(fst);
+            final String type = hasUniform && structure == null ? specifier.getText() : "";
+            final boolean boolDecl = isBool(type);
+            if (!type.isEmpty() && !structures.isEmpty()) fields = structures.get(type);
             // Name bindings and active array sizes are known at link time. Preserve the pack's explicit locations.
             final boolean explicitInputDecl = isVertex && hasIn && hasLocation;
             final List<GLSLParser.Typeless_declarationContext> declarators = ShaderIndex.declarators(list);
             for (GLSLParser.Typeless_declarationContext td : declarators) {
                 if (td.IDENTIFIER() == null) continue;
                 final String name = td.IDENTIFIER().getText();
-                final String key = renameIdentifiers ? targetName(name) : name;
+                final String key = renameIdentifiers ? targetIdentifier(name) : name;
                 if (boolDecl) bools.add(key);
+                if (hasUniform && fields != null) {
+                    for (String field : fields) bools.add(key + "." + field);
+                }
                 if (explicitInputDecl && renameIdentifiers) explicitInputs.add(key);
                 if (!hasUniform || td.EQUAL() == null || td.initializer() == null) continue;
                 if (constants == null) {
@@ -261,10 +279,33 @@ public final class GlslVulkanPreprocess {
     }
 
     public static String targetName(String name) {
-        return IDENTIFIER_RENAMES.getOrDefault(name, name);
+        return mapFields(name, GlslVulkanPreprocess::targetIdentifier);
     }
 
     public static String sourceName(String name) {
+        return mapFields(name, GlslVulkanPreprocess::sourceIdentifier);
+    }
+
+    private static String mapFields(String name, UnaryOperator<String> rename) {
+        if (name.indexOf('.') < 0 && name.indexOf('[') < 0) return rename.apply(name);
+        StringBuilder result = new StringBuilder(name.length());
+        for (int start = 0; start < name.length();) {
+            int end = name.indexOf('.', start);
+            if (end < 0) end = name.length();
+            int bracket = name.indexOf('[', start);
+            int limit = bracket < 0 ? end : Math.min(end, bracket);
+            result.append(rename.apply(name.substring(start, limit))).append(name, limit, end);
+            if (end < name.length()) result.append('.');
+            start = end + 1;
+        }
+        return result.toString();
+    }
+
+    private static String targetIdentifier(String name) {
+        return IDENTIFIER_RENAMES.getOrDefault(name, name);
+    }
+
+    private static String sourceIdentifier(String name) {
         if (SAMPLER_RENAMED.equals(name)) return "sampler";
         if (!name.startsWith(RESERVED_RENAMED_PREFIX)) return name;
         final String source = name.substring(RESERVED_RENAMED_PREFIX.length());
@@ -428,9 +469,22 @@ public final class GlslVulkanPreprocess {
         edits.add(new Edit(bracket, bracket - 1, Integer.toString(length)));
     }
 
-    private static boolean isBool(GLSLParser.Fully_specified_typeContext fst) {
-        if (fst.type_specifier() == null || fst.type_specifier().type_specifier_nonarray() == null) return false;
-        return switch (fst.type_specifier().type_specifier_nonarray().getText()) {
+    private static List<String> booleanFields(GLSLParser.Struct_specifierContext structure,
+                                               Map<String, List<String>> structures) {
+        var fields = new ObjectArrayList<String>();
+        for (var declaration : structure.struct_declaration_list().struct_declaration()) {
+            String type = declaration.type_specifier().type_specifier_nonarray().getText();
+            for (var declarator : declaration.struct_declarator_list().struct_declarator()) {
+                String name = targetIdentifier(declarator.IDENTIFIER().getText());
+                if (isBool(type)) fields.add(name);
+                for (String field : structures.getOrDefault(type, List.of())) fields.add(name + "." + field);
+            }
+        }
+        return fields;
+    }
+
+    private static boolean isBool(String type) {
+        return switch (type) {
             case "bool", "bvec2", "bvec3", "bvec4" -> true;
             default -> false;
         };
