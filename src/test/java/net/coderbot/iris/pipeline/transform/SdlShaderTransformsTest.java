@@ -465,23 +465,23 @@ class SdlShaderTransformsTest {
     }
 
     @Test
-    void compositeKeepsImageSubscriptsWhenEmulatingAnAtomicUpdate() {
+    void compositeKeepsImageSubscriptsAndTheAtomicOperation() {
         String source = """
             #version 460 core
             layout(r32ui) uniform uimage2D history[1];
             layout(location = 0) out vec4 color;
             void main() {
                 ivec2 pixel = imageSize((history)[0]) - 1;
-                imageAtomicAdd((history[0]), pixel, 1u);
-                color = vec4(imageLoad((history[0]), pixel));
+                imageAtomicAdd((history[0]), ivec2(pixel.x++, 0), 1u << 1u);
+                color = vec4(imageLoad((history[0]), pixel - ivec2(1, 0)));
             }
             """;
         var result = RwImageStoreExtractor.tryExtract(source, PatchShaderType.FRAGMENT, "composite");
         assertNotNull(result);
         assertEquals(Set.of("history"), result.writtenImages());
-        assertTrue(result.atomicImages().isEmpty());
+        assertEquals(Set.of("history"), result.atomicImages());
         assertEquals(List.of("imageSize", "imageLoad"), calls(result.strippedSource()).stream().filter(name -> name.startsWith("image")).toList());
-        assertEquals(List.of("imageSize", "imageLoad", "imageStore", "imageLoad"), calls(result.computeSource()).stream()
+        assertEquals(List.of("imageSize", "imageAtomicAdd", "imageLoad"), calls(result.computeSource()).stream()
             .filter(name -> name.startsWith("image")).toList());
         assertCompiles(result.strippedSource(), GL20.GL_FRAGMENT_SHADER);
         assertCompiles(result.computeSource(), GL43.GL_COMPUTE_SHADER);
