@@ -3635,7 +3635,8 @@ public class SDLGPURenderBackend extends RenderBackend {
                 int location = prog.nameToLocation.getInt(declaration.name());
                 if (location < 0) continue;
                 if (opaqueTypes == null) opaqueTypes = new int[prog.uniformSlotCount];
-                opaqueTypes[location] = OpaqueUniformTypes.glType(declaration.type());
+                int[] slots = prog.splitOpaqueSlots(location);
+                opaqueTypes[slots == null ? location : slots[0]] = OpaqueUniformTypes.glType(declaration.type());
             }
         }
         final ObjectArrayList<UniformEntry> result = new ObjectArrayList<>(prog.nameToLocation.size());
@@ -3643,8 +3644,10 @@ public class SDLGPURenderBackend extends RenderBackend {
             var e = iterator.next();
             final String name = e.getKey();
             final int loc = e.getIntValue();
+            final int[] slots = prog.splitOpaqueSlots(loc);
+            if (slots != null && slots[0] != loc) continue;
             int glType = opaqueTypes == null ? GL11.GL_NONE : opaqueTypes[loc];
-            int arrayLen = 1;
+            int arrayLen = slots == null ? 1 : slots.length;
             if (glType == GL11.GL_NONE) {
                 UniformMemberInfo umi = prog.anyBlockMemberInfo(loc);
                 if (umi == null) umi = prog.locationToMemberInfo.get(loc);
@@ -3825,6 +3828,26 @@ public class SDLGPURenderBackend extends RenderBackend {
         return acceptsUniformWrite(st, location, width, count) ? pipelineApplier.reuseOrAlloc(st, location, width * count) : null;
     }
 
+    private static boolean validResourceUnit(ContextState state, byte kind, int unit) {
+        int limit = kind == ShaderManager.ProgramObject.LOCATION_KIND_SAMPLER
+            ? ContextState.MAX_TEXTURE_UNITS : ContextState.MAX_IMAGE_UNITS;
+        if (unit >= 0 && unit < limit) return true;
+        state.recordError(GL11.GL_INVALID_VALUE);
+        return false;
+    }
+
+    private static void setResourceUnit(ContextState state, ShaderManager.ProgramObject program, int location, int unit) {
+        if (program.locationKind[location] == ShaderManager.ProgramObject.LOCATION_KIND_SAMPLER) {
+            if (program.locationSamplerUnit[location] == unit) return;
+            program.locationSamplerUnit[location] = unit;
+            program.samplerTextureUnits.put(program.locationName[location], unit);
+            program.samplerUnitsDirty = true;
+        } else if (program.imageTextureUnits.put(program.locationName[location], unit) == unit) {
+            return;
+        }
+        state.samplerBindGen++;
+    }
+
     @Override
     public void uniform1i(int location, int v0) {
         if (location < 0) return;
@@ -3834,24 +3857,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             final boolean inBounds = location < prog.locationKind.length;
             final byte kind = inBounds ? prog.locationKind[location] : ShaderManager.ProgramObject.LOCATION_KIND_PLAIN;
             if (kind != ShaderManager.ProgramObject.LOCATION_KIND_PLAIN) {
-                int limit = kind == ShaderManager.ProgramObject.LOCATION_KIND_SAMPLER
-                    ? ContextState.MAX_TEXTURE_UNITS : ContextState.MAX_IMAGE_UNITS;
-                if (v0 < 0 || v0 >= limit) {
-                    st.recordError(GL11.GL_INVALID_VALUE);
-                    return;
-                }
-            }
-            if (kind == ShaderManager.ProgramObject.LOCATION_KIND_SAMPLER) {
-                if (prog.locationSamplerUnit[location] != v0) {
-                    prog.locationSamplerUnit[location] = v0;
-                    prog.samplerTextureUnits.put(prog.locationName[location], v0);
-                    prog.samplerUnitsDirty = true;
-                    st.samplerBindGen++;
-                }
-                return;
-            }
-            if (kind == ShaderManager.ProgramObject.LOCATION_KIND_IMAGE) {
-                if (prog.imageTextureUnits.put(prog.locationName[location], v0) != v0) st.samplerBindGen++;
+                if (validResourceUnit(st, kind, v0)) setResourceUnit(st, prog, location, v0);
                 return;
             }
             if (debugLabels.isEnabled() && !inBounds && !prog.allSamplerNames.isEmpty() && v0 >= 0 && v0 <= 31) {
@@ -3969,12 +3975,20 @@ public class SDLGPURenderBackend extends RenderBackend {
         final var program = state.boundProgramObj;
         if (program != null && location < program.uniformSlotCount
             && program.locationKind[location] != ShaderManager.ProgramObject.LOCATION_KIND_PLAIN) {
-            // A split struct field retains its [0] suffix even when shaderc emits a scalar descriptor.
-            if (value.remaining() > 1 && program.arrayLenBySlot[location] == 0 && !program.locationName[location].endsWith("[0]")) {
-                state.recordError(GL11.GL_INVALID_OPERATION);
+            final int[] slots = program.splitOpaqueSlots(location);
+            final int position = value.position();
+            if (slots == null) {
+                if (value.remaining() > 1 && program.arrayLenBySlot[location] == 0) state.recordError(GL11.GL_INVALID_OPERATION);
+                else uniform1i(location, value.get(position));
                 return;
             }
-            uniform1i(location, value.get(value.position()));
+            final int start = program.arrayIndexBySlot[location];
+            final int count = Math.min(value.remaining(), slots.length - start);
+            // A failed upload must leave every binding intact. GL ignores elements beyond the array.
+            for (int i = 0; i < count; i++) {
+                if (!validResourceUnit(state, program.locationKind[location], value.get(position + i))) return;
+            }
+            for (int i = 0; i < count; i++) setResourceUnit(state, program, slots[start + i], value.get(position + i));
             return;
         }
         storeIntUniform(location, value, 1);

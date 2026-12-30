@@ -206,6 +206,141 @@ class NativeUniformStructureTest extends MipSamplingFixture {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(Stage.class)
+    void splitSamplerArraysKeepEachStructElementIndependent(Stage stage) {
+        images(GL30.GL_R32F);
+        backend.activeTexture(GL13.GL_TEXTURE2);
+        texture(TARGET);
+        backend.texImage2D(TARGET, 0, GL30.GL_R32F, 1, 1, 0, GL11.GL_RED, GL11.GL_FLOAT,
+            BufferUtils.createByteBuffer(4).putFloat(.25f).flip());
+        backend.activeTexture(GL13.GL_TEXTURE0);
+        int program = sampledProgram(stage, """
+            struct Paint { sampler2D tex[2]; };
+            uniform Paint paint[2];
+            """, """
+            vec4(texelFetch(paint[1].tex[1], ivec2(0), 0).r, texelFetch(paint[0].tex[1], ivec2(0), 0).r,
+                texelFetch(paint[1].tex[0], ivec2(0), 0).r, texelFetch(paint[0].tex[0], ivec2(0), 0).r)
+            """);
+        var samplers = new Uniform(2, GL20.GL_SAMPLER_2D);
+        var expected = Map.of("paint[0].tex[0]", samplers, "paint[1].tex[0]", samplers);
+        assertEquals(expected, activeUniforms(program));
+        int first = slot(program, "paint[0].tex");
+        int second = slot(program, "paint[1].tex");
+        assertEquals(first, slot(program, "paint[0].tex[0]"));
+        assertEquals(second, slot(program, "paint[1].tex[0]"));
+        for (String name : new String[]{"paint.tex", "paint[1].tex[2]", "paint[0].tex[0][0]", "paint[0].tex[01]"})
+            assertEquals(-1, backend.getUniformLocation(program, name), name);
+        var units = BufferUtils.createIntBuffer(4).put(new int[]{-1, 2, 0, -1}).flip().position(1);
+        backend.uniform1iv(first, units);
+        backend.uniform1iv(slot(program, "paint[1].tex[1]"), units);
+        assertEquals(1, units.position());
+        assertEquals(GL11.GL_NO_ERROR, backend.getError());
+        assertSample(stage, .25f, .875f, .875f, .25f);
+        backend.uniform1iv(second, units.put(2, backend.getInteger(GL20.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS)));
+        assertEquals(GL11.GL_INVALID_VALUE, backend.getError());
+        assertSample(stage, .25f, .875f, .875f, .25f);
+        backend.uniform1i(slot(program, "paint[0].tex[1]"), 2);
+        backend.uniform1iv(second, units.put(2, 0));
+        assertSample(stage, .875f, .25f, .25f, .25f);
+        backend.linkProgram(program);
+        assertEquals(GL11.GL_TRUE, backend.getProgrami(program, GL20.GL_LINK_STATUS));
+        assertEquals(expected, activeUniforms(program));
+        assertSample(stage, .875f, .875f, .875f, .875f);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Stage.class)
+    void sparseSamplerUseKeepsAllElementsOfTheActiveField(Stage stage) {
+        images(GL30.GL_R32F);
+        backend.activeTexture(GL13.GL_TEXTURE3);
+        backend.bindTexture(TARGET, 0);
+        backend.activeTexture(GL13.GL_TEXTURE0);
+        int program = sampledProgram(stage, """
+            struct Paint { sampler2D bitand[4]; sampler2D unused[2]; };
+            uniform Paint paint;
+            """, "texelFetch(paint.bitand[2], ivec2(0), 0)");
+        assertEquals(Map.of("paint.bitand[0]", new Uniform(4, GL20.GL_SAMPLER_2D)), activeUniforms(program));
+        assertEquals(-1, backend.getUniformLocation(program, "paint.unused"));
+        var units = BufferUtils.createIntBuffer(4).put(new int[]{3, 3, 0, 3}).flip();
+        backend.uniform1iv(slot(program, "paint.bitand"), units);
+        var read = BufferUtils.createIntBuffer(1);
+        for (int i = 0; i < units.limit(); i++) {
+            backend.getUniformiv(program, slot(program, "paint.bitand[" + i + "]"), read);
+            assertEquals(units.get(i), read.get(0));
+        }
+        assertSample(stage, .875f, 0, 0, 1);
+        assertEquals(GL11.GL_NO_ERROR, backend.getError());
+    }
+
+    @Test
+    void multidimensionalSamplerArraysExposeOnlyUsedRows() {
+        images(GL30.GL_R32F);
+        int program = sampledProgram(Stage.FRAGMENT, """
+            struct Paint { sampler2D tex[2][2]; };
+            uniform Paint paint;
+            """, "texelFetch(paint.tex[1][1], ivec2(0), 0)");
+        assertEquals(Map.of("paint.tex[1][0]", new Uniform(2, GL20.GL_SAMPLER_2D)), activeUniforms(program));
+        assertEquals(-1, backend.getUniformLocation(program, "paint.tex"));
+        assertEquals(-1, backend.getUniformLocation(program, "paint.tex[0]"));
+        int row = slot(program, "paint.tex[1]");
+        assertEquals(row, slot(program, "paint.tex[1][0]"));
+        backend.uniform1iv(row, BufferUtils.createIntBuffer(2).put(new int[]{1, 2}).flip());
+        var read = BufferUtils.createIntBuffer(1);
+        backend.getUniformiv(program, slot(program, "paint.tex[1][1]"), read);
+        assertEquals(2, read.get(0));
+    }
+
+    @Test
+    void splitImagesUseDistinctUnitsForEachWrite() {
+        int program = backend.createProgram();
+        attach(program, GL43.GL_COMPUTE_SHADER, """
+            #version 430 core
+            #extension GL_EXT_shader_image_load_formatted : require
+            layout(local_size_x=1) in;
+            struct Paint { image2D tex[2]; };
+            uniform Paint paint;
+            void main() {
+                imageStore(paint.tex[1], ivec2(0), vec4(5));
+                imageStore(paint.tex[0], ivec2(0), vec4(10));
+            }
+            """);
+        use(program);
+        assertEquals(Map.of("paint.tex[0]", new Uniform(2, GL42.GL_IMAGE_2D)), activeUniforms(program));
+        int first = slot(program, "paint.tex");
+        int second = slot(program, "paint.tex[1]");
+        int[] textures = new int[2];
+        var pixels = BufferUtils.createByteBuffer(4 * Float.BYTES);
+        try {
+            for (int i = 0; i < textures.length; i++) {
+                textures[i] = texture(TARGET);
+                backend.texStorage2D(TARGET, 1, GL30.GL_RGBA32F, 1, 1);
+                backend.bindImageTexture(i, textures[i], 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_RGBA32F);
+            }
+            var units = BufferUtils.createIntBuffer(3).put(new int[]{1, 0, -1}).flip();
+            backend.uniform1iv(first, units);
+            assertEquals(GL11.GL_NO_ERROR, backend.getError());
+            backend.uniform1iv(first, units.position(1));
+            assertEquals(GL11.GL_INVALID_VALUE, backend.getError());
+            for (int pass = 0; pass < 2; pass++) {
+                if (pass == 1) {
+                    backend.uniform1i(first, 0);
+                    backend.uniform1iv(second, units.put(1, 1));
+                    assertEquals(GL11.GL_NO_ERROR, backend.getError());
+                }
+                backend.dispatchCompute(1, 1, 1);
+                backend.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+                for (int i = 0; i < textures.length; i++) {
+                    backend.getTextureImage(textures[i], 0, GL11.GL_RGBA, GL11.GL_FLOAT, pixels.clear());
+                    assertEquals(i == pass ? 5f : 10f, pixels.getFloat(0));
+                }
+            }
+        } finally {
+            for (int i = 0; i < textures.length; i++)
+                backend.bindImageTexture(i, 0, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_RGBA32F);
+        }
+    }
+
     @Test
     void resourceUnitsRejectInvalidWritesWithoutChangingTheBinding() {
         colorTarget();

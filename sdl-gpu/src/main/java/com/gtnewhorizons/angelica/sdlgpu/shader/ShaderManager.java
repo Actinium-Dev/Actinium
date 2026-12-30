@@ -1380,10 +1380,9 @@ public final class ShaderManager {
         final String target = GlslVulkanPreprocess.targetName(name);
         final int exact = prog.nameToLocation.getInt(target);
         if (exact != -1) return exact;
-        // Shaderc splits opaque structure members into individual resources named field[0].
-        if (target.indexOf('.') >= 0 && !target.endsWith("]")) {
+        if (target.indexOf('.') >= 0) {
             int first = prog.nameToLocation.getInt(target + "[0]");
-            return first >= 0 && prog.locationKind[first] != ProgramObject.LOCATION_KIND_PLAIN ? first : -1;
+            if (first >= 0 && prog.splitOpaqueSlots(first) != null) return first;
         }
         final int index = UniformNames.arrayIndex(name);
         if (index < 0) return -1;
@@ -1939,6 +1938,8 @@ public final class ShaderManager {
                     int location = prog.nameToLocation.getInt(name);
                     if (location >= 0 && (prog.locationToMemberInfo.containsKey(location) || prog.anyBlockMemberInfo(location) != null))
                         return "Uniform '" + GlslVulkanPreprocess.sourceName(name) + "' is also declared as " + type;
+                    String base = LinkedProgram.splitOpaqueBase(name);
+                    if (base != null) name = base;
                 }
                 String previous = (declaration.structure() ? structures : opaque).putIfAbsent(name, type);
                 if (previous != null && !previous.equals(type))

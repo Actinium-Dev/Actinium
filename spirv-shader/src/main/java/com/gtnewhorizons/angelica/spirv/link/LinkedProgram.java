@@ -3,8 +3,10 @@ package com.gtnewhorizons.angelica.spirv.link;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import com.gtnewhorizons.angelica.spirv.reflect.StageReflection;
+import com.gtnewhorizons.angelica.spirv.transform.SamplerOverflow;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.lwjgl.opengl.GL11;
@@ -14,9 +16,12 @@ import org.lwjgl.util.spvc.Spvc;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 
 import static com.gtnewhorizons.angelica.spirv.transform.PerFrameBlockInjector.BLOCK_COUNT;
 import static com.gtnewhorizons.angelica.spirv.transform.PerFrameBlockInjector.BLOCK_PER_FRAME;
@@ -84,6 +89,7 @@ public class LinkedProgram {
     final Int2IntOpenHashMap arrayLenByLocation = new Int2IntOpenHashMap();
     public int[] arrayIndexBySlot = EMPTY_UNITS;
     public int[] arrayLenBySlot = EMPTY_UNITS;
+    private int[][] splitOpaqueSlots;
     public final int[] vertexInputBaseType;
     public final int[] vertexInputVecSize;
     public final String[] vertexInputName;
@@ -118,6 +124,7 @@ public class LinkedProgram {
     public List<String> getActiveUniformNames() {
         if (activeUniformNames == null) {
             activeUniformNames = new ObjectArrayList<>(nameToLocation.keySet());
+            if (splitOpaqueSlots != null) activeUniformNames.removeIf(name -> arrayIndexBySlot[nameToLocation.getInt(name)] > 0);
             Collections.sort(activeUniformNames);
         }
         return activeUniformNames;
@@ -166,6 +173,7 @@ public class LinkedProgram {
     public void resetUniformLayout() {
         nextUniformLocation = 0;
         uniformSlotCount = 0;
+        splitOpaqueSlots = null;
         booleanWidths = EMPTY_KIND;
         vertexUboSize = 0;
         fragmentUboSize = 0;
@@ -201,7 +209,46 @@ public class LinkedProgram {
         return booleanWidths.length == 0 ? 0 : booleanWidths[slot];
     }
 
+    /** Shaderc assigns one descriptor per element of an opaque array inside a structure. */
+    public static String splitOpaqueBase(String name) {
+        if (!name.endsWith("]") || name.indexOf('.') < 0) return null;
+        return name.substring(0, name.lastIndexOf('['));
+    }
+
+    /** GL array order can differ from both the descriptor order and the uniform locations. */
+    public int[] splitOpaqueSlots(int location) {
+        return splitOpaqueSlots == null ? null : splitOpaqueSlots[location];
+    }
+
+    private Collection<IntArrayList> linkSplitOpaqueArrays() {
+        Map<String, IntArrayList> arrays = null;
+        for (var it = FastutilIterators.fastIterator(nameToLocation); it.hasNext();) {
+            var entry = it.next();
+            String name = entry.getKey();
+            String base = splitOpaqueBase(name);
+            if (base == null || !allSamplerNames.contains(name) && !allImageNames.contains(name)) continue;
+            if (arrays == null) arrays = new HashMap<>();
+            arrays.computeIfAbsent(base, key -> new IntArrayList()).add(entry.getIntValue());
+        }
+        if (arrays == null) return List.of();
+
+        // GL exposes the full array even if a stage only reads one descriptor.
+        for (var stage : stages) {
+            for (String resource : stage.reflection.unusedOpaqueNames()) {
+                String name = SamplerOverflow.originalName(resource);
+                if (nameToLocation.containsKey(name)) continue;
+                var slots = arrays.get(splitOpaqueBase(name));
+                if (slots == null) continue;
+                boolean sampler = allSamplerNames.contains(locationToName.get(slots.getInt(0)));
+                (sampler ? allSamplerNames : allImageNames).add(name);
+                slots.add(ProgramLinker.ensureLocation(this, name));
+            }
+        }
+        return arrays.values();
+    }
+
     public void buildUniformSlotArrays() {
+        var opaqueArrays = linkSplitOpaqueArrays();
         final int n = nextUniformLocation;
         uniformSlotCount = n;
         locationKind = new byte[n];
@@ -221,6 +268,17 @@ public class LinkedProgram {
         }
         arrayIndexBySlot = new int[n];
         arrayLenBySlot = new int[n];
+        splitOpaqueSlots = opaqueArrays.isEmpty() ? null : new int[n][];
+        for (var slots : opaqueArrays) {
+            int[] ordered = new int[slots.size()];
+            for (int i = 0; i < slots.size(); i++) {
+                int slot = slots.getInt(i);
+                int index = UniformNames.arrayIndex(locationName[slot]);
+                ordered[index] = slot;
+                arrayIndexBySlot[slot] = index;
+                splitOpaqueSlots[slot] = ordered;
+            }
+        }
         for (var it = FastutilIterators.fastIterator(arrayLenByLocation); it.hasNext(); ) {
             final var e = it.next();
             final int base = e.getIntKey();
