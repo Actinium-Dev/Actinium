@@ -35,12 +35,14 @@ final class FragmentDiscard {
         declarations.add("bool " + flag + " = false;");
     }
 
-    static void lower(Transformer transformer, ImageArguments images, Map<String, RwImageStoreExtractor.ImageDecl> declared) {
+    static void lower(Transformer transformer, ImageArguments images, Map<String, RwImageStoreExtractor.ImageDecl> declared,
+                      FragmentResults fragment) {
         transformer.mutateTree(root -> {
             var jumps = GlslAstHelpers.collectAll(root, GLSLParser.Jump_statementContext.class);
-            jumps.removeIf(j -> j.DISCARD() == null || "main".equals(name(function(j))));
+            jumps.removeIf(j -> j.DISCARD() == null || fragment == null && "main".equals(name(function(j))));
             if (jumps.isEmpty()) return;
             var pass = new FragmentDiscard(root);
+            if (fragment != null) fragment.discardFlag(pass.flag);
             pass.rewrite(jumps, images, declared);
             // Removing a legacy fragment-output assignment would also remove calls in its right-hand side.
             pass.keepOutputExpression(transformer, "gl_FragColor", "");
@@ -79,16 +81,9 @@ final class FragmentDiscard {
                 if (statement != null && statements.add(statement)) check(statement);
             }
         }
-        var stores = new ObjectArrayList<GLSLParser.Postfix_expressionContext>();
-        for (var call : GlslAstHelpers.collectAll(index.root(), GLSLParser.Postfix_expressionContext.class)) {
-            String callee = GlslAstHelpers.extractCallName(call);
-            if (callee == null || !statements.contains(GlslAstHelpers.enclosingOfType(call, GLSLParser.Simple_statementContext.class))) continue;
-            if (images.stores.containsKey(call)) stores.add(call);
-            else guardedEntries.add(callee);
-        }
-        for (int i = stores.size() - 1; i >= 0; i--) {
-            var call = stores.get(i);
-            guardWrite(call, declared.get(images.stores.get(call)).glslType());
+        if (!statements.isEmpty()) {
+            var storage = new FragmentStorage(index, flag, new StorageWrites.GuardedCalls(index.root()));
+            for (var statement : statements) guardEffects(statement, storage, images, declared);
         }
         for (var definition : GlslAstHelpers.collectAll(index.root(), GLSLParser.Function_definitionContext.class)) {
             if (!guardedEntries.contains(name(definition))) continue;
@@ -113,6 +108,27 @@ final class FragmentDiscard {
         }
     }
 
+    // Visit nested effects before their enclosing expressions are replaced.
+    private void guardEffects(ParserRuleContext expression, FragmentStorage storage, ImageArguments images,
+                              Map<String, RwImageStoreExtractor.ImageDecl> declared) {
+        for (int i = 0; i < expression.getChildCount(); i++) {
+            if (expression.getChild(i) instanceof ParserRuleContext child && !(child instanceof GLSLParser.Simple_statementContext)) {
+                guardEffects(child, storage, images, declared);
+            }
+        }
+        if (expression instanceof GLSLParser.Postfix_expressionContext call) {
+            String callee = GlslAstHelpers.extractCallName(call);
+            if (callee != null) {
+                if (images.stores.containsKey(call)) {
+                    guardWrite(call, declared.get(images.stores.get(call)).glslType());
+                    return;
+                }
+                guardedEntries.add(callee);
+            }
+        }
+        storage.guard(expression);
+    }
+
     private void check(GLSLParser.Simple_statementContext statement) {
         if (statement.jump_statement() == null) after.add(statement.getParent());
         if (statement.selection_statement() != null) {
@@ -131,6 +147,7 @@ final class FragmentDiscard {
     private void guardWrite(GLSLParser.Postfix_expressionContext call, String type) {
         String name = GlslAstHelpers.extractCallName(call);
         boolean store = "imageStore".equals(name);
+        boolean returnsVoid = store || "imageAtomicStore".equals(name);
         var arguments = GlslAstHelpers.argsOf(call);
         String scalar = type.startsWith("uimage") ? "uint" : type.startsWith("iimage") ? "int" : "float";
         String coord = type.contains("1D") ? "int" : type.contains("2D") ? "ivec2" : "ivec3";
@@ -143,12 +160,15 @@ final class FragmentDiscard {
             GlslAstHelpers.replaceNode(subscript, ShaderParser.parseSnippet(temp, GLSLParser::integer_expression));
         }
         values.add(text(arguments.get(0)));
+        int valueEnd = "imageAtomicCompSwap".equals(name) ? 3 : 2;
         for (int i = 1; i < arguments.size(); i++) {
             String argumentType = i == 1 ? coord : store ? GlslAstHelpers.componentTypeFor(type) : scalar;
-            values.add(capture(sequence, argumentType, text(arguments.get(i))));
+            // Memory scope and semantics must remain compile-time constants.
+            String expression = text(arguments.get(i));
+            values.add(i <= valueEnd ? capture(sequence, argumentType, expression) : expression);
         }
         String invoke = name + "(" + String.join(", ", values) + ")";
-        sequence.add(store ? "!" + flag + " && (" + invoke + ", true)" : flag + " ? " + scalar + "(0) : " + invoke);
+        sequence.add(returnsVoid ? "!" + flag + " && (" + invoke + ", true)" : flag + " ? " + scalar + "(0) : " + invoke);
         String replacement = "(" + String.join(", ", sequence) + ")";
         GlslAstHelpers.replaceNode(call, ShaderParser.parseSnippet(replacement, GLSLParser::postfix_expression));
     }

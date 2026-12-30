@@ -163,6 +163,50 @@ class StorageWritesTest {
         SdlShaderTransformsTest.assertCompiles(compute, GL43.GL_COMPUTE_SHADER);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "value = atomicAdd(count, 2);",
+        "count = 3; value = count;",
+        "for (int i = 0; i < 2; i++) { value = count; count++; }",
+        "modf(1.25, part); value = int(part);"
+    })
+    void dependentFragmentWritesKeepTheirReturnValuesAndOutputArguments(String operation) {
+        var root = parse("""
+            layout(std430, binding=0) buffer Counters { int count; float part; };
+            layout(location=0) out int value;
+            void main() { %s }
+            """.formatted(operation));
+        var effects = StorageWrites.analyzeComposite(root);
+        assertTrue(effects.dependent());
+        assertEquals(Set.of("Counters"), effects.writtenBlocks());
+    }
+
+    @Test
+    void nestedAtomicUpdatesBothBindings() {
+        var effects = StorageWrites.analyzeComposite(parse("""
+            layout(std430, binding=0) buffer Counters { int count; };
+            layout(std430, binding=1) buffer More { int next; };
+            layout(location=0) out int value;
+            void main() { count = atomicAdd(next, 2); value = count; }
+            """));
+        assertTrue(effects.dependent());
+        assertEquals(Set.of("Counters", "More"), effects.writtenBlocks());
+    }
+
+    @Test
+    void unsupportedImageAtomicsCannotLeaveTheRasterPassReadingMissingResults() {
+        var stages = new EnumMap<PatchShaderType, String>(PatchShaderType.class);
+        String fragment = """
+            #version 460 core
+            layout(r32i) uniform iimage2D history;
+            layout(location=0) out int value;
+            void main() { value = imageAtomicAdd(history, ivec2(gl_FragCoord.xy), 1); }
+            """;
+        stages.put(PatchShaderType.FRAGMENT, fragment);
+        assertThrows(IllegalArgumentException.class, () -> ShaderTransformer.extractRwImageStores(stages, Patch.COMPOSITE, image -> false));
+        assertSame(fragment, stages.get(PatchShaderType.FRAGMENT));
+    }
+
     @Test
     void requiresRasterCoverageForOrdinaryFragmentWrites() {
         var stages = new EnumMap<PatchShaderType, String>(PatchShaderType.class);

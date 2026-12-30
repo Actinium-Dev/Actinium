@@ -503,16 +503,20 @@ public class ShaderTransformer {
 
     private static void installReplay(EnumMap<PatchShaderType, String> result, Patch patch, PatchShaderType stage,
                                       RwImageStoreExtractor.Result replay, Predicate<String> imageAtomics) {
-        result.put(stage, replay.strippedSource());
         if (!replay.atomicImages().stream().allMatch(imageAtomics)) {
+            if (RwImageStoreExtractor.parseFragmentWords(replay.computeSource()) > 0) {
+                throw new IllegalArgumentException("Fragment outputs require unsupported image atomics on " + replay.atomicImages());
+            }
             if (!replay.writtenBuffers().isEmpty()) {
                 throw new IllegalArgumentException("SSBO writes to " + replay.writtenBuffers()
                     + " require unsupported image atomics on " + replay.atomicImages());
             }
             Iris.logger.warn("[RwImageStoreExtractor] Dropped {} {} writes requiring unsupported image atomics ({})",
                 patch, stage, replay.atomicImages());
+            result.put(stage, replay.strippedSource());
             return;
         }
+        result.put(stage, replay.strippedSource());
         result.put(PatchShaderType.COMPUTE, replay.computeSource());
         Iris.logger.info("[RwImageStoreExtractor] Extracted {} replay for {} (images={}, buffers={})",
             replay.mode(), patch, replay.writtenImages(), replay.writtenBuffers());

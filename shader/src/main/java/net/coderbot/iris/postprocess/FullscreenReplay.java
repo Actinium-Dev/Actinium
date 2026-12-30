@@ -4,6 +4,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import net.coderbot.iris.gl.buffer.FragmentOutputBuffer;
 import net.coderbot.iris.gl.program.ComputeProgram;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor.RwExtractMode;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
@@ -11,17 +12,21 @@ import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 
-/** Replays independent vertex writes before the quad and fragment updates after its reads. */
-public final class FullscreenReplay {
+/** Dependent fragments compute their outputs once. Independent writes can follow the quad's reads. */
+public final class FullscreenReplay implements AutoCloseable {
     private final ComputeProgram program;
     private final boolean fragment;
     private final int size;
     private final int origin;
     private final int end;
     private final int firstProvoking;
+    private final int words;
+    private final FragmentOutputBuffer outputs;
 
-    public FullscreenReplay(ComputeProgram program, RwExtractMode mode) {
+    FullscreenReplay(ComputeProgram program, RwExtractMode mode, int words, FragmentOutputBuffer outputs) {
         this.program = program;
+        this.words = words;
+        this.outputs = outputs;
         fragment = mode == RwExtractMode.COMPOSITE_FSH;
         int id = program.getProgramId();
         size = fragment ? GLSMPrograms.glGetUniformLocation(id, "_vg_target_size") : -1;
@@ -34,16 +39,26 @@ public final class FullscreenReplay {
         return program.getActiveImages();
     }
 
-    public void beforeDraw(CustomUniforms uniforms) {
+    public void beforeDraw(CustomUniforms uniforms, int x, int y, int width, int height, int targetWidth, int targetHeight) {
         if (!fragment) dispatch(uniforms, 0, 0, 1, 1, 1, 1);
+        else if (outputs != null) dispatchFragment(uniforms, x, y, width, height, targetWidth, targetHeight);
+    }
+
+    @Override
+    public void close() {
+        if (outputs != null) outputs.restore();
     }
 
     public void afterDraw(CustomUniforms uniforms, int x, int y, int width, int height, int targetWidth, int targetHeight) {
-        if (!fragment) return;
+        if (fragment && outputs == null) dispatchFragment(uniforms, x, y, width, height, targetWidth, targetHeight);
+    }
+
+    private void dispatchFragment(CustomUniforms uniforms, int x, int y, int width, int height, int targetWidth, int targetHeight) {
         int right = (int) Math.min(targetWidth, (long) x + width);
         int top = (int) Math.min(targetHeight, (long) y + height);
         if (right <= Math.max(0, x) || top <= Math.max(0, y)) return;
         GLStateManager.beforeUncapturedStateChange();
+        if (outputs != null) outputs.bind(right - Math.max(0, x), top - Math.max(0, y), words);
         dispatch(uniforms, x, y, width, height, right, top);
     }
 

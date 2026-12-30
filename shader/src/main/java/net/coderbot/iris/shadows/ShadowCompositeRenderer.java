@@ -133,10 +133,9 @@ public class ShadowCompositeRenderer {
                     source, TextureStage.SHADOWCOMP, pipeline.getTextureMap());
                 pass.program = createProgram(source, transformed, flipped, flippedAtLeastOnceSnapshot, renderTargets);
                 final String replaySource = transformed.get(PatchShaderType.COMPUTE);
-                var mode = RwImageStoreExtractor.parseSentinel(replaySource);
-                if (mode != null) {
-                    pass.replay = new FullscreenReplay(buildReplayProgram(source.getName(), replaySource,
-                        flipped, flippedAtLeastOnceSnapshot, renderTargets), mode);
+                if (RwImageStoreExtractor.parseSentinel(replaySource) != null) {
+                    pass.replay = ownedPrograms.replay(buildReplayProgram(source.getName(), replaySource,
+                        flipped, flippedAtLeastOnceSnapshot, renderTargets), replaySource);
                 }
                 pass.computes = createComputes(computes[i], flipped, flippedAtLeastOnceSnapshot, renderTargets);
                 int[] drawBuffers = directives.getDrawBuffers();
@@ -230,9 +229,10 @@ public class ShadowCompositeRenderer {
                     int beginHeight = (int) (renderTargets.getResolution() * renderPass.viewportScale.viewportY());
                     GLSMRasterizer.glViewport(beginWidth, beginHeight, scaledWidth, scaledHeight);
 
-                    if (renderPass.replay != null) renderPass.replay.beforeDraw(customUniforms);
-                    renderPass.framebuffer.bind();
-                    try (var blend = renderPass.blend) {
+                    try (var replay = renderPass.replay; var blend = renderPass.blend) {
+                        if (replay != null) replay.beforeDraw(customUniforms, beginWidth, beginHeight, scaledWidth, scaledHeight,
+                            renderTargets.getResolution(), renderTargets.getResolution());
+                        renderPass.framebuffer.bind();
                         blend.apply();
                         renderPass.program.use();
                         ShaderRenderCaptures.program("raster", renderPass.program.getProgramId(), renderPass.drawBuffers);

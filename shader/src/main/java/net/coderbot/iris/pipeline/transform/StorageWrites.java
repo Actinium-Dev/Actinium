@@ -4,6 +4,7 @@ import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.antlr.v4.runtime.ParserRuleContext;
 import org.antlr.v4.runtime.tree.ParseTree;
@@ -16,9 +17,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Raster statements whose SSBO effects can be replayed independently in compute. */
-record StorageWrites(List<Write> writes, boolean readsModifiedField) {
-    static final StorageWrites NONE = new StorageWrites(List.of(), false);
+/** Tracks SSBO effects and whether the shader must produce its outputs in the same invocation. */
+record StorageWrites(List<Write> writes, Set<String> writtenBlocks, boolean readsModifiedField, boolean dependent) {
+    static final StorageWrites NONE = new StorageWrites(List.of(), Set.of(), false, false);
 
     private static boolean storageAtomic(String name, int arity) {
         return switch (name) {
@@ -40,16 +41,39 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
         DependentWrite(String message) { super(message); }
     }
 
-    private static DependentWrite unsupported(String block, ParserRuleContext op, String reason) {
-        return new DependentWrite("SSBO " + block + " at line " + op.getStart().getLine() + ": " + reason);
-    }
-
     boolean isEmpty() {
-        return writes.isEmpty();
+        return writtenBlocks.isEmpty();
     }
 
     static StorageWrites analyze(GLSLParser.Translation_unitContext root) {
-        var analyzer = new Analyzer();
+        return analyze(root, false);
+    }
+
+    static StorageWrites analyzeComposite(GLSLParser.Translation_unitContext root) {
+        return analyze(root, true);
+    }
+
+    static boolean straightLineMain(ParserRuleContext node) {
+        var fn = GlslAstHelpers.enclosingOfType(node, GLSLParser.Function_definitionContext.class);
+        return fn != null && "main".equals(fn.function_prototype().IDENTIFIER().getText())
+            && GlslAstHelpers.enclosingOfType(node, GLSLParser.Iteration_statementContext.class) == null;
+    }
+
+    /** Preserve the selected overload before discard lowering rewrites nested call arguments. */
+    static final class GuardedCalls {
+        final Set<GLSLParser.Postfix_expressionContext> atomics = new ObjectOpenHashSet<>();
+        final Map<GLSLParser.Postfix_expressionContext, GLSLParser.Function_prototypeContext> outputs = new Object2ObjectOpenHashMap<>();
+
+        GuardedCalls(GLSLParser.Translation_unitContext root) {
+            var analyzer = declarations(root, true);
+            if (analyzer.blocks.isEmpty()) return;
+            analyzer.guarded = this;
+            analyzer.scan(root.external_declaration());
+        }
+    }
+
+    private static Analyzer declarations(GLSLParser.Translation_unitContext root, boolean composite) {
+        var analyzer = new Analyzer(composite);
         var declarations = root.external_declaration();
         for (var external : declarations) {
             var d = external.declaration();
@@ -65,17 +89,32 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
                 }
             }
         }
+        return analyzer;
+    }
+
+    private static StorageWrites analyze(GLSLParser.Translation_unitContext root, boolean composite) {
+        var analyzer = declarations(root, composite);
         if (analyzer.blocks.isEmpty()) return NONE;
-        analyzer.scan(declarations);
-        if (analyzer.writes.isEmpty()) return NONE;
+        analyzer.scan(root.external_declaration());
+        if (analyzer.writtenBlocks.isEmpty()) return NONE;
         var visited = new ObjectOpenHashSet<Effects>();
         boolean readsModified = analyzer.roots.stream().anyMatch(entry -> entry.readsModifiedField(analyzer.targets, visited));
-        return new StorageWrites(List.copyOf(analyzer.writes), readsModified);
+        // A post-draw replay preserves reads that precede every store in the same invocation.
+        boolean dependent = analyzer.dependent || readsModified && (!composite || analyzer.writes.stream()
+            .anyMatch(write -> !straightLineMain(write.statement) || write.statement.getStart().getStartIndex() < analyzer.lastRead));
+        return new StorageWrites(List.copyOf(analyzer.writes), analyzer.writtenBlocks, readsModified, dependent);
     }
 
     private record Signature(String name, int arity) {}
 
+    static String parameterType(GLSLParser.Parameter_declarationContext parameter) {
+        var d = parameter.parameter_declarator();
+        if (d == null) return parameter.parameter_type_specifier().getText();
+        return d.type_specifier().getText() + (d.array_specifier() == null ? "" : d.array_specifier().getText());
+    }
+
     private static final class Effects {
+        final GLSLParser.Function_prototypeContext prototype;
         final List<GLSLParser.Parameter_declarationContext> params;
         final BitSet outputs = new BitSet();
         final Set<Effects> callees = new ObjectOpenHashSet<>();
@@ -84,9 +123,10 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
         boolean external;
         boolean storage;
 
-        Effects(List<GLSLParser.Parameter_declarationContext> params, boolean returnsValue) {
+        Effects(List<GLSLParser.Parameter_declarationContext> params, GLSLParser.Function_prototypeContext prototype) {
+            this.prototype = prototype;
             this.params = params;
-            this.returnsValue = returnsValue;
+            returnsValue = prototype == null || prototype.fully_specified_type().type_specifier().getStart().getType() != GLSLLexer.VOID;
             for (int i = 0; i < params.size(); i++) {
                 var q = params.get(i).type_qualifier();
                 if (ShaderIndex.hasStorageQualifier(q, "out") || ShaderIndex.hasStorageQualifier(q, "inout")) outputs.set(i);
@@ -117,6 +157,10 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
     private record Dependency(Write write, String call, Effects effects) {}
 
     private static final class Analyzer {
+        final boolean composite;
+        final Set<String> writtenBlocks = new ObjectLinkedOpenHashSet<>();
+        boolean dependent;
+        int lastRead;
         final Map<String, GLSLParser.DeclarationContext> blocks = new Object2ObjectOpenHashMap<>();
         final ObjectArrayList<String> locals = new ObjectArrayList<>();
         final List<Write> writes = new ObjectArrayList<>();
@@ -125,6 +169,16 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
         final List<Effects> roots = new ObjectArrayList<>();
         final List<Dependency> dependencies = new ObjectArrayList<>();
         Effects current;
+        GuardedCalls guarded;
+
+        Analyzer(boolean composite) {
+            this.composite = composite;
+        }
+
+        private void requireResults(String block, ParserRuleContext op, String reason) {
+            if (!composite) throw new DependentWrite("SSBO " + block + " at line " + op.getStart().getLine() + ": " + reason);
+            dependent = true;
+        }
 
         void scan(List<GLSLParser.External_declarationContext> declarations) {
             for (var external : declarations) {
@@ -139,7 +193,7 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
                     if (declaration.init_declarator_list() != null) {
                         for (var d : ShaderIndex.declarators(declaration.init_declarator_list())) {
                             if (d.initializer() == null) continue;
-                            current = new Effects(List.of(), true);
+                            current = new Effects(List.of(), null);
                             roots.add(current);
                             visit(d.initializer(), null);
                         }
@@ -148,7 +202,7 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
             }
             for (var d : dependencies) {
                 if (d.effects.changesState(new ObjectOpenHashSet<>(), true)) {
-                    throw unsupported(d.write.block, d.write.statement, d.call + " can change raster state");
+                    requireResults(d.write.block, d.write.statement, d.call + " can change raster state");
                 }
             }
         }
@@ -162,7 +216,7 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
             for (var earlier : overloads) {
                 if (sameTypes(earlier.params, args)) return earlier;
             }
-            var effects = new Effects(args, prototype.fully_specified_type().type_specifier().getStart().getType() != GLSLLexer.VOID);
+            var effects = new Effects(args, prototype);
             overloads.add(effects);
             return effects;
         }
@@ -173,12 +227,6 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
                 if (!parameterType(first.get(i)).equals(parameterType(second.get(i)))) return false;
             }
             return true;
-        }
-
-        private static String parameterType(GLSLParser.Parameter_declarationContext parameter) {
-            var d = parameter.parameter_declarator();
-            if (d == null) return parameter.parameter_type_specifier().getText();
-            return d.type_specifier().getText() + (d.array_specifier() == null ? "" : d.array_specifier().getText());
         }
 
         void visit(ParserRuleContext node, Write enclosing) {
@@ -193,6 +241,8 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
                     if (blocks.containsKey(name) && !locals.contains(name)) {
                         if (current.reads == null) current.reads = new ObjectOpenHashSet<>();
                         current.reads.add(field(p, name));
+                        if (composite) lastRead = straightLineMain(p)
+                            ? Math.max(lastRead, p.getStart().getStartIndex()) : Integer.MAX_VALUE;
                     }
                 }
                 if (p.INC_OP() != null || p.DEC_OP() != null) {
@@ -229,18 +279,22 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
             if (overloads != null) {
                 var exact = !atomic && overloads.size() == 1 ? overloads.get(0) : match(overloads, args);
                 if (exact != null) {
+                    if (guarded != null && !exact.outputs.isEmpty()) guarded.outputs.put(call, exact.prototype);
                     checkCall(exact, args, name, enclosing);
                     return enclosing;
                 }
             }
-            if (atomic) return inspect(call, args.get(0), enclosing);
+            if (atomic) {
+                if (guarded != null) guarded.atomics.add(call);
+                return inspect(call, args.get(0), enclosing);
+            }
             if (overloads != null) {
                 for (var callee : overloads) checkCall(callee, args, name, enclosing);
             } else if (name.equals("imageStore") || name.startsWith("imageAtomic")
                 || (name.startsWith("atomicCounter") && !name.equals("atomicCounter"))
                 || name.startsWith("memoryBarrier") || name.equals("barrier") || name.equals("groupMemoryBarrier")) {
                 current.external = true;
-                if (enclosing != null) throw unsupported(enclosing.block, call, "nested " + name);
+                if (enclosing != null) requireResults(enclosing.block, call, "nested " + name);
             } else {
                 switch (name) {
                     case "modf", "frexp" -> output(args.get(1), enclosing, name);
@@ -283,6 +337,21 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
             if (expression instanceof GLSLParser.Postfix_expressionContext call && call.type_specifier() != null) {
                 return call.type_specifier().getText();
             }
+            if (expression instanceof GLSLParser.Postfix_expressionContext call && call.LEFT_PAREN() != null) {
+                var name = GlslAstHelpers.extractCallName(call);
+                var args = GlslAstHelpers.argsOf(call);
+                var overloads = functions.get(new Signature(name, args.size()));
+                if (overloads == null) return null;
+                var callee = overloads.size() == 1 && !storageAtomic(name, args.size()) ? overloads.get(0) : match(overloads, args);
+                return callee == null ? null : callee.prototype.fully_specified_type().type_specifier().getText();
+            }
+            if (expression instanceof GLSLParser.Binary_expressionContext b && b.getChildCount() == 3) {
+                switch (b.getChild(1).getText()) {
+                    case "==", "!=", "<", ">", "<=", ">=", "&&", "||", "^^" -> { return "bool"; }
+                }
+            }
+            if (expression instanceof GLSLParser.Unary_expressionContext u && u.unary_operator() != null
+                && "!".equals(u.unary_operator().getText())) return "bool";
             if (expression.getStart() == expression.getStop()) {
                 switch (expression.getStart().getType()) {
                     case GLSLLexer.INTCONSTANT -> { return "int"; }
@@ -331,7 +400,7 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
         void output(ParserRuleContext argument, Write enclosing, String call) {
             var block = writtenBlock(argument);
             if (block != null || enclosing != null) {
-                throw unsupported(block != null ? block : enclosing.block, argument, "output argument of " + call);
+                requireResults(block != null ? block : enclosing.block, argument, "output argument of " + call);
             }
         }
 
@@ -344,11 +413,13 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
                 return null;
             }
             current.storage = true;
-            return block.IDENTIFIER(0).getText();
+            String blockName = block.IDENTIFIER(0).getText();
+            writtenBlocks.add(blockName);
+            return blockName;
         }
 
         Write inspect(ParserRuleContext op, ParserRuleContext target, Write enclosing) {
-            if (enclosing != null) throw unsupported(enclosing.block, op, "nested write in index or value");
+            if (enclosing != null) requireResults(enclosing.block, op, "nested write in index or value");
             var block = writtenBlock(target);
             if (block == null) return null;
             for (var parent = op.getParent(); parent != null; parent = parent.getParent()) {
@@ -365,7 +436,8 @@ record StorageWrites(List<Write> writes, boolean readsModifiedField) {
                 }
                 if (parent.getChildCount() > 1 && !(parent instanceof GLSLParser.Primary_expressionContext)) break;
             }
-            throw unsupported(block, op, "write is part of another expression");
+            requireResults(block, op, "write is part of another expression");
+            return null;
         }
     }
 

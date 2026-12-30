@@ -170,9 +170,8 @@ public class FinalPassRenderer {
         pass.sourceName = source.getName();
         pass.program = createProgramFromTransformed(source, transformed, flipped, flippedAtLeastOnce, shadows);
         String replaySource = transformed.get(PatchShaderType.COMPUTE);
-        var mode = RwImageStoreExtractor.parseSentinel(replaySource);
-        if (mode != null) {
-            pass.replay = new FullscreenReplay(buildReplayProgram(source.getName(), replaySource, flipped, flippedAtLeastOnce, shadows), mode);
+        if (RwImageStoreExtractor.parseSentinel(replaySource) != null) {
+            pass.replay = ownedPrograms.replay(buildReplayProgram(source.getName(), replaySource, flipped, flippedAtLeastOnce, shadows), replaySource);
         }
         pass.stageReadsFromAlt = flipped;
         pass.mipmappedBuffers = directives.getMipmappedBuffers();
@@ -294,7 +293,16 @@ public class FinalPassRenderer {
                 temporalInputs.setupMipmapping(index);
             }
         }
-        if (finalPass.replay != null) finalPass.replay.beforeDraw(customUniforms);
+        try (var replay = finalPass.replay) {
+            if (replay != null) replay.beforeDraw(customUniforms, 0, 0, width, height, width, height);
+            drawQuad(quad);
+        }
+        if (finalPass.replay != null) finalPass.replay.afterDraw(customUniforms, 0, 0, width, height, width, height);
+        IrisGlDebug.check("final:render-quad");
+        IrisGlDebug.logCurrentFramebufferSamples("final:" + finalPass.sourceName, 1);
+    }
+
+    private void drawQuad(FullScreenQuadRenderer quad) {
         finalPass.blend.apply();
         finalPass.program.use();
         ShaderRenderCaptures.program("raster", finalPass.program.getProgramId(), 0);
@@ -310,9 +318,6 @@ public class FinalPassRenderer {
         FullScreenQuadRenderer.uploadCompositeMatrices();
         IrisGlDebug.check("final:matrices");
         quad.renderQuad();
-        if (finalPass.replay != null) finalPass.replay.afterDraw(customUniforms, 0, 0, width, height, width, height);
-        IrisGlDebug.check("final:render-quad");
-        IrisGlDebug.logCurrentFramebufferSamples("final:" + finalPass.sourceName, 1);
     }
 
     private void restoreFinalState() {
