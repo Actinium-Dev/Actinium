@@ -30,6 +30,7 @@ final class GeometrySources {
     private final Map<String, GeometryType> outBuiltins = new LinkedHashMap<>();
     private final RecordLayout in;
     private final RecordLayout out;
+    private final String fragment;
     private String primitiveId;
 
     static Plan compile(String vs, String gs, String fs, Bindings bindings, Boolean firstProvoking) {
@@ -44,7 +45,7 @@ final class GeometrySources {
         return new Plan(compute(firstProvoking), vertex(), gs.inputTopology, gs.outputTopology,
             gs.invocations, gs.maxVertices, slots, in, out, primitiveId,
             firstProvoking == null ? p + "FirstProvoking" : null, p + "PrimitiveBase",
-            p + "InstanceBase", p + "PrimitiveCount", p + "PrimitiveOffset");
+            p + "InstanceBase", p + "PrimitiveCount", p + "PrimitiveOffset", fragment);
     }
 
     static Plan tessellated(GeometryInterface evaluation, Topology topology, String geometrySource,
@@ -53,7 +54,7 @@ final class GeometrySources {
         if (geometrySource == null) {
             var code = new GeometrySources(evaluation, evaluation, fragmentSource, bindings, prefix, topology);
             return new Plan(null, code.vertex(), topology, topology, 1, code.arity, code.slots,
-                null, code.out, code.primitiveId, null, null, null, null, null);
+                null, code.out, code.primitiveId, null, null, null, null, null, code.fragment);
         }
         var geometry = new GeometryInterface(geometrySource, true, prefix);
         if (geometry.inputTopology != topology)
@@ -81,18 +82,22 @@ final class GeometrySources {
             if (name.equals("gl_PrimitiveID")) primitiveId = renamed(name);
         }
         var fs = fragmentSource == null ? null : new GeometryInterface(fragmentSource, Shaderc.shaderc_fragment_shader, p);
+        if (fs != null) fs.validateBlockArrays(gs);
+        fragment = fs == null || fs.edits.isEmpty() ? fragmentSource : GlslVulkanPreprocess.applyEdits(fs.index.source(), fs.edits);
         if (gs.evaluation && fs != null && !fs.index.occurrences("gl_PrimitiveID").isEmpty()) {
             primitiveId = renamed("gl_PrimitiveID");
             results.add(builtin("gl_PrimitiveID", "gl_PrimitiveID", builtinType("gl_PrimitiveID", 0), true));
         }
         for (var output : gs.outputs) {
             if (fs == null || fs.flatAtRaster(output) == output.flat()) results.add(output);
-            else results.add(new Variable(output.key(), output.expression(), output.type(), output.location(), output.component(), !output.flat()));
+            else results.add(new Variable(output.key(), output.expression(), output.type(), output.location(),
+                output.component(), !output.flat(), output.patch(), output.blockDimensions()));
         }
         out = RecordLayout.of(results);
     }
 
     private RecordLayout linkInputs(GeometryInterface producer) {
+        gs.validateBlockArrays(producer);
         var producers = new ArrayList<Variable>();
         gs.inputBuiltins.putIfAbsent("gl_Position", 0);
         for (var entry : gs.inputBuiltins.entrySet()) {
@@ -224,7 +229,8 @@ final class GeometrySources {
         for (int i = 1; i < results.size(); i++) {
             var result = results.get(i);
             String expr = outBuiltins.containsKey(result.key()) ? renamed(result.key()) : result.expression();
-            text.append("    @current.").append(out.fields().get(i).name()).append(" = ").append(expr).append(";\n");
+            var field = out.fields().get(i);
+            field.store(text.append("    "), "@current." + field.name(), expr);
         }
         switch (arity) {
             case 1 -> text.append("    @Store(@current, @current);\n");
@@ -275,8 +281,8 @@ final class GeometrySources {
             .append("        @Input @record = @Inputs[@Indices[")
             .append(tessellated ? "(@primitive + @PrimitiveOffset)" : "@primitive").append(" * ").append(corners).append("u + @corner]];\n");
         for (int i = 0; i < consumers.size(); i++) {
-            text.append("        ").append(consumers.get(i).expression().replace("$", "@corner")).append(" = @record.")
-                .append(in.fields().get(i).name()).append(";\n");
+            var field = in.fields().get(i);
+            field.load(text.append("        "), consumers.get(i).expression().replace("$", "@corner"), "@record." + field.name());
         }
         text.append("    }\n    @Main();\n    for (uint i = @written; i < ").append(slots)
             .append("u; ++i) @Outputs[@base + i].f0 = 0u;\n}\n");
@@ -307,9 +313,9 @@ final class GeometrySources {
         for (int i = 1; i < results.size(); i++) {
             var result = results.get(i);
             String target = result.key().equals("gl_PrimitiveID") ? primitiveId : result.expression();
-            text.append("        ").append(target).append(" = ").append(p).append("Outputs[" + p + "Slot].")
-                .append(out.fields().get(i).name()).append(";\n");
+            var field = out.fields().get(i);
+            field.loadRaster(text.append("        "), target, p + "Outputs[" + p + "Slot]." + field.name());
         }
-        return text.append("    }\n}\n").toString();
+        return text.append("    }\n}\n").toString().replace("@", p);
     }
 }

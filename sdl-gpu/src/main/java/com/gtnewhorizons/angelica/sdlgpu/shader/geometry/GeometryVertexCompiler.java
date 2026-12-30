@@ -241,8 +241,8 @@ public final class GeometryVertexCompiler {
             """).append(fetches).append("    @Main();\n");
         for (var field : output.fields()) {
             String source = field.source();
-            wrapper.append("    @records[@record].").append(field.name()).append(" = ")
-                .append(builtins.containsKey(source) ? builtin(source) : source).append(";\n");
+            field.store(wrapper.append("    "), "@records[@record]." + field.name(),
+                builtins.containsKey(source) ? builtin(source) : source);
         }
         return body + wrapper.append("}\n").toString().replace("@", p);
     }
@@ -320,10 +320,15 @@ public final class GeometryVertexCompiler {
             if (named) text.append("struct ").append(p).append("Block").append(block).append(" {\n");
             for (var field : vs.outputs) {
                 if (!field.key().startsWith(block + ".")) continue;
+                var dims = field.type().dimensions();
                 text.append(field.type().name()).append(' ').append(field.key().substring(block.length() + 1))
-                    .append(GeometryType.suffix(field.type().dimensions())).append(";\n");
+                    .append(GeometryType.suffix(dims.subList(field.blockDimensions().size(), dims.size()))).append(";\n");
             }
-            if (named) text.append("} ").append(decl.IDENTIFIER(1).getText()).append(";\n");
+            if (named) {
+                var dims = new ArrayList<Integer>();
+                dimensions(decl.array_specifier(), dims);
+                text.append("} ").append(decl.IDENTIFIER(1).getText()).append(GeometryType.suffix(dims)).append(";\n");
+            }
         }
         edits.add(GeometryInterface.edit(decl, text.toString()));
     }

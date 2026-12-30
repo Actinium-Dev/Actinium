@@ -116,7 +116,7 @@ final class TessellationSources {
             String source = field.source();
             if (source.equals("$valid")) source = "1u";
             else if (source.startsWith("gl_")) source = "@" + source.substring(3);
-            wrapper.append("    @outputs[@id].").append(field.name()).append(" = ").append(source).append(";\n");
+            field.store(wrapper.append("    "), "@outputs[@id]." + field.name(), source);
         }
         return lower(stage, header, wrapper);
     }

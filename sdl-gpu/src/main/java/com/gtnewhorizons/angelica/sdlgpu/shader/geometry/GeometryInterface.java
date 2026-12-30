@@ -20,14 +20,18 @@ import java.util.regex.Pattern;
 
 import static com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryShaderCompiler.Topology;
 
-/** Reads the actual stage interface, retaining the user's block names at the raster interface. */
+/** Reads the stage interface and preserves block names when array members are transposed for raster I/O. */
 final class GeometryInterface {
     private static final Pattern INVARIANT_NAMES = Pattern.compile("invariant\\s+\\w+(?:\\s*,\\s*\\w+)*\\s*;");
-    record Variable(String key, String expression, GeometryType type, int location, int component, boolean flat, boolean patch) {
+    record Variable(String key, String expression, GeometryType type, int location, int component, boolean flat,
+                    boolean patch, List<Integer> blockDimensions) {
         Variable(String key, String expression, GeometryType type, int location, int component, boolean flat) {
-            this(key, expression, type, location, component, flat, false);
+            this(key, expression, type, location, component, flat, false, List.of());
         }
     }
+
+    private record Block(String name, String instance, int location, boolean patch, List<Integer> dimensions,
+                         List<GeometryType.Member> members) {}
 
     final List<Variable> inputs = new ArrayList<>();
     final List<Variable> outputs = new ArrayList<>();
@@ -50,6 +54,9 @@ final class GeometryInterface {
     private final GeometryConstants constants = new GeometryConstants();
     private final Map<String, GLSLParser.Struct_specifierContext> structures = new LinkedHashMap<>();
     private final Map<String, GeometryType> resolved = new LinkedHashMap<>();
+    private final Map<String, String> fragmentArrays = new LinkedHashMap<>();
+    private final List<Block> inputBlocks = new ArrayList<>();
+    private final List<Block> outputBlocks = new ArrayList<>();
     private int blockNumber;
     Topology inputTopology;
     Topology outputTopology;
@@ -260,7 +267,7 @@ final class GeometryInterface {
             var type = interfaceType(base, dims);
             String expression = vertexLength != 0 ? name + "[$]" : name;
             (input ? inputs : outputs).add(new Variable(name, expression, type, location,
-                layout.getOrDefault("component", 0), hasFlat(q), patch));
+                layout.getOrDefault("component", 0), hasFlat(q), patch, List.of()));
             if (compute) {
                 if (control && !input) replacement.append("shared ");
                 replacement.append(privateQualifiers(q)).append(type.name()).append(' ').append(name);
@@ -292,17 +299,22 @@ final class GeometryInterface {
         boolean builtin = block.equals("gl_PerVertex");
         var dims = dimensions(decl.array_specifier());
         int vertexLength = perVertexLength(input, patch, dims);
-        if (!dims.isEmpty()) throw new IllegalArgumentException("Unsupported array of geometry interface blocks " + block);
+        var blockDimensions = List.copyOf(dims);
+        boolean rasterInput = fragment && !blockDimensions.isEmpty();
         var privateDecl = new StringBuilder();
         var raster = new StringBuilder();
         String struct = prefix + "Block" + blockNumber++;
         if (!instance.isEmpty()) privateDecl.append("struct ").append(struct).append(" {\n");
-        if (rasterOutput && !builtin) raster.append(rasterQualifiers(q)).append(block).append(" {\n");
-        int location = layouts(q).getOrDefault("location", -1);
+        if ((rasterOutput || rasterInput) && !builtin) raster.append(rasterQualifiers(q)).append(block).append(" {\n");
+        int start = layouts(q).getOrDefault("location", -1);
+        int location = start;
+        var members = new ArrayList<GeometryType.Member>();
         for (var member : decl.struct_declaration_list().struct_declaration()) {
             var spec = member.type_specifier();
             var mq = member.type_qualifier();
             var layout = layouts(mq);
+            if (!blockDimensions.isEmpty() && layout.containsKey("location"))
+                throw new IllegalArgumentException("Arrayed interface block " + block + " requires block-level locations");
             location = layout.getOrDefault("location", location);
             for (var declarator : member.struct_declarator_list().struct_declarator()) {
                 String name = declarator.IDENTIFIER().getText();
@@ -313,24 +325,35 @@ final class GeometryInterface {
                     continue;
                 }
                 var type = interfaceType(spec.type_specifier_nonarray().getText(), memberDims);
+                members.add(new GeometryType.Member(name, type));
                 String expression = instance.isEmpty() ? name : instance + (vertexLength != 0 ? "[$]" : "") + "." + name;
-                (input ? inputs : outputs).add(new Variable(block + "." + name, expression, type, location,
-                    layout.getOrDefault("component", 0), hasFlat(mq) || hasFlat(q), patch));
+                var storage = type.array(blockDimensions);
+                (input ? inputs : outputs).add(new Variable(block + "." + name, expression, storage,
+                    location, layout.getOrDefault("component", 0), hasFlat(mq) || hasFlat(q), patch, blockDimensions));
                 String field = type.name() + " " + name + GeometryType.suffix(memberDims) + ";\n";
                 if (shared && instance.isEmpty()) privateDecl.append("shared ");
                 privateDecl.append(privateQualifiers(mq)).append(field);
-                if (rasterOutput) raster.append(rasterQualifiers(mq)).append(field);
+                if (rasterInput) fragmentArrays.putIfAbsent(instance, name);
+                if (rasterOutput || rasterInput) {
+                    // HLSL stage I/O requires a single block instance with array members.
+                    raster.append(rasterQualifiers(mq)).append(type.name()).append(' ').append(name)
+                        .append(GeometryType.suffix(storage.dimensions())).append(";\n");
+                }
                 if (location >= 0) location = Math.addExact(location, type.locations());
             }
+        }
+        if (!builtin) {
+            (input ? inputBlocks : outputBlocks).add(new Block(block, instance, start, patch, blockDimensions, members));
         }
         if (!instance.isEmpty()) {
             privateDecl.append("};\n");
             if (shared) privateDecl.append("shared ");
             privateDecl.append(struct).append(' ').append(instance);
             if (vertexLength != 0) privateDecl.append('[').append(vertexLength).append(']');
-            privateDecl.append(";\n");
+            privateDecl.append(GeometryType.suffix(blockDimensions)).append(";\n");
         }
         if (rasterOutput && !builtin) vertexDeclarations.append(raster).append("} ").append(instance).append(";\n");
+        if (rasterInput) edits.add(edit(decl, raster.append("} ").append(instance).append(";\n").toString()));
         if (compute) edits.add(edit(decl, builtin ? "" : privateDecl.toString()));
     }
 
@@ -375,14 +398,16 @@ final class GeometryInterface {
         if (node instanceof GLSLParser.Postfix_expressionContext p) {
             var field = p.field_selection();
             String name = field != null ? field.getText() : p.primary_expression() != null ? p.primary_expression().getText() : "";
-            if (compute && p.primary_expression() != null && p.primary_expression().variable_identifier() != null
-                && !hidden.contains(name)) {
-                var access = p;
-                while (access.getParent() instanceof GLSLParser.Postfix_expressionContext next && next.LEFT_BRACKET() != null)
-                    access = next;
-                String member = access.getParent() instanceof GLSLParser.Postfix_expressionContext next && next.field_selection() != null
-                    ? next.field_selection().getText() : null;
-                if (!"length".equals(member)) {
+            if ((compute || fragmentArrays.containsKey(name)) && p.primary_expression() != null
+                && p.primary_expression().variable_identifier() != null && !hidden.contains(name)) {
+                var access = indexedVariable(p);
+                var selection = access.getParent() instanceof GLSLParser.Postfix_expressionContext next
+                    && next.field_selection() != null ? next : null;
+                String member = selection == null ? null : selection.field_selection().getText();
+                boolean length = "length".equals(member) && selection.getParent() instanceof GLSLParser.Postfix_expressionContext call
+                    && call.LEFT_PAREN() != null;
+                if (fragment && selection != null) moveBlockIndex(p, selection, length);
+                if (!length) {
                     references.add(name);
                     if (member == null) wholeReferences.add(name);
                     else references.add(name + "." + member);
@@ -414,6 +439,50 @@ final class GeometryInterface {
         return new Edit(node.getStart().getStartIndex(), node.getStop().getStopIndex(), replacement);
     }
 
+    private GLSLParser.Postfix_expressionContext indexedVariable(GLSLParser.Postfix_expressionContext access) {
+        while (true) {
+            if (access.getParent() instanceof GLSLParser.Postfix_expressionContext next && next.LEFT_BRACKET() != null) {
+                access = next;
+                continue;
+            }
+            if (!fragment) return access;
+            ParseTree parent = access.getParent();
+            while (parent != null && parent.getChildCount() == 1) parent = parent.getParent();
+            if (parent instanceof GLSLParser.Primary_expressionContext group && group.LEFT_PAREN() != null
+                && group.getParent() instanceof GLSLParser.Postfix_expressionContext grouped) access = grouped;
+            else return access;
+        }
+    }
+
+    private void moveBlockIndex(GLSLParser.Postfix_expressionContext instance,
+                                GLSLParser.Postfix_expressionContext selection, boolean length) {
+        // Move the selector, leaving the original index expressions and any edits inside them intact.
+        int start = instance.getStop().getStopIndex() + 1;
+        if (length) {
+            edits.add(new Edit(start, start - 1, "." + fragmentArrays.get(instance.getText())));
+            return;
+        }
+        edits.add(new Edit(start, start - 1, "." + selection.field_selection().getText()));
+        edits.add(new Edit(selection.DOT().getSymbol().getStartIndex(), selection.getStop().getStopIndex(), ""));
+    }
+
+    void validateBlockArrays(GeometryInterface producer) {
+        for (var input : inputBlocks) {
+            boolean matched = false;
+            for (var output : producer.outputBlocks) {
+                if (input.patch() != output.patch() || input.dimensions().isEmpty() && output.dimensions().isEmpty()) continue;
+                boolean byLocation = input.location() >= 0 && output.location() >= 0;
+                if (byLocation ? input.location() != output.location() : !input.name().equals(output.name())) continue;
+                if (!input.dimensions().equals(output.dimensions()) || !input.members().equals(output.members()))
+                    throw new IllegalArgumentException("Incompatible shader interface block " + input.name());
+                matched = true;
+                break;
+            }
+            if (!matched && !input.dimensions().isEmpty() && references.contains(input.instance()))
+                throw new IllegalArgumentException("Missing producer for shader interface block " + input.name());
+        }
+    }
+
     boolean reads(Variable input) {
         String expression = input.expression().replace("[$]", "");
         int member = expression.indexOf('.');
@@ -436,7 +505,7 @@ final class GeometryInterface {
         Variable match = null;
         for (var output : outputs) {
             if (!matches(input, output)) continue;
-            if (!input.type().equals(output.type()) || match != null)
+            if (!input.type().equals(output.type()) || !input.blockDimensions().equals(output.blockDimensions()) || match != null)
                 throw new IllegalArgumentException("Incompatible producer for shader input " + input.key());
             match = output;
         }

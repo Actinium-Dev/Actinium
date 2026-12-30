@@ -64,7 +64,7 @@ public final class GeometryProgram implements AutoCloseable {
             rasterVertex = replaceIdentifier(index, varying, unique, new ArrayList<>());
             varying = unique;
         }
-        String rasterFragment = rasterFragment(fragmentSource, varying);
+        String rasterFragment = rasterFragment(plan.fragmentSource(), varying);
         rasterUsesExternalBlock = GlslTransformUtils.parseFullQuiet(fragmentSource).external_declaration().stream()
             .map(GLSLParser.External_declarationContext::declaration)
             .anyMatch(d -> d != null && d.struct_declaration_list() != null

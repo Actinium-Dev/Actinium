@@ -17,6 +17,7 @@ final class TessellationLink {
     private final Map<Variable, String> fields = new LinkedHashMap<>();
 
     TessellationLink(GeometryInterface producer, GeometryInterface consumer) {
+        consumer.validateBlockArrays(producer);
         controlVertices = producer.controlVertices;
         var sizes = new LinkedHashMap<>(consumer.inputBuiltins);
         sizes.putIfAbsent("gl_Position", 0);
@@ -46,7 +47,7 @@ final class TessellationLink {
                 storage.add(field);
             } else {
                 storage.add(new Variable(field.key(), field.expression(), field.type().array(List.of(controlVertices)),
-                    field.location(), field.component(), field.flat()));
+                    field.location(), field.component(), field.flat(), false, field.blockDimensions()));
             }
         }
         layout = RecordLayout.of(storage);
@@ -71,14 +72,13 @@ final class TessellationLink {
         }
         int i = 0;
         for (var entry : fields.entrySet()) {
-            String field = layout.fields().get(i++).name();
+            var field = layout.fields().get(i++);
             if (entry.getValue() == null) continue;
             boolean shared = entry.getKey().patch();
             var text = shared ? patch : wrapper;
-            text.append(shared ? "    " : "        ").append(entry.getValue().replace("$", "@i"))
-                .append(" = @inputs[").append(controlVertices == 0 ? "@slot" : "@patchIndex").append("].").append(field);
-            if (controlVertices > 0 && !shared) text.append("[@i]");
-            text.append(";\n");
+            String record = "@inputs[" + (controlVertices == 0 ? "@slot" : "@patchIndex") + "]." + field.name();
+            if (controlVertices > 0 && !shared) record += "[@i]";
+            field.load(text.append(shared ? "    " : "        "), entry.getValue().replace("$", "@i"), record);
         }
         wrapper.append("    }\n").append(patch);
     }
@@ -90,10 +90,9 @@ final class TessellationLink {
             String source = field.expression();
             if (builtins.containsKey(field.key())) source = "@out[$].@" + source.substring(3);
             var text = field.patch() ? patch : wrapper;
-            text.append(field.patch() ? "        " : "    ").append("@outputs[@patchIndex].")
-                .append(layout.fields().get(i++).name());
-            if (!field.patch()) text.append("[@InvocationID]");
-            text.append(" = ").append(source.replace("$", "@InvocationID")).append(";\n");
+            var member = layout.fields().get(i++);
+            String record = "@outputs[@patchIndex]." + member.name() + (field.patch() ? "" : "[@InvocationID]");
+            member.store(text.append(field.patch() ? "        " : "    "), record, source.replace("$", "@InvocationID"));
         }
         wrapper.append("    if (@InvocationID == 0) {\n").append(patch).append("""
                     for (uint i = 0u; i < 4u; i++) @levels[6u * @patchIndex + i] = @TessLevelOuter[i];
