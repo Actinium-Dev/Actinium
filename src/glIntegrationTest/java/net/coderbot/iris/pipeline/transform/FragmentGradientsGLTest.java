@@ -96,6 +96,26 @@ class FragmentGradientsGLTest extends GLStateManagerIntegrationFixture {
             """.formatted(sample), true);
     }
 
+    @Test
+    void sharedCoordinatesKeepStorageInputsWithoutPullingInColorDerivatives() {
+        compare("""
+            #version 460 core
+            layout(location=0) noperspective in vec2 uv;
+            layout(binding=0) uniform sampler2D sampleTex;
+            layout(binding=0, r32f) writeonly uniform image2D sink;
+            layout(location=0) out vec4 color;
+            vec4 shade(in vec2 p) { return vec4(dFdx(p), dFdy(p)); }
+            void sampleGain(in vec2 p, out float gain) { gain = p.x < 1.5 ? 2.0 : 3.0; }
+            void main() {
+                vec2 p = uv;
+                color = shade(p);
+                float gain;
+                sampleGain(p, gain);
+                imageStore(sink, ivec2(gl_FragCoord.xy) - 1, texture(sampleTex, p) * gain);
+            }
+            """, true);
+    }
+
     private static void compare(String source, boolean independent) {
         assumeTrue(GL.getCapabilities().OpenGL46);
         var replay = RwImageStoreExtractor.tryExtractCompositeFragment(source, VERTEX, "composite");
