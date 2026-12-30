@@ -31,7 +31,7 @@ public class LinkedProgram {
     public final StageProgram compute;
     public final StageProgram[] stages;
     private StageProgram[] uniformStages = new StageProgram[0];
-    private boolean[] booleanSlots = NO_FLAGS;
+    private byte[] booleanWidths = EMPTY_KIND;
 
     public ByteBuffer computeSpirv;
     public ByteBuffer fragmentSpirv;
@@ -166,7 +166,7 @@ public class LinkedProgram {
     public void resetUniformLayout() {
         nextUniformLocation = 0;
         uniformSlotCount = 0;
-        booleanSlots = NO_FLAGS;
+        booleanWidths = EMPTY_KIND;
         vertexUboSize = 0;
         fragmentUboSize = 0;
         activeUniformNames = null;
@@ -194,7 +194,11 @@ public class LinkedProgram {
     }
 
     public boolean isBooleanUniform(int slot) {
-        return booleanSlots.length != 0 && booleanSlots[slot];
+        return booleanWidth(slot) != 0;
+    }
+
+    public int booleanWidth(int slot) {
+        return booleanWidths.length == 0 ? 0 : booleanWidths[slot];
     }
 
     public void buildUniformSlotArrays() {
@@ -226,7 +230,7 @@ public class LinkedProgram {
                 arrayIndexBySlot[base + i] = i;
             }
         }
-        booleanSlots = NO_FLAGS;
+        booleanWidths = EMPTY_KIND;
         for (int b = 0; b < BLOCK_COUNT; b++) {
             blockInfoBySlot[b] = new UniformMemberInfo[n];
             for (var it = FastutilIterators.fastIterator(blockMemberInfo[b]); it.hasNext(); ) {
@@ -257,8 +261,8 @@ public class LinkedProgram {
         bySlot[base] = info;
         final int len = arrayLenBySlot[base];
         if (info.baseType() == Spvc.SPVC_BASETYPE_BOOLEAN) {
-            if (booleanSlots == NO_FLAGS) booleanSlots = new boolean[n];
-            Arrays.fill(booleanSlots, base, base + Math.max(1, len), true);
+            if (booleanWidths == EMPTY_KIND) booleanWidths = new byte[n];
+            Arrays.fill(booleanWidths, base, base + Math.max(1, len), (byte) info.vectorSize());
         }
         for (int i = 1; i < len; i++) bySlot[base + i] = info.element(i);
     }

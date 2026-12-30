@@ -3799,6 +3799,22 @@ public class SDLGPURenderBackend extends RenderBackend {
         writeUtf8(shaderManager.getShaderSource(shader), length, source);
     }
 
+    // Validate before borrowing staging storage. A rejected write must preserve both GL readback and GPU data.
+    private static boolean acceptsUniformWrite(ContextState st, int location, int vectorWidth, int count) {
+        final var prog = st.boundProgramObj;
+        if (prog == null || location < 0 || location >= prog.uniformSlotCount) return false;
+        final int width = prog.booleanWidth(location);
+        if (width != 0 && (width != vectorWidth || count > 1 && prog.arrayLenBySlot[location] == 0)) {
+            st.recordError(GL11.GL_INVALID_OPERATION);
+            return false;
+        }
+        return count > 0;
+    }
+
+    private float[] vectorStorage(ContextState st, int location, int width, int count) {
+        return acceptsUniformWrite(st, location, width, count) ? pipelineApplier.reuseOrAlloc(st, location, width * count) : null;
+    }
+
     @Override
     public void uniform1i(int location, int v0) {
         if (location < 0) return;
@@ -3826,7 +3842,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         } else if (debugLabels.isEnabled() && v0 >= 0 && v0 <= 16) {
             LOG.warn("uniform1i: loc={} val={} -- NO program bound", location, v0);
         }
-        final float[] a = pipelineApplier.reuseOrAlloc(st, location, 1);
+        final float[] a = vectorStorage(st, location, 1, 1);
         if (a == null) return;
         a[0] = Float.intBitsToFloat(v0);
         pipelineApplier.putIntUniform(st, location, a);
@@ -3836,7 +3852,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void uniform1f(int location, float v0) {
         if (location < 0) return;
         final ContextState st = s();
-        final float[] a = pipelineApplier.reuseOrAlloc(st, location, 1);
+        final float[] a = vectorStorage(st, location, 1, 1);
         if (a == null) return;
         a[0] = v0;
         pipelineApplier.putFloatUniform(st, location, a);
@@ -3846,7 +3862,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void uniform2f(int location, float v0, float v1) {
         if (location < 0) return;
         final ContextState st = s();
-        final float[] a = pipelineApplier.reuseOrAlloc(st, location, 2);
+        final float[] a = vectorStorage(st, location, 2, 1);
         if (a == null) return;
         a[0] = v0;
         a[1] = v1;
@@ -3857,7 +3873,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void uniform2i(int location, int v0, int v1) {
         if (location < 0) return;
         final ContextState st = s();
-        final float[] a = pipelineApplier.reuseOrAlloc(st, location, 2);
+        final float[] a = vectorStorage(st, location, 2, 1);
         if (a == null) return;
         a[0] = Float.intBitsToFloat(v0);
         a[1] = Float.intBitsToFloat(v1);
@@ -3868,7 +3884,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void uniform3f(int location, float v0, float v1, float v2) {
         if (location < 0) return;
         final ContextState st = s();
-        final float[] a = pipelineApplier.reuseOrAlloc(st, location, 3);
+        final float[] a = vectorStorage(st, location, 3, 1);
         if (a == null) return;
         a[0] = v0;
         a[1] = v1;
@@ -3880,7 +3896,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void uniform3i(int location, int v0, int v1, int v2) {
         if (location < 0) return;
         final ContextState st = s();
-        final float[] a = pipelineApplier.reuseOrAlloc(st, location, 3);
+        final float[] a = vectorStorage(st, location, 3, 1);
         if (a == null) return;
         a[0] = Float.intBitsToFloat(v0);
         a[1] = Float.intBitsToFloat(v1);
@@ -3892,7 +3908,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void uniform4f(int location, float v0, float v1, float v2, float v3) {
         if (location < 0) return;
         final ContextState st = s();
-        final float[] a = pipelineApplier.reuseOrAlloc(st, location, 4);
+        final float[] a = vectorStorage(st, location, 4, 1);
         if (a == null) return;
         a[0] = v0;
         a[1] = v1;
@@ -3905,7 +3921,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void uniform4i(int location, int v0, int v1, int v2, int v3) {
         if (location < 0) return;
         final ContextState st = s();
-        final float[] a = pipelineApplier.reuseOrAlloc(st, location, 4);
+        final float[] a = vectorStorage(st, location, 4, 1);
         if (a == null) return;
         a[0] = Float.intBitsToFloat(v0);
         a[1] = Float.intBitsToFloat(v1);
@@ -3916,92 +3932,116 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void uniform1fv(int location, FloatBuffer value) {
-        pipelineApplier.putUniformFv(s(), location, value);
+        storeFloatUniform(location, value, 1);
     }
 
     @Override
     public void uniform2(int location, FloatBuffer value) {
-        pipelineApplier.putUniformFv(s(), location, value);
+        storeFloatUniform(location, value, 2);
     }
 
     @Override
     public void uniform1iv(int location, IntBuffer value) {
-        storeIntUniform(location, value);
+        storeIntUniform(location, value, 1);
     }
 
     @Override
     public void uniform2iv(int location, IntBuffer value) {
-        storeIntUniform(location, value);
+        storeIntUniform(location, value, 2);
     }
 
     @Override
     public void uniform3iv(int location, IntBuffer value) {
-        storeIntUniform(location, value);
+        storeIntUniform(location, value, 3);
     }
 
     @Override
     public void uniform4iv(int location, IntBuffer value) {
-        storeIntUniform(location, value);
+        storeIntUniform(location, value, 4);
     }
 
-    private void storeIntUniform(int location, IntBuffer value) {
+    private void storeIntUniform(int location, IntBuffer value, int width) {
         if (location < 0) return;
         final ContextState st = s();
-        final int n = value.remaining();
         final int pos = value.position();
-        final float[] v = pipelineApplier.reuseOrAlloc(st, location, n);
+        final float[] v = vectorStorage(st, location, width, value.remaining() / width);
         if (v == null) return;
-        for (int i = 0; i < n; i++) v[i] = Float.intBitsToFloat(value.get(pos + i));
+        for (int i = 0; i < v.length; i++) v[i] = Float.intBitsToFloat(value.get(pos + i));
         pipelineApplier.putIntUniform(st, location, v);
+    }
+
+    private void storeFloatUniform(int location, FloatBuffer value, int width) {
+        final ContextState st = s();
+        final int count = value.remaining() / width;
+        if (!acceptsUniformWrite(st, location, width, count)) return;
+        final int length = count * width;
+        pipelineApplier.putUniformFv(st, location, length == value.remaining() ? value : value.slice(value.position(), length));
     }
 
     @Override
     public void uniform3(int location, FloatBuffer value) {
-        pipelineApplier.putUniformFv(s(), location, value);
+        storeFloatUniform(location, value, 3);
     }
 
     @Override
     public void uniform4(int location, FloatBuffer value) {
-        pipelineApplier.putUniformFv(s(), location, value);
+        storeFloatUniform(location, value, 4);
     }
 
     @Override
     public void uniform1fv(int location, float[] values) {
-        storeFloatUniform(location, values);
+        storeFloatUniform(location, values, 1);
     }
 
     @Override
     public void uniform3fv(int location, float[] values) {
-        storeFloatUniform(location, values);
+        storeFloatUniform(location, values, 3);
     }
 
     @Override
     public void uniform4fv(int location, float[] values) {
-        storeFloatUniform(location, values);
+        storeFloatUniform(location, values, 4);
     }
 
-    private void storeFloatUniform(int location, float[] values) {
+    private void storeFloatUniform(int location, float[] values, int width) {
         if (location < 0) return;
         final ContextState st = s();
-        final float[] a = pipelineApplier.reuseOrAlloc(st, location, values.length);
+        final float[] a = vectorStorage(st, location, width, values.length / width);
         if (a == null) return;
-        System.arraycopy(values, 0, a, 0, values.length);
+        System.arraycopy(values, 0, a, 0, a.length);
         pipelineApplier.putFloatUniform(st, location, a);
+    }
+
+    private void storeMatrix(int location, boolean transpose, FloatBuffer value, int size) {
+        final ContextState st = s();
+        if (acceptsUniformWrite(st, location, 0, value.remaining() / (size * size))) {
+            pipelineApplier.storeMatrix(st, location, transpose, value, size);
+        }
     }
 
     @Override
     public void uniformMatrix2(int location, boolean transpose, FloatBuffer value) {
-        pipelineApplier.storeMatrix(s(), location, transpose, value, 2);
+        storeMatrix(location, transpose, value, 2);
     }
 
     @Override
     public void uniformMatrix3(int location, boolean transpose, FloatBuffer value) {
-        pipelineApplier.storeMatrix(s(), location, transpose, value, 3);
+        storeMatrix(location, transpose, value, 3);
     }
 
     @Override
     public void uniformMatrix4(int location, boolean transpose, FloatBuffer value) {
-        pipelineApplier.storeMatrix(s(), location, transpose, value, 4);
+        storeMatrix(location, transpose, value, 4);
+    }
+
+    @Override
+    public void uniformMatrix3(int location, boolean transpose, float[] matrices) {
+        storeMatrix(location, transpose, FloatBuffer.wrap(matrices), 3);
+    }
+
+    @Override
+    public void uniformMatrix4(int location, boolean transpose, float[] matrices) {
+        storeMatrix(location, transpose, FloatBuffer.wrap(matrices), 4);
     }
 
     @Override
@@ -6491,6 +6531,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void uniform1d(int location, double value) {
         final ContextState state = s();
+        if (!acceptsUniformWrite(state, location, 0, 1)) return;
         final float[] words = pipelineApplier.reuseOrAlloc(state, location, 2);
         if (words == null) return;
         final long bits = Double.doubleToRawLongBits(value);

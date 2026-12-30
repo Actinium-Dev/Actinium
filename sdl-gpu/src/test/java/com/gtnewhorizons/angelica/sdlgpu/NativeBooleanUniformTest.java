@@ -190,6 +190,70 @@ class NativeBooleanUniformTest extends MipSamplingFixture {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(Stage.class)
+    void invalidUploadsPreserveBothTheStoredValueAndShaderInput(Stage stage) {
+        if (stage != Stage.COMPUTE) colorTarget();
+        int program = sampledProgram(stage, "uniform bvec3 flags; uniform bool enabled;", "vec4(flags, enabled)");
+        int flags = backend.getUniformLocation(program, "flags");
+        int enabled = backend.getUniformLocation(program, "enabled");
+        backend.uniform3i(flags, 1, 0, 1);
+        backend.uniform1i(enabled, 1);
+        assertSample(stage, 1, 0, 1, 1);
+        assertEquals(GL11.GL_NO_ERROR, backend.getError());
+        backend.uniform2i(flags, 0, 1);
+        assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+        backend.uniform4f(flags, 0, 1, 0, 1);
+        assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+        backend.uniform2iv(flags, BufferUtils.createIntBuffer(6));
+        assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+        backend.uniform3fv(flags, new float[6]);
+        assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+        backend.uniformMatrix2(flags, false, BufferUtils.createFloatBuffer(4));
+        assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+        backend.uniformMatrix3(flags, false, new float[9]);
+        assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+        backend.uniform1d(enabled, 0d);
+        assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+        backend.uniform3(flags, BufferUtils.createFloatBuffer(0));
+        assertEquals(GL11.GL_NO_ERROR, backend.getError());
+        backend.uniform2(flags, BufferUtils.createFloatBuffer(0));
+        assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+        backend.uniform1d(-1, 0d);
+        assertEquals(GL11.GL_NO_ERROR, backend.getError());
+        assertReadback(program, flags, 1, 0, 1);
+        assertReadback(program, enabled, 1);
+        assertSample(stage, 1, 0, 1, 1);
+        backend.uniform3fv(flags, new float[]{0, 1, 0, 1});
+        assertEquals(GL11.GL_NO_ERROR, backend.getError());
+        assertReadback(program, flags, 0, 1, 0);
+        assertSample(stage, 0, 1, 0, 1);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Stage.class)
+    void validatesTheUploadWidthBeforeCountingOrClippingArrayElements(Stage stage) {
+        if (stage != Stage.COMPUTE) colorTarget();
+        int program = sampledProgram(stage, "uniform bvec2 flags[2];", "vec4(flags[0], flags[1])");
+        int first = backend.getUniformLocation(program, "flags");
+        int second = backend.getUniformLocation(program, "flags[1]");
+        backend.uniform2ui(first, 0, 1);
+        backend.uniform2ui(second, 1, 0);
+        backend.uniform4fv(first, new float[4]);
+        assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+        backend.uniform1iv(first, BufferUtils.createIntBuffer(4));
+        assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+        backend.uniform1d(second, 1d);
+        assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+        assertSample(stage, 0, 1, 1, 0);
+        var data = BufferUtils.createFloatBuffer(5).put(new float[]{1, 0, 1, 1, 0}).flip().position(1);
+        backend.uniform2(second, data);
+        assertEquals(GL11.GL_NO_ERROR, backend.getError());
+        assertEquals(1, data.position());
+        assertReadback(program, second, 0, 1);
+        assertSample(stage, 0, 1, 0, 1);
+    }
+
     private void assertReadback(int program, int location, int... expected) {
         var floats = BufferUtils.createFloatBuffer(expected.length);
         var integers = BufferUtils.createIntBuffer(expected.length);
