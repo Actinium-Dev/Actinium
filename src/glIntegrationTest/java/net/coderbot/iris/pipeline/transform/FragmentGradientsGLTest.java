@@ -53,9 +53,9 @@ class FragmentGradientsGLTest extends GLStateManagerIntegrationFixture {
                     float scale = 8.0;
                     color = %s + float(previous);
                 }
-                values[i] = color.r;
+                values[p.y * %d + p.x] = color.r;
             }
-            """.formatted(PIXELS, PIXELS, WIDTH, sample);
+            """.formatted(PIXELS, PIXELS, WIDTH, sample, WIDTH);
     }
 
     @ParameterizedTest
@@ -64,6 +64,7 @@ class FragmentGradientsGLTest extends GLStateManagerIntegrationFixture {
         "texture(sampleTex, uv, 1.0)",
         "textureOffset(sampleTex, halfUV, ivec2(1), -1.0)",
         "texture(sampleTex, halfUV) + texture(sampleTex, halfUV, 1.0)",
+        "texture(sampleTex, vec2(p) * 0.125)",
         "texture(sampleTex, (gl_FragCoord.xy - vec2(1.0)) * 0.125)"
     })
     void mipSelectionMatchesRasterAcrossPrimitiveAndViewportEdges(String sample) {
@@ -133,6 +134,14 @@ class FragmentGradientsGLTest extends GLStateManagerIntegrationFixture {
             GL11.glDeleteTextures(texture);
             GL11.glViewport(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
         }
+    }
+
+    @Test
+    void refusesCoordinatesModifiedThroughAnOutputParameter() {
+        String source = fragment("texture(sampleTex, halfUV)")
+            .replace("void main()", "void adjust(inout vec2 p) { p *= p; } void main()")
+            .replace("vec2 halfUV = uv * scale;", "vec2 halfUV = uv * scale; adjust(halfUV);");
+        assertThrows(IllegalArgumentException.class, () -> RwImageStoreExtractor.tryExtractCompositeFragment(source, VERTEX, "composite"));
     }
 
     @Test

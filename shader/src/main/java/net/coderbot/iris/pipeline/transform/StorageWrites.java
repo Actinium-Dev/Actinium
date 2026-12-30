@@ -18,8 +18,9 @@ import java.util.Map;
 import java.util.Set;
 
 /** Tracks SSBO effects and whether the shader must produce its outputs in the same invocation. */
-record StorageWrites(List<Write> writes, Set<String> writtenBlocks, boolean readsModifiedField, boolean dependent) {
-    static final StorageWrites NONE = new StorageWrites(List.of(), Set.of(), false, false);
+record StorageWrites(List<Write> writes, Set<String> writtenBlocks, boolean readsModifiedField, boolean dependent,
+                     Set<GLSLParser.Variable_identifierContext> assignments) {
+    static final StorageWrites NONE = new StorageWrites(List.of(), Set.of(), false, false, Set.of());
 
     private static boolean storageAtomic(String name, int arity) {
         return switch (name) {
@@ -94,15 +95,17 @@ record StorageWrites(List<Write> writes, Set<String> writtenBlocks, boolean read
 
     private static StorageWrites analyze(GLSLParser.Translation_unitContext root, boolean composite) {
         var analyzer = declarations(root, composite);
-        if (analyzer.blocks.isEmpty()) return NONE;
+        if (analyzer.blocks.isEmpty() && !composite) return NONE;
+        if (composite) analyzer.assignments = new ObjectOpenHashSet<>();
         analyzer.scan(root.external_declaration());
-        if (analyzer.writtenBlocks.isEmpty()) return NONE;
+        if (analyzer.writtenBlocks.isEmpty() && !composite) return NONE;
         var visited = new ObjectOpenHashSet<Effects>();
         boolean readsModified = analyzer.roots.stream().anyMatch(entry -> entry.readsModifiedField(analyzer.targets, visited));
         // A post-draw replay preserves reads that precede every store in the same invocation.
         boolean dependent = analyzer.dependent || readsModified && (!composite || analyzer.writes.stream()
             .anyMatch(write -> !straightLineMain(write.statement) || write.statement.getStart().getStartIndex() < analyzer.lastRead));
-        return new StorageWrites(List.copyOf(analyzer.writes), analyzer.writtenBlocks, readsModified, dependent);
+        return new StorageWrites(List.copyOf(analyzer.writes), analyzer.writtenBlocks, readsModified, dependent,
+            composite ? analyzer.assignments : Set.of());
     }
 
     private record Signature(String name, int arity) {}
@@ -164,6 +167,7 @@ record StorageWrites(List<Write> writes, Set<String> writtenBlocks, boolean read
         final Map<String, GLSLParser.DeclarationContext> blocks = new Object2ObjectOpenHashMap<>();
         final ObjectArrayList<String> locals = new ObjectArrayList<>();
         final List<Write> writes = new ObjectArrayList<>();
+        Set<GLSLParser.Variable_identifierContext> assignments;
         final Map<Signature, List<Effects>> functions = new Object2ObjectOpenHashMap<>();
         final Set<String> targets = new ObjectOpenHashSet<>();
         final List<Effects> roots = new ObjectArrayList<>();
@@ -360,7 +364,7 @@ record StorageWrites(List<Write> writes, Set<String> writtenBlocks, boolean read
                     case GLSLLexer.TRUE, GLSLLexer.FALSE -> { return "bool"; }
                 }
             }
-            String name = reference(argument, false);
+            String name = reference(argument, false, null);
             if (name == null) return null;
             var block = blocks.get(name);
             if (block == null || locals.contains(name)) {
@@ -368,7 +372,7 @@ record StorageWrites(List<Write> writes, Set<String> writtenBlocks, boolean read
                 var variable = ShaderIndex.variableAt(argument, name);
                 return variable == null || variable.array() ? null : variable.type().getText();
             }
-            String field = reference(argument, true);
+            String field = reference(argument, true, null);
             String prefix = block.IDENTIFIER().size() > 1 ? name + dimensions(block.array_specifier()) + "." : "";
             for (var group : block.struct_declaration_list().struct_declaration()) {
                 var type = group.type_specifier();
@@ -405,7 +409,7 @@ record StorageWrites(List<Write> writes, Set<String> writtenBlocks, boolean read
         }
 
         String writtenBlock(ParseTree target) {
-            var name = reference(target, false);
+            var name = reference(target, false, assignments);
             if (locals.contains(name)) return null;
             var block = blocks.get(name);
             if (block == null) {
@@ -441,11 +445,14 @@ record StorageWrites(List<Write> writes, Set<String> writtenBlocks, boolean read
         }
     }
 
-    private static String reference(ParseTree node, boolean includePath) {
+    private static String reference(ParseTree node, boolean includePath, Set<GLSLParser.Variable_identifierContext> assignments) {
         String suffix = "";
         while (node != null) {
             if (node instanceof GLSLParser.Primary_expressionContext p) {
-                if (p.variable_identifier() != null) return p.variable_identifier().getText().concat(suffix);
+                if (p.variable_identifier() != null) {
+                    if (assignments != null) assignments.add(p.variable_identifier());
+                    return p.variable_identifier().getText().concat(suffix);
+                }
                 node = p.expression();
             } else if (node instanceof GLSLParser.Postfix_expressionContext p && (p.DOT() != null || p.LEFT_BRACKET() != null)) {
                 if (includePath) suffix = (p.DOT() == null ? "[]" : "." + p.field_selection().getText()) + suffix;

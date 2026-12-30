@@ -22,6 +22,7 @@ final class FragmentGradients {
     private record Shape(String coordinate, String gradient) {}
 
     private final ShaderIndex index;
+    private final Set<GLSLParser.Variable_identifierContext> assignments;
     private final String prefix;
     private final Map<String, CompositeInterface.Slot> inputs = new Object2ObjectOpenHashMap<>();
     private final Map<String, String> neighbors = new Object2ObjectLinkedOpenHashMap<>();
@@ -36,8 +37,9 @@ final class FragmentGradients {
             || !index.callsTo("textureProj").isEmpty() || !index.callsTo("textureProjOffset").isEmpty();
     }
 
-    FragmentGradients(ShaderIndex index) {
+    FragmentGradients(ShaderIndex index, Set<GLSLParser.Variable_identifierContext> assignments) {
         this.index = index;
+        this.assignments = assignments;
         String candidate = "_vg_grad_";
         while (index.source().contains(candidate)) candidate += "_";
         prefix = candidate;
@@ -173,25 +175,10 @@ final class FragmentGradients {
     }
 
     private void checkImmutable(String name, ShaderIndex.Variable target) {
-        for (var ref : GlslAstHelpers.collectAll(index.root(), GLSLParser.Variable_identifierContext.class)) {
+        for (var ref : assignments) {
             if (!name.equals(ref.getText())) continue;
             var variable = ShaderIndex.variableAt(ref, name);
-            if (variable == null || variable.type() != target.type()) continue;
-            for (ParseTree child = ref, parent = ref.getParent(); parent != null; child = parent, parent = parent.getParent()) {
-                if (parent instanceof GLSLParser.Assignment_expressionContext a && a.unary_expression() == child
-                    || parent instanceof GLSLParser.Unary_expressionContext u && (u.INC_OP() != null || u.DEC_OP() != null)
-                    || parent instanceof GLSLParser.Postfix_expressionContext p && (p.INC_OP() != null || p.DEC_OP() != null))
-                    throw unsupported(parent);
-                if (parent instanceof GLSLParser.Function_call_parametersContext args
-                    && args.getParent() instanceof GLSLParser.Postfix_expressionContext call) {
-                    String callee = GlslAstHelpers.extractCallName(call);
-                    if (callee != null && (functions.contains(callee) || switch (callee) {
-                        case "modf", "frexp", "uaddCarry", "usubBorrow", "umulExtended", "imulExtended" -> true;
-                        default -> false;
-                    })) throw unsupported(call);
-                }
-                if (parent instanceof GLSLParser.Simple_statementContext) break;
-            }
+            if (variable != null && variable.type() == target.type()) throw unsupported(ref);
         }
     }
 

@@ -146,8 +146,8 @@ public final class RwImageStoreExtractor {
 
         final StorageWrites storage;
         try {
-            storage = !hasBuffers ? StorageWrites.NONE
-                : compositeFragment ? StorageWrites.analyzeComposite(root) : StorageWrites.analyze(root);
+            storage = compositeFragment ? StorageWrites.analyzeComposite(root)
+                : hasBuffers ? StorageWrites.analyze(root) : StorageWrites.NONE;
         } catch (StorageWrites.DependentWrite dependent) {
             if (stage != PatchShaderType.VERTEX) throw dependent;
             Iris.logger.info("[RwImageStoreExtractor] Keeping {} vertex writes together with raster outputs ({})", programName, dependent.getMessage());
@@ -222,7 +222,7 @@ public final class RwImageStoreExtractor {
 
         boolean samples = fs != null && FragmentGradients.usesImplicitLod(fs);
         if (samples && fragment == null) fs = RasterOnlyOutputs.remove(fs, storage, images);
-        final var gradients = samples ? new FragmentGradients(fs) : null;
+        final var gradients = samples ? new FragmentGradients(fs, storage.assignments()) : null;
         final var quad = vs == null ? null : CompositeVaryings.link(fs, vs, images, capture);
         String rasterVertex = capture ? quad.captureOnce(fragment) : null;
         if (quad != null) applyComputeMutations(quad.vertex(), Set.of(), RwExtractMode.COMPOSITE_VSH, images, declared, null);
