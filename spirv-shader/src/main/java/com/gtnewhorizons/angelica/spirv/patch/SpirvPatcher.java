@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.spirv.patch;
 
+import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
 import com.gtnewhorizons.angelica.spirv.link.BindingAssignment;
 import com.gtnewhorizons.angelica.spirv.link.BindingPolicy;
 import com.gtnewhorizons.angelica.spirv.reflect.SpirvReflector;
@@ -143,7 +144,7 @@ public final class SpirvPatcher {
                 inactive.add(words.get(input.binaryOffset() - 2));
                 continue;
             }
-            final int location = input.explicit() ? input.location() : bindings.getOrDefault(input.name(), -1);
+            final int location = input.explicit() ? input.location() : bindings.getOrDefault(GlslVulkanPreprocess.sourceName(input.name()), -1);
             if (location == -1) {
                 unbound.add(i);
                 continue;
@@ -168,7 +169,7 @@ public final class SpirvPatcher {
             final int location = locations[i];
             final int end = location + input.attributeSlots();
             words.put(input.binaryOffset(), location);
-            if (resolved != null) resolved.put(input.name(), location);
+            if (resolved != null) resolved.put(GlslVulkanPreprocess.sourceName(input.name()), location);
             mask |= slotMask(location, input.attributeSlots(), vecSizes.length);
             Arrays.fill(vecSizes, location, end, input.vecSize());
             Arrays.fill(baseTypes, location, end, input.baseType());
@@ -203,8 +204,9 @@ public final class SpirvPatcher {
         final List<String> active = new ArrayList<>();
         for (StageVariable input : inputs) {
             if (input.attributeSlots() == 0) continue;
-            final int location = input.explicit() ? input.location() : bindings.getOrDefault(input.name(), -1);
-            active.add(input.name() + "[" + input.attributeSlots() + "]" + (location < 0 ? "" : " at " + location));
+            final String name = GlslVulkanPreprocess.sourceName(input.name());
+            final int location = input.explicit() ? input.location() : bindings.getOrDefault(name, -1);
+            active.add(name + "[" + input.attributeSlots() + "]" + (location < 0 ? "" : " at " + location));
         }
         return new IllegalArgumentException("Cannot place active vertex inputs " + active + " (" + required + " slots required, " + limit + " available)");
     }

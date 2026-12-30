@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader;
 
+import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.spirv.link.LinkedProgram;
 import com.gtnewhorizons.angelica.spirv.reflect.SpirvReflector;
@@ -176,7 +177,7 @@ public final class UniformBlockBindings {
     }
 
     public int index(String name) {
-        return names.indexOf(name);
+        return names.indexOf(GlslVulkanPreprocess.targetName(name));
     }
 
     public int binding(String name, int defaultBinding) {
@@ -192,7 +193,7 @@ public final class UniformBlockBindings {
 
     public int maxNameLength() {
         int longest = 0;
-        for (String name : names) longest = Math.max(longest, name.length() + 1);
+        for (String name : names) longest = Math.max(longest, GlslVulkanPreprocess.sourceName(name).length() + 1);
         return longest;
     }
 

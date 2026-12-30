@@ -32,6 +32,7 @@ public final class GlslVulkanPreprocess {
     public static final String SAMPLER_RENAMED = "actinium_sampler_renamed";
 
     public static final String RESERVED_RENAMED_PREFIX = "actinium_renamed_";
+    private static final String ESCAPED_PREFIX = "actinium_escaped_";
 
     private static final Set<String> TARGET_RESERVED = Set.of(
         "try", "catch", "throw", "delete", "operator", "private", "protected", "friend", "virtual", "explicit",
@@ -266,6 +267,13 @@ public final class GlslVulkanPreprocess {
         }
 
         if (renameIdentifiers) {
+            // Stages are cached separately. Keep the mapping reversible even when only one stage uses the reserved word.
+            if (index.source().contains(RESERVED_RENAMED_PREFIX) || index.source().contains(SAMPLER_RENAMED)
+                || index.source().contains(ESCAPED_PREFIX)) {
+                for (String name : index.identifierNames()) {
+                    if (needsEscape(name)) rename(index, name, ESCAPED_PREFIX + name, edits);
+                }
+            }
             for (var it = FastutilIterators.fastIterator(IDENTIFIER_RENAMES); it.hasNext(); ) {
                 final var rename = it.next();
                 // Vulkan's InstanceIndex includes firstInstance. GL applies it only to instanced attributes.
@@ -302,10 +310,17 @@ public final class GlslVulkanPreprocess {
     }
 
     private static String targetIdentifier(String name) {
+        if (needsEscape(name)) return ESCAPED_PREFIX + name;
         return IDENTIFIER_RENAMES.getOrDefault(name, name);
     }
 
+    private static boolean needsEscape(String name) {
+        return name.startsWith(ESCAPED_PREFIX) || SAMPLER_RENAMED.equals(name)
+            || name.startsWith(RESERVED_RENAMED_PREFIX) && TARGET_RESERVED.contains(name.substring(RESERVED_RENAMED_PREFIX.length()));
+    }
+
     private static String sourceIdentifier(String name) {
+        if (name.startsWith(ESCAPED_PREFIX)) return name.substring(ESCAPED_PREFIX.length());
         if (SAMPLER_RENAMED.equals(name)) return "sampler";
         if (!name.startsWith(RESERVED_RENAMED_PREFIX)) return name;
         final String source = name.substring(RESERVED_RENAMED_PREFIX.length());
@@ -313,7 +328,7 @@ public final class GlslVulkanPreprocess {
     }
 
     public static boolean renamesIdentifier(String name) {
-        return IDENTIFIER_RENAMES.containsKey(name);
+        return IDENTIFIER_RENAMES.containsKey(name) || needsEscape(name);
     }
 
     public static void addSamplerlessExtension(ShaderIndex index, List<Edit> edits) {

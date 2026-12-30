@@ -7079,9 +7079,9 @@ public class SDLGPURenderBackend extends RenderBackend {
         final ShaderManager.ProgramObject prog = shaderManager.getProgram(program);
         final List<String> names = prog != null ? prog.getActiveAttribNames() : List.of();
         final String aname = (index >= 0 && index < names.size()) ? names.get(index) : "";
-        if (size != null && size.remaining() > 0) size.put(0, 1);
+        if (size != null && size.hasRemaining()) size.put(size.position(), 1);
         if (type != null && type.remaining() > 0)
-            type.put(0, prog != null ? prog.getAttribGlType(aname) : GL20.GL_FLOAT_VEC4);
+            type.put(type.position(), prog != null ? prog.getAttribGlType(aname) : GL20.GL_FLOAT_VEC4);
         writeUtf8(aname, length, name);
     }
 
@@ -7090,16 +7090,16 @@ public class SDLGPURenderBackend extends RenderBackend {
         final ShaderManager.ProgramObject prog = shaderManager.getProgram(program);
         if (prog == null) {
             if (sizeType != null && sizeType.remaining() >= 2) {
-                sizeType.put(0, 1);
-                sizeType.put(1, GL20.GL_FLOAT_VEC4);
+                sizeType.put(sizeType.position(), 1);
+                sizeType.put(sizeType.position() + 1, GL20.GL_FLOAT_VEC4);
             }
             return "";
         }
         final var names = prog.getActiveAttribNames();
         final String aname = (index >= 0 && index < names.size()) ? names.get(index) : "";
         if (sizeType != null && sizeType.remaining() >= 2) {
-            sizeType.put(0, 1);
-            sizeType.put(1, prog.getAttribGlType(aname));
+            sizeType.put(sizeType.position(), 1);
+            sizeType.put(sizeType.position() + 1, prog.getAttribGlType(aname));
         }
         if (aname.isEmpty()) return "";
         return maxLength > 0 && aname.length() > maxLength ? aname.substring(0, maxLength) : aname;

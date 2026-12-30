@@ -917,7 +917,9 @@ public final class ShaderManager {
 
         final Object2IntOpenHashMap<String> bindings = new Object2IntOpenHashMap<>(prog.resolvedAttribLocations);
         bindings.defaultReturnValue(-1);
-        for (UscaledRetype.Attrib a : attribs) bindings.put(a.name() + UscaledRetype.SUFFIX, a.location());
+        for (UscaledRetype.Attrib a : attribs) {
+            bindings.put(GlslVulkanPreprocess.sourceName(a.name() + UscaledRetype.SUFFIX), a.location());
+        }
         try {
             v.inputMask = SpirvPatcher.patchAttribLocations(v.spirv, refl, bindings, v.inputVecSize, v.inputBaseType, null, null);
         } catch (IllegalArgumentException conflict) {

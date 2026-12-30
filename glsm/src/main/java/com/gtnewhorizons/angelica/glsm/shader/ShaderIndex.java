@@ -93,6 +93,10 @@ public final class ShaderIndex {
         return identifiers.containsKey(name) ? identifiers.get(name) : List.of();
     }
 
+    Iterable<String> identifierNames() {
+        return identifiers.keySet();
+    }
+
     public List<GLSLParser.Postfix_expressionContext> callsTo(String name) {
         return calls.containsKey(name) ? calls.get(name) : List.of();
     }
