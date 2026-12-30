@@ -41,7 +41,6 @@ final class GeometryStorageBindings implements AutoCloseable {
     private final List<View> views = new ArrayList<>();
     private int privateSlots;
     ByteBuffer[] uniformBlocks;
-    private boolean[] ownedUniformBlocks;
     ComputeStorageAliases aliases;
 
     GeometryStorageBindings(ContextState st, FrameManager frames, ResourceManager resources, BufferReadback readback) {
@@ -63,21 +62,15 @@ final class GeometryStorageBindings implements AutoCloseable {
             long bytes = resources.getBufferSize(buffer) - offset;
             if (st.uboRangeSize[slot] > 0) bytes = Math.min(bytes, st.uboRangeSize[slot]);
             int declaredSize = map.ubos().blocks()[i].size();
-            if (declaredSize > 0) bytes = Math.min(bytes, declaredSize);
-            if (offset < 0 || bytes <= 0) throw new IllegalArgumentException("Invalid geometry UBO range at binding " + slot);
-            int size = Math.toIntExact(bytes);
+            if (offset < 0 || bytes < declaredSize)
+                throw new IllegalArgumentException("Geometry UBO at binding " + slot + " needs " + declaredSize + " bytes, has " + bytes);
+            // FrameManager reuses the view for other ranges. ComputeBinder consumes it immediately at push time.
+            if (frames.uniformBlockView(st, slot, declaredSize) != null) continue;
             if (uniformBlocks == null) uniformBlocks = new ByteBuffer[slots.length];
-            if (ownedUniformBlocks == null) ownedUniformBlocks = new boolean[slots.length];
-            final ByteBuffer view = frames.uniformBlockView(st, slot, declaredSize);
-            if (view != null && view.remaining() >= size) {
-                uniformBlocks[i] = view;
-                ownedUniformBlocks[i] = false;
-            } else {
-                var block = uniformBlocks[i] = MemoryUtilities.memAlloc(size);
-                readback.read(handle, offset, size, block);
-                block.flip();
-                ownedUniformBlocks[i] = true;
-            }
+            var block = uniformBlocks[i] = MemoryUtilities.memAlloc(declaredSize);
+            readback.read(handle, offset, declaredSize, block);
+            if (block.flip().remaining() != declaredSize)
+                throw new IllegalStateException("Incomplete geometry UBO read at binding " + slot);
         }
     }
 
@@ -236,10 +229,8 @@ final class GeometryStorageBindings implements AutoCloseable {
 
     @Override
     public void close() {
-        if (uniformBlocks != null && ownedUniformBlocks != null) {
-            for (int i = 0; i < uniformBlocks.length; i++) {
-                if (ownedUniformBlocks[i] && uniformBlocks[i] != null) MemoryUtilities.memFree(uniformBlocks[i]);
-            }
+        if (uniformBlocks != null) {
+            for (var block : uniformBlocks) if (block != null) MemoryUtilities.memFree(block);
         }
         for (int i = saved.size() - 1; i >= 0; i--) {
             Binding b = saved.get(i);

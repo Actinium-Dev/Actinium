@@ -6,6 +6,7 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineApplier;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FBOClearTracker;
+import com.gtnewhorizons.angelica.sdlgpu.resource.PersistentMapping;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerBinder;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
@@ -22,6 +23,7 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL40;
+import org.lwjgl.opengl.GL44;
 import org.lwjgl.sdl.SDLError;
 import org.lwjgl.sdl.SDL_GPUBufferLocation;
 import org.lwjgl.system.MemoryStack;
@@ -206,6 +208,39 @@ class NativeGeometryDispatchTest {
         initial[128] = 16;
         initial[192] = 28;
         assertArrayEquals(initial, read(shared, initial.length));
+    }
+
+    @Test
+    void geometryReadsSeparateRangesOfOneMappedUniformBuffer() {
+        link("void main(){ gl_Position=vec4(0,0,0,1); }", """
+            layout(points) in;
+            layout(points,max_vertices=1) out;
+            layout(std140,binding=3) uniform Factors { ivec4 factors; };
+            layout(std140,binding=4) uniform Offset { ivec4 offset; };
+            layout(std430,binding=1) buffer Result { ivec2 values; };
+            void main(){
+                values=ivec2(factors.x,offset.y);
+                gl_Position=gl_in[0].gl_Position; EmitVertex();
+            }
+            """);
+        int result = storage(0, 0);
+        state.boundSsboByIndex[1] = result;
+        state.rasterizerDiscard = true;
+        int size = 512 + 16;
+        int buffer = storage(new int[size / Integer.BYTES]);
+        var data = MemoryUtilities.memCalloc(size);
+        assertTrue(resources.putPersistentMappingIfAbsent(buffer, new PersistentMapping(data, 0, size,
+            GL30.GL_MAP_WRITE_BIT | GL44.GL_MAP_PERSISTENT_BIT | GL44.GL_MAP_COHERENT_BIT)));
+        state.boundUboByIndex[3] = state.boundUboByIndex[4] = buffer;
+        state.uboRangeOffset[3] = 256;
+        state.uboRangeOffset[4] = 512;
+        state.uboRangeSize[3] = state.uboRangeSize[4] = 16;
+        for (int value : new int[]{9, 13}) {
+            data.putInt(256, value).putInt(512 + Integer.BYTES, -value);
+            dispatcher.dispatch(state, state.boundProgramObj.geometry, new Batch(new int[]{0}, new int[]{0}),
+                1, 0, 0, 0, (slots, elements) -> fail("Discarded draw reached raster"));
+            assertArrayEquals(new int[]{value, -value}, read(result, 2));
+        }
     }
 
     @Test
