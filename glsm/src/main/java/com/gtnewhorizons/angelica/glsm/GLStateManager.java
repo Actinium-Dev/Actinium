@@ -38,6 +38,7 @@ import com.gtnewhorizons.angelica.glsm.stacks.BlendStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.BooleanStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.Color4Stack;
 import com.gtnewhorizons.angelica.glsm.stacks.ColorMaskStack;
+import com.gtnewhorizons.angelica.glsm.stacks.CowDepths;
 import com.gtnewhorizons.angelica.glsm.stacks.CowDispatch;
 import com.gtnewhorizons.angelica.glsm.stacks.CowStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.DepthStateStack;
@@ -385,17 +386,23 @@ public class GLStateManager {
         return true;
     }
 
-    static GLContextState enterWorkerContext() {
+    /**
+     * Binds a dedicated GL context to the calling worker thread so state tracking (color, attribute stacks, COW
+     * snapshots) never mutates the shared {@code primaryContext()}. Must be paired with {@link #exitWorkerContext()}
+     * in a {@code finally} block when the worker finishes. Safe on threads without a native GL context.
+     */
+    public static GLContextState enterWorkerContext() {
         if (tlWorkerContext.get() != null) {
             throw new IllegalStateException("Thread " + Thread.currentThread() + " already has a GL context");
         }
         final GLContextState created = newContext();
-        if (RENDER_BACKEND.hasContext()) initializeDrawableResources(created);
+        if (RENDER_BACKEND.hasContextOnThread()) initializeDrawableResources(created);
         bindThreadContext(created);
         return created;
     }
 
-    static void exitWorkerContext() {
+    /** Unbinds and disposes the GLSM worker context bound by {@link #enterWorkerContext()}. */
+    public static void exitWorkerContext() {
         final GLContextState current = tlWorkerContext.get();
         if (current != null) {
             registeredContexts.remove(current);
@@ -3981,6 +3988,16 @@ public class GLStateManager {
             glCtx.restoreChangedMask = changed;
             glCtx.restoreUnitChangedMask = unitsChanged;
             applyRestoredState(set, blendSnapshotted);
+        } catch (RuntimeException | Error failure) {
+            // Aborted mid-pop (e.g. a restore hook throwing inside a mod's caught-and-ignored render error): drop
+            // snapshots still owned by this depth so future pushes cannot accumulate orphaned COW slots to overflow.
+            for (CowDepths depths : glCtx.depthsById) {
+                if (depths != null) depths.discardAtOrAbove(poppedDepth);
+            }
+            glCtx.modifiedCount[poppedDepth - 1] = 0;
+            glCtx.restoreChangedMask = 0;
+            glCtx.restoreUnitChangedMask = 0L;
+            throw failure;
         } finally {
             glCtx.poppingAttributes = prevPoppingAttributes;
         }

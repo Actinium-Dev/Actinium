@@ -1,5 +1,6 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.compile.executor;
 
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
@@ -450,29 +451,36 @@ public class ChunkBuilder {
 
         @Override
         public void run() {
-            while (ChunkBuilder.this.queue.isRunning()) {
-                ChunkJob job;
+            // Worker threads have no GL context of their own; without a GLSM worker context they would all mutate
+            // the shared primaryContext() concurrently with the render thread (corrupting its COW stacks).
+            GLStateManager.enterWorkerContext();
+            try {
+                while (ChunkBuilder.this.queue.isRunning()) {
+                    ChunkJob job;
 
-                try {
-                    job = ChunkBuilder.this.queue.waitForNextJob();
-                } catch (InterruptedException ignored) {
-                    continue;
+                    try {
+                        job = ChunkBuilder.this.queue.waitForNextJob();
+                    } catch (InterruptedException ignored) {
+                        continue;
+                    }
+
+                    if (job == null) {
+                        // might mean we are not running anymore... go around and check isRunning
+                        continue;
+                    }
+
+                    ChunkBuilder.this.busyThreadCount.getAndIncrement();
+
+                    try {
+                        job.execute(this.context);
+                    } finally {
+                        this.context.cleanup();
+
+                        ChunkBuilder.this.busyThreadCount.decrementAndGet();
+                    }
                 }
-
-                if (job == null) {
-                    // might mean we are not running anymore... go around and check isRunning
-                    continue;
-                }
-
-                ChunkBuilder.this.busyThreadCount.getAndIncrement();
-
-                try {
-                    job.execute(this.context);
-                } finally {
-                    this.context.cleanup();
-
-                    ChunkBuilder.this.busyThreadCount.decrementAndGet();
-                }
+            } finally {
+                GLStateManager.exitWorkerContext();
             }
         }
     }
