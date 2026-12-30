@@ -821,8 +821,10 @@ public final class RwImageStoreExtractor {
         out.append("#version 460 core\n");
         for (var directive : parsed.pre().compiler_directive()) {
             var extension = directive.extension_directive();
-            if (extension != null && "GL_EXT_null_initializer".equals(extension.extension_name().getText())) {
-                out.append("#extension GL_EXT_null_initializer : ").append(extension.behavior().getText()).append('\n');
+            if (extension == null) continue;
+            String name = extension.extension_name().getText();
+            if (name.equals("GL_EXT_null_initializer") || name.equals("GL_KHR_memory_scope_semantics")) {
+                out.append("#extension ").append(name).append(" : ").append(extension.behavior().getText()).append('\n');
             }
         }
         switch (mode) {

@@ -128,20 +128,26 @@ class StorageWritesTest {
 
     @Test
     void handlesAtomicStoresOnBufferArraysAndPreservesAtomicLoads() {
-        var root = parse("""
+        String source = """
+            #version 460 core
             #extension GL_KHR_memory_scope_semantics : require
             layout(std430, binding = 0) buffer Grid { int count; } grid[2];
             void main() {
                 int n = atomicLoad(grid[0].count, gl_ScopeDevice, gl_StorageSemanticsBuffer, gl_SemanticsAcquire);
                 atomicStore(grid[1].count, n, gl_ScopeDevice, gl_StorageSemanticsBuffer, gl_SemanticsRelease);
                 atomicCompSwap((grid[0].count), n, 0);
+                gl_Position = vec4(n);
             }
-            """);
+            """;
+        var root = GlslTransformUtils.parseShader(source).full();
         var statements = GlslAstHelpers.collectAll(root, GLSLParser.Expression_statementContext.class);
         assertEquals(List.of(
             new StorageWrites.Write("Grid", statements.get(0)),
             new StorageWrites.Write("Grid", statements.get(1))
         ), StorageWrites.analyze(root).writes());
+        var result = RwImageStoreExtractor.tryExtractVertexReplay(source);
+        SdlShaderTransformsTest.assertCompiles(result.computeSource(), GL43.GL_COMPUTE_SHADER);
+        SdlShaderTransformsTest.assertCompiles(result.strippedSource(), GL20.GL_VERTEX_SHADER);
     }
 
     @Test
