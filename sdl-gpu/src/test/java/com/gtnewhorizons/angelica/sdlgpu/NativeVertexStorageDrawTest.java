@@ -12,6 +12,7 @@ import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
@@ -188,6 +189,37 @@ class NativeVertexStorageDrawTest extends MipSamplingFixture {
         backend.uniform1f(width, 1.0f);
         backend.drawArrays(GL11.GL_LINES, 0, 2);
         check(4, 4, 5, 5);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {GL32.GL_LINES_ADJACENCY, GL32.GL_LINE_STRIP_ADJACENCY,
+        GL32.GL_TRIANGLES_ADJACENCY, GL32.GL_TRIANGLE_STRIP_ADJACENCY})
+    void onlyRasterizedVerticesExecuteWithoutAGeometryShader(int mode) {
+        int[] counts = switch (mode) {
+            case GL32.GL_LINES_ADJACENCY -> new int[]{0, 1, 1, 0};
+            case GL32.GL_LINE_STRIP_ADJACENCY -> new int[]{0, 1, 1, 1, 0};
+            case GL32.GL_TRIANGLES_ADJACENCY -> new int[]{1, 0, 1, 0, 1, 0};
+            default -> new int[]{1, 0, 1, 0, 1, 0, 1, 0};
+        };
+        String positions = switch (mode) {
+            case GL32.GL_LINES_ADJACENCY -> "vec2(float(i)*2.0-3.0,0)";
+            case GL32.GL_LINE_STRIP_ADJACENCY -> "vec2(float(i)-2.0,0)";
+            case GL32.GL_TRIANGLES_ADJACENCY -> "vec2(i&2,(i>>1)&2)*2.0-1.0";
+            default -> "vec2((i>>1)&1,(i>>2)&1)*2.0-1.0";
+        };
+        program(BUFFER + """
+            void main() {
+                int i = gl_VertexID;
+                atomicAdd(bits[i], 1);
+                gl_Position = vec4(%s, 0, 1);
+            }
+            """.formatted(positions), """
+            layout(location=0) out vec4 color;
+            void main() { color = vec4(gl_PrimitiveID + 1); }
+            """, new int[counts.length]);
+        backend.drawArrays(mode, 0, counts.length);
+        boolean strip = mode == GL32.GL_LINE_STRIP_ADJACENCY || mode == GL32.GL_TRIANGLE_STRIP_ADJACENCY;
+        check(1, strip ? 2 : 1, counts);
     }
 
     @Test

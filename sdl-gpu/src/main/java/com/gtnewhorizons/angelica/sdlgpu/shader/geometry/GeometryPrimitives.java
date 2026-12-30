@@ -12,7 +12,29 @@ import java.nio.ByteBuffer;
 public final class GeometryPrimitives {
     private GeometryPrimitives() {}
 
-    public record Batch(int[] vertexIds, int[] corners) {}
+    public record Batch(int[] vertexIds, int[] corners) {
+        /** Without a GS, adjacency-only vertices do not run the VS or contribute storage writes. */
+        public Batch withoutAdjacency(GeometryShaderCompiler.Topology topology) {
+            boolean lines = topology == GeometryShaderCompiler.Topology.LINES_ADJACENCY;
+            if (!lines && topology != GeometryShaderCompiler.Topology.TRIANGLES_ADJACENCY) return this;
+            int arity = topology.vertices();
+            int[] selected = new int[corners.length / 2];
+            int[] ordinals = new int[vertexIds.length];
+            var vertices = new IntArrayList(Math.min(selected.length, vertexIds.length));
+            int next = 0;
+            for (int start = 0; start < corners.length; start += arity) {
+                for (int i = 0; i < arity / 2; i++) {
+                    int ordinal = corners[start + (lines ? i + 1 : i * 2)];
+                    if (ordinals[ordinal] == 0) {
+                        vertices.add(vertexIds[ordinal]);
+                        ordinals[ordinal] = vertices.size();
+                    }
+                    selected[next++] = ordinals[ordinal] - 1;
+                }
+            }
+            return new Batch(vertices.toIntArray(), selected);
+        }
+    }
 
     public static GeometryShaderCompiler.Topology topology(int mode) {
         return switch (mode) {

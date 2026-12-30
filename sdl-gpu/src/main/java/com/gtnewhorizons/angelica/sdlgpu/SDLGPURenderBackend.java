@@ -1737,13 +1737,14 @@ public class SDLGPURenderBackend extends RenderBackend {
             }
         }
         var topology = geometry.vertexOnly() ? GeometryPrimitives.topology(mode) : geometry.plan().outputTopology();
+        if (geometry.vertexOnly()) batch = batch.withoutAdjacency(topology);
         int rasterMode = switch (topology) {
             case POINTS -> GL11.GL_POINTS;
-            case LINES -> GL11.GL_LINES;
-            case TRIANGLES -> GL11.GL_TRIANGLES;
-            default -> throw new IllegalStateException("Invalid geometry output " + topology);
+            case LINES, LINES_ADJACENCY -> GL11.GL_LINES;
+            case TRIANGLES, TRIANGLES_ADJACENCY -> GL11.GL_TRIANGLES;
         };
-        geometryDispatcher.dispatch(st, geometry, batch, instances, baseInstance, baseVertex, drawId, topology.vertices(),
+        geometryDispatcher.dispatch(st, geometry, batch, instances, baseInstance, baseVertex, drawId,
+            GeometryPrimitives.topology(rasterMode).vertices(),
             (slots, elements) -> drawGeometryOutput(st, geometry, slots, elements, rasterMode));
     }
 
