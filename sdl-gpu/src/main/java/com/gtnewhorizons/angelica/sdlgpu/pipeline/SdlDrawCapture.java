@@ -64,7 +64,7 @@ public final class SdlDrawCapture {
         values.put("source", "sdl_context_state");
         values.put("program", state.boundProgram);
         if (program != null) {
-            values.put("ffpUboBinding", program.externalUboBinding);
+            values.put("ffpUboBinding", program.uniformBlocks.firstBinding());
             values.put("fragmentSamplers", new ArrayList<>(program.fragmentSamplerNames));
             Map<String, Object> inputs = new LinkedHashMap<>();
             for (int index = 0; index < program.vertexInputName.length; index++) {

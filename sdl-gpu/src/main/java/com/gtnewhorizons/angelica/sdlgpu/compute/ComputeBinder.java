@@ -91,7 +91,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
         final int[] rwTexSlots = map.rwStorageTextureGlSlots();
         final int[] roBufSlots = storage == null ? map.roSsboGlSlots() : storage.readers;
         final int[] rwBufSlots = storage == null ? map.rwSsboGlSlots() : storage.writers;
-        final int[] uboSlots = map.uboGlSlots();
+        final int[] uboSlots = map.ubos().slots();
 
         final ComputeImageBindings images = rwTexSlots.length == 0 && map.roStorageTextureGlSlots().length == 0
             ? null : new ComputeImageBindings(frameManager, resourceManager, prog);
@@ -217,7 +217,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
                     && bindRoStorageBuffers(st, pass, map.roSsboGlSlots(), stack);
                 if (!ok) return;
             }
-            pushComputeUboData(st, cb, prog, map.uboGlSlots(), uniformBlockOverrides);
+            pushComputeUboData(st, cb, prog, map.ubos().slots(), uniformBlockOverrides);
             dispatch(pass, gx, gy, gz, indirectHandle, indirect, indirectOffset);
             return;
         }
@@ -377,7 +377,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
         if (prog == null || !prog.linked) return;
         final long cb = frameManager.getCommandBuffer();
         if (cb == 0) return;
-        final int[] uboSlots = prog.computeBindingMap.uboGlSlots();
+        final int[] uboSlots = prog.computeBindingMap.ubos().slots();
         if (uboSlots.length == 0) return;
         pushComputeUboData(st, cb, prog, uboSlots, blocks);
     }
@@ -515,11 +515,11 @@ public final class ComputeBinder implements ComputeDispatchSink {
         lastUniformProgram = prog;
         lastUniformCb = cb;
         final ShaderManager.ComputeBindingMap map = prog.computeBindingMap;
-        final boolean[] isDefault = map.uboIsDefaultBlock();
+        final int defaultSlot = map.ubos().defaultSlot();
         final UniformStaging us = st.uniformStaging(prog);
         for (int i = 0; i < uboSlots.length; i++) {
             final ByteBuffer view;
-            if (i < isDefault.length && isDefault[i]) {
+            if (i == defaultSlot) {
                 if (us.fsUniformBuf == null || prog.fragmentUboSize <= 0) continue;
                 view = us.fsUniformBuf;
                 view.position(0).limit(prog.fragmentUboSize);
@@ -585,10 +585,9 @@ public final class ComputeBinder implements ComputeDispatchSink {
 
     public ByteBuffer uniformBlockView(ContextState st, ShaderManager.ProgramObject prog, int i) {
         final ShaderManager.ComputeBindingMap map = prog.computeBindingMap;
-        final int[] uboSlots = map.uboGlSlots();
-        final int[] declaredSizes = map.uboSizes();
+        final int[] uboSlots = map.ubos().slots();
         if (i >= uboSlots.length) return null;
-        return frameManager.uniformBlockView(st, uboSlots[i], i < declaredSizes.length ? declaredSizes[i] : 0);
+        return frameManager.uniformBlockView(st, uboSlots[i], map.ubos().blocks()[i].size());
     }
 
 }

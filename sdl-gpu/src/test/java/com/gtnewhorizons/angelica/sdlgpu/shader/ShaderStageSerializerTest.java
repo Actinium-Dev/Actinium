@@ -72,6 +72,7 @@ class ShaderStageSerializerTest {
             assertNotNull(stage);
             assertArrayEquals(ShaderCacheIO.toHeap(spirv), stage.spirv());
             assertArrayEquals(new int[]{15}, stage.bindingMap().roSsboGlSlots());
+            assertArrayEquals(bindings.blocks(), stage.bindingMap().blocks());
             program.vertex.spirv = ShaderCacheIO.toNative(stage.spirv());
             program.attribLocationBindings.put("basis", 0);
             program.attribLocationBindings.put("position", 2);

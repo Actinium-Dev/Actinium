@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.sdlgpu.shader;
 
 import com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.GraphicsBindingMap;
+import com.gtnewhorizons.angelica.sdlgpu.shader.UniformBlockBindings.Block;
 import com.gtnewhorizons.angelica.spirv.transform.ShaderTransform.Transformed;
 import com.gtnewhorizons.angelica.spirv.reflect.BlockReflection;
 import com.gtnewhorizons.angelica.spirv.reflect.ResourceCounts;
@@ -35,7 +36,7 @@ import static com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO.writeStr;
 
 final class ShaderStageSerializer {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
-    private static final int STAGE_VERSION = 5;
+    private static final int STAGE_VERSION = 6;
     private static final int TRANSFORM_VERSION = 4;
 
     record Stage(byte[] spirv, StageReflection reflection, GraphicsBindingMap bindingMap, Set<String> boolUniforms,
@@ -62,6 +63,12 @@ final class ShaderStageSerializer {
             writeInts(out, bindingMap.roStorageTextureGlSlots());
             writeInts(out, bindingMap.rwStorageTextureGlSlots());
             writeInts(out, bindingMap.roSsboGlSlots());
+            out.writeInt(bindingMap.blocks().length);
+            for (Block block : bindingMap.blocks()) {
+                writeStr(out, block.name());
+                out.writeInt(block.binding());
+                out.writeInt(block.size());
+            }
             writeSortedStrs(out, stage.boolUniforms());
             writeIntsByName(out, stage.uniformDefaults());
             writeStr(out, source);
@@ -77,13 +84,21 @@ final class ShaderStageSerializer {
             if (in.getInt() != STAGE_VERSION) return null;
             final byte[] spirv = readBytes(in);
             final StageReflection reflection = readReflection(in);
-            final GraphicsBindingMap bindingMap = new GraphicsBindingMap(readInts(in), readInts(in), readInts(in));
+            final GraphicsBindingMap bindingMap = new GraphicsBindingMap(readInts(in), readInts(in), readInts(in), readBlocks(in));
             final Set<String> bools = readStrSet(in);
             return new Stage(spirv, reflection, bindingMap, bools, readIntsByName(in), readStr(in));
         } catch (RuntimeException e) {
             LOG.warn("Invalid cached SDL GPU shader stage; recompiling the source", e);
             return null;
         }
+    }
+
+    private static Block[] readBlocks(ByteBuffer in) {
+        int count = readCount(in);
+        if (count == 0) return Block.EMPTY;
+        var blocks = new Block[count];
+        for (int i = 0; i < count; i++) blocks[i] = new Block(readStr(in), in.getInt(), in.getInt());
+        return blocks;
     }
 
     static byte[] encodeTransform(Transformed transform) {

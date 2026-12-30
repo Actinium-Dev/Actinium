@@ -38,7 +38,6 @@ public final class GeometryProgram implements AutoCloseable {
     private final int evaluationProgram;
     private final int computeProgram;
     private final int rasterProgram;
-    private final boolean rasterUsesExternalBlock;
     private final Int2ObjectOpenHashMap<int[]> uniformLocations = new Int2ObjectOpenHashMap<>();
 
     public GeometryProgram(ShaderManager shaders, ProgramObject owner, String vertexSource, String geometrySource,
@@ -65,10 +64,6 @@ public final class GeometryProgram implements AutoCloseable {
             varying = unique;
         }
         String rasterFragment = rasterFragment(plan.fragmentSource(), varying);
-        rasterUsesExternalBlock = GlslTransformUtils.parseFullQuiet(fragmentSource).external_declaration().stream()
-            .map(GLSLParser.External_declarationContext::declaration)
-            .anyMatch(d -> d != null && d.struct_declaration_list() != null
-                && ShaderIndex.hasStorageQualifier(d.type_qualifier(), "uniform"));
         vertexComputeProgram = shaders.createProgram();
         controlProgram = tessellation != null && tessellation.controlSource() != null ? shaders.createProgram() : 0;
         evaluationProgram = tessellation != null ? shaders.createProgram() : 0;
@@ -234,18 +229,6 @@ public final class GeometryProgram implements AutoCloseable {
         ProgramObject previous = state.boundProgramObj;
         state.boundProgramObj = target;
         try {
-            if (program == rasterProgram) {
-                if (rasterUsesExternalBlock) target.externalUboBinding = owner.externalUboBinding;
-            } else if (owner.externalUboBinding >= 0) {
-                // The host exposes one external uniform block at GL block index zero.
-                var map = target.computeBindingMap;
-                for (int i = 0; i < map.uboGlSlots().length; i++) {
-                    if (!map.uboIsDefaultBlock()[i]) {
-                        map.uboGlSlots()[i] = owner.externalUboBinding;
-                        break;
-                    }
-                }
-            }
             for (int slot = 0; slot < locations.length; slot++) {
                 int dest = locations[slot];
                 if (dest < 0) continue;

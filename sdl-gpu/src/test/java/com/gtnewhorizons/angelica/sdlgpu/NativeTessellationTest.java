@@ -351,6 +351,82 @@ class NativeTessellationTest extends MipSamplingFixture {
     }
 
     @Test
+    void rebindsSharedBlocksAcrossTessellationAndRasterizationWithoutLosingBufferRanges() {
+        colorTarget();
+        int program = backend.createProgram();
+        String common = """
+            #version 430 core
+            layout(std140, binding=2) uniform Factors { vec4 tint; } factors;
+            layout(std140, binding=4) uniform Offset { vec4 offset; };
+            uniform float gain;
+            """;
+        attach(program, GL20.GL_VERTEX_SHADER, common + """
+            layout(location=0) in vec2 position;
+            out float value;
+            void main() {
+                gl_Position = vec4(position, 0, 1);
+                value = factors.tint.r * gain + offset.r;
+            }
+            """);
+        attach(program, GL40.GL_TESS_CONTROL_SHADER, common + """
+            layout(vertices=3) out;
+            in float value[];
+            out vec2 data[];
+            void main() {
+                gl_out[gl_InvocationID].gl_Position = gl_in[gl_InvocationID].gl_Position;
+                data[gl_InvocationID] = vec2(value[gl_InvocationID], factors.tint.g * gain + offset.g);
+                if (gl_InvocationID == 0) {
+                    for (int i = 0; i < 3; ++i) gl_TessLevelOuter[i] = 1.0;
+                    gl_TessLevelInner[0] = 1.0;
+                }
+            }
+            """);
+        attach(program, GL40.GL_TESS_EVALUATION_SHADER, common + """
+            layout(triangles, equal_spacing, ccw) in;
+            in vec2 data[];
+            out vec3 evaluated;
+            void main() {
+                vec3 w = gl_TessCoord;
+                gl_Position = w.x * gl_in[0].gl_Position + w.y * gl_in[1].gl_Position + w.z * gl_in[2].gl_Position;
+                evaluated = vec3(data[0], factors.tint.b * gain + offset.b);
+            }
+            """);
+        attach(program, GL20.GL_FRAGMENT_SHADER, common + """
+            in vec3 evaluated;
+            layout(location=0) out vec4 color;
+            void main() { color = vec4(evaluated, factors.tint.a * gain + offset.a); }
+            """);
+        use(program);
+        assertEquals(2, backend.getProgrami(program, GL31.GL_ACTIVE_UNIFORM_BLOCKS));
+        int buffer = backend.genBuffers();
+        try {
+            float[] data = new float[132];
+            for (int i = 0; i < 4; i++) {
+                data[64 + i] = i + 1;
+                data[128 + i] = i + 5;
+            }
+            backend.bindBuffer(GL31.GL_UNIFORM_BUFFER, buffer);
+            backend.bufferData(GL31.GL_UNIFORM_BUFFER, data, GL15.GL_STATIC_DRAW);
+            backend.bindBufferRange(GL31.GL_UNIFORM_BUFFER, 2, buffer, 256, 16);
+            backend.bindBufferRange(GL31.GL_UNIFORM_BUFFER, 4, buffer, 512, 16);
+            int gain = backend.getUniformLocation(program, "gain");
+            backend.uniform1f(gain, 2);
+            backend.viewport(0, 0, 1, 1);
+            backend.drawArrays(GL40.GL_PATCHES, 0, 3);
+            backend.uniformBlockBinding(program, backend.getUniformBlockIndex(program, "Factors"), 4);
+            backend.uniformBlockBinding(program, backend.getUniformBlockIndex(program, "Offset"), 2);
+            backend.uniform1f(gain, 3);
+            backend.viewport(1, 0, 1, 1);
+            backend.drawArrays(GL40.GL_PATCHES, 0, 3);
+            assertPixels(7, 10, 13, 16, 16, 20, 24, 28);
+        } finally {
+            backend.bindBufferBase(GL31.GL_UNIFORM_BUFFER, 2, 0);
+            backend.bindBufferBase(GL31.GL_UNIFORM_BUFFER, 4, 0);
+            backend.deleteBuffers(buffer);
+        }
+    }
+
+    @Test
     void repeatedAndDiscardedLevelsKeepDistinctPatchIdsAndCoordinates() {
         colorTarget();
         int program = backend.createProgram();

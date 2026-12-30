@@ -24,6 +24,7 @@ import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerBinder;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.StorageBufferBinder;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.StorageTextureBinder;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
+import com.gtnewhorizons.angelica.sdlgpu.shader.UniformBlockBindings.Stage;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UniformStaging;
 import com.gtnewhorizons.angelica.spirv.link.UniformMemberInfo;
 import com.gtnewhorizons.angelica.spirv.transform.PerFrameBlockInjector;
@@ -59,8 +60,6 @@ import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUScissor;
 import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUStencilReference;
 import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUViewport;
 import static org.lwjgl.sdl.SDLGPU.nSDL_BindGPUVertexBuffers;
-import static org.lwjgl.sdl.SDLGPU.nSDL_PushGPUFragmentUniformData;
-import static org.lwjgl.sdl.SDLGPU.nSDL_PushGPUVertexUniformData;
 
 public final class PipelineApplier {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
@@ -692,20 +691,36 @@ public final class PipelineApplier {
             return;
         }
         final int program = st.boundProgram;
-        if (prog.externalUboBinding >= 0) {
-            pushExternalUboBlock(cb, st, prog, program);
-            return;
+        final boolean vsChanged = cb != st.lastPushedCbVs || program != st.lastPushedProgramVs;
+        final boolean fsChanged = cb != st.lastPushedCbFs || program != st.lastPushedProgramFs;
+        if (prog.vertexBlocks.hasNamedBlocks() || prog.fragmentBlocks.hasNamedBlocks()) {
+            boolean vs = prog.vertexBlocks.hasNamedBlocks() && (vsChanged || st.uboRangeGen != st.lastPushedUboGenVs);
+            boolean fs = prog.fragmentBlocks.hasNamedBlocks() && (fsChanged || st.uboRangeGen != st.lastPushedUboGenFs);
+            if (vs) {
+                pushNamedBlocks(cb, st, prog.vertexBlocks, true);
+                st.lastPushedCbVs = cb;
+                st.lastPushedProgramVs = program;
+                st.lastPushedUboGenVs = st.uboRangeGen;
+            }
+            if (fs) {
+                pushNamedBlocks(cb, st, prog.fragmentBlocks, false);
+                st.lastPushedCbFs = cb;
+                st.lastPushedProgramFs = program;
+                st.lastPushedUboGenFs = st.uboRangeGen;
+            }
+            if (!vs && !fs && RenderProfiling.isEnabled()) frameManager.noteExternalUboPushSkipped();
+            if (prog.vertexUboSize == 0 && prog.fragmentUboSize == 0) return;
         }
         final UniformStaging us = st.uniformStaging(prog);
-        final boolean vsNeeds = us.vsUniformBuf != null && (us.vsUniformDirty || cb != st.lastPushedCbVs || program != st.lastPushedProgramVs);
-        final boolean fsNeeds = us.fsUniformBuf != null && (us.fsUniformDirty || cb != st.lastPushedCbFs || program != st.lastPushedProgramFs);
+        final boolean vsNeeds = us.vsUniformBuf != null && (us.vsUniformDirty || vsChanged);
+        final boolean fsNeeds = us.fsUniformBuf != null && (us.fsUniformDirty || fsChanged);
         if (!vsNeeds && !fsNeeds) {
             if (RenderProfiling.isEnabled()) frameManager.noteUniformPushSkipped();
             return;
         }
         if (vsNeeds) {
             us.vsUniformBuf.position(0).limit(prog.vertexUboSize);
-            SDL_PushGPUVertexUniformData(cb, 0, us.vsUniformBuf);
+            SDL_PushGPUVertexUniformData(cb, prog.vertexBlocks.defaultSlot(), us.vsUniformBuf);
             us.vsUniformDirty = false;
             st.lastPushedCbVs = cb;
             st.lastPushedProgramVs = program;
@@ -713,7 +728,7 @@ public final class PipelineApplier {
         }
         if (fsNeeds) {
             us.fsUniformBuf.position(0).limit(prog.fragmentUboSize);
-            SDL_PushGPUFragmentUniformData(cb, 0, us.fsUniformBuf);
+            SDL_PushGPUFragmentUniformData(cb, prog.fragmentBlocks.defaultSlot(), us.fsUniformBuf);
             us.fsUniformDirty = false;
             st.lastPushedCbFs = cb;
             st.lastPushedProgramFs = program;
@@ -721,43 +736,24 @@ public final class PipelineApplier {
         }
     }
 
-    private void pushExternalUboBlock(long cb, ContextState st, ShaderManager.ProgramObject prog, int program) {
-        final int binding = prog.externalUboBinding;
-        if (binding < 0 || binding >= ContextState.MAX_INDEXED_BUFFERS) return;
-        final int gen = st.uboRangeGen;
-        final boolean vsNeeds = prog.vertexUboSize > 0 && (gen != st.lastPushedUboGenVs || cb != st.lastPushedCbVs || program != st.lastPushedProgramVs);
-        final boolean fsNeeds = prog.fragmentUboSize > 0 && (gen != st.lastPushedUboGenFs || cb != st.lastPushedCbFs || program != st.lastPushedProgramFs);
-        if (!vsNeeds && !fsNeeds) {
-            if (RenderProfiling.isEnabled()) frameManager.noteExternalUboPushSkipped();
-            return;
-        }
-        if (vsNeeds) {
-            final long addr = uboRangeAddress(st, binding, prog.vertexUboSize);
-            if (addr != 0L) {
-                if (RenderProfiling.isEnabled()) frameManager.noteExternalUboPush();
-                nSDL_PushGPUVertexUniformData(cb, 0, addr, prog.vertexUboSize);
-                st.lastPushedCbVs = cb;
-                st.lastPushedProgramVs = program;
-                st.lastPushedUboGenVs = gen;
-                if (RenderProfiling.isEnabled()) frameManager.noteUniformPushBytes(prog.vertexUboSize);
+    private void pushNamedBlocks(long cb, ContextState state, Stage stage, boolean vertex) {
+        for (int i = 0; i < stage.slots().length; i++) {
+            if (i == stage.defaultSlot()) continue;
+            int binding = stage.slots()[i];
+            int size = stage.blocks()[i].size();
+            ByteBuffer view = frameManager.uniformBlockView(state, binding, size);
+            if (view == null || view.remaining() != size) {
+                LOG.warn("Missing or incomplete uniform block {} at binding {} in program {} ({} bytes required)",
+                    stage.blocks()[i].name(), binding, state.boundProgram, size);
+                continue;
+            }
+            if (vertex) SDL_PushGPUVertexUniformData(cb, i, view);
+            else SDL_PushGPUFragmentUniformData(cb, i, view);
+            if (RenderProfiling.isEnabled()) {
+                frameManager.noteExternalUboPush();
+                frameManager.noteUniformPushBytes(size);
             }
         }
-        if (fsNeeds) {
-            final long addr = uboRangeAddress(st, binding, prog.fragmentUboSize);
-            if (addr != 0L) {
-                if (RenderProfiling.isEnabled()) frameManager.noteExternalUboPush();
-                nSDL_PushGPUFragmentUniformData(cb, 0, addr, prog.fragmentUboSize);
-                st.lastPushedCbFs = cb;
-                st.lastPushedProgramFs = program;
-                st.lastPushedUboGenFs = gen;
-                if (RenderProfiling.isEnabled()) frameManager.noteUniformPushBytes(prog.fragmentUboSize);
-            }
-        }
-    }
-
-    private long uboRangeAddress(ContextState st, int binding, int size) {
-        final ByteBuffer view = frameManager.uniformBlockView(st, binding, size);
-        return view != null && view.remaining() == size ? MemoryUtilities.memAddress(view) : 0L;
     }
 
     public float[] reuseOrAlloc(ContextState st, int location, int length) {

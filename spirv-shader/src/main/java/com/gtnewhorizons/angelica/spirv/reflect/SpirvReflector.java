@@ -25,6 +25,9 @@ import java.util.Set;
 import static org.lwjgl.system.MemoryStack.stackPush;
 
 public final class SpirvReflector {
+    /** Shaderc assigns this block a variable binding when the source also declares named blocks. */
+    public static final int GLSL_DEFAULT_UNIFORM_BLOCK = -1;
+    public static final String GLSL_DEFAULT_BLOCK_NAME = "gl_DefaultUniformBlock";
 
     private static final Logger LOG = LogManager.getLogger("Actinium-SPIRV");
 
@@ -192,8 +195,11 @@ public final class SpirvReflector {
             final SpvcReflectedResource.Buffer ubos = SpvcReflectedResource.create(pUboList.get(0), uboCount);
             for (int i = 0; i < uboCount; i++) {
                 final SpvcReflectedResource ubo = ubos.get(i);
-                final int uboBinding = Spvc.spvc_compiler_get_decoration(compiler, ubo.id(), Spv.SpvDecorationBinding);
-                if (uboBinding != defaultUboBinding) continue;
+                if (defaultUboBinding == GLSL_DEFAULT_UNIFORM_BLOCK) {
+                    if (!GLSL_DEFAULT_BLOCK_NAME.equals(Spvc.spvc_compiler_get_name(compiler, ubo.base_type_id()))) continue;
+                } else if (Spvc.spvc_compiler_get_decoration(compiler, ubo.id(), Spv.SpvDecorationBinding) != defaultUboBinding) {
+                    continue;
+                }
                 final long baseTypeHandle = Spvc.spvc_compiler_get_type_handle(compiler, ubo.base_type_id());
                 if (Spvc.spvc_compiler_get_declared_struct_size(compiler, baseTypeHandle, pSize) == Spvc.SPVC_SUCCESS) {
                     uboSize = (int) pSize.get(0);

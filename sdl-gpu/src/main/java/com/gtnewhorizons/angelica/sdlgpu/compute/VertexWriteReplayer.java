@@ -545,12 +545,12 @@ public final class VertexWriteReplayer {
             packStorageSlots = storage.toIntArray();
             packRwStorageSlots = replay.computeBindingMap.rwSsboGlSlots().clone();
             final IntArrayList blocks = new IntArrayList();
-            final boolean[] isDefault = replay.computeBindingMap.uboIsDefaultBlock();
-            for (int i = 0; i < replay.computeBindingMap.uboGlSlots().length; i++) {
-                if (i >= isDefault.length || !isDefault[i]) blocks.add(i);
+            var ubos = replay.computeBindingMap.ubos();
+            for (int i = 0; i < ubos.slots().length; i++) {
+                if (i != ubos.defaultSlot()) blocks.add(i);
             }
             uniformBlockIndices = blocks.toIntArray();
-            uniformBlockCount = replay.computeBindingMap.uboGlSlots().length;
+            uniformBlockCount = ubos.slots().length;
 
             locAttr = replay.nameToLocation.getInt("_vg_attr");
             locAttrDefault = replay.nameToLocation.getInt("_vg_attrDefault");

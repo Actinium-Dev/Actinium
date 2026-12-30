@@ -7,6 +7,7 @@ import com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
 import com.gtnewhorizons.angelica.glsm.shader.UniformType;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
+import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.spirv.prewarm.PrewarmCache.SourceKey;
 import com.gtnewhorizons.angelica.spirv.transform.PerFrameBlockInjector;
 import org.junit.jupiter.api.AfterEach;
@@ -278,6 +279,79 @@ class StageDiskCacheTest {
         ShaderManager.prewarmSpirv(source, GL43.GL_COMPUTE_SHADER);
         compile(GL43.GL_COMPUTE_SHADER, source);
         assertNull(ShaderDiskCache.get(ShaderManager.transformDiskKey(source, GL43.GL_COMPUTE_SHADER, null, null)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void cachedStagesRestoreBlockLayoutsWithoutSharingProgramBindings(boolean prewarm) {
+        String fragment = """
+            #version 460 core
+            layout(std140, binding = 3) uniform Colors { vec4 tint[2]; } colorBuffer;
+            layout(std140) uniform Scale { float factor; };
+            uniform float gain;
+            layout(location = 0) out vec4 color;
+            void main() { color = colorBuffer.tint[1] * (factor + gain); }
+            """;
+        if (prewarm) ShaderManager.prewarmSpirv(fragment, GL20.GL_FRAGMENT_SHADER);
+        var first = link(SOURCE, fragment);
+        var second = link(SOURCE, fragment);
+        int index = first.uniformBlocks.index("Colors");
+        assertTrue(first.uniformBlocks.bind(index, 7));
+        assertFalse(second.uniformBlocks.bind(second.uniformBlocks.index("Colors"), 3));
+        ShaderManager.clearPrewarmCache();
+        if (prewarm) ShaderManager.prewarmSpirv(fragment, GL20.GL_FRAGMENT_SHADER);
+        var restored = link(SOURCE, fragment);
+        assertFalse(restored.uniformBlocks.bind(restored.uniformBlocks.index("Colors"), 3));
+        assertFalse(restored.uniformBlocks.bind(restored.uniformBlocks.index("Scale"), 0));
+        assertArrayEquals(first.fragmentBlocks.blocks(), restored.fragmentBlocks.blocks());
+        assertEquals(first.fragmentUboSize, restored.fragmentUboSize);
+        assertFalse(first.uniformBlocks.bind(index, 7));
+    }
+
+    @Test
+    void uniformBlockLimitsAreCheckedBeforeCreatingThePipeline() {
+        rejectBlock("layout(std140, binding = " + ContextState.MAX_INDEXED_BUFFERS + ") uniform Invalid { vec4 color; };", "color");
+        rejectBlock("layout(std140) uniform Invalid { vec4 colors[2049]; };", "colors[2048]");
+    }
+
+    private void rejectBlock(String declaration, String expression) {
+        int program = manager.createProgram();
+        manager.attachShader(program, compile(VERTEX, SOURCE));
+        manager.attachShader(program, compile(GL20.GL_FRAGMENT_SHADER,
+            "#version 460 core\n" + declaration + "\nout vec4 result; void main() { result = " + expression + "; }"));
+        manager.linkProgram(program);
+        assertFalse(manager.isLinked(program));
+        assertTrue(manager.getProgramInfoLog(program).contains("Invalid"), () -> manager.getProgramInfoLog(program));
+    }
+
+    @Test
+    void matchingBlocksShareTheExplicitBindingAndRejectConflictingDeclarations() {
+        String vertex = """
+            #version 460 core
+            layout(std140) uniform Factors { vec4 tint; } a;
+            void main() { gl_Position = a.tint; }
+            """;
+        String fragment = """
+            #version 460 core
+            layout(std140, binding = 3) uniform Factors { vec4 tint; } b;
+            layout(location = 0) out vec4 color;
+            void main() { color = b.tint; }
+            """;
+        var linked = link(vertex, fragment);
+        assertEquals(1, linked.uniformBlocks.count());
+        int factors = linked.uniformBlocks.index("Factors");
+        assertFalse(linked.uniformBlocks.bind(factors, 3));
+        linked.uniformBlocks.bind(factors, 5);
+        assertArrayEquals(linked.vertexBlocks.slots(), linked.fragmentBlocks.slots());
+        for (String invalid : List.of(vertex.replace("std140", "std140, binding = 0"),
+                vertex.replace("vec4 tint;", "vec4 spare; vec4 tint;"))) {
+            int program = manager.createProgram();
+            manager.attachShader(program, compile(VERTEX, invalid));
+            manager.attachShader(program, compile(GL20.GL_FRAGMENT_SHADER, fragment));
+            manager.linkProgram(program);
+            assertFalse(manager.isLinked(program));
+            assertTrue(manager.getProgramInfoLog(program).contains("Factors"), () -> manager.getProgramInfoLog(program));
+        }
     }
 
     private ShaderManager.ProgramObject link(String vertex, String fragment) {

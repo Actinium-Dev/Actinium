@@ -52,9 +52,9 @@ final class GeometryStorageBindings implements AutoCloseable {
     }
 
     private void prepareUniformBlocks(ComputeBindingMap map) {
-        int[] slots = map.uboGlSlots();
+        int[] slots = map.ubos().slots();
         for (int i = 0; i < slots.length; i++) {
-            if (map.uboIsDefaultBlock()[i]) continue;
+            if (i == map.ubos().defaultSlot()) continue;
             int slot = slots[i];
             int buffer = st.boundUboByIndex[slot];
             long handle = resources.getBufferHandle(buffer);
@@ -62,12 +62,13 @@ final class GeometryStorageBindings implements AutoCloseable {
             int offset = st.uboRangeOffset[slot];
             long bytes = resources.getBufferSize(buffer) - offset;
             if (st.uboRangeSize[slot] > 0) bytes = Math.min(bytes, st.uboRangeSize[slot]);
-            if (map.uboSizes()[i] > 0) bytes = Math.min(bytes, map.uboSizes()[i]);
+            int declaredSize = map.ubos().blocks()[i].size();
+            if (declaredSize > 0) bytes = Math.min(bytes, declaredSize);
             if (offset < 0 || bytes <= 0) throw new IllegalArgumentException("Invalid geometry UBO range at binding " + slot);
             int size = Math.toIntExact(bytes);
             if (uniformBlocks == null) uniformBlocks = new ByteBuffer[slots.length];
             if (ownedUniformBlocks == null) ownedUniformBlocks = new boolean[slots.length];
-            final ByteBuffer view = frames.uniformBlockView(st, slot, map.uboSizes()[i]);
+            final ByteBuffer view = frames.uniformBlockView(st, slot, declaredSize);
             if (view != null && view.remaining() >= size) {
                 uniformBlocks[i] = view;
                 ownedUniformBlocks[i] = false;

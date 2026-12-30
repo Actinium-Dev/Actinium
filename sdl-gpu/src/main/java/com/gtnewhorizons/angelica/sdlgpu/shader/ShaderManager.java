@@ -22,6 +22,8 @@ import com.gtnewhorizons.angelica.sdlgpu.compute.VertexWriteReplayer;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerLookup;
+import com.gtnewhorizons.angelica.sdlgpu.shader.UniformBlockBindings.Block;
+import com.gtnewhorizons.angelica.sdlgpu.shader.UniformBlockBindings.Stage;
 import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileCache;
 import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileUtil;
 import com.gtnewhorizons.angelica.sdlgpu.shader.dxbc.DxbcCrossCompile;
@@ -54,7 +56,6 @@ import com.gtnewhorizons.angelica.spirv.transform.TransformOptions;
 import com.gtnewhorizons.angelica.spirv.transform.UscaledRetype;
 import com.gtnewhorizons.angelica.spirv.transform.VertexDrawParameters;
 import com.gtnewhorizons.angelica.spirv.util.SpirvWords;
-import it.unimi.dsi.fastutil.booleans.BooleanArrayList;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
@@ -118,7 +119,7 @@ import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 public final class ShaderManager {
 
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
-    private static final int DEFAULT_UBO_BINDING = 0;
+    private static final int DEFAULT_UBO_BINDING = SpirvReflector.GLSL_DEFAULT_UNIFORM_BLOCK;
     private static final BindingPolicy<GraphicsBindingMap> GRAPHICS_POLICY = new GraphicsBindingPolicy();
     private static final BindingPolicy<ComputeBindingMap> COMPUTE_POLICY = new ComputeBindingPolicy();
 
@@ -456,13 +457,10 @@ public final class ShaderManager {
             final IntArrayList rwTexSlots = new IntArrayList();
             final IntArrayList roBufSlots = new IntArrayList();
             final IntArrayList rwBufSlots = new IntArrayList();
-            final IntArrayList uboSlots = new IntArrayList();
 
             final List<String> samplerNames = new ObjectArrayList<>();
             final List<String> roTexNames = new ObjectArrayList<>();
             final List<String> rwTexNames = new ObjectArrayList<>();
-            final BooleanArrayList uboDefault = new BooleanArrayList();
-            final IntArrayList uboSizes = new IntArrayList();
             final IntArrayList roTexFormats = new IntArrayList();
             final IntArrayList rwTexFormats = new IntArrayList();
             final IntArrayList roTexTargets = new IntArrayList();
@@ -480,7 +478,7 @@ public final class ShaderManager {
             s0 = imgSplit[0];
             s1 = imgSplit[1];
             collectComputeStorageSplit(resources, compiler, Spvc.SPVC_RESOURCE_TYPE_STORAGE_BUFFER, idToNewSet, idToNewBinding, StorageSplitOut.slotsOnly(roBufSlots), StorageSplitOut.slotsOnly(rwBufSlots), s0, s1, stack, SpirvReflector::isStorageBufferReadOnly);
-            collectComputeUbos(resources, compiler, idToNewSet, idToNewBinding, uboSlots, uboDefault, uboSizes, stack);
+            final Block[] blocks = collectUbos(resources, compiler, idToNewSet, idToNewBinding, 2, stack);
             warnOnSeparateSamplers(resources, stack, "compute");
 
             return new BindingAssignment<>(idToNewSet, idToNewBinding, new ComputeBindingMap(
@@ -489,12 +487,10 @@ public final class ShaderManager {
                 rwTexSlots.toIntArray(),
                 roBufSlots.toIntArray(),
                 rwBufSlots.toIntArray(),
-                uboSlots.toIntArray(),
+                Stage.link(blocks),
                 samplerNames.toArray(new String[0]),
                 roTexNames.toArray(new String[0]),
                 rwTexNames.toArray(new String[0]),
-                uboDefault.toBooleanArray(),
-                uboSizes.toIntArray(),
                 roTexFormats.toIntArray(),
                 rwTexFormats.toIntArray(),
                 roTexTargets.toIntArray(),
@@ -588,6 +584,10 @@ public final class ShaderManager {
     }
 
     private static @Nullable String slotBudgetError(String stage, ResourceCounts counts, boolean[] movedSamplers, int integerSamplers) {
+        if (counts.numUBOs() > UniformBlockBindings.MAX_PER_STAGE) {
+            return stage + " shader needs " + counts.numUBOs() + " uniform buffers but SDL_GPU binds at most "
+                + UniformBlockBindings.MAX_PER_STAGE + " per stage";
+        }
         if (counts.numSamplers() > ContextState.MAX_SAMPLERS) {
             int moved = 0;
             for (boolean m : movedSamplers) if (m) moved++;
@@ -638,17 +638,18 @@ public final class ShaderManager {
         prog.computeIntegerSamplers = IntegerSampledImages.bindings(prog.computeSpirv);
         prog.computeSignedIntegerSamplers = prog.computeIntegerSamplers == 0
             ? 0 : IntegerSampledImages.signedBindings(prog.computeSpirv);
-        applyInitialTextureUnits(cs.compiledSource.source(), bindings);
-        final String bindingError = bindings.roStorageTextureNames().length + Integer.bitCount(prog.computeIntegerSamplers) > ContextState.MAX_IMAGE_UNITS
+        applyComputeBindings(prog, cs.compiledSource.source(), bindings);
+        String bindingError = bindings.roStorageTextureNames().length + Integer.bitCount(prog.computeIntegerSamplers) > ContextState.MAX_IMAGE_UNITS
             ? "Compute integer samplers and readonly images exceed SDL texture slots " + ContextState.MAX_IMAGE_UNITS
             : computeBindingError(bindings, prog.emulateWorkgroupCount);
+        if (bindingError == null) bindingError = prog.uniformBlocks.resolve();
         if (bindingError != null) {
             prog.infoLog = bindingError;
             LOG.error("Compute program {}: {}", program, bindingError);
             return;
         }
 
-        final StageReflection refl = SpirvReflector.reflectStage(prog.compute.spirv, ShaderType.COMPUTE, bindings.defaultUniformBinding());
+        final StageReflection refl = SpirvReflector.reflectStage(prog.compute.spirv, ShaderType.COMPUTE, bindings.ubos().defaultSlot());
         prog.computeResources = refl.counts();
 
         prog.samplerUnitsDirty = true;
@@ -753,15 +754,11 @@ public final class ShaderManager {
                 || compiled.rwStorageTextureNames().length != base.rwStorageTextureNames().length
                 || !Arrays.equals(compiled.roSsboGlSlots(), base.roSsboGlSlots())
                 || !Arrays.equals(compiled.rwSsboGlSlots(), base.rwSsboGlSlots())
-                || !Arrays.equals(compiled.uboIsDefaultBlock(), base.uboIsDefaultBlock())
-                || !Arrays.equals(compiled.uboSizes(), base.uboSizes())) {
+                || !Arrays.equals(compiled.ubos().blocks(), base.ubos().blocks())) {
             return null;
         }
-        for (int i = 0; i < base.uboGlSlots().length; i++) {
-            if (!base.uboIsDefaultBlock()[i] && base.uboGlSlots()[i] != compiled.uboGlSlots()[i]) return null;
-        }
-        return new ComputeBindingMap(samplerSlots, roSlots, rwSlots, compiled.roSsboGlSlots(), compiled.rwSsboGlSlots(), compiled.uboGlSlots(),
-            compiled.samplerNames(), compiled.roStorageTextureNames(), compiled.rwStorageTextureNames(), compiled.uboIsDefaultBlock(), compiled.uboSizes(),
+        return new ComputeBindingMap(samplerSlots, roSlots, rwSlots, compiled.roSsboGlSlots(), compiled.rwSsboGlSlots(), base.ubos(),
+            compiled.samplerNames(), compiled.roStorageTextureNames(), compiled.rwStorageTextureNames(),
             compiled.roStorageTextureFormats(), compiled.rwStorageTextureFormats(), compiled.roStorageTextureTargets(), compiled.rwStorageTextureTargets());
     }
 
@@ -857,7 +854,7 @@ public final class ShaderManager {
                 .num_readonly_storage_buffers(workgroupCount ? readers + 1 : readers)
                 .num_readwrite_storage_textures(bindings.rwStorageTextureNames().length)
                 .num_readwrite_storage_buffers(writers)
-                .num_uniform_buffers(bindings.uboGlSlots().length + (workgroupCount ? 1 : 0))
+                .num_uniform_buffers(bindings.ubos().slots().length + (workgroupCount ? 1 : 0))
                 .threadcount_x(localSize[0]).threadcount_y(localSize[1]).threadcount_z(localSize[2]);
             return SDL_CreateGPUComputePipeline(device.getDevice(), ci);
         } finally {
@@ -905,6 +902,10 @@ public final class ShaderManager {
         if (stage == null) return null;
 
         final StageReflection refl = stage.reflection();
+        if (!Arrays.equals(stage.bindingMap().blocks(), prog.vertexGraphicsBindingMap.blocks())) {
+            LOG.error("Vertex attribute conversion for program {} changed the uniform block layout", program);
+            return null;
+        }
         if (!sameVaryingLayout(prog.vertexReflection.outputs(), refl.outputs())) {
             LOG.error("Vertex attribute conversion: program {} variant changed VS output locations; the fragment stage is patched against the base layout. Falling back to normalized coercion.", program);
             return null;
@@ -957,9 +958,9 @@ public final class ShaderManager {
             return null;
         }
         try {
-            remapSpirvForSDLGPU(r.spirv(), GL20.GL_VERTEX_SHADER);
+            final GraphicsBindingMap bindings = remapSpirvForSDLGPU(r.spirv(), GL20.GL_VERTEX_SHADER);
             final StageReflection refl = reflectStage(r.spirv(), true);
-            final var stage = new ShaderStageSerializer.Stage(ShaderCacheIO.toHeap(r.spirv()), refl, GraphicsBindingMap.EMPTY,
+            final var stage = new ShaderStageSerializer.Stage(ShaderCacheIO.toHeap(r.spirv()), refl, bindings,
                 Set.of(), Map.of(), src);
             if (diskKey != null && refl != StageReflection.EMPTY) {
                 ShaderDiskCache.put(diskKey, ShaderStageSerializer.encode(stage));
@@ -1006,6 +1007,7 @@ public final class ShaderManager {
             final ResourceCounts base = prog.fragmentResources;
             final ResourceCounts counts = refl.counts();
             if (counts.numUBOs() != base.numUBOs() || counts.numStorageBuffers() != base.numStorageBuffers() || counts.numStorageTextures() != base.numStorageTextures()
+                    || !Arrays.equals(bindingMap.blocks(), prog.fragmentGraphicsBindingMap.blocks())
                     || !Arrays.equals(bindingMap.roStorageTextureGlSlots(), prog.fragmentGraphicsBindingMap.roStorageTextureGlSlots())
                     || !Arrays.equals(bindingMap.roSsboGlSlots(), prog.fragmentGraphicsBindingMap.roSsboGlSlots())) {
                 throw new IllegalStateException("Fragment variant: program " + program + " variant resources " + counts + " differ from base " + base);
@@ -1319,13 +1321,13 @@ public final class ShaderManager {
             n = collectResourceIds(resources, Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE, idToNewSet, idToNewBinding, resourceSet, n, stack);
             n = collectGraphicsStorageImages(resources, compiler, idToNewSet, idToNewBinding, resourceSet, n, roStorageTextureGlSlots, rwStorageTextureGlSlots, stack);
             n = collectComputeBindings(resources, compiler, Spvc.SPVC_RESOURCE_TYPE_STORAGE_BUFFER, idToNewSet, idToNewBinding, roSsboGlSlots, resourceSet, n, stack);
-            collectResourceIds(resources, Spvc.SPVC_RESOURCE_TYPE_UNIFORM_BUFFER, idToNewSet, idToNewBinding, uboSet, 0, stack);
+            final Block[] blocks = collectUbos(resources, compiler, idToNewSet, idToNewBinding, uboSet, stack);
             warnOnSeparateSamplers(resources, stack, isVertex ? "vertex" : "fragment");
 
             if (idToNewSet.isEmpty()) return new BindingAssignment<>(idToNewSet, idToNewBinding, GraphicsBindingMap.EMPTY);
             LOG.debug("Remapped {} SPIR-V resources for {} shader (resourceSet={}, uboSet={})", idToNewSet.size(), isVertex ? "vertex" : "fragment", resourceSet, uboSet);
             return new BindingAssignment<>(idToNewSet, idToNewBinding,
-                new GraphicsBindingMap(roStorageTextureGlSlots.toIntArray(), rwStorageTextureGlSlots.toIntArray(), roSsboGlSlots.toIntArray()));
+                new GraphicsBindingMap(roStorageTextureGlSlots.toIntArray(), rwStorageTextureGlSlots.toIntArray(), roSsboGlSlots.toIntArray(), blocks));
         }
 
         @Override
@@ -1393,25 +1395,26 @@ public final class ShaderManager {
         obj.infoLog = "";
     }
 
-    private static void collectComputeUbos(long resources, long compiler, Int2IntOpenHashMap idToNewSet, Int2IntOpenHashMap idToNewBinding, IntArrayList glSlotsOut, BooleanArrayList isDefaultOut, IntArrayList sizesOut, MemoryStack stack) {
-        final int[] next = { 0 };
+    private static Block[] collectUbos(long resources, long compiler, Int2IntOpenHashMap sets,
+                                       Int2IntOpenHashMap bindings, int set, MemoryStack stack) {
+        int count = SpirvReflector.countResources(resources, Spvc.SPVC_RESOURCE_TYPE_UNIFORM_BUFFER, stack);
+        if (count == 0) return Block.EMPTY;
+        var blocks = new Block[count];
         final PointerBuffer pSize = stack.pointers(0);
-        SpirvReflector.forEachResource(resources, Spvc.SPVC_RESOURCE_TYPE_UNIFORM_BUFFER, stack, (j, res) -> {
-            final int spvId = res.id();
-            final int oldBinding = Spvc.spvc_compiler_get_decoration(compiler, spvId, Spv.SpvDecorationBinding);
-            idToNewSet.put(spvId, 2);
-            idToNewBinding.put(spvId, next[0]++);
-            glSlotsOut.add(oldBinding);
-            final String resName = res.nameString();
-            final String typeName = Spvc.spvc_compiler_get_name(compiler, res.base_type_id());
-            isDefaultOut.add((resName != null && resName.endsWith("DefaultUniformBlock")) || (typeName != null && typeName.endsWith("DefaultUniformBlock")));
-            int size = 0;
-            final long typeHandle = Spvc.spvc_compiler_get_type_handle(compiler, res.base_type_id());
-            if (Spvc.spvc_compiler_get_declared_struct_size(compiler, typeHandle, pSize) == Spvc.SPVC_SUCCESS) {
-                size = (int) pSize.get(0);
+        SpirvReflector.forEachResource(resources, Spvc.SPVC_RESOURCE_TYPE_UNIFORM_BUFFER, stack, (index, res) -> {
+            int id = res.id();
+            sets.put(id, set);
+            bindings.put(id, index);
+            String name = Spvc.spvc_compiler_get_name(compiler, res.base_type_id());
+            int binding = SpirvReflector.GLSL_DEFAULT_BLOCK_NAME.equals(name) ? 0
+                : Spvc.spvc_compiler_get_decoration(compiler, id, Spv.SpvDecorationBinding);
+            long type = Spvc.spvc_compiler_get_type_handle(compiler, res.base_type_id());
+            if (Spvc.spvc_compiler_get_declared_struct_size(compiler, type, pSize) != Spvc.SPVC_SUCCESS) {
+                throw new IllegalArgumentException("Cannot determine uniform block size for " + name);
             }
-            sizesOut.add(size);
+            blocks[index] = new Block(name, binding, Math.toIntExact(pSize.get(0)));
         });
+        return blocks;
     }
 
     @FunctionalInterface
@@ -1434,28 +1437,39 @@ public final class ShaderManager {
         return next[0];
     }
 
-    private static void applyInitialTextureUnits(String source, ComputeBindingMap map) {
-        if (map.samplerNames().length + map.roStorageTextureNames().length + map.rwStorageTextureNames().length == 0) return;
-        final Set<String> explicit = explicitTextureBindings(source);
+    private static void applyComputeBindings(ProgramObject prog, String source, ComputeBindingMap map) {
+        if (map.samplerNames().length + map.roStorageTextureNames().length + map.rwStorageTextureNames().length == 0
+            && !map.ubos().hasNamedBlocks()) return;
+        final Set<String> explicit = explicitBindings(source);
+        prog.uniformBlocks.add(map.ubos(), explicit);
         resetImplicitUnits(map.samplerGlSlots(), map.samplerNames(), explicit);
         resetImplicitUnits(map.roStorageTextureGlSlots(), map.roStorageTextureNames(), explicit);
         resetImplicitUnits(map.rwStorageTextureGlSlots(), map.rwStorageTextureNames(), explicit);
     }
 
-    private static Set<String> explicitTextureBindings(String source) {
+    private static Set<String> explicitBindings(String source) {
         final Set<String> explicit = new ObjectOpenHashSet<>();
         for (var external : GlslTransformUtils.parseFullQuiet(source).external_declaration()) {
             if (external.declaration() == null) continue;
-            final var list = external.declaration().init_declarator_list();
-            if (list == null || list.single_declaration() == null) continue;
-            final var type = list.single_declaration().fully_specified_type();
-            if (type == null || type.type_qualifier() == null) continue;
-            for (var qualifier : type.type_qualifier().single_type_qualifier()) {
+            var declaration = external.declaration();
+            var list = declaration.init_declarator_list();
+            var qualifiers = declaration.type_qualifier();
+            if (list != null && list.single_declaration() != null) {
+                var type = list.single_declaration().fully_specified_type();
+                if (type == null) continue;
+                qualifiers = type.type_qualifier();
+            }
+            if (qualifiers == null || !ShaderIndex.hasStorageQualifier(qualifiers, "uniform")) continue;
+            for (var qualifier : qualifiers.single_type_qualifier()) {
                 if (qualifier.layout_qualifier() == null) continue;
                 for (var layout : qualifier.layout_qualifier().layout_qualifier_id_list().layout_qualifier_id()) {
                     if (layout.IDENTIFIER() == null || !"binding".equals(layout.IDENTIFIER().getText())) continue;
-                    for (var declaration : ShaderIndex.declarators(list)) {
-                        if (declaration.IDENTIFIER() != null) explicit.add(declaration.IDENTIFIER().getText());
+                    if (declaration.struct_declaration_list() != null) {
+                        explicit.add(declaration.IDENTIFIER(0).getText());
+                    } else if (list != null) {
+                        for (var item : ShaderIndex.declarators(list)) {
+                            if (item.IDENTIFIER() != null) explicit.add(item.IDENTIFIER().getText());
+                        }
                     }
                 }
             }
@@ -1463,10 +1477,11 @@ public final class ShaderManager {
         return explicit;
     }
 
-    private static void applyGraphicsImageUnits(ProgramObject prog, String source, List<String> names, int[] bindings) {
-        if (names.isEmpty()) return;
-        // shaderc assigns descriptor slots even to images that start on GL unit zero.
-        final Set<String> explicit = explicitTextureBindings(source);
+    private static void applyGraphicsBindings(ProgramObject prog, String source, List<String> names, int[] bindings, Stage blocks) {
+        if (names.isEmpty() && !blocks.hasNamedBlocks()) return;
+        // Shaderc assigns descriptor slots even to images and blocks that start on GL unit zero.
+        final Set<String> explicit = explicitBindings(source);
+        prog.uniformBlocks.add(blocks, explicit);
         for (int i = 0; i < names.size(); i++) {
             final String name = names.get(i);
             if (explicit.contains(name) && prog.allImageNames.contains(name)) prog.imageTextureUnits.put(name, bindings[i]);
@@ -1479,22 +1494,23 @@ public final class ShaderManager {
 
     private static String computeBindingError(ComputeBindingMap map, boolean workgroupCount) {
         if (map == ComputeBindingMap.EMPTY) return "Compute resource reflection failed";
-        if (workgroupCount && (map.roSsboGlSlots().length >= ContextState.MAX_STORAGE_BUFFERS_PER_STAGE || map.uboGlSlots().length >= 4))
+        if (workgroupCount && (map.roSsboGlSlots().length >= ContextState.MAX_STORAGE_BUFFERS_PER_STAGE
+            || map.ubos().slots().length >= UniformBlockBindings.MAX_PER_STAGE))
             return "D3D12 gl_NumWorkGroups requires one available readonly storage buffer and one uniform buffer";
         final int[][] slots = {map.samplerGlSlots(), map.roStorageTextureGlSlots(), map.rwStorageTextureGlSlots(),
-            map.roSsboGlSlots(), map.rwSsboGlSlots(), map.uboGlSlots()};
+            map.roSsboGlSlots(), map.rwSsboGlSlots(), map.ubos().slots()};
         final String[] names = {"samplers", "readonly images", "writable images", "readonly SSBOs", "writable SSBOs", "UBOs"};
         final int[] limits = {ContextState.MAX_SAMPLERS, ContextState.MAX_IMAGE_UNITS, ContextState.MAX_IMAGE_UNITS,
-            ContextState.MAX_STORAGE_BUFFERS_PER_STAGE, ContextState.MAX_STORAGE_BUFFERS_PER_STAGE, 4};
+            ContextState.MAX_STORAGE_BUFFERS_PER_STAGE, ContextState.MAX_STORAGE_BUFFERS_PER_STAGE, UniformBlockBindings.MAX_PER_STAGE};
         for (int i = 0; i < slots.length; i++) {
             if (slots[i].length > limits[i]) return slots[i].length + " " + names[i] + " exceed SDL limit " + limits[i];
-            if (i >= 3) {
+            if (i == 3 || i == 4) {
                 for (int slot : slots[i]) {
                     if (slot < 0 || slot >= ContextState.MAX_INDEXED_BUFFERS) return names[i] + " binding out of range: " + slot;
                 }
             }
         }
-        return null;
+        return map.ubos().sizeError();
     }
 
     private record StorageSplitOut(IntArrayList glSlots, List<String> names, IntArrayList glFormats, IntArrayList glTargets) {
@@ -1586,34 +1602,23 @@ public final class ShaderManager {
         int[] rwStorageTextureGlSlots,
         int[] roSsboGlSlots,
         int[] rwSsboGlSlots,
-        int[] uboGlSlots,
+        Stage ubos,
         String[] samplerNames,
         String[] roStorageTextureNames,
         String[] rwStorageTextureNames,
-        boolean[] uboIsDefaultBlock,
-        int[] uboSizes,
         int[] roStorageTextureFormats,
         int[] rwStorageTextureFormats,
         int[] roStorageTextureTargets,
         int[] rwStorageTextureTargets
     ) {
         public static final ComputeBindingMap EMPTY = new ComputeBindingMap(
-            new int[0], new int[0], new int[0], new int[0], new int[0], new int[0],
+            new int[0], new int[0], new int[0], new int[0], new int[0], Stage.EMPTY,
             new String[0], new String[0], new String[0],
-            new boolean[0], new int[0],
             new int[0], new int[0], new int[0], new int[0]);
-
-        // The compiler can emit named uniform blocks before the synthesized block, or omit it entirely.
-        int defaultUniformBinding() {
-            for (int i = 0; i < uboIsDefaultBlock.length; i++) {
-                if (uboIsDefaultBlock[i]) return i;
-            }
-            return -1;
-        }
     }
 
-    public record GraphicsBindingMap(int[] roStorageTextureGlSlots, int[] rwStorageTextureGlSlots, int[] roSsboGlSlots) {
-        public static final GraphicsBindingMap EMPTY = new GraphicsBindingMap(new int[0], new int[0], new int[0]);
+    public record GraphicsBindingMap(int[] roStorageTextureGlSlots, int[] rwStorageTextureGlSlots, int[] roSsboGlSlots, Block[] blocks) {
+        public static final GraphicsBindingMap EMPTY = new GraphicsBindingMap(new int[0], new int[0], new int[0], Block.EMPTY);
     }
 
     public static StageReflection reflectStage(ByteBuffer spirv, boolean isVertex) {
@@ -1744,6 +1749,8 @@ public final class ShaderManager {
         prog.fragmentIntegerSamplers = IntegerSampledImages.bindings(prog.fragmentSpirv);
         prog.vertexGraphicsBindingMap = vs.graphicsBindingMap;
         prog.fragmentGraphicsBindingMap = fs.graphicsBindingMap;
+        prog.vertexBlocks = Stage.link(vs.graphicsBindingMap.blocks());
+        prog.fragmentBlocks = Stage.link(fs.graphicsBindingMap.blocks());
         prog.vertexSamplerNames = prog.vertex.samplerNames;
         prog.fragmentSamplerNames = prog.fragment.samplerNames;
         prog.allSamplerNames.addAll(prog.vertexSamplerNames);
@@ -1764,11 +1771,14 @@ public final class ShaderManager {
             prog.infoLog = "graphics-stage RW storage image present";
             return;
         }
-        applyGraphicsImageUnits(prog, prog.vertexSource, prog.vertexImageNames, prog.vertexGraphicsBindingMap.roStorageTextureGlSlots());
-        applyGraphicsImageUnits(prog, prog.fragmentSource, prog.fragmentImageNames, prog.fragmentGraphicsBindingMap.roStorageTextureGlSlots());
+        applyGraphicsBindings(prog, prog.vertexSource, prog.vertexImageNames, prog.vertexGraphicsBindingMap.roStorageTextureGlSlots(), prog.vertexBlocks);
+        applyGraphicsBindings(prog, prog.fragmentSource, prog.fragmentImageNames, prog.fragmentGraphicsBindingMap.roStorageTextureGlSlots(), prog.fragmentBlocks);
         String overBudget = slotBudgetError("vertex", prog.vertexResources, prog.vertexImageIsMovedSampler, prog.vertexIntegerSamplers);
         if (overBudget == null)
             overBudget = slotBudgetError("fragment", prog.fragmentResources, prog.fragmentImageIsMovedSampler, prog.fragmentIntegerSamplers);
+        if (overBudget == null) overBudget = prog.vertexBlocks.sizeError();
+        if (overBudget == null) overBudget = prog.fragmentBlocks.sizeError();
+        if (overBudget == null) overBudget = prog.uniformBlocks.resolve();
         if (overBudget != null) {
             LOG.error("Program {}: {}. Rejecting link.", program, overBudget);
             prog.infoLog = overBudget;
@@ -1837,6 +1847,8 @@ public final class ShaderManager {
             if (evaluation != null) mergeGeometryUniforms(prog, getProgram(prog.geometry.evaluationProgram()), false);
             if (gs != null) mergeGeometryUniforms(prog, getProgram(prog.geometry.computeProgram()), true);
             mergeGeometryUniforms(prog, getProgram(prog.geometry.rasterProgram()), false);
+            String blockError = prog.uniformBlocks.resolve();
+            if (blockError != null) throw new IllegalArgumentException(blockError);
             prog.buildUniformSlotArrays();
             prog.geometry.linkUniforms();
             if (!prog.allImageNames.isEmpty() || !prog.allSamplerNames.isEmpty()) {
@@ -1882,6 +1894,7 @@ public final class ShaderManager {
     }
 
     private static void mergeGeometryUniforms(ProgramObject owner, ProgramObject stage, boolean geometryCompute) {
+        owner.uniformBlocks.include(stage.uniformBlocks);
         owner.boolUniforms.addAll(stage.boolUniforms);
         for (var it = FastutilIterators.fastIterator(stage.nameToLocation); it.hasNext();) {
             var entry = it.next();
@@ -1996,7 +2009,9 @@ public final class ShaderManager {
         public ResourceCounts computeResources = ResourceCounts.EMPTY;
         public ResourceCounts fragmentResources = ResourceCounts.EMPTY;
         public ResourceCounts vertexResources = ResourceCounts.EMPTY;
-        public int externalUboBinding = -1;
+        public final UniformBlockBindings uniformBlocks = new UniformBlockBindings();
+        public Stage vertexBlocks = Stage.EMPTY;
+        public Stage fragmentBlocks = Stage.EMPTY;
         public int drawParametersOffset = -1;
         public volatile boolean deletePending;
         public String vertexSource = "";

@@ -88,6 +88,7 @@ import com.gtnewhorizons.angelica.sdlgpu.sampler.StorageBufferBinder;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.StorageTextureBinder;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.UniformEntry;
+import com.gtnewhorizons.angelica.sdlgpu.shader.UniformBlockBindings;
 import com.gtnewhorizons.angelica.sdlgpu.splash.SplashDispatcher;
 import com.gtnewhorizons.angelica.sdlgpu.util.DebugLabels;
 import com.gtnewhorizons.angelica.sdlgpu.util.DebugMessageRelay;
@@ -3582,6 +3583,15 @@ public class SDLGPURenderBackend extends RenderBackend {
                     default -> throw new AssertionError(pname);
                 };
             }
+            case GL31.GL_ACTIVE_UNIFORM_BLOCKS, GL31.GL_ACTIVE_UNIFORM_BLOCK_MAX_NAME_LENGTH -> {
+                var prog = shaderManager.getProgram(program);
+                if (prog == null) {
+                    s().recordError(isShader(program) ? GL11.GL_INVALID_OPERATION : GL11.GL_INVALID_VALUE);
+                    yield -1;
+                }
+                if (!prog.linked) yield 0;
+                yield pname == GL31.GL_ACTIVE_UNIFORM_BLOCKS ? prog.uniformBlocks.count() : prog.uniformBlocks.maxNameLength();
+            }
             case GL20.GL_ACTIVE_UNIFORMS -> {
                 final var entries = getOrBuildUniformEntries(program);
                 yield entries != null ? entries.size() : 0;
@@ -4169,14 +4179,26 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public int getUniformBlockIndex(int program, CharSequence name) {
         final ShaderManager.ProgramObject prog = shaderManager.getProgram(program);
-        if (prog == null) return -1;
-        return (prog.vertexUboSize > 0 || prog.fragmentUboSize > 0) ? 0 : -1;
+        if (prog == null) {
+            s().recordError(isShader(program) ? GL11.GL_INVALID_OPERATION : GL11.GL_INVALID_VALUE);
+            return -1;
+        }
+        return prog.linked ? prog.uniformBlocks.index(name.toString()) : -1;
     }
 
     @Override
     public void uniformBlockBinding(int program, int blockIndex, int binding) {
         final ShaderManager.ProgramObject prog = shaderManager.getProgram(program);
-        if (prog != null) prog.externalUboBinding = binding;
+        if (prog == null) {
+            s().recordError(isShader(program) ? GL11.GL_INVALID_OPERATION : GL11.GL_INVALID_VALUE);
+            return;
+        }
+        if (!prog.linked || blockIndex < 0 || blockIndex >= prog.uniformBlocks.count()
+                || binding < 0 || binding >= ContextState.MAX_INDEXED_BUFFERS) {
+            s().recordError(GL11.GL_INVALID_VALUE);
+            return;
+        }
+        if (prog.uniformBlocks.bind(blockIndex, binding)) s().uboRangeGen++;
     }
 
     @Override
@@ -5680,6 +5702,12 @@ public class SDLGPURenderBackend extends RenderBackend {
             case GL30.GL_MAX_COLOR_ATTACHMENTS -> 8;
             case GL15.GL_ARRAY_BUFFER_BINDING -> cs.boundArrayBuffer;
             case GL31.GL_UNIFORM_BUFFER_BINDING -> cs.boundUniformBuffer;
+            case GL31.GL_MAX_UNIFORM_BUFFER_BINDINGS -> ContextState.MAX_INDEXED_BUFFERS;
+            case GL31.GL_MAX_UNIFORM_BLOCK_SIZE -> UniformBlockBindings.MAX_BLOCK_BYTES;
+            case GL31.GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT -> 1;
+            case GL31.GL_MAX_VERTEX_UNIFORM_BLOCKS, GL31.GL_MAX_FRAGMENT_UNIFORM_BLOCKS, GL31.GL_MAX_GEOMETRY_UNIFORM_BLOCKS,
+                 GL40.GL_MAX_TESS_CONTROL_UNIFORM_BLOCKS, GL40.GL_MAX_TESS_EVALUATION_UNIFORM_BLOCKS,
+                 GL43.GL_MAX_COMPUTE_UNIFORM_BLOCKS -> UniformBlockBindings.MAX_PER_STAGE;
             case GL43.GL_SHADER_STORAGE_BUFFER_BINDING -> cs.boundSSBO;
             case GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING -> cs.currentVao.elementBuffer;
             case GL20.GL_CURRENT_PROGRAM -> cs.boundProgram;
