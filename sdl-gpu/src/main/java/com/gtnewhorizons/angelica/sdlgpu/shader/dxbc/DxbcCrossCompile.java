@@ -36,9 +36,9 @@ public final class DxbcCrossCompile {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
     private static final String BACKEND = "DXBC";
 
-    private static final CrossCompileCache CACHE = new CrossCompileCache("dxbc-v7", () -> CrossCompileUtil.spvcId() + '|' + D3DCompiler.LIBRARY_ID, DxbcCrossCompile::crossCompileUncached);
+    private static final CrossCompileCache CACHE = new CrossCompileCache("dxbc-v8", () -> CrossCompileUtil.spvcId() + '|' + D3DCompiler.LIBRARY_ID, DxbcCrossCompile::crossCompileUncached);
 
-    private static final CrossCompileCache DXIL = new CrossCompileCache("dxil-texture-v7", () ->
+    private static final CrossCompileCache DXIL = new CrossCompileCache("dxil-texture-v8", () ->
         CrossCompileUtil.spvcId() + '|' + DxilCompiler.LIBRARY_ID, DxbcCrossCompile::compileDxilUncached);
 
     private DxbcCrossCompile() {}
@@ -99,7 +99,7 @@ public final class DxbcCrossCompile {
     }
 
     private static String compileToHlsl(ByteBuffer spirv, int glShaderType, ComparisonLod lod) {
-        final ByteBuffer module = HlslBufferAtomics.lower(spirv, glShaderType);
+        final ByteBuffer module = HlslAtomics.lower(spirv, glShaderType);
         try (MemoryStack stack = stackPush()) {
             final PointerBuffer pContext = stack.pointers(0);
             if (Spvc.spvc_context_create(pContext) != Spvc.SPVC_SUCCESS) {

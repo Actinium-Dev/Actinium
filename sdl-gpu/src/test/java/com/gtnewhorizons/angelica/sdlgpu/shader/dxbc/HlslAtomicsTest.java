@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class HlslBufferAtomicsTest {
+class HlslAtomicsTest {
     @Test
     void releaseOrdersEarlierWritesAndRelaxedStoresKeepTheirOriginalScope() {
         var result = SpirvCompiler.compile("""
@@ -25,9 +25,11 @@ class HlslBufferAtomicsTest {
             #extension GL_KHR_memory_scope_semantics : require
             layout(local_size_x=1) in;
             layout(std430,binding=0) writeonly buffer Data { int value; uint flags; };
+            layout(r32i,binding=1) coherent uniform iimage2D image;
             shared uint localValue;
             void main() {
                 atomicStore(localValue, 7u, gl_ScopeWorkgroup, gl_StorageSemanticsShared, gl_SemanticsRelease);
+                imageAtomicStore(image, ivec2(0), -1, gl_ScopeDevice, gl_StorageSemanticsImage, gl_SemanticsRelease);
                 atomicStore(value, -3, gl_ScopeDevice, gl_StorageSemanticsBuffer, gl_SemanticsRelease);
                 atomicStore(flags, 1u, gl_ScopeWorkgroup, gl_StorageSemanticsNone, gl_SemanticsRelaxed);
             }
@@ -36,21 +38,25 @@ class HlslBufferAtomicsTest {
         assertNotNull(module, result::error);
         try {
             var before = operations(module);
-            var patched = HlslBufferAtomics.lower(module, GL43.GL_COMPUTE_SHADER);
+            var patched = HlslAtomics.lower(module, GL43.GL_COMPUTE_SHADER);
             try {
                 var after = operations(patched);
-                assertEquals(before.get(0), after.get(0));
-                assertEquals(Spv.SpvOpMemoryBarrier, SpirvWords.opcode(after.get(1), 0));
-                assertEquals(before.get(1).slice(2, 2), after.get(1).slice(1, 2));
-                assertEquals(4, after.size());
                 int bound = module.asIntBuffer().get(SpirvWords.BOUND_WORD);
-                for (int index = 2; index < after.size(); index++) {
-                    var exchange = after.get(index);
+                int index = 0;
+                for (int i = 0; i < before.size(); i++) {
+                    var store = before.get(i);
+                    if (i < before.size() - 1) {
+                        var barrier = after.get(index++);
+                        assertEquals(Spv.SpvOpMemoryBarrier, SpirvWords.opcode(barrier, 0));
+                        assertEquals(store.slice(2, 2), barrier.slice(1, 2));
+                    }
+                    var exchange = after.get(index++);
                     assertEquals(Spv.SpvOpAtomicExchange, SpirvWords.opcode(exchange, 0));
-                    assertEquals(before.get(index - 1).slice(1, 4), exchange.slice(3, 4));
+                    assertEquals(store.slice(1, 4), exchange.slice(3, 4));
                     assertTrue(exchange.get(2) >= bound);
                     bound = exchange.get(2) + 1;
                 }
+                assertEquals(index, after.size());
                 assertTrue(patched.asIntBuffer().get(SpirvWords.BOUND_WORD) >= bound);
             } finally {
                 if (patched != module) memFree(patched);
@@ -61,17 +67,22 @@ class HlslBufferAtomicsTest {
     }
 
     @Test
-    void acquireKeepsAtomicReadsOnWritableComputeBuffers() {
+    void acquireKeepsAtomicReadsOnWritableComputeResources() {
         var result = SpirvCompiler.compile("""
             #version 460 core
             #extension GL_KHR_memory_scope_semantics : require
             layout(local_size_x=1) in;
             layout(std430,binding=0) readonly buffer Input { uint sampleWord; };
             layout(std430,binding=1) coherent buffer Output { uint flags; uint data; };
+            layout(r32ui,binding=2) coherent uniform uimage2D image;
+            shared uint localValue;
             void main() {
+                localValue = 7u;
                 uint n = atomicLoad(sampleWord, gl_ScopeDevice, gl_StorageSemanticsNone, gl_SemanticsRelaxed);
                 uint f = atomicLoad(flags, gl_ScopeDevice, gl_StorageSemanticsBuffer, gl_SemanticsAcquire);
-                data = f + n;
+                uint s = atomicLoad(localValue, gl_ScopeWorkgroup, gl_StorageSemanticsShared, gl_SemanticsAcquire);
+                uint v = imageAtomicLoad(image, ivec2(0), gl_ScopeDevice, gl_StorageSemanticsImage, gl_SemanticsAcquire);
+                data = f + n + s + v;
                 atomicAdd(flags, 1u);
             }
             """, Shaderc.shaderc_compute_shader, "loads.comp", SpirvCompiler.Options.vulkanForced460Core(), false);
@@ -79,12 +90,17 @@ class HlslBufferAtomicsTest {
         assertNotNull(module, result::error);
         try {
             var before = operations(module);
-            var patched = HlslBufferAtomics.lower(module, GL43.GL_COMPUTE_SHADER);
+            var patched = HlslAtomics.lower(module, GL43.GL_COMPUTE_SHADER);
             try {
                 var after = operations(patched);
-                assertEquals(before.get(1), after.get(0));
-                assertEquals(Spv.SpvOpMemoryBarrier, SpirvWords.opcode(after.get(1), 0));
-                assertEquals(before.get(1).slice(4, 2), after.get(1).slice(1, 2));
+                int index = 0;
+                for (var load : before.subList(1, before.size())) {
+                    assertEquals(load, after.get(index++));
+                    var barrier = after.get(index++);
+                    assertEquals(Spv.SpvOpMemoryBarrier, SpirvWords.opcode(barrier, 0));
+                    assertEquals(load.slice(4, 2), barrier.slice(1, 2));
+                }
+                assertEquals(index, after.size());
             } finally {
                 if (patched != module) memFree(patched);
             }
