@@ -28,12 +28,11 @@ import com.gtnewhorizons.angelica.glsm.streaming.GpuModelDrawState;
 import com.gtnewhorizons.angelica.rendering.RenderingState;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexFormat;
+import dhj.embeddedt.embeddium.impl.render.chunk.ChunkRenderMatrices;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuStage;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
-import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformMatrix3f;
-import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformMatrix4f;
 import dhj.embeddedt.embeddium.impl.model.light.debug.AODebug;
 import it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
@@ -51,6 +50,7 @@ import net.coderbot.iris.block_rendering.BlockRenderingSettings;
 import net.coderbot.iris.celeritas.CeleritasTerrainPipeline;
 import net.coderbot.iris.celeritas.IrisCeleritasShaderProvider;
 import net.coderbot.iris.celeritas.IrisTerrainPass;
+import net.coderbot.iris.celeritas.TerrainMatrices;
 import net.coderbot.iris.celeritas.vertices.ChunkVoxelizationLayout;
 import net.coderbot.iris.compat.dh.DHCompat;
 import net.coderbot.iris.debug.IrisGlDebug;
@@ -138,8 +138,6 @@ import net.minecraft.client.shader.Framebuffer;
 import net.minecraft.init.Blocks;
 import org.apache.commons.lang3.tuple.Pair;
 import org.jetbrains.annotations.Nullable;
-import org.joml.Matrix3f;
-import org.joml.Matrix4fc;
 import org.joml.Vector3d;
 import org.joml.Vector4f;
 import org.lwjgl.opengl.GL11;
@@ -296,7 +294,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     private final IntSet flippedBeforeShadow;
     private final IntSet flippedAfterPrepare;
     private final IntSet flippedAfterTranslucent;
-    private final Matrix3f voxelizationNormalScratch = new Matrix3f();
     private boolean hasRenderedPreparePass = false;
 
     private final BlockRenderingSettings.Materials materials;
@@ -2240,27 +2237,20 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     public final class ShadowVoxelization {
         private final ComputeProgram program;
         private final ChunkVoxelizationLayout layout;
-        private final GlUniformMatrix4f modelView;
-        private final GlUniformMatrix3f normalMatrix;
+        private final TerrainMatrices uniforms;
 
         private ShadowVoxelization(ComputeProgram program, String source) {
             this.program = program;
             final int id = program.getProgramId();
             layout = new ChunkVoxelizationLayout(id, source);
-            final int model = GLSMPrograms.glGetUniformLocation(id, "iris_ModelViewMatrix");
-            final int normal = GLSMPrograms.glGetUniformLocation(id, "iris_NormalMatrix");
-            modelView = model >= 0 ? new GlUniformMatrix4f(model) : null;
-            normalMatrix = normal >= 0 ? new GlUniformMatrix3f(normal) : null;
+            uniforms = new TerrainMatrices(id);
         }
 
-        public int bind(Matrix4fc matrix, GlVertexFormat format) {
+        public int bind(ChunkRenderMatrices matrices, GlVertexFormat format) {
             program.use();
             layout.bind(format);
-            if (modelView != null) modelView.set(matrix);
-            if (normalMatrix != null) {
-                voxelizationNormalScratch.set(matrix).invert().transpose();
-                normalMatrix.set(voxelizationNormalScratch);
-            }
+            uniforms.setProjection(matrices.projection());
+            uniforms.setModelView(matrices.modelView());
             customUniforms.push(program);
             return program.getProgramId();
         }

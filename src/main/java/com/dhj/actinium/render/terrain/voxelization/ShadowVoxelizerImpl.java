@@ -45,7 +45,7 @@ final class ShadowVoxelizerImpl implements ShadowVoxelizer {
         }
         int previousProgram = GLSMQueries.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         try {
-            int programId = compute.bind(matrices.modelView(), format);
+            int programId = compute.bind(matrices, format);
             VoxelizationCapture capture = RenderCaptures.isActive() ? new VoxelizationCapture() : null;
             walkPass(renderLists, renderPass, occlusionCamera, camera, useBlockFaceCulling, this.sink, capture);
             try (CaptureScope ignored = capture == null ? CaptureScope.INACTIVE : capture.open(renderPass.name())) {

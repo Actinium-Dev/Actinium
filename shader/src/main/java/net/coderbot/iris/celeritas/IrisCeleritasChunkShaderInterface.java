@@ -22,16 +22,12 @@ import net.minecraft.client.renderer.texture.DynamicTexture;
 import com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.PostProcessingBridge;
 import dhj.embeddedt.embeddium.impl.gl.shader.ShaderBindingContext;
 import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformFloat3v;
-import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformMatrix3f;
-import dhj.embeddedt.embeddium.impl.gl.shader.uniform.GlUniformMatrix4f;
 import dhj.embeddedt.embeddium.impl.gl.tessellation.GlPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkFadeUniform;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderInterface;
 import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkShaderTextureSlot;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import org.jetbrains.annotations.Nullable;
-import org.joml.Matrix3f;
-import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
@@ -47,16 +43,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 
 public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
-    @Nullable
-    private final GlUniformMatrix4f uniformModelViewMatrix;
-    @Nullable
-    private final GlUniformMatrix4f uniformModelViewMatrixInverse;
-    @Nullable
-    private final GlUniformMatrix4f uniformProjectionMatrix;
-    @Nullable
-    private final GlUniformMatrix4f uniformProjectionMatrixInverse;
-    @Nullable
-    private final GlUniformMatrix3f uniformNormalMatrix;
+    private final TerrainMatrices matrices;
     @Nullable
     private final GlUniformFloat3v uniformRegionOffset;
     private final int handle;
@@ -83,20 +70,12 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
     private boolean previousDepthMaskEnabled;
     private int previousDepthFunc;
 
-    private final Matrix4f projectionMatrixInverse = new Matrix4f();
-    private final Matrix4f modelViewMatrixInverse = new Matrix4f();
-    private final Matrix3f normalMatrix = new Matrix3f();
-
     public IrisCeleritasChunkShaderInterface(int handle, ShaderBindingContext context, CeleritasTerrainPipeline pipeline,
                                             CeleritasTerrainPipeline.PassInfo info) {
         this.handle = handle;
         this.shadowPass = info.pass().isShadow();
         this.tessellated = info.sources().get(PatchShaderType.TESS_EVAL).isPresent();
-        this.uniformModelViewMatrix = context.bindUniformIfPresent("iris_ModelViewMatrix", GlUniformMatrix4f::new);
-        this.uniformModelViewMatrixInverse = context.bindUniformIfPresent("iris_ModelViewMatrixInverse", GlUniformMatrix4f::new);
-        this.uniformProjectionMatrix = context.bindUniformIfPresent("iris_ProjectionMatrix", GlUniformMatrix4f::new);
-        this.uniformProjectionMatrixInverse = context.bindUniformIfPresent("iris_ProjectionMatrixInverse", GlUniformMatrix4f::new);
-        this.uniformNormalMatrix = context.bindUniformIfPresent("iris_NormalMatrix", GlUniformMatrix3f::new);
+        this.matrices = new TerrainMatrices(handle);
         this.uniformRegionOffset = context.bindUniformIfPresent("u_RegionOffset", GlUniformFloat3v::new);
         this.chunkFade = new ChunkFadeUniform(context, "iris_ChunkFade");
 
@@ -239,35 +218,12 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
 
     @Override
     public void setProjectionMatrix(Matrix4fc matrix) {
-        if (uniformProjectionMatrix != null) {
-            uniformProjectionMatrix.set(matrix);
-        }
-
-        if (uniformProjectionMatrixInverse != null) {
-            projectionMatrixInverse.set(matrix);
-            projectionMatrixInverse.invert();
-            uniformProjectionMatrixInverse.set(projectionMatrixInverse);
-        }
+        matrices.setProjection(matrix);
     }
 
     @Override
     public void setModelViewMatrix(Matrix4fc modelView) {
-        if (uniformModelViewMatrix != null) {
-            uniformModelViewMatrix.set(modelView);
-        }
-
-        if (uniformModelViewMatrixInverse != null) {
-            modelViewMatrixInverse.set(modelView);
-            modelViewMatrixInverse.invert();
-            uniformModelViewMatrixInverse.set(modelViewMatrixInverse);
-        }
-
-        if (uniformNormalMatrix != null) {
-            normalMatrix.set(modelView);
-            normalMatrix.invert();
-            normalMatrix.transpose();
-            uniformNormalMatrix.set(normalMatrix);
-        }
+        matrices.setModelView(modelView);
     }
 
     @Override
