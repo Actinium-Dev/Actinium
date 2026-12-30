@@ -122,6 +122,40 @@ class NativeGeometryDispatchTest {
     }
 
     @Test
+    void geometryLengthsUseTheUserRangeWhileTheStageBorrowsAnotherBinding() {
+        link("void main(){ gl_Position = vec4(7,0,0,1); }", """
+            layout(points) in;
+            layout(points,max_vertices=1) out;
+            layout(std430,binding=4) readonly buffer Inputs { int src[]; };
+            layout(std430,binding=6) buffer Result { int count, position; };
+            void main(){
+                count = src.length();
+                position = int(gl_in[0].gl_Position.x);
+                gl_Position = gl_in[0].gl_Position; EmitVertex();
+            }
+            """);
+        var geometry = state.boundProgramObj.geometry;
+        int internal = geometry.bindings().inputBinding();
+        int source = storage(1, 2, 3, 4);
+        int result = storage(-1, -1);
+        state.rasterizerDiscard = true;
+        state.boundSsboByIndex[internal] = source;
+        state.ssboRangeOffset[internal] = 4;
+        state.ssboRangeSize[internal] = 1;
+        state.boundSsboByIndex[4] = source;
+        state.boundSsboByIndex[6] = result;
+        for (int bytes : new int[]{3, 12, 1}) {
+            state.ssboRangeSize[4] = bytes;
+            dispatcher.dispatch(state, geometry, new Batch(new int[]{0}, new int[]{0}),
+                1, 0, 0, 0, (count, elements) -> fail("Discarded draw reached raster"));
+            assertArrayEquals(new int[]{bytes / Integer.BYTES, 7}, read(result, 2));
+            assertEquals(source, state.boundSsboByIndex[internal]);
+            assertEquals(4, state.ssboRangeOffset[internal]);
+            assertEquals(1, state.ssboRangeSize[internal]);
+        }
+    }
+
+    @Test
     void geometryStorageRangesObserveOrderedAliasWritesAndTheirOwnArrayLengths() {
         link("void main(){ gl_Position = vec4(0,0,0,1); }", """
             layout(points) in;

@@ -97,6 +97,31 @@ class NativeVertexStorageRangeTest extends MipSamplingFixture {
     }
 
     @Test
+    void replayKeepsTheReadLengthOfEachDrawAfterRebinding() {
+        int graphics = replay("dst[_vg_draw.y - 1] = src.length();");
+        int source = storage();
+        int destination = storage();
+        int tiny = backend.genBuffers();
+        try {
+            backend.bindBuffer(GL_SHADER_STORAGE_BUFFER, tiny);
+            backend.bufferData(GL_SHADER_STORAGE_BUFFER, 3L, GL15.GL_DYNAMIC_DRAW);
+            backend.bindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, destination);
+            backend.bindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, tiny);
+            backend.drawArrays(GL11.GL_POINTS, 0, 1);
+            backend.bindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, source);
+            backend.drawArrays(GL11.GL_POINTS, 0, 2);
+            backend.bindBufferRange(GL_SHADER_STORAGE_BUFFER, 3, source, 4, 1);
+            backend.drawArrays(GL11.GL_POINTS, 0, 3);
+            assertStorage(destination, 0, 8, 0, 4, 5, 6, 7, 8);
+        } finally {
+            backend.setVertexWriteReplay(graphics, null);
+            backend.deleteBuffers(tiny);
+            backend.deleteBuffers(destination);
+            backend.deleteBuffers(source);
+        }
+    }
+
+    @Test
     void aMissingReadRangeLeavesTheDestinationIntactAndAllowsTheNextReplay() {
         int graphics = replay(WRITE);
         int source = storage();

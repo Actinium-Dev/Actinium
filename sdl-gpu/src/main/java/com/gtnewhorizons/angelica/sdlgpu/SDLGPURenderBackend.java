@@ -437,6 +437,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         pipelineStore.setBufferHandleResolver(resourceManager::getBufferHandle);
         pipelineStore.setVertexVariantResolver(shaderManager::getOrBuildVertexVariant);
         pipelineStore.setPackedOutputResolver(shaderManager::packedOutputShader);
+        pipelineStore.setStorageLengthResolver(shaderManager::storageLengthShader);
         resourceManager.setBufferLivenessListener(this::markAllPipelineInputDirty);
         shaderManager.setUniformReleaseListener(this::releaseUniformStagingAllThreads);
         fenceTracker.setUnresolvedFenceFlush(this::midFrameFenceFlush);

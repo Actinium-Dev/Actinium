@@ -138,7 +138,9 @@ public final class GeometryStorageBindings implements AutoCloseable {
     private void collect(List<Request> requests, int[] slots, int usage) {
         for (int slot : slots) {
             if ((privateSlots & (1 << slot)) != 0) continue;
-            if (st.boundSsboByIndex[slot] != 0) requests.add(request(slot, usage));
+            if (st.boundSsboByIndex[slot] == 0) continue;
+            Request request = request(slot, usage);
+            if (request.size != 0) requests.add(request);
         }
     }
 
@@ -148,6 +150,9 @@ public final class GeometryStorageBindings implements AutoCloseable {
         long offset = st.ssboRangeOffset[slot];
         long requested = st.ssboRangeSize[slot];
         long size = requested == 0 ? length : Math.min(requested, length - offset);
+        // A zero-byte base store has a valid descriptor and contributes no interval to copy or alias.
+        if (requested == 0 && length == 0 && resources.getBufferHandle(source) != 0)
+            return new Request(slot, source, 0, 0, usage);
         if (offset < 0 || offset >= length || size <= 0)
             throw new IllegalArgumentException("SSBO binding " + slot + " has no data at offset " + offset
                 + " in buffer " + source + " of " + length + " bytes (requested " + requested + ")");

@@ -108,6 +108,7 @@ public final class VertexWriteReplayer {
 
     private static boolean sharesImageBindings(Capture first, Capture next) {
         if (next.replay != first.replay || next.rangedStorage != first.rangedStorage
+            || next.emptyStorageSlots != first.emptyStorageSlots
             || !Arrays.equals(first.imageTextures, next.imageTextures)
             || !Arrays.equals(first.packRwStorage, next.packRwStorage)) return false;
         // A sampler entering or leaving a writable image changes both the pipeline and its storage view.
@@ -175,7 +176,7 @@ public final class VertexWriteReplayer {
             st.boundProgramObj = twin;
             computeBinder.setUniformBlockOverrides(first.uniformBlocks);
             final ComputeStorageAliases aliases = ranges == null ? null : ranges.aliases;
-            final long pass = computeBinder.beginComputePassWithoutStorageBuffers(st, aliases);
+            final long pass = computeBinder.beginComputePassWithoutStorageBuffers(st, aliases, first.emptyStorageSlots);
             if (pass == 0) {
                 for (int i = start; i < end; i++) applyUniforms(st, replay);
                 return;
@@ -277,6 +278,7 @@ public final class VertexWriteReplayer {
         final Capture c = acquire();
         c.replay = replay;
         c.rangedStorage = st.usesStorageRange(replay.packStorageSlots) || st.usesStorageRange(replay.packRwStorageSlots);
+        c.emptyStorageSlots = st.emptyStorageSlots(resourceManager, replay.queriedStorageSlots);
         c.baseInstance = baseInstance;
         c.drawId = drawId;
         if (c.buffers.length != replay.setup.vertexBufferCount()) c.buffers = new long[replay.setup.vertexBufferCount()];
@@ -484,6 +486,7 @@ public final class VertexWriteReplayer {
     private static final class Capture {
         Replay replay;
         boolean rangedStorage;
+        int emptyStorageSlots;
         long[] buffers = new long[0];
         int bufferCount;
         long indexBuffer;
@@ -511,6 +514,7 @@ public final class VertexWriteReplayer {
         SamplerBinding[] samplers;
         int[] packStorageSlots;
         int[] packRwStorageSlots;
+        int queriedStorageSlots;
         int[] uniformBlockIndices;
         int uniformBlockCount;
         int locAttr, locAttrDefault, locDraw, locParameters, locIndex, locRestart, locInvocationBase;
@@ -569,6 +573,9 @@ public final class VertexWriteReplayer {
             }
             packStorageSlots = storage.toIntArray();
             packRwStorageSlots = replay.computeBindingMap.rwSsboGlSlots().clone();
+            for (int slot : packStorageSlots) queriedStorageSlots |= 1 << slot;
+            for (int slot : packRwStorageSlots) queriedStorageSlots |= 1 << slot;
+            queriedStorageSlots &= replay.computeLengthSlots();
             final IntArrayList blocks = new IntArrayList();
             var ubos = replay.computeBindingMap.ubos();
             for (int i = 0; i < ubos.slots().length; i++) {

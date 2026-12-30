@@ -549,6 +549,8 @@ public final class PipelineApplier {
 
         final boolean renderingToFbo = st.boundFboId != 0;
         if (st.viewportDirty && (st.viewportW <= 0 || st.viewportH <= 0)) return false;
+        int queried = st.boundProgramObj == null ? 0 : st.boundProgramObj.graphicsLengthSlots();
+        st.pipeline.setEmptyStorageSlots(st.emptyStorageSlots(resourceManager, queried));
         final long pipeline = st.pipeline.getOrCreatePipeline(pipelineStore, st, renderingToFbo);
         if (pipeline == 0) {
             LOG.warn("applyPipelineAndState: pipeline==0 for boundProgram={} vs={} fs={} inputMask=0x{}; draw skipped",

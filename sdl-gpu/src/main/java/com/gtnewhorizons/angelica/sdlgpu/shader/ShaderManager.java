@@ -666,6 +666,7 @@ public final class ShaderManager {
 
         prog.computeImageAccess = new ComputeImageAccess(prog.computeSpirv,
             bindings.samplerNames().length + bindings.roStorageTextureNames().length, bindings.rwStorageTextureNames().length);
+        if (device.supportsDxbc()) prog.computeLengths = StorageArrayLengths.compute(prog.computeSpirv, bindings);
         prog.sdlComputePipeline = createComputePipeline(prog.computeSpirv, bindings, prog.emulateWorkgroupCount);
         prog.linked = prog.sdlComputePipeline != 0;
         prog.infoLog = prog.linked ? "" : "Compute pipeline creation failed: " + SDLError.SDL_GetError();
@@ -803,29 +804,36 @@ public final class ShaderManager {
         return pipeline;
     }
 
-    private record StoragePipelineKey(List<ComputeStorageAliases.Range> ranges, List<ComputeImageAccess.Alias> images) {}
+    private record StoragePipelineKey(List<ComputeStorageAliases.Range> ranges, List<ComputeImageAccess.Alias> images,
+                                      int emptySlots) {}
 
-    /** Binds a pipeline with one writable descriptor for each group of overlapping storage ranges. */
-    public void bindStorageAliasPipeline(long pass, ProgramObject prog, ComputeStorageAliases storage,
-                                         List<ComputeImageAccess.Alias> images) {
-        var key = new StoragePipelineKey(storage.ranges, List.copyOf(images));
+    /** Specializes SSBO lengths and shared writable views together with live image reads. */
+    public void bindStoragePipeline(long pass, ProgramObject prog, ComputeStorageAliases storage,
+                                    List<ComputeImageAccess.Alias> images, int emptySlots) {
+        var key = new StoragePipelineKey(storage == null ? List.of() : storage.ranges, List.copyOf(images), emptySlots);
         synchronized (prog) {
             var variants = prog.storageAliasPipelines;
             if (variants == null) variants = prog.storageAliasPipelines = new LinkedHashMap<>(16, .75f, true);
             Long pipeline = variants.get(key);
             if (pipeline == null) {
-                ByteBuffer imageModule = images.isEmpty() ? prog.computeSpirv : prog.computeImageAccess.specialize(prog.computeSpirv, images);
+                ByteBuffer lengths = emptySlots == 0 ? prog.computeSpirv : prog.computeLengths.specialize(prog.computeSpirv, emptySlots);
+                ByteBuffer imageModule = lengths;
+                ByteBuffer storageModule = null;
                 try {
-                    ByteBuffer module = storage.specialize(imageModule);
-                    try {
-                        pipeline = createComputePipeline(module, prog.computeBindingMap, prog.emulateWorkgroupCount, storage.readers.length, storage.writers.length);
-                    } finally {
-                        memFree(module);
+                    if (!images.isEmpty()) imageModule = prog.computeImageAccess.specialize(lengths, images);
+                    if (storage == null) {
+                        pipeline = createComputePipeline(imageModule, prog.computeBindingMap, prog.emulateWorkgroupCount);
+                    } else {
+                        storageModule = storage.specialize(imageModule);
+                        pipeline = createComputePipeline(storageModule, prog.computeBindingMap, prog.emulateWorkgroupCount,
+                            storage.readers.length, storage.writers.length);
                     }
                 } finally {
-                    if (imageModule != prog.computeSpirv) memFree(imageModule);
+                    if (storageModule != null) memFree(storageModule);
+                    if (imageModule != lengths) memFree(imageModule);
+                    if (lengths != prog.computeSpirv) memFree(lengths);
                 }
-                if (pipeline == 0) throw new IllegalStateException("Geometry storage pipeline: " + SDLError.SDL_GetError());
+                if (pipeline == 0) throw new IllegalStateException("Compute storage pipeline: " + SDLError.SDL_GetError());
                 // Draw offsets and lengths may change every frame.
                 if (variants.size() == 32) SDL_ReleaseGPUComputePipeline(device.getDevice(), variants.pollFirstEntry().getValue());
                 variants.put(key, pipeline);
@@ -985,6 +993,43 @@ public final class ShaderManager {
         return fragmentVariant(program, prog, 0L, slots).sdlShader;
     }
 
+    private record StorageShaderKey(long shader, int emptySlots) {}
+
+    /** Applies the length correction to the shader selected for the current vertex layout or attachment format. */
+    public long storageLengthShader(ProgramObject prog, boolean vertex, long shader, int emptySlots) {
+        StorageArrayLengths lengths = vertex ? prog.vertexLengths : prog.fragmentLengths;
+        emptySlots &= lengths.slots();
+        if (emptySlots == 0) return shader;
+        var key = new StorageShaderKey(shader, emptySlots);
+        if (prog.storageLengthShaders == null) prog.storageLengthShaders = new Object2LongOpenHashMap<>();
+        long cached = prog.storageLengthShaders.getLong(key);
+        if (cached != 0) return cached;
+
+        ResourceCounts counts = vertex ? prog.vertexResources : prog.fragmentResources;
+        int samplers = counts.numSamplers();
+        ByteBuffer module = vertex ? prog.vertexSpirv : prog.fragmentSpirv;
+        if (vertex && shader != prog.sdlVertexShader) {
+            module = prog.vertexVariants.values().stream().filter(v -> v.sdlShader == shader).findFirst().orElseThrow().spirv;
+            lengths = StorageArrayLengths.graphics(module, prog.vertexGraphicsBindingMap, samplers);
+        } else if (!vertex && shader != prog.sdlFragmentShader) {
+            var variant = prog.fragmentVariants.values().stream().filter(v -> v.sdlShader == shader).findFirst().orElseThrow();
+            module = variant.spirv;
+            samplers = variant.numSamplers;
+            lengths = StorageArrayLengths.graphics(module, prog.fragmentGraphicsBindingMap, samplers);
+        }
+        ByteBuffer corrected = lengths.specialize(module, emptySlots);
+        try {
+            long result = createSDLShader(corrected, prog.advancedD3DTextures,
+                vertex ? SDL_GPU_SHADERSTAGE_VERTEX : SDL_GPU_SHADERSTAGE_FRAGMENT, samplers, counts.numUBOs(),
+                counts.numStorageBuffers(), counts.numStorageTextures());
+            if (result == 0) throw new IllegalStateException("SSBO length shader: " + SDLError.SDL_GetError());
+            prog.storageLengthShaders.put(key, result);
+            return result;
+        } finally {
+            memFree(corrected);
+        }
+    }
+
     private LogicOpVariant fragmentVariant(int program, ProgramObject prog, long logicOp, int packedSlots) {
         if (prog == null || !prog.linked || prog.fragmentSource.isEmpty()) {
             throw new IllegalStateException("Fragment variant: program " + program + " is not a linked graphics program");
@@ -1042,6 +1087,7 @@ public final class ShaderManager {
             if (shader == 0) throw new IllegalStateException("Fragment variant: program " + program + " shader creation failed: " + SDLError.SDL_GetError());
             final LogicOpVariant v = new LogicOpVariant();
             v.sdlShader = shader;
+            if (prog.fragmentLengths.slots() != 0) v.spirv = copyBuffer(r.spirv());
             v.numSamplers = names.size();
             v.baseSamplers = baseNames.size();
             v.dstLocation = dstLocation;
@@ -1095,8 +1141,13 @@ public final class ShaderManager {
         prog.vertexVariantFailed.clear();
         for (LogicOpVariant v : prog.fragmentVariants.values()) {
             if (v.sdlShader != 0) SDL_ReleaseGPUShader(device.getDevice(), v.sdlShader);
+            if (v.spirv != null) memFree(v.spirv);
         }
         prog.fragmentVariants.clear();
+        if (prog.storageLengthShaders != null) {
+            for (long shader : prog.storageLengthShaders.values()) SDL_ReleaseGPUShader(device.getDevice(), shader);
+            prog.storageLengthShaders = null;
+        }
         if (prog.sdlVertexShader   != 0) { SDL_ReleaseGPUShader(device.getDevice(), prog.sdlVertexShader);   prog.sdlVertexShader   = 0; }
         if (prog.sdlFragmentShader != 0) { SDL_ReleaseGPUShader(device.getDevice(), prog.sdlFragmentShader); prog.sdlFragmentShader = 0; }
         if (prog.sdlComputePipeline != 0) { SDL_ReleaseGPUComputePipeline(device.getDevice(), prog.sdlComputePipeline); prog.sdlComputePipeline = 0; }
@@ -1120,6 +1171,7 @@ public final class ShaderManager {
             stage.spirv = null;
         }
         prog.vertexSpirv = prog.fragmentSpirv = prog.computeSpirv = null;
+        prog.vertexLengths = prog.fragmentLengths = prog.computeLengths = StorageArrayLengths.NONE;
         if (uniformReleaseListener != null) uniformReleaseListener.accept(prog);
     }
 
@@ -1768,6 +1820,10 @@ public final class ShaderManager {
         prog.fragmentIntegerSamplers = IntegerSampledImages.bindings(prog.fragmentSpirv);
         prog.vertexGraphicsBindingMap = vs.graphicsBindingMap;
         prog.fragmentGraphicsBindingMap = fs.graphicsBindingMap;
+        if (device.supportsDxbc()) {
+            prog.vertexLengths = StorageArrayLengths.graphics(prog.vertexSpirv, vs.graphicsBindingMap, prog.vertexResources.numSamplers());
+            prog.fragmentLengths = StorageArrayLengths.graphics(prog.fragmentSpirv, fs.graphicsBindingMap, prog.fragmentResources.numSamplers());
+        }
         prog.vertexBlocks = Stage.link(vs.graphicsBindingMap.blocks());
         prog.fragmentBlocks = Stage.link(fs.graphicsBindingMap.blocks());
         prog.vertexSamplerNames = prog.vertex.samplerNames;
@@ -2045,6 +2101,14 @@ public final class ShaderManager {
         public ComputeImageAccess computeImageAccess;
         private Object2LongOpenHashMap<List<ComputeImageAccess.Alias>> computeAliasPipelines;
         private LinkedHashMap<StoragePipelineKey, Long> storageAliasPipelines;
+        private StorageArrayLengths computeLengths = StorageArrayLengths.NONE;
+        private StorageArrayLengths vertexLengths = StorageArrayLengths.NONE;
+        private StorageArrayLengths fragmentLengths = StorageArrayLengths.NONE;
+        private Object2LongOpenHashMap<StorageShaderKey> storageLengthShaders;
+
+        public int graphicsLengthSlots() { return vertexLengths.slots() | fragmentLengths.slots(); }
+        public int computeLengthSlots() { return computeLengths.slots(); }
+
         public GraphicsBindingMap vertexGraphicsBindingMap = GraphicsBindingMap.EMPTY;
         public GraphicsBindingMap fragmentGraphicsBindingMap = GraphicsBindingMap.EMPTY;
         public ResourceCounts computeResources = ResourceCounts.EMPTY;

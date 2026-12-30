@@ -386,6 +386,14 @@ public final class PipelineCache {
     }
     public void markShaderDirty() { shaderDirty = true; lastKey = 0L; }
 
+    private int emptyStorageSlots;
+
+    void setEmptyStorageSlots(int slots) {
+        if (emptyStorageSlots == slots) return;
+        emptyStorageSlots = slots;
+        markShaderDirty();
+    }
+
     public boolean usesBlendConstants() {
         return usesBlendConstants;
     }
@@ -408,6 +416,7 @@ public final class PipelineCache {
     public void invalidateShaderHandles() {
         vertexShader = 0;
         fragmentShader = 0;
+        emptyStorageSlots = 0;
         programId = 0;
         linkGeneration = 0;
         markShaderDirty();
@@ -527,6 +536,7 @@ public final class PipelineCache {
         h = Hashing.fmix64(h, fragmentShader);
         // SDL can recycle both shader handles while the previous pipeline is still cached.
         h = Hashing.fmix64(h, Hashing.packHiLo(programId, linkGeneration));
+        if (emptyStorageSlots != 0) h = Hashing.fmix64(h, emptyStorageSlots);
         return h;
     }
 
@@ -690,10 +700,16 @@ public final class PipelineCache {
                     .vertex_attributes(vi.attrs());
             }
 
-            final long fragment = rgb10A2uiDrawSlots == 0 ? fragmentShader
+            long vertex = vi.vertexShaderOverride() != 0L ? vi.vertexShaderOverride() : vertexShader;
+            long fragment = rgb10A2uiDrawSlots == 0 ? fragmentShader
                 : store.packedOutputResolver().resolve(programId, cs.boundProgramObj, rgb10A2uiDrawSlots);
+            if (emptyStorageSlots != 0) {
+                var resolver = store.storageLengthResolver();
+                vertex = resolver.resolve(cs.boundProgramObj, true, vertex, emptyStorageSlots);
+                fragment = resolver.resolve(cs.boundProgramObj, false, fragment, emptyStorageSlots);
+            }
             final SDL_GPUGraphicsPipelineCreateInfo ci = SDL_GPUGraphicsPipelineCreateInfo.calloc(stack)
-                .vertex_shader(vi.vertexShaderOverride() != 0L ? vi.vertexShaderOverride() : vertexShader)
+                .vertex_shader(vertex)
                 .fragment_shader(fragment)
                 .primitive_type(primitiveType)
                 .rasterizer_state(rasterizer)

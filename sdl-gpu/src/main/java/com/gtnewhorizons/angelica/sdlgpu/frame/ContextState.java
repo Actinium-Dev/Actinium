@@ -10,6 +10,7 @@ import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineCache;
 import com.gtnewhorizons.angelica.sdlgpu.resource.MappedRange;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PackState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PixelUploadWorkspace;
+import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.LogicOpVariant;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UniformStaging;
@@ -351,6 +352,20 @@ public final class ContextState extends ThreadRegistry.Owned {
     /** Render-pass input for the current draw, indexed by active ranged storage binding. */
     public final long[] graphicsRangeHandles = new long[MAX_INDEXED_BUFFERS];
 
+    /** Mask only the queried GL bindings whose byte ranges cannot contain a complete D3D12 raw word. */
+    public int emptyStorageSlots(ResourceManager resources, int queried) {
+        int empty = 0;
+        for (int remaining = queried; remaining != 0; remaining &= remaining - 1) {
+            int slot = Integer.numberOfTrailingZeros(remaining);
+            int buffer = boundSsboByIndex[slot];
+            if (buffer == 0) continue;
+            long size = resources.getBufferSize(buffer) - ssboRangeOffset[slot];
+            if (ssboRangeSize[slot] != 0) size = Math.min(size, ssboRangeSize[slot]);
+            if (size < Integer.BYTES) empty |= 1 << slot;
+        }
+        return empty;
+    }
+
     public boolean usesStorageRange(int[] slots) {
         if (rangedStorageSlots == 0) return false;
         for (int slot : slots) {
@@ -417,6 +432,7 @@ public final class ContextState extends ThreadRegistry.Owned {
     public long computeBatchPass;
     public ShaderManager.ProgramObject computeBatchProgram;
     public int computeBatchRwBufCount = -1;
+    public int computeBatchEmptyStorageSlots;
     public int computeBatchRwTexCount = -1;
     public final long[] computeBatchRwBufs = new long[MAX_INDEXED_BUFFERS];
     public final long[] computeBatchRwTexs = new long[MAX_IMAGE_UNITS];
