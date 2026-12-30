@@ -351,6 +351,64 @@ class NativeTessellationTest extends MipSamplingFixture {
     }
 
     @Test
+    void repeatedAndDiscardedLevelsKeepDistinctPatchIdsAndCoordinates() {
+        colorTarget();
+        int program = backend.createProgram();
+        attach(program, GL20.GL_VERTEX_SHADER, VERTEX);
+        attach(program, GL40.GL_TESS_CONTROL_SHADER, """
+            #version 430 core
+            layout(vertices=3) out;
+            layout(std430,binding=1) readonly buffer Levels { float rates[]; };
+            void main() {
+                gl_out[gl_InvocationID].gl_Position = gl_in[gl_InvocationID].gl_Position;
+                if (gl_InvocationID == 0) {
+                    float rate = rates[gl_PrimitiveID];
+                    for (int i = 0; i < 3; ++i) gl_TessLevelOuter[i] = rate == 0 ? 0 : 1;
+                    gl_TessLevelInner[0] = rate;
+                }
+            }
+            """);
+        attach(program, GL40.GL_TESS_EVALUATION_SHADER, """
+            #version 430 core
+            layout(triangles, equal_spacing, ccw) in;
+            layout(std430,binding=0) buffer Results { uint vertices[]; };
+            out vec4 evaluated;
+            void main() {
+                atomicAdd(vertices[gl_PrimitiveID], 1u);
+                vec3 w = gl_TessCoord;
+                gl_Position = w.x * gl_in[0].gl_Position + w.y * gl_in[1].gl_Position + w.z * gl_in[2].gl_Position;
+                evaluated = vec4(gl_PrimitiveID, gl_TessLevelInner[0], 0, 1);
+            }
+            """);
+        attach(program, GL20.GL_FRAGMENT_SHADER, FRAGMENT);
+        use(program);
+        int stats = backend.genBuffers();
+        int rates = backend.genBuffers();
+        int indices = backend.genBuffers();
+        try {
+            float[] levels = {1, 2, 1, 0, 2, 3, 4, 5, 1, 2, 0};
+            int[] corners = new int[levels.length * 3];
+            for (int i = 0; i < corners.length; i++) corners[i] = i % 3;
+            backend.bindBufferBase(STORAGE, 0, stats);
+            backend.bufferData(STORAGE, new int[levels.length], GL15.GL_DYNAMIC_DRAW);
+            backend.bindBufferBase(STORAGE, 1, rates);
+            backend.bufferData(STORAGE, levels, GL15.GL_STATIC_DRAW);
+            backend.bindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, indices);
+            backend.bufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, corners, GL15.GL_STATIC_DRAW);
+            backend.drawElements(GL40.GL_PATCHES, corners.length, GL11.GL_UNSIGNED_INT, 0);
+            // The three boundary vertices are shared by the concentric inner rings.
+            assertStorage(stats, 3, 4, 3, 0, 4, 6, 10, 15, 3, 4, 0);
+            assertPixels(9, 2, 0, 1, 9, 2, 0, 1);
+        } finally {
+            backend.bindBufferBase(STORAGE, 0, 0);
+            backend.bindBufferBase(STORAGE, 1, 0);
+            backend.deleteBuffers(stats);
+            backend.deleteBuffers(rates);
+            backend.deleteBuffers(indices);
+        }
+    }
+
+    @Test
     void restartDropsPartialInputsAndPatchIdsStartOverForEachInstance() {
         colorTarget();
         int program = backend.createProgram();
