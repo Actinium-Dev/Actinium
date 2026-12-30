@@ -1925,6 +1925,7 @@ public final class ShaderManager {
                     var flags = stage.compiledSource.boolUniforms().stream().filter(field -> field.startsWith(prefix)).sorted().toList();
                     if (!flags.isEmpty()) type += flags;
                 } else {
+                    if (declaration.singleElementArray()) type += "[1]";
                     int location = prog.nameToLocation.getInt(name);
                     if (location >= 0 && (prog.locationToMemberInfo.containsKey(location) || prog.anyBlockMemberInfo(location) != null))
                         return "Uniform '" + GlslVulkanPreprocess.sourceName(name) + "' is also declared as " + type;

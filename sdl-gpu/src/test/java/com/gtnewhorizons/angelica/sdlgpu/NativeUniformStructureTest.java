@@ -340,10 +340,49 @@ class NativeUniformStructureTest extends MipSamplingFixture {
         assertLink(false, sampler, sample, "uniform float value;", "vec4(value)");
         assertLink(false, sampler, sample, "uniform samplerCube value;", "texture(value, vec3(1))");
         assertLink(false, sampler, sample, "uniform sampler2DShadow value;", "vec4(texture(value, vec3(1)))");
+        assertLink(false, sampler, sample, "uniform sampler2D value[1];", "texture(value[0], vec2(0.5))");
+        assertLink(false, "uniform sampler2D[1] value;", "texture(value[0], vec2(0.5))", sampler, sample);
+        assertLink(false, "layout(r32f) readonly uniform image2D value;", "imageLoad(value, ivec2(0))",
+            "layout(r32f) readonly uniform image2D value[1];", "imageLoad(value[0], ivec2(0))");
         assertLink(false, sampler, sample, "layout(r32f) uniform readonly image2D value;", "imageLoad(value, ivec2(0))");
         assertLink(true, sampler, sample, sampler, sample);
         assertLink(true, "uniform float value;", "vec4(value)", sampler, "vec4(1)");
         assertLink(true, "uniform float value;", "vec4(1)", sampler, sample);
+    }
+
+    @Test
+    void matchingSamplerArraysShareTheTextureUnitAcrossStages() {
+        images(GL30.GL_R32F);
+        backend.activeTexture(GL13.GL_TEXTURE2);
+        texture(TARGET);
+        backend.texImage2D(TARGET, 0, GL30.GL_R32F, 1, 1, 0, GL11.GL_RED, GL11.GL_FLOAT,
+            BufferUtils.createByteBuffer(4).putFloat(.25f).flip());
+        backend.activeTexture(GL13.GL_TEXTURE0);
+        int program = backend.createProgram();
+        attach(program, GL20.GL_VERTEX_SHADER, """
+            #version 430 core
+            layout(location=0) in vec2 position;
+            uniform sampler2D tex[1];
+            flat out float sampled;
+            void main() {
+                gl_Position = vec4(position, 0, 1);
+                sampled = texelFetch(tex[0], ivec2(0), 0).r;
+            }
+            """);
+        attach(program, GL20.GL_FRAGMENT_SHADER, """
+            #version 430 core
+            uniform sampler2D[1] tex;
+            flat in float sampled;
+            out vec4 color;
+            void main() { color = vec4(sampled, texelFetch(tex[0], ivec2(0), 0).r, textureSize(tex[0], 0)); }
+            """);
+        use(program);
+        assertEquals(Map.of("tex[0]", new Uniform(1, GL20.GL_SAMPLER_2D)), activeUniforms(program));
+        assertEquals(slot(program, "tex"), slot(program, "tex[0]"));
+        backend.uniform1i(slot(program, "tex"), 2);
+        assertSample(Stage.FRAGMENT, .25f, .25f, 1, 1);
+        backend.uniform1i(slot(program, "tex[0]"), 0);
+        assertSample(Stage.FRAGMENT, .875f, .875f, 8, 8);
     }
 
     @Test
