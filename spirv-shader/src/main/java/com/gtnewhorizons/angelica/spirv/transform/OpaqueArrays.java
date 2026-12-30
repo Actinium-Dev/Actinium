@@ -10,6 +10,7 @@ import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
 import com.gtnewhorizons.angelica.spirv.util.SpirvWords;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import org.antlr.v4.runtime.ParserRuleContext;
+import org.antlr.v4.runtime.Token;
 import org.antlr.v4.runtime.tree.ParseTree;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.util.spvc.Spv;
@@ -37,6 +38,7 @@ public final class OpaqueArrays {
     private static final Pattern TYPE = Pattern.compile(
         "[iu]?(?:sampler|image|texture)(?:[123]D(?:MS)?(?:Array|Rect)?|Cube(?:Array)?|Buffer)(?:Shadow)?");
     private static final Pattern DECLARATION = Pattern.compile("\\b" + TYPE + "\\s*(?:\\[|\\b\\w+(?:\\s*,\\s*\\w+)*\\s*\\[)");
+    private static final Set<String> IMPLICIT_LOD = Set.of("texture", "textureOffset", "textureProj", "textureProjOffset", "textureQueryLod");
 
     /** The compute alias compiler needs the same identifiers as the expanded shader. */
     public record Expansion(String source, Map<String, String> uniforms) {
@@ -91,9 +93,9 @@ public final class OpaqueArrays {
         return false;
     }
 
-    private record Array(List<Integer> dimensions, String[] elements) {}
+    private record Array(String type, List<Integer> dimensions, String[] elements) {}
     private record Use(Array array, List<GLSLParser.Integer_expressionContext> indices) {}
-    private record Argument(String selector, List<String> values) {}
+    private record Argument(String selector, List<String> values, @Nullable String nonUniformSampler) {}
 
     private final String source;
     private final ShaderIndex index;
@@ -103,7 +105,9 @@ public final class OpaqueArrays {
     private final Map<String, String> overloads = new HashMap<>();
     private final Set<String> reserved = new HashSet<>();
     private final Set<String> names = new HashSet<>();
-    private final List<String> selectors = new ArrayList<>();
+    private final StringBuilder declarations = new StringBuilder();
+    private final Map<String, String> projections = new HashMap<>();
+    private final List<Token> nonUniform;
     private final NavigableMap<Integer, Edit> edits = new TreeMap<>();
     private int nextName;
 
@@ -111,6 +115,7 @@ public final class OpaqueArrays {
         this.source = source;
         index = new ShaderIndex(GlslTransformUtils.parseFullQuiet(source), source);
         constants = new ConstantInts(index);
+        nonUniform = index.occurrences("nonuniformEXT");
     }
 
     private Expansion expand() {
@@ -127,9 +132,9 @@ public final class OpaqueArrays {
         }
         visit(index.root());
         var changes = new ArrayList<>(edits.values());
-        if (!selectors.isEmpty()) {
+        if (!declarations.isEmpty()) {
             int start = startIdx(index.root().external_declaration(0));
-            changes.add(new Edit(start, start - 1, "int " + String.join(", ", selectors) + ";\n"));
+            changes.add(new Edit(start, start - 1, declarations.toString()));
         }
         return new Expansion(GlslVulkanPreprocess.applyEdits(source, changes), uniforms);
     }
@@ -219,7 +224,7 @@ public final class OpaqueArrays {
             elements[i] = candidate;
             uniforms.put(candidate, element);
         }
-        var field = new Array(dimensions, elements);
+        var field = new Array(type.type_specifier_nonarray().getText(), dimensions, elements);
         arrays.computeIfAbsent(type, key -> new HashMap<>()).put(name, field);
         names.add(name);
         return field;
@@ -311,15 +316,16 @@ public final class OpaqueArrays {
             } else if (argument.selector().isEmpty()) {
                 values[i] = argument.values().get(0);
             } else {
-                String selector = temporary();
-                selectors.add(selector);
-                if (expression.isEmpty()) expression.append('(');
-                expression.append(selector).append(" = ").append(argument.selector()).append(", ");
-                arguments[i] = new Argument(selector, argument.values());
+                String selector = capture(expression, "int", argument.selector());
+                arguments[i] = new Argument(selector, argument.values(), argument.nonUniformSampler());
             }
         }
         boolean dynamic = !expression.isEmpty();
-        call(expression, callee, arguments, 0, values);
+        if (arguments[0] != null && arguments[0].nonUniformSampler() != null && IMPLICIT_LOD.contains(callee)) {
+            sample(expression, callee, arguments[0], values);
+        } else {
+            call(expression, callee, arguments, 0, values);
+        }
         if (dynamic) expression.append(')');
         replace(call, expression.toString());
     }
@@ -330,6 +336,7 @@ public final class OpaqueArrays {
         var offsets = new IntArrayList();
         offsets.add(0);
         String selector = "";
+        boolean divergent = false;
         for (int k = 0; k < use.indices().size(); k++) {
             int size = use.array().dimensions().get(k);
             stride /= size;
@@ -342,19 +349,91 @@ public final class OpaqueArrays {
                 var next = new IntArrayList();
                 for (int offset : offsets) for (int j = 0; j < size; j++) next.add(offset + j * stride);
                 offsets = next;
-                ParserRuleContext index = expr;
-                if (ungroup(expr) instanceof GLSLParser.Postfix_expressionContext qualifier
-                    && "nonuniformEXT".equals(ShaderIndex.calleeName(qualifier))
-                    && qualifier.function_call_parameters() != null) {
-                    // Only the descriptor index needs this decoration, not the resulting integer comparison.
-                    index = qualifier.function_call_parameters();
-                }
-                selector = (selector.isEmpty() ? "" : "(" + selector + ") * " + size + " + ") + "int(" + text(index) + ")";
+                if (!nonUniform.isEmpty()) divergent |= stripNonUniform(expr);
+                selector = (selector.isEmpty() ? "" : "(" + selector + ") * " + size + " + ") + "int(" + text(expr) + ")";
             }
         }
         var values = new ArrayList<String>(offsets.size());
         for (int start : offsets) values.add(String.join(", ", Arrays.copyOfRange(elements, start, start + stride)));
-        return new Argument(selector, values);
+        return new Argument(selector, values, divergent && stride == 1 && use.array().type().contains("sampler") ? use.array().type() : null);
+    }
+
+    /** Descriptor decorations are redundant once the subscript selects ordinary values. */
+    private boolean stripNonUniform(ParseTree node) {
+        if (node instanceof GLSLParser.Variable_identifierContext id && id.getParent() instanceof GLSLParser.Primary_expressionContext) {
+            if ("nonuniformEXT".equals(id.getText())) {
+                replace(id, "");
+                return true;
+            }
+            var variable = ShaderIndex.variableAt(id, id.getText());
+            if (variable == null) return false;
+            int start = startIdx(variable.type().getParent());
+            for (var marker : nonUniform) {
+                int end = marker.getStopIndex() + 1;
+                if (end > start) break;
+                if (source.substring(end, start).isBlank()) {
+                    edits.put(marker.getStartIndex(), new Edit(marker.getStartIndex(), marker.getStopIndex(), ""));
+                    return true;
+                }
+            }
+        }
+        if (node instanceof ParserRuleContext ctx && edits.containsKey(startIdx(ctx))) return false;
+        boolean found = false;
+        for (int i = 0; i < node.getChildCount(); i++) found |= stripNonUniform(node.getChild(i));
+        return found;
+    }
+
+    private String capture(StringBuilder out, String type, String value) {
+        String name = temporary();
+        declarations.append(type).append(' ').append(name).append(";\n");
+        if (out.isEmpty()) out.append('(');
+        out.append(name).append(" = ").append(value).append(", ");
+        return name;
+    }
+
+    /** Implicit gradients require every lane in the quad to sample before selecting its result. */
+    private void sample(StringBuilder out, String callee, Argument argument, String[] values) {
+        String sampler = argument.nonUniformSampler();
+        String dimension = sampler.substring(sampler.indexOf("sampler") + "sampler".length());
+        boolean query = "textureQueryLod".equals(callee);
+        String result = query ? "vec2" : dimension.endsWith("Shadow") ? "float" : sampler.substring(0, sampler.indexOf("sampler")) + "vec4";
+        String coordinate;
+        if (query) {
+            coordinate = dimension.startsWith("1D") ? "float" : dimension.startsWith("2D") ? "vec2" : "vec3";
+        } else if (callee.startsWith("textureProj")) {
+            coordinate = "vec4";
+            if (dimension.equals("1D") || dimension.equals("2D") || dimension.equals("2DRect")) {
+                String adapter = projections.computeIfAbsent(dimension, this::projection);
+                values[1] = adapter + "(" + values[1] + ")";
+            }
+        } else {
+            coordinate = switch (dimension) {
+                case "1D" -> "float";
+                case "2D", "2DRect", "1DArray" -> "vec2";
+                case "CubeArray", "CubeShadow", "CubeArrayShadow", "2DArrayShadow" -> "vec4";
+                default -> "vec3";
+            };
+        }
+        values[1] = capture(out, coordinate, values[1]);
+        // Offsets must stay constant expressions. Bias and the separate cube comparison may have side effects.
+        int extra = callee.endsWith("Offset") ? 3 : 2;
+        if (extra < values.length) values[extra] = capture(out, "float", values[extra]);
+        out.append(result).append('[').append(argument.values().size()).append("](");
+        for (int i = 0; i < argument.values().size(); i++) {
+            if (i > 0) out.append(", ");
+            values[0] = argument.values().get(i);
+            out.append(callee).append('(').append(String.join(", ", values)).append(')');
+        }
+        out.append(")[").append(argument.selector()).append(']');
+    }
+
+    /** The short and long projection overloads both divide by the last coordinate. */
+    private String projection(String dimension) {
+        String name = temporary();
+        declarations.append("vec4 ").append(name).append("(vec4 p) { return p; }\n");
+        declarations.append("vec4 ").append(name).append(dimension.equals("1D")
+            ? "(vec2 p) { return vec4(p.x, 0, 0, p.y); }\n" : "(vec3 p) { return vec4(p.xy, 0, p.z); }\n");
+        return name;
     }
 
     /** GLSL cannot select an opaque value. Branch around the call after evaluating each index once. */

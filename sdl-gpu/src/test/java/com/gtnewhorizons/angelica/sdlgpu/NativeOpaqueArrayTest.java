@@ -273,6 +273,58 @@ class NativeOpaqueArrayTest extends MipSamplingFixture {
     }
 
     @Test
+    void nonUniformSamplingPreservesGradientsAndEvaluatesArgumentsOnce() {
+        colorTarget();
+        for (int i = 0; i < 2; ++i) {
+            backend.activeTexture(GL13.GL_TEXTURE0 + i);
+            int id = texture(TARGET);
+            backend.texStorage2D(TARGET, 5, GL30.GL_R32F, 16, 16);
+            for (int level = 0; level < 5; level++) {
+                int size = 16 >> level;
+                var data = BufferUtils.createByteBuffer(size * size * Float.BYTES);
+                for (int n = 0; n < size * size; n++) data.putFloat(10 * i + level);
+                backend.textureSubImage2D(id, level, 0, 0, size, size, GL11.GL_RED, GL11.GL_FLOAT, data.flip());
+            }
+        }
+        backend.activeTexture(GL13.GL_TEXTURE0);
+        String lodVertex = """
+            #version 460 core
+            layout(location=0) in vec2 position;
+            void main() { gl_Position = vec4(position, 0, 1); }
+            """;
+        String lodFragment = """
+            #version 460 core
+            #extension GL_EXT_nonuniform_qualifier : require
+            layout(binding=0) uniform sampler2D src[2];
+            out vec4 color;
+            vec2 coord(inout int calls) { ++calls; return gl_FragCoord.xy * 0.25; }
+            float bias(inout int calls) { ++calls; return 1.; }
+            void main() {
+                nonuniformEXT int x = int(gl_FragCoord.x);
+                int i = x, calls = 0;
+                float a = textureOffset(src[nonuniformEXT(i++)], coord(calls), ivec2(1,0), bias(calls)).r;
+                float b = textureProj(src[x], vec3(coord(calls), 1.)).r;
+                vec2 level = textureQueryLod(src[nonuniformEXT(x)], coord(calls));
+                color = vec4(a, b, level.x, calls + i - x);
+            }
+            """;
+        int program = backend.createProgram();
+        attach(program, GL20.GL_VERTEX_SHADER, lodVertex);
+        attach(program, GL20.GL_FRAGMENT_SHADER, lodFragment);
+        use(program);
+        backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+        var pixels = BufferUtils.createByteBuffer(8 * Float.BYTES);
+        backend.readPixels(0, 0, 2, 1, GL11.GL_RGBA, GL11.GL_FLOAT, pixels);
+        for (int x = 0; x < 2; x++) {
+            int offset = x * 4 * Float.BYTES;
+            assertEquals(3 + 10 * x, pixels.getFloat(offset));
+            assertEquals(2 + 10 * x, pixels.getFloat(offset + Float.BYTES));
+            assertEquals(2, pixels.getFloat(offset + 2 * Float.BYTES), .001f);
+            assertEquals(5, pixels.getFloat(offset + 3 * Float.BYTES));
+        }
+    }
+
+    @Test
     void stagesSharePrewarmedUnitsWithImplicitLodAndAnArrayOverload(@TempDir Path directory) {
         textures(false);
         String vertex = """
