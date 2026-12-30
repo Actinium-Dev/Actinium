@@ -45,15 +45,31 @@ import net.coderbot.iris.rendertarget.WorldViewBridge;
 import net.coderbot.iris.shaderpack.ProgramSet;
 import net.coderbot.iris.shaderpack.ShaderPack;
 import net.coderbot.iris.shaderpack.materialmap.NamespacedId;
+import net.coderbot.iris.uniforms.CameraUniforms;
+import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.coderbot.iris.uniforms.CommonUniforms;
 import net.coderbot.iris.uniforms.SystemTimeUniforms;
 import net.coderbot.iris.uniforms.WorldTimeUniforms;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.client.settings.GameSettings;
 import net.minecraft.client.shader.Framebuffer;
+import net.minecraft.entity.item.EntityBoat;
 import net.minecraft.init.Blocks;
 import net.minecraft.init.Bootstrap;
+import net.minecraft.profiler.Profiler;
+import net.minecraft.tileentity.TileEntityFurnace;
+import net.minecraft.util.EnumFacing;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.RayTraceResult;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.DimensionType;
+import net.minecraft.world.EnumDifficulty;
+import net.minecraft.world.GameType;
+import net.minecraft.world.WorldSettings;
+import net.minecraft.world.WorldType;
+import net.minecraft.world.border.WorldBorder;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -96,6 +112,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyFloat;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
@@ -210,7 +227,7 @@ class PipelineConstructionGLTest extends GLStateManagerIntegrationFixture.WithDi
             timer.reset();
             timer.beginFrame(0);
             try (var inputs = mockStatic(CommonUniforms.class); var time = mockStatic(WorldTimeUniforms.class)) {
-                inputs.when(() -> CommonUniforms.addNonDynamicUniforms(any(), any(), any(), any())).thenAnswer(call -> {
+                inputs.when(() -> CommonUniforms.addNonDynamicUniforms(any(), any(), any(), any(), any())).thenAnswer(call -> {
                     UniformHolder holder = call.getArgument(0);
                     holder.uniform1f(UniformUpdateFrequency.PER_FRAME, "measurement", samples::incrementAndGet)
                         .uniform1f(UniformUpdateFrequency.PER_FRAME, "frameOnly", frames::incrementAndGet);
@@ -240,6 +257,185 @@ class PipelineConstructionGLTest extends GLStateManagerIntegrationFixture.WithDi
                 timer.reset();
             }
             assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"stone", "grass_block", "furnace[CustomName='Kiln']"})
+    void precompileResolvesSetupIdsFromItsOwnPackWithoutChangingTheActiveWorld(String selected, @TempDir Path root) throws IOException {
+        var preview = Files.createDirectory(root.resolve("preview"));
+        Files.writeString(preview.resolve("block.properties"), "block.91=minecraft:" + selected + "\n");
+        Files.writeString(preview.resolve("entity.properties"), "entity.59=minecraft:boat\n");
+        Files.writeString(preview.resolve("shaders.properties"), """
+            iris.features.required=SSBO
+            bufferObject.0=4096
+            shadow.enabled=false
+            """);
+        Files.writeString(preview.resolve("setup.csh"), """
+            #version 430
+            layout(local_size_x=1) in;
+            layout(std430, binding=0) buffer Result { vec2 ids; };
+            uniform int currentSelectedBlockId;
+            uniform int vehicleId;
+            void main() { ids = vec2(currentSelectedBlockId, vehicleId); }
+            """);
+        var pack = new ShaderPack(preview, List.of()).getProgramSetForFolder(null);
+        withDimensions(materialPack(Files.createDirectory(root.resolve("active"))), true, (manager, provider) -> {
+            var active = manager.preparePipeline("world0");
+            var state = CapturedRenderingState.INSTANCE;
+            boolean visible = state.isBlockOutlineVisible();
+            var client = Minecraft.getMinecraft();
+            client.world = mock(WorldClient.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+            client.player = mock(EntityPlayerSP.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+            var pos = new BlockPos(32, 64, 64);
+            client.objectMouseOver = new RayTraceResult(new Vec3d(pos), EnumFacing.UP, pos);
+            when(client.world.getWorldBorder()).thenReturn(new WorldBorder());
+            if (selected.startsWith("furnace")) {
+                var kiln = new TileEntityFurnace();
+                kiln.setPos(pos);
+                kiln.setCustomInventoryName("Kiln");
+                when(client.world.getTileEntity(pos)).thenReturn(kiln);
+                when(client.world.getBlockState(pos)).thenReturn(Blocks.FURNACE.getStateFromMeta(2));
+            } else if ("grass_block".equals(selected)) {
+                when(client.world.getBlockState(pos)).thenReturn(Blocks.GRASS.getDefaultState());
+                when(client.world.getBlockState(pos.up())).thenReturn(Blocks.SNOW_LAYER.getDefaultState());
+            } else {
+                when(client.world.getBlockState(pos)).thenReturn(Blocks.STONE.getDefaultState());
+            }
+            when(client.player.getRidingEntity()).thenReturn(new EntityBoat(null, 32, 64, 65));
+            state.setBlockOutlineVisible(true);
+            BlockRenderingSettings.INSTANCE.clearReloadRequired();
+            resetCapture();
+            try {
+                var scratch = new DeferredWorldRenderingPipeline(pack);
+                try {
+                    assertSetupValues(buffers.firstInt(), 91f, 59f);
+                } finally {
+                    manager.discardPipeline(scratch);
+                }
+                assertSame(active, manager.getPipelineNullable());
+                assertMaterialPackActive();
+                assertFalse(BlockRenderingSettings.INSTANCE.isReloadRequired());
+            } finally {
+                state.setBlockOutlineVisible(visible);
+            }
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void worldSetupWaitsForTheFirstValidFrameAndPreservesDispatchOrder(boolean resize, @TempDir Path root) throws IOException {
+        Files.writeString(root.resolve("shaders.properties"), """
+            iris.features.required=SSBO CUSTOM_IMAGES
+            bufferObject.0=4096
+            image.seed=seedSampler rgba rgba32f float true false 1 1
+            shadow.enabled=false
+            sky=false
+            variable.float.angle=sunAngle * 4.0
+            uniform.float.delay=angle + 1.0
+            """);
+        String source = """
+            #version 430
+            layout(local_size_x=1) in;
+            layout(std430, binding=0) buffer Result { float early; float late; };
+            %s
+            void main() { %s }
+            """;
+        Files.writeString(root.resolve("setup.csh"), source.formatted("layout(rgba32f) writeonly uniform image2D seed;",
+            "early += 1.0; imageStore(seed, ivec2(0), vec4(2.0));"));
+        Files.writeString(root.resolve("setup1.csh"), source.formatted("layout(rgba32f) readonly uniform image2D seed; uniform float delay;",
+            "late += delay * imageLoad(seed, ivec2(0)).r;"));
+        Files.writeString(root.resolve("setup2.csh"), source.formatted("", "late = late * 2.0 + 1.0;"));
+        var pack = new ShaderPack(root, List.of()).getProgramSetForFolder(null);
+        withWorld(scene -> {
+            var client = Minecraft.getMinecraft();
+            var pipeline = new DeferredWorldRenderingPipeline(pack);
+            try {
+                int buffer = buffers.firstInt();
+                assertSetupValues(buffer, 0f, 0f);
+                pipeline.beginLevelRendering();
+                assertSetupValues(buffer, 0f, 0f);
+                client.world = mock(WorldClient.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+                when(client.world.getCelestialAngle(anyFloat())).thenReturn(.25f);
+                if (resize) client.getFramebuffer().framebufferWidth = 1;
+                try (var time = mockStatic(WorldTimeUniforms.class)) {
+                    pipeline.beginLevelRendering();
+                    assertSetupValues(buffer, 1f, 13f);
+                    pipeline.abortLevelRendering();
+                    pipeline.beginLevelRendering();
+                    assertSetupValues(buffer, 1f, 13f);
+                }
+            } finally {
+                pipeline.abortLevelRendering();
+                pipeline.destroy();
+                RetainedPrograms.useConfiguration(null);
+            }
+        });
+    }
+
+    @Test
+    void shadowComputeSeesSetupFromTheFirstCapturedCameraAndClock(@TempDir Path root) throws IOException {
+        Files.writeString(root.resolve("realtime.properties"), "GAIN=float\n");
+        Files.writeString(root.resolve("shaders.properties"), """
+            iris.features.required=SSBO
+            bufferObject.0=4096
+            shadow.enabled=true
+            sky=false
+            variable.float.altitude=eyeAltitude * GAIN
+            uniform.float.scaled=altitude + 1.0
+            """);
+        Files.writeString(root.resolve("setup.csh"), """
+            #version 430
+            #define GAIN 2.0 // [1.0 2.0]
+            layout(local_size_x=1) in;
+            layout(std430, binding=0) buffer Result { float seed; float seen; };
+            uniform int worldTime;
+            uniform float scaled;
+            void main() { seed = scaled + float(worldTime); }
+            """);
+        Files.writeString(root.resolve("shadow.csh"), """
+            #version 430
+            layout(local_size_x=1) in;
+            layout(std430, binding=0) buffer Result { float seed; float seen; };
+            void main() {
+                if (all(equal(gl_GlobalInvocationID, uvec3(0)))) seen = seed;
+            }
+            """);
+        Files.writeString(root.resolve("shadow_solid.vsh"), VERTEX);
+        Files.writeString(root.resolve("shadow_solid.fsh"), FRAGMENT.formatted("vec4(1.0)"));
+        var pack = new ShaderPack(root, List.of());
+        var settings = pack.getShaderPackOptions().getRealtimeSettings();
+        assertTrue(settings.canApplyLive("GAIN", "1.0"));
+        withWorld(scene -> {
+            var client = Minecraft.getMinecraft();
+            client.world = new WorldClient(null, new WorldSettings(0L, GameType.SURVIVAL, false, false, WorldType.DEFAULT),
+                DimensionType.OVERWORLD.getId(), EnumDifficulty.NORMAL, new Profiler());
+            var camera = CameraUniforms.getUnshiftedCameraPosition();
+            double original = camera.y;
+            var pipeline = new DeferredWorldRenderingPipeline(pack.getProgramSetForFolder(null));
+            try {
+                assertFalse(settings.canApplyLive("GAIN", "1.0"));
+                int buffer = GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING, 0);
+                assertSetupValues(buffer, 0f, 0f);
+                client.world.setWorldTime(24015L);
+                client.world.setTotalWorldTime(24015L);
+                camera.y = 64.5;
+                pipeline.beginLevelRendering();
+                assertSetupValues(buffer, 145f, 145f);
+                pipeline.abortLevelRendering();
+                camera.y = 90.0;
+                pipeline.beginLevelRendering();
+                assertSetupValues(buffer, 145f, 145f);
+                pipeline.abortLevelRendering();
+                client.getFramebuffer().framebufferWidth = 1;
+                pipeline.beginLevelRendering();
+                assertSetupValues(buffer, 196f, 196f);
+            } finally {
+                camera.y = original;
+                pipeline.abortLevelRendering();
+                pipeline.destroy();
+                RetainedPrograms.useConfiguration(null);
+            }
         });
     }
 

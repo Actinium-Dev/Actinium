@@ -14,6 +14,7 @@ import net.minecraft.launchwrapper.Launch;
 import net.minecraft.util.EnumHand;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockMakers;
@@ -22,6 +23,8 @@ import java.util.HashMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
@@ -31,6 +34,35 @@ class HeldLightUniformsTest {
         Launch.blackboard = new HashMap<>();
         Launch.blackboard.put("fml.deobfuscatedEnvironment", false);
         Bootstrap.register();
+    }
+
+    @Test
+    void setupReadsBothHandsOnceBeforeTheFirstFrame() {
+        var client = mock(Minecraft.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        client.player = mock(EntityPlayerSP.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        var lamp = new Lamp();
+        when(client.player.getHeldItem(EnumHand.MAIN_HAND)).thenReturn(new ItemStack(lamp, 2));
+        when(client.player.getHeldItem(EnumHand.OFF_HAND)).thenReturn(new ItemStack(lamp, 5));
+        var frame = new FrameUpdateNotifier();
+        var builder = new CustomUniformFixedInputUniformsHolder.Builder();
+        IdMapUniforms.addHeldItemUniforms(frame, builder, new Object2IntOpenHashMap<>(), true, client);
+        var inputs = builder.build();
+        var result = new FunctionReturn();
+        verify(client.player, times(0)).getHeldItem(EnumHand.MAIN_HAND);
+        inputs.updateAll();
+        inputs.getUniform("heldBlockLightValue").writeTo(result);
+        assertEquals(5, result.intReturn);
+        inputs.getUniform("heldBlockLightColor").writeTo(result);
+        assertEquals(Lamp.BLUE, result.objectReturn);
+        verify(client.player).getHeldItem(EnumHand.MAIN_HAND);
+        verify(client.player).getHeldItem(EnumHand.OFF_HAND);
+        when(client.player.getHeldItem(EnumHand.OFF_HAND)).thenReturn(new ItemStack(lamp, 1));
+        frame.onNewFrame();
+        inputs.updateAll();
+        inputs.getUniform("heldBlockLightValue").writeTo(result);
+        assertEquals(2, result.intReturn);
+        verify(client.player, times(2)).getHeldItem(EnumHand.MAIN_HAND);
+        verify(client.player, times(2)).getHeldItem(EnumHand.OFF_HAND);
     }
 
     @ParameterizedTest

@@ -12,6 +12,7 @@ import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import com.gtnewhorizons.angelica.client.rendering.TextureTracker;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.block_rendering.BlockRenderingSettings.Materials;
 import net.coderbot.iris.celeritas.IrisCeleritasShaderProvider;
 import net.coderbot.iris.compat.dh.DHCompat;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
@@ -24,6 +25,7 @@ import net.coderbot.iris.gl.uniform.UniformHolder;
 import net.coderbot.iris.layer.GbufferPrograms;
 import net.coderbot.iris.shaderpack.IdMap;
 import net.coderbot.iris.shaderpack.PackDirectives;
+import net.coderbot.iris.shaderpack.option.RealtimeSettings;
 import net.coderbot.iris.uniforms.transforms.SmoothedFloat;
 import net.coderbot.iris.uniforms.transforms.SmoothedVec2f;
 import net.minecraft.block.Block;
@@ -51,6 +53,7 @@ import org.joml.Vector4i;
 import com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.PostProcessingBridge;
 
 import java.util.function.IntSupplier;
+import java.util.function.Supplier;
 
 import static net.coderbot.iris.gl.uniform.UniformUpdateFrequency.PER_FRAME;
 import static net.coderbot.iris.gl.uniform.UniformUpdateFrequency.PER_TICK;
@@ -70,7 +73,34 @@ public final class CommonUniforms {
 	private CommonUniforms() {
 	}
 
+    /** Only an active frame has a matching clock snapshot, camera history and captured view matrices. */
+    public static boolean setupNeedsFrame(String name) {
+        return switch (name) {
+            case "worldTime", "worldDay", "iris_worldTimeSmooth", "endFlashIntensity", "previousEndFlashIntensity",
+                "endFlashPosition", "shadowLightPosition", "cameraPosition", "cameraPositionInt", "cameraPositionFract",
+                "previousCameraPosition", "previousCameraPositionInt", "previousCameraPositionFract", "eyeAltitude",
+                "eyePosition", "relativeEyePosition", "relativeVehiclePosition", "currentSelectedBlockPos",
+                "lightningBoltPosition", "sunPosition", "moonPosition", "upPosition", "fogColor", "isEyeInWater",
+                "gbufferModelView", "gbufferModelViewInverse", "gbufferPreviousModelView", "gbufferProjection",
+                "gbufferProjectionInverse", "gbufferPreviousProjection", "dhProjection", "dhProjectionInverse",
+                "dhPreviousProjection", "shadowModelView", "shadowModelViewInverse", "timeAngle", "timeBrightness",
+                "moonBrightness", "day", "night", "dawnDusk", "velocity", "starter", "effectStrength",
+                "isPrecipitationRain", "isEyeInCave" -> true;
+            case "viewWidth", "viewHeight", "aspectRatio", "actiniumInputWidth", "actiniumInputHeight", "near", "far",
+                "frameTime", "frameTimeCounter", "frameCounter", "frameTimeSmooth", "currentDate", "currentTime",
+                "currentYearTime", "currentColorSpace", "glintAlpha", "isRightHanded", "hideGUI", "screenBrightness",
+                "textureReloadCount", "pi", "darknessFactor", "darknessLightFactor", "bedrockLevel", "maxPlayerHunger",
+                "maxPlayerArmor", "shadowProjection", "shadowProjectionInverse", RealtimeSettings.ADJUSTING_UNIFORM -> false;
+            default -> Minecraft.getMinecraft().world == null && !name.startsWith(RealtimeSettings.UNIFORM_PREFIX);
+        };
+    }
+
     public static void addNonDynamicUniforms(UniformHolder uniforms, IdMap idMap, PackDirectives directives, FrameUpdateNotifier updateNotifier) {
+        addNonDynamicUniforms(uniforms, idMap, directives, updateNotifier, () -> null);
+    }
+
+    public static void addNonDynamicUniforms(UniformHolder uniforms, IdMap idMap, PackDirectives directives,
+                                              FrameUpdateNotifier updateNotifier, Supplier<Materials> setupMaterials) {
         CameraUniforms.addCameraUniforms(uniforms, updateNotifier);
         ViewportUniforms.addViewportUniforms(uniforms);
         if (directives.getTemporalDirectives().scene() >= 0) {
@@ -80,7 +110,7 @@ public final class CommonUniforms {
         SystemTimeUniforms.addSystemTimeUniforms(uniforms);
         BiomeUniforms.addBiomeUniforms(uniforms, idMap.usesLegacyBiomeIds());
         new CelestialUniforms(directives.getSunPathRotation()).addCelestialUniforms(uniforms);
-        IrisExclusiveUniforms.addIrisExclusiveUniforms(uniforms);
+        IrisExclusiveUniforms.addIrisExclusiveUniforms(uniforms, setupMaterials);
         IdMapUniforms.addIdMapUniforms(updateNotifier, uniforms, idMap, directives.isOldHandLight());
         MatrixUniforms.addMatrixUniforms(uniforms, directives);
 

@@ -45,6 +45,7 @@ import java.util.OptionalInt;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 
@@ -335,25 +336,32 @@ public class CustomUniforms implements FunctionContext {
     }
 
     public void initializeSetupInputs(Object pass, RealtimeSettings settings) {
-        initializeSetupInputs(Collections.singleton(pass), settings);
+        initializeSetupInputs(Collections.singleton(pass), settings, name -> false);
     }
 
-    /** Setup runs before the first frame. Shared inputs such as smooth() must advance once for the entire batch. */
-    public void initializeSetupInputs(Collection<?> passes, RealtimeSettings settings) {
+    /** The first frame clears images, so producers and consumers must run in the same setup batch. */
+    public boolean initializeSetupInputs(Collection<?> passes, RealtimeSettings settings, Predicate<String> needsFrame) {
         Set<CachedUniform> used = new ObjectOpenHashSet<>();
         for (Object pass : passes) Collections.addAll(used, locationMap.get(pass).uniforms);
-        if (used.isEmpty()) return;
+        if (used.isEmpty()) return true;
         includeDependencies(used);
+        boolean ready = true;
+        for (CachedUniform uniform : used) {
+            String name = uniform.getName();
+            if (inputHolder.containsKey(name)) {
+                settings.requireReloadForUniform(name);
+                if (needsFrame.test(name)) ready = false;
+            }
+        }
+        if (!ready) return false;
         try {
             for (CachedUniform uniform : uniformOrder) {
-                if (used.contains(uniform)) {
-                    settings.requireReloadForUniform(uniform.getName());
-                    uniform.update();
-                }
+                if (used.contains(uniform)) uniform.update();
             }
         } finally {
             invalidateProgramUploads();
         }
+        return true;
     }
 
     public void optimise() {

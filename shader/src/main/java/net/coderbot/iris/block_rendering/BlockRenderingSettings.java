@@ -14,10 +14,12 @@ import net.coderbot.iris.shaderpack.IdMap;
 import net.coderbot.iris.shaderpack.materialmap.NamespacedId;
 import net.coderbot.iris.uniforms.ItemMaterialHelper;
 import net.minecraft.block.Block;
+import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.IBlockAccess;
 import org.jetbrains.annotations.Nullable;
 
 import java.lang.ref.WeakReference;
@@ -44,6 +46,24 @@ public class BlockRenderingSettings {
                 BlockMaterialMapping.createBlockTypeMap(ids.getBlockRenderTypeMap()),
                 BlockMaterialMapping.createNamespacedNbtMap(ids.getEntityNbtEntries()),
                 BlockMaterialMapping.createNamespacedNbtMap(ids.getItemNbtEntries()));
+        }
+
+        /** Setup may run while a different pack still owns the global terrain and tile entity caches. */
+        public int selectedBlockId(IBlockState state, BlockPos pos, IBlockAccess world) {
+            Block block = state.getBlock();
+            int metadata = block.getMetaFromState(state);
+            var nbt = blocks.blockNbtMap();
+            if (nbt.hasConditions(block) && block.hasTileEntity(state)) {
+                TileEntity tile = world.getTileEntity(pos);
+                if (tile != null) {
+                    int id = readBlockNbt(nbt, block, metadata, tile);
+                    if (id != -1) return id;
+                }
+            }
+            Int2IntMap entries = blocks.blockMetaMap().get(block);
+            if (entries == null) return -1;
+            int resolved = BlockMaterialMapping.resolveShaderMetadata(state, pos, world, metadata, blocks.snowyBlocks().contains(block));
+            return BlockMaterialMapping.resolveId(entries, resolved);
         }
     }
 
@@ -160,11 +180,15 @@ public class BlockRenderingSettings {
 			return cachedId;
 		}
 
-		NBTTagCompound nbt = new NBTTagCompound();
-		tileEntity.writeToNBT(nbt);
-		int resolvedId = blockNbtMap.resolve(block, nbt, metadata);
+		int resolvedId = readBlockNbt(blockNbtMap, block, metadata, tileEntity);
 		cacheTeNbtId(packedPos, block, metadata, tileEntity, resolvedId, currentTick);
 		return resolvedId;
+	}
+
+	private static int readBlockNbt(NbtConditionalIdMap<Block> rules, Block block, int metadata, TileEntity tile) {
+		NBTTagCompound nbt = new NBTTagCompound();
+		tile.writeToNBT(nbt);
+		return rules.resolve(block, nbt, metadata);
 	}
 
 	public boolean hasSnowyEntries() {

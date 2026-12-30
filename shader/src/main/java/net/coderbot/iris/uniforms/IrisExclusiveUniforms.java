@@ -4,6 +4,7 @@ import com.gtnewhorizons.angelica.compat.mojang.Camera;
 import com.gtnewhorizons.angelica.compat.mojang.GameModeUtil;
 import net.coderbot.iris.block_rendering.BlockMaterialMapping;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
+import net.coderbot.iris.block_rendering.BlockRenderingSettings.Materials;
 import net.coderbot.iris.gl.uniform.UniformHolder;
 import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
 import net.coderbot.iris.gui.option.IrisVideoSettings;
@@ -59,8 +60,12 @@ public class IrisExclusiveUniforms {
 	}
 
 	public static void addIrisExclusiveUniforms(UniformHolder uniforms) {
+		addIrisExclusiveUniforms(uniforms, () -> null);
+	}
+
+	static void addIrisExclusiveUniforms(UniformHolder uniforms, Supplier<Materials> setupMaterials) {
 		WorldInfoUniforms.addWorldInfoUniforms(uniforms);
-		addWaterUniforms(uniforms, () -> Minecraft.getMinecraft().player);
+		addWaterUniforms(uniforms, () -> Minecraft.getMinecraft().player, setupMaterials);
 
 		addDisplayUniforms(uniforms);
         GlintUniforms.addStrength(uniforms);
@@ -71,7 +76,7 @@ public class IrisExclusiveUniforms {
 		uniforms.uniform1f(UniformUpdateFrequency.PER_TICK, "maxPlayerHealth", IrisExclusiveUniforms::getMaxHealth);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_TICK, "currentPlayerHunger", IrisExclusiveUniforms::getCurrentHunger);
 		uniforms.uniform1f(UniformUpdateFrequency.PER_TICK, "maxPlayerHunger", () -> 20);
-		addPlayerUniforms(uniforms, Minecraft.getMinecraft());
+		addPlayerUniforms(uniforms, Minecraft.getMinecraft(), setupMaterials);
 		uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "firstPersonCamera", IrisExclusiveUniforms::isFirstPersonCamera);
 		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "isSpectator", IrisExclusiveUniforms::isSpectator);
 		uniforms.uniform3d(UniformUpdateFrequency.PER_FRAME, "eyePosition", IrisExclusiveUniforms::getEyePosition);
@@ -85,6 +90,10 @@ public class IrisExclusiveUniforms {
 	}
 
 	static void addWaterUniforms(UniformHolder uniforms, Supplier<Entity> player) {
+		addWaterUniforms(uniforms, player, () -> null);
+	}
+
+	private static void addWaterUniforms(UniformHolder uniforms, Supplier<Entity> player, Supplier<Materials> setupMaterials) {
 		Supplier<Entity> vehicle = () -> {
 			Entity rider = player.get();
 			return rider == null ? null : rider.getRidingEntity();
@@ -96,7 +105,8 @@ public class IrisExclusiveUniforms {
 		});
 		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "isRiding", () -> vehicle.get() != null);
 		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "vehicleInWater", () -> isInShallowWater(vehicle.get()));
-		uniforms.uniform1i(UniformUpdateFrequency.PER_TICK, "vehicleId", () -> EntityIdHelper.getVehicleId(vehicle.get()));
+		uniforms.uniform1i(UniformUpdateFrequency.PER_TICK, "vehicleId",
+			() -> EntityIdHelper.getVehicleId(vehicle.get(), setupMaterials.get()));
 		Vector3d direction = new Vector3d();
 		uniforms.uniform3d(UniformUpdateFrequency.PER_FRAME, "vehicleLookVector", () -> {
 			Entity mount = vehicle.get();
@@ -203,6 +213,10 @@ public class IrisExclusiveUniforms {
 	}
 
 	static void addPlayerUniforms(UniformHolder uniforms, Minecraft client) {
+		addPlayerUniforms(uniforms, client, () -> null);
+	}
+
+	private static void addPlayerUniforms(UniformHolder uniforms, Minecraft client, Supplier<Materials> setupMaterials) {
 		uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "isRightHanded",
 			() -> client.gameSettings.mainHand == EnumHandSide.RIGHT);
 		uniforms.uniform1b(UniformUpdateFrequency.PER_TICK, "isElytraFlying",
@@ -215,7 +229,8 @@ public class IrisExclusiveUniforms {
 		uniforms.uniform1f(UniformUpdateFrequency.PER_TICK, "maxPlayerAir",
 			() -> hasSurvivalStats(client) ? MAX_AIR : -1.0F);
 
-		uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "currentSelectedBlockId", () -> selectedBlockId(client));
+		uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "currentSelectedBlockId",
+			() -> selectedBlockId(client, setupMaterials.get()));
 		Vector3f selected = new Vector3f();
 		uniforms.uniform3f(UniformUpdateFrequency.PER_FRAME, "currentSelectedBlockPos", () -> {
 			BlockPos pos = selectedBlock(client);
@@ -253,13 +268,14 @@ public class IrisExclusiveUniforms {
 		return hit.getBlockPos();
 	}
 
-	private static int selectedBlockId(Minecraft client) {
+	private static int selectedBlockId(Minecraft client, @Nullable Materials setup) {
 		BlockPos pos = selectedBlock(client);
 		if (pos == null) return 0;
 		WorldClient world = client.world;
 		IBlockState state = world.getBlockState(pos);
 		Block block = state.getBlock();
 		if (block.isAir(state, world, pos) || !world.getWorldBorder().contains(pos)) return 0;
+		if (setup != null) return setup.selectedBlockId(state, pos, world);
 
 		BlockRenderingSettings settings = BlockRenderingSettings.INSTANCE;
 		int metadata = block.getMetaFromState(state);

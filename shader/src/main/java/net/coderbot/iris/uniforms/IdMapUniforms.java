@@ -27,23 +27,35 @@ public final class IdMapUniforms {
 
 	static void addHeldItemUniforms(FrameUpdateNotifier notifier, UniformHolder uniforms,
 			Object2IntFunction<NamespacedId> ids, boolean oldHandLight, Minecraft client) {
-		HeldItem main = new HeldItem();
-		HeldItem off = new HeldItem();
-		notifier.addListener(() -> {
-			main.update(client.player, InteractionHand.MAIN_HAND, ids);
-			off.update(client.player, InteractionHand.OFF_HAND, ids);
-			// Legacy packs use the brighter hand's light but still identify the main item separately.
-			if (oldHandLight && off.light > main.light) {
-				main.light = off.light;
-				main.color.set(off.color);
+		class Hands {
+			private final HeldItem main = new HeldItem();
+			private final HeldItem off = new HeldItem();
+			private boolean initialized;
+
+			private void update() {
+				main.update(client.player, InteractionHand.MAIN_HAND, ids);
+				off.update(client.player, InteractionHand.OFF_HAND, ids);
+				// Legacy packs use the brighter hand's light but still identify the main item separately.
+				if (oldHandLight && off.light > main.light) {
+					main.light = off.light;
+					main.color.set(off.color);
+				}
+				initialized = true;
 			}
-		});
-		uniforms.uniform1i(PER_FRAME, "heldItemId", () -> main.id)
-			.uniform1i(PER_FRAME, "heldItemId2", () -> off.id)
-			.uniform1i(PER_FRAME, "heldBlockLightValue", () -> main.light)
-			.uniform1i(PER_FRAME, "heldBlockLightValue2", () -> off.light)
-			.uniform3f(PER_FRAME, "heldBlockLightColor", () -> main.color)
-			.uniform3f(PER_FRAME, "heldBlockLightColor2", () -> off.color);
+
+			private Hands current() {
+				if (!initialized) update();
+				return this;
+			}
+		}
+		Hands hands = new Hands();
+		notifier.addListener(hands::update);
+		uniforms.uniform1i(PER_FRAME, "heldItemId", () -> hands.current().main.id)
+			.uniform1i(PER_FRAME, "heldItemId2", () -> hands.current().off.id)
+			.uniform1i(PER_FRAME, "heldBlockLightValue", () -> hands.current().main.light)
+			.uniform1i(PER_FRAME, "heldBlockLightValue2", () -> hands.current().off.light)
+			.uniform3f(PER_FRAME, "heldBlockLightColor", () -> hands.current().main.color)
+			.uniform3f(PER_FRAME, "heldBlockLightColor2", () -> hands.current().off.color);
 	}
 
     public static void addEntityIdMapUniforms(DynamicUniformHolder uniforms) {

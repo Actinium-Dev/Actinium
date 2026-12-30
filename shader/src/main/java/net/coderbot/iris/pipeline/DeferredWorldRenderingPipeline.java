@@ -406,11 +406,12 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             }
 
             final var realtimeSettings = programs.getPack().getShaderPackOptions().getRealtimeSettings();
+            this.materials = BlockRenderingSettings.INSTANCE.materialsFor(programs.getPack().getIdMap());
             this.customUniforms = programs.getPack().customUniforms.build(
-                holder -> CommonUniforms.addNonDynamicUniforms(holder, programs.getPack().getIdMap(), programs.getPackDirectives(), this.updateNotifier),
+                holder -> CommonUniforms.addNonDynamicUniforms(holder, materials.ids(), programs.getPackDirectives(),
+                    updateNotifier, () -> construction == null ? null : materials),
                 realtimeSettings::registerUniforms);
 
-            this.materials = BlockRenderingSettings.INSTANCE.materialsFor(programs.getPack().getIdMap());
             this.ambientOcclusionLevel = resolveAmbientOcclusionLevel(programs);
 
             GLSMTextures.glActiveTexture(GL13.GL_TEXTURE2);
@@ -702,10 +703,9 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             compileVariants();
             if (setup.length != 0) {
                 rebuildClearPasses();
-                clearRenderTargets(renderTargets, clearPassesFull, clearPasses, new Vector4f(1.0F), () -> {
-                    customUniforms.initializeSetupInputs(Arrays.asList(setup), realtimeSettings);
-                    runSetupPrograms();
-                });
+                if (customUniforms.initializeSetupInputs(Arrays.asList(setup), realtimeSettings, CommonUniforms::setupNeedsFrame)) {
+                    clearRenderTargets(renderTargets, clearPassesFull, clearPasses, new Vector4f(1.0F), this::runSetupPrograms);
+                }
             }
             customUniforms.optimise(realtimeSettings);
         } catch (RuntimeException | Error failure) {
@@ -2326,10 +2326,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
     private void prepareRenderTargets() {
         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
         AdaptiveShadowBoundsStats.activate(adaptiveShadowBoundsStats);
-        prepareFrameInputs(ssboHolder, imagesToClear, shadowRenderTargets,
-            packDirectives.getShadowDirectives().isShadowEnabled() != OptionalBoolean.FALSE, shadowComputes, customUniforms);
         final Framebuffer main = WorldViewBridge.framebuffer();
-
         final boolean changed = renderTargets.resizeIfNeeded(main, packDirectives);
 
 		if (changed) {
@@ -2350,10 +2347,19 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
         if (changed || clearTargetCount != renderTargets.getAllocatedCount()) rebuildClearPasses();
 
+        boolean pendingSetup = setup.length > 0 && renderTargets.isFullClearRequired();
+        boolean shadowsEnabled = packDirectives.getShadowDirectives().isShadowEnabled() != OptionalBoolean.FALSE;
+        prepareFrameInputs(ssboHolder, imagesToClear, pendingSetup ? null : shadowRenderTargets,
+            shadowsEnabled, shadowComputes, customUniforms);
+
         final Vector3d fogColor3 = CapturedRenderingState.INSTANCE.getFogColor();
         // Sildur's Vibrant Shaders needs opaque fog to avoid pink reflections.
         final Vector4f fogColor = new Vector4f((float) fogColor3.x, (float) fogColor3.y, (float) fogColor3.z, 1.0F);
         clearRenderTargets(renderTargets, clearPassesFull, clearPasses, fogColor, this::runSetupPrograms);
+        if (pendingSetup && shadowRenderTargets != null) {
+            prepareShadowInputs(shadowRenderTargets, shadowsEnabled, shadowComputes, customUniforms);
+            MinecraftFramebufferHelper.restoreWorldFramebuffer(true);
+        }
     }
 
     static void prepareFrameInputs(@Nullable ShaderStorageBufferHolder buffers, GlImage[] imagesToClear,
@@ -2364,7 +2370,11 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             RenderSystem.imageMemoryBarrier(GL42.GL_TEXTURE_UPDATE_BARRIER_BIT);
             for (GlImage image : imagesToClear) image.clear();
         }
-        if (shadowRenderTargets == null) return;
+        if (shadowRenderTargets != null) prepareShadowInputs(shadowRenderTargets, shadowsEnabled, shadowComputes, customUniforms);
+    }
+
+    private static void prepareShadowInputs(ShadowRenderTargets shadowRenderTargets, boolean shadowsEnabled,
+                                            ComputeProgram[] shadowComputes, CustomUniforms customUniforms) {
         if (!shadowsEnabled) {
             if (!shadowRenderTargets.isFullClearRequired()) return;
         } else {
@@ -3016,8 +3026,6 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
         checkWorld();
 
-        WorldTimeUniforms.snapshot(packDirectives.isEndFlashShadows());
-
         if (!isRenderingWorld) {
             Iris.logger.warn("beginWorldRender was called but we are not currently rendering a world?");
             return;
@@ -3027,6 +3035,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             throw new IllegalStateException("Called beginLevelRendering but level rendering appears to still be in progress?");
         }
 
+        WorldTimeUniforms.snapshot(packDirectives.isEndFlashShadows());
         updateNotifier.onNewFrame();
 
         this.customUniforms.update();

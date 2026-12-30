@@ -270,11 +270,15 @@ public class BlockMaterialMapping {
 	 * written into those bits while the high bits stay untouched.</p>
 	 */
 	public static int resolveShaderMetadata(IBlockState state, BlockPos pos, IBlockAccess blockAccess, int metadata) {
+		var settings = BlockRenderingSettings.INSTANCE;
+		return resolveShaderMetadata(state, pos, blockAccess, metadata,
+			settings.hasSnowyEntries() && settings.getSnowyBlocks().contains(state.getBlock()));
+	}
+
+	static int resolveShaderMetadata(IBlockState state, BlockPos pos, IBlockAccess blockAccess, int metadata, boolean snowy) {
 		int resolved = metadata;
 
-		if (BlockRenderingSettings.INSTANCE.hasSnowyEntries()
-				&& BlockRenderingSettings.INSTANCE.getSnowyBlocks().contains(state.getBlock())
-				&& isSnowCovered(blockAccess, pos)) {
+		if (snowy && isSnowCovered(blockAccess, pos)) {
 			resolved |= SNOWY_META_BIT;
 		}
 
