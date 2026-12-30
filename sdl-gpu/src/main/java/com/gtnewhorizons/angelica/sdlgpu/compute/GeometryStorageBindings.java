@@ -25,7 +25,7 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
 
 /** Temporarily substitutes internal SSBOs and materializes GL ranges for SDL whole-buffer bindings. */
-final class GeometryStorageBindings implements AutoCloseable {
+public final class GeometryStorageBindings implements AutoCloseable {
     private record Binding(int slot, int buffer, long offset, long size) {}
     private record View(int source, int temporary, long offset, long size, boolean writable) {}
     private record Request(int slot, int source, long offset, long size, int usage) {
@@ -138,20 +138,50 @@ final class GeometryStorageBindings implements AutoCloseable {
         for (Request r : requests) materialize(r.slot, r.source, r.offset, r.size, r.usage, lengthQuery);
     }
 
+    /** Copies shader-visible bytes before the render pass. Exact buffers live until frame submission. */
+    public static void prepareGraphicsRanges(ContextState st, FrameManager frames, ResourceManager resources) {
+        var program = st.boundProgramObj;
+        if (program == null || !program.linked) return;
+        int[] vertex = program.vertexGraphicsBindingMap.roSsboGlSlots();
+        int[] fragment = program.fragmentGraphicsBindingMap.roSsboGlSlots();
+        if (!st.usesStorageRange(vertex) && !st.usesStorageRange(fragment)) return;
+        frames.endRenderPassIfActive(FrameManager.PASS_END_COPY);
+        frames.endCopyPassIfActive();
+        try (var views = new GeometryStorageBindings(st, frames, resources, null)) {
+            views.prepareStageRanges(vertex);
+            views.prepareStageRanges(fragment);
+        } finally {
+            frames.endCopyPassIfActive();
+        }
+    }
+
+    private void prepareStageRanges(int[] slots) {
+        for (int slot : slots) {
+            // A substitution for the other stage has already cleared this slot's range.
+            if (slot < 0 || slot >= ContextState.MAX_INDEXED_BUFFERS || st.ssboRangeSize[slot] == 0) continue;
+            Request r = request(slot, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ);
+            materialize(slot, r.source, r.offset, r.size, r.usage, true);
+            st.graphicsRangeHandles[slot] = resources.getBufferHandle(st.boundSsboByIndex[slot]);
+        }
+    }
+
     private void collect(List<Request> requests, int[] slots, int usage) {
         for (int slot : slots) {
             if ((privateSlots & (1 << slot)) != 0) continue;
-            int source = st.boundSsboByIndex[slot];
-            if (source == 0) continue;
-            long length = resources.getBufferSize(source);
-            long offset = st.ssboRangeOffset[slot];
-            long requested = st.ssboRangeSize[slot];
-            long size = requested == 0 ? length : Math.min(requested, length - offset);
-            if (offset < 0 || offset >= length || size <= 0)
-                throw new IllegalArgumentException("SSBO binding " + slot + " has no data at offset " + offset
-                    + " in buffer " + source + " of " + length + " bytes (requested " + requested + ")");
-            requests.add(new Request(slot, source, offset, size, usage));
+            if (st.boundSsboByIndex[slot] != 0) requests.add(request(slot, usage));
         }
+    }
+
+    private Request request(int slot, int usage) {
+        int source = st.boundSsboByIndex[slot];
+        long length = resources.getBufferSize(source);
+        long offset = st.ssboRangeOffset[slot];
+        long requested = st.ssboRangeSize[slot];
+        long size = requested == 0 ? length : Math.min(requested, length - offset);
+        if (offset < 0 || offset >= length || size <= 0)
+            throw new IllegalArgumentException("SSBO binding " + slot + " has no data at offset " + offset
+                + " in buffer " + source + " of " + length + " bytes (requested " + requested + ")");
+        return new Request(slot, source, offset, size, usage);
     }
 
     private void materialize(int slot, int source, long offset, long size, int flags, boolean lengthQuery) {

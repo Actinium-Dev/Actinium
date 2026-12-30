@@ -346,6 +346,8 @@ public final class ContextState extends ThreadRegistry.Owned {
     public final long[] ssboRangeSize = new long[MAX_INDEXED_BUFFERS];
     /** Explicit application ranges. Internal substitutions temporarily reset their size to zero. */
     public int rangedStorageSlots;
+    /** Render-pass input for the current draw, indexed by active ranged storage binding. */
+    public final long[] graphicsRangeHandles = new long[MAX_INDEXED_BUFFERS];
 
     public boolean usesStorageRange(int[] slots) {
         if (rangedStorageSlots == 0) return false;

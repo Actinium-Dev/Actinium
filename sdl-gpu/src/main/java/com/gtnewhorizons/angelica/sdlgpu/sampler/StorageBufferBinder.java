@@ -64,7 +64,8 @@ public final class StorageBufferBinder {
         for (int i = 0; i < count; i++) {
             final int glIndex = slots[i];
             final int glBufId = (glIndex >= 0 && glIndex < ContextState.MAX_INDEXED_BUFFERS) ? st.boundSsboByIndex[glIndex] : 0;
-            long bufHandle = (glBufId != 0) ? resourceManager.getBufferHandle(glBufId) : 0;
+            long bufHandle = glBufId == 0 ? 0 : st.ssboRangeSize[glIndex] != 0
+                ? st.graphicsRangeHandles[glIndex] : resourceManager.getBufferHandle(glBufId);
             if (bufHandle == 0) {
                 LOG.warn("StorageBufferBinder: program {} {} stage SSBO at glIndex={} has no bound buffer (glBufId={}); substituting fallback", st.boundProgram, fragment ? "fragment" : "vertex", glIndex, glBufId);
                 if (fallback == 0) return;

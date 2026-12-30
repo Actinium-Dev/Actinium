@@ -10,6 +10,7 @@ import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.sdlgpu.compute.GeometryStorageBindings;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager.FrameState;
@@ -161,6 +162,16 @@ public final class PipelineApplier {
         } else if (++st.drawsSincePersistentDrain >= PERSISTENT_DRAIN_INTERVAL) {
             st.drawsSincePersistentDrain = 0;
             persistentSync.enqueueDirtyPersistentRegions();
+        }
+
+        if (draw && st.rangedStorageSlots != 0) {
+            try {
+                GeometryStorageBindings.prepareGraphicsRanges(st, frameManager, resourceManager);
+            } catch (IllegalArgumentException failure) {
+                st.recordError(GL11.GL_INVALID_OPERATION);
+                LOG.error("Graphics program {}: {}", st.boundProgram, failure.getMessage());
+                return;
+            }
         }
 
         if (!st.deferUploads && f.renderPass != 0 && st.attribDefaultsDirtyMask != 0 && (st.attribDefaultsDirtyMask & ~st.currentVao.attribEnabledMask) != 0) {
