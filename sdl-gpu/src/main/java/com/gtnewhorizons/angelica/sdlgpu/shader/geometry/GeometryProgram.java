@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader.geometry;
 
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
+import com.gtnewhorizons.angelica.glsm.shader.FragmentDepthMinimum;
 import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
 import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.Edit;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
@@ -38,12 +39,14 @@ public final class GeometryProgram implements AutoCloseable {
     private final int evaluationProgram;
     private final int computeProgram;
     private final int rasterProgram;
+    private final int minimumProgram;
+    private final String minimumImage;
     private final Int2ObjectOpenHashMap<int[]> uniformLocations = new Int2ObjectOpenHashMap<>();
 
     public GeometryProgram(ShaderManager shaders, ProgramObject owner, String vertexSource, String geometrySource,
                            String fragmentSource, GeometryShaderCompiler.Bindings bindings,
                            GeometryVertexCompiler.Bindings vertexBindings, TessellationShaderCompiler.Plan tessellation,
-                           TessellationShaderCompiler.Bindings patchBindings) {
+                           TessellationShaderCompiler.Bindings patchBindings, FragmentDepthMinimum minimum) {
         this.shaders = shaders;
         this.owner = owner;
         this.vertexSource = vertexSource;
@@ -71,27 +74,34 @@ public final class GeometryProgram implements AutoCloseable {
         evaluationProgram = tessellation != null ? shaders.createProgram() : 0;
         computeProgram = geometrySource != null ? shaders.createProgram() : 0;
         rasterProgram = shaders.createProgram();
+        minimumProgram = minimum == null ? 0 : shaders.createProgram();
+        minimumImage = minimum == null ? null : GlslVulkanPreprocess.targetName(minimum.image());
         try {
             linkCompute(vertexComputeProgram, "vertex compute", computeVertex);
             if (controlProgram != 0) linkCompute(controlProgram, "tessellation control", tessellation.controlSource());
             if (evaluationProgram != 0) linkCompute(evaluationProgram, "tessellation evaluation", tessellation.evaluationSource());
             if (computeProgram != 0) linkCompute(computeProgram, "geometry compute", plan.computeSource());
-            int vertexShader = attach(rasterProgram, GL20.GL_VERTEX_SHADER, rasterVertex, "raster vertex");
-            int fragmentShader = attach(rasterProgram, GL20.GL_FRAGMENT_SHADER, rasterFragment, "raster fragment");
-            link(rasterProgram, "raster", vertexShader, fragmentShader);
-            ProgramObject raster = shaders.getProgram(rasterProgram);
-            var vs = raster.vertexResources;
-            var fs = raster.fragmentResources;
-            raster.sdlVertexShader = shaders.createSDLShader(raster.vertexSpirv, SDL_GPU_SHADERSTAGE_VERTEX,
-                vs.numSamplers(), vs.numUBOs(), vs.numStorageBuffers(), vs.numStorageTextures());
-            if (raster.sdlVertexShader == 0) throw new IllegalStateException("Raster vertex shader: " + SDLError.SDL_GetError());
-            raster.sdlFragmentShader = shaders.createSDLShader(raster.fragmentSpirv, SDL_GPU_SHADERSTAGE_FRAGMENT,
-                fs.numSamplers(), fs.numUBOs(), fs.numStorageBuffers(), fs.numStorageTextures());
-            if (raster.sdlFragmentShader == 0) throw new IllegalStateException("Raster fragment shader: " + SDLError.SDL_GetError());
+            linkRaster(rasterProgram, rasterVertex, rasterFragment);
+            if (minimum != null) linkRaster(minimumProgram, rasterVertex, minimum.minimumSource());
         } catch (RuntimeException | Error failure) {
             close();
             throw failure;
         }
+    }
+
+    private void linkRaster(int program, String vertex, String fragment) {
+        int vertexShader = attach(program, GL20.GL_VERTEX_SHADER, vertex, "raster vertex");
+        int fragmentShader = attach(program, GL20.GL_FRAGMENT_SHADER, fragment, "raster fragment");
+        link(program, "raster", vertexShader, fragmentShader);
+        ProgramObject raster = shaders.getProgram(program);
+        var vs = raster.vertexResources;
+        var fs = raster.fragmentResources;
+        raster.sdlVertexShader = shaders.createSDLShader(raster.vertexSpirv, SDL_GPU_SHADERSTAGE_VERTEX,
+            vs.numSamplers(), vs.numUBOs(), vs.numStorageBuffers(), vs.numStorageTextures());
+        if (raster.sdlVertexShader == 0) throw new IllegalStateException("Raster vertex shader: " + SDLError.SDL_GetError());
+        raster.sdlFragmentShader = shaders.createSDLShader(raster.fragmentSpirv, SDL_GPU_SHADERSTAGE_FRAGMENT,
+            fs.numSamplers(), fs.numUBOs(), fs.numStorageBuffers(), fs.numStorageTextures());
+        if (raster.sdlFragmentShader == 0) throw new IllegalStateException("Raster fragment shader: " + SDLError.SDL_GetError());
     }
 
     private static String rasterFragment(String source, String varying) {
@@ -151,6 +161,8 @@ public final class GeometryProgram implements AutoCloseable {
     public int vertexComputeProgram() { return vertexComputeProgram; }
     public int computeProgram() { return computeProgram; }
     public int rasterProgram() { return rasterProgram; }
+    public int minimumProgram() { return minimumProgram; }
+    public String minimumImage() { return minimumImage; }
 
     public boolean isDispatchUniform(String name) {
         return name.equals(plan.primitiveBaseUniform()) || name.equals(plan.primitiveOffsetUniform())
@@ -160,7 +172,7 @@ public final class GeometryProgram implements AutoCloseable {
 
     /** Resolves public uniform locations once after linking all stages. */
     public void linkUniforms() {
-        for (int id : new int[]{vertexComputeProgram, controlProgram, evaluationProgram, computeProgram, rasterProgram}) {
+        for (int id : new int[]{vertexComputeProgram, controlProgram, evaluationProgram, computeProgram, rasterProgram, minimumProgram}) {
             if (id == 0) continue;
             ProgramObject stage = shaders.getProgram(id);
             int[] locations = new int[owner.uniformSlotCount];
@@ -260,6 +272,7 @@ public final class GeometryProgram implements AutoCloseable {
 
     @Override
     public void close() {
+        if (minimumProgram != 0) shaders.releaseProgramFinal(minimumProgram);
         shaders.releaseProgramFinal(rasterProgram);
         if (computeProgram != 0) shaders.releaseProgramFinal(computeProgram);
         if (evaluationProgram != 0) shaders.releaseProgramFinal(evaluationProgram);

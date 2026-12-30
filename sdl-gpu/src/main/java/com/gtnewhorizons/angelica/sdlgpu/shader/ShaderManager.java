@@ -10,6 +10,7 @@ import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.PerFrameUniformBlock;
 import com.gtnewhorizons.angelica.glsm.hooks.PerFrameUniformBlock.Member;
+import com.gtnewhorizons.angelica.glsm.shader.FragmentDepthMinimum;
 import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
@@ -1862,8 +1863,11 @@ public final class ShaderManager {
         }
 
         prog.uniformDefaults = defaults;
-        if (gs != null || evaluation != null || VertexStorage.writes(vs.spirv, vs.graphicsBindingMap)) {
-            linkGeometryProgram(program, prog, vs, control, evaluation, gs, fs);
+        boolean depthMinimum = gs == null && evaluation == null
+            && fs.graphicsBindingMap.rwStorageTextureGlSlots().length == 1
+            && fs.compiledOriginalSource.contains("imageAtomicMin");
+        if (gs != null || evaluation != null || depthMinimum || VertexStorage.writes(vs.spirv, vs.graphicsBindingMap)) {
+            linkGeometryProgram(program, prog, vs, control, evaluation, gs, fs, depthMinimum);
             return;
         }
         try {
@@ -2003,7 +2007,7 @@ public final class ShaderManager {
     }
 
     private void linkGeometryProgram(int program, ProgramObject prog, ShaderObject vs, ShaderObject control,
-                                     ShaderObject evaluation, ShaderObject gs, ShaderObject fs) {
+                                     ShaderObject evaluation, ShaderObject gs, ShaderObject fs, boolean depthMinimum) {
         try {
             prog.vertex.spirv = copyBuffer(vs.spirv);
             ProgramLinker.applyAttribLocationsAndInputMask(prog, vs.reflection);
@@ -2019,6 +2023,9 @@ public final class ShaderManager {
             String vertexSource = vs.compiledOriginalSource;
             String geometrySource = gs == null ? null : gs.compiledOriginalSource;
             String fragmentSource = preprocessed(fs.compiledOriginalSource, fs.stage.id);
+            var minimum = depthMinimum ? FragmentDepthMinimum.split(fragmentSource) : null;
+            if (depthMinimum && minimum == null)
+                throw new IllegalArgumentException("Unsupported fragment image atomic reduction");
             var bindings = geometryBindings(gs, fs);
             int[] vertexSlots = freeStorageBindings(new IntOpenHashSet(vs.graphicsBindingMap.roSsboGlSlots()), 3, "Vertex compute");
             var vertexBindings = new GeometryVertexCompiler.Bindings(0, vertexSlots[0], 0, vertexSlots[1], 0, vertexSlots[2]);
@@ -2033,19 +2040,26 @@ public final class ShaderManager {
                 tessellation = TessellationShaderCompiler.compile(vertexSource, control == null ? null : control.compiledOriginalSource,
                     evaluation.compiledOriginalSource, geometrySource, fragmentSource, patchBindings, bindings);
             }
-            prog.geometry = new GeometryProgram(this, prog, vertexSource, geometrySource, fragmentSource, bindings,
-                vertexBindings, tessellation, patchBindings);
+            prog.geometry = new GeometryProgram(this, prog, vertexSource, geometrySource,
+                minimum == null ? fragmentSource : minimum.colorSource(), bindings,
+                vertexBindings, tessellation, patchBindings, minimum);
             prog.vertexSource = vertexSource;
             prog.vertexReflection = vs.reflection;
             prog.fragmentSource = fragmentSource;
             final ProgramObject raster = getProgram(prog.geometry.rasterProgram());
-            prog.fragment.applyReflection(raster.fragment.reflection);
+            prog.fragment.applyReflection(minimum == null ? raster.fragment.reflection : fs.reflection);
             prog.maxFragOutputLocation = raster.maxFragOutputLocation;
             mergeGeometryUniforms(prog, getProgram(prog.geometry.vertexComputeProgram()), false);
             if (control != null) mergeGeometryUniforms(prog, getProgram(prog.geometry.controlProgram()), false);
             if (evaluation != null) mergeGeometryUniforms(prog, getProgram(prog.geometry.evaluationProgram()), false);
             if (gs != null) mergeGeometryUniforms(prog, getProgram(prog.geometry.computeProgram()), true);
             mergeGeometryUniforms(prog, raster, prog.geometry.vertexOnly());
+            if (minimum != null) {
+                mergeGeometryUniforms(prog, getProgram(prog.geometry.minimumProgram()), false);
+                String image = prog.geometry.minimumImage();
+                prog.allImageNames.add(image);
+                ProgramLinker.ensureLocation(prog, image);
+            }
             String blockError = prog.uniformBlocks.resolve(prog);
             if (blockError == null) blockError = linkUniformDeclarations(prog, vs, control, evaluation, gs, fs);
             if (blockError != null) throw new IllegalArgumentException(blockError);

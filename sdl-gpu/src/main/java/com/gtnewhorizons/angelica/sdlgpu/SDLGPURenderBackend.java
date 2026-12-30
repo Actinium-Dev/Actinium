@@ -1749,9 +1749,56 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     private void drawGeometryOutput(ContextState st, GeometryProgram geometry, int slots, long elements, int mode) {
+        if (geometry.minimumProgram() != 0) drawFragmentMinimum(st, geometry, slots, elements, mode);
+        drawGeometryStage(st, geometry, geometry.rasterProgram(), slots, elements, mode);
+    }
+
+    private void drawFragmentMinimum(ContextState st, GeometryProgram geometry, int slots, long elements, int mode) {
+        int unit = st.boundProgramObj.imageTextureUnits.getOrDefault(geometry.minimumImage(), 0);
+        int image = unit >= 0 && unit < ContextState.MAX_IMAGE_UNITS ? st.boundStorageTextureByUnit[unit] : 0;
+        var meta = resourceManager.getTextureMeta(image);
+        if (image == 0 || meta == null || meta.glTarget() != GL11.GL_TEXTURE_2D || meta.glFormat() != GL30.GL_R32F
+            || st.boundStorageTextureLevel[unit] != 0 || st.boundStorageTextureAccess[unit] != GL15.GL_READ_WRITE) {
+            st.recordError(GL11.GL_INVALID_OPERATION);
+            LOG.error("Fragment depth minimum {} requires a read-write 2D R32F image at level 0, unit {} has texture {} ({})",
+                geometry.minimumImage(), unit, image, meta);
+            return;
+        }
+        if (st.minimumFbo == 0) st.minimumFbo = genFramebuffers();
+        var pipeline = st.pipeline;
+        boolean logic = st.logicOpEnabled;
+        boolean blend = pipeline.blendEnabledPerDrawBuffer[0];
+        boolean stencil = pipeline.stencilTestEnabled;
+        int rgb = pipeline.colorBlendOps[0], alpha = pipeline.alphaBlendOps[0], mask = pipeline.colorWriteMasks[0];
+        int source = st.boundFboId;
+        try {
+            // Image atomics precede late depth and stencil tests, even if those tests reject the color.
+            st.minimumSourceFbo = source;
+            bindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, st.minimumFbo);
+            framebufferTexture2D(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, image, 0);
+            st.logicOpEnabled = pipeline.logicOpEnabled = false;
+            pipeline.stencilTestEnabled = false;
+            pipeline.blendEnabledPerDrawBuffer[0] = true;
+            blendEquationSeparatei(0, GL14.GL_MIN, GL14.GL_MIN);
+            pipeline.colorWriteMasks[0] = SDL_GPU_COLORCOMPONENT_R;
+            pipeline.markOutputDirty();
+            drawGeometryStage(st, geometry, geometry.minimumProgram(), slots, elements, mode);
+        } finally {
+            frameManager.endRenderPassIfActive(FrameManager.PASS_END_TARGET);
+            st.minimumSourceFbo = -1;
+            st.logicOpEnabled = pipeline.logicOpEnabled = logic;
+            pipeline.stencilTestEnabled = stencil;
+            pipeline.blendEnabledPerDrawBuffer[0] = blend;
+            pipeline.setBlendOps(0, rgb, alpha);
+            pipeline.colorWriteMasks[0] = mask;
+            pipeline.markOutputDirty();
+            bindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, source);
+        }
+    }
+
+    private void drawGeometryStage(ContextState st, GeometryProgram geometry, int raster, int slots, long elements, int mode) {
         int owner = st.boundProgram;
         var ownerObject = st.boundProgramObj;
-        int raster = geometry.rasterProgram();
         geometry.syncUniforms(st, pipelineApplier, raster);
         try {
             st.boundProgram = raster;
@@ -1759,8 +1806,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             refreshBoundProgramShaderHandles(raster);
             drawDispatch.setPrimitiveTypeForDraw(st, FormatMap.mapPrimitiveType(mode));
             if (!pipelineApplier.ensureDrawRenderPass(st)) return;
-            if (!pipelineApplier.applyPipelineAndState(st))
-                throw new IllegalStateException("Could not bind raster stage for geometry program " + owner);
+            if (!pipelineApplier.applyPipelineAndState(st)) return;
             long pass = frameManager.getRenderPass();
             if (elements == 0) {
                 SDL_DrawGPUPrimitives(pass, slots, 1, 0, 0);

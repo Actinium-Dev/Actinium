@@ -445,13 +445,14 @@ public final class PipelineApplier {
         // Draws and blits are mutually exclusive on a context, so its scratch rectangle is available here.
         final int[] scissorRect = st.blitRect;
         final int width, height;
-        if (st.boundFboId == 0) {
+        int source = st.minimumSourceFbo >= 0 ? st.minimumSourceFbo : st.boundFboId;
+        if (source == 0) {
             width = frameManager.getFbo0Width();
             height = frameManager.getFbo0Height();
         } else {
-            final FboState fbo = resourceManager.getFbo(st.boundFboId);
+            final FboState fbo = resourceManager.getFbo(source);
             if (fbo == null || (!fbo.hasAnyColor && fbo.depthTexture == 0)) {
-                LOG.warn("No draw attachments for FBO {}, skipping draw", st.boundFboId);
+                LOG.warn("No draw attachments for FBO {}, skipping draw", source);
                 return false;
             }
             // SDL limits a pass to the intersection of its active attachment mip levels.
@@ -466,16 +467,21 @@ public final class PipelineApplier {
             height = scissorRect[ScissorClamp.H];
         }
 
-        if (!st.scissorEnabled) {
-            // A viewport change must not leave the next draw clipped to the previous viewport.
-            FullscreenPass.setScissor(rp, st, 0, 0, width, height);
-        } else {
+        if (st.scissorEnabled) {
             if (!ScissorClamp.clamp(st.scissorX, st.scissorY, st.scissorW, st.scissorH, width, height, scissorRect)) return false;
-            final int y = st.boundFboId == 0
-                ? height - scissorRect[ScissorClamp.Y] - scissorRect[ScissorClamp.H]
-                : scissorRect[ScissorClamp.Y];
-            FullscreenPass.setScissor(rp, st, scissorRect[ScissorClamp.X], y, scissorRect[ScissorClamp.W], scissorRect[ScissorClamp.H]);
+            if (source == 0) scissorRect[ScissorClamp.Y] = height - scissorRect[ScissorClamp.Y] - scissorRect[ScissorClamp.H];
+        } else {
+            scissorRect[ScissorClamp.X] = scissorRect[ScissorClamp.Y] = 0;
+            scissorRect[ScissorClamp.W] = width;
+            scissorRect[ScissorClamp.H] = height;
         }
+        if (st.minimumSourceFbo >= 0) {
+            var target = resourceManager.getFbo(st.boundFboId);
+            if (!ScissorClamp.clamp(scissorRect[ScissorClamp.X], scissorRect[ScissorClamp.Y],
+                scissorRect[ScissorClamp.W], scissorRect[ScissorClamp.H], target.width, target.height, scissorRect)) return false;
+        }
+        FullscreenPass.setScissor(rp, st, scissorRect[ScissorClamp.X], scissorRect[ScissorClamp.Y],
+            scissorRect[ScissorClamp.W], scissorRect[ScissorClamp.H]);
         return true;
     }
 
@@ -547,7 +553,7 @@ public final class PipelineApplier {
             st.lastAppliedVboBindCb = 0;
         }
 
-        final boolean renderingToFbo = st.boundFboId != 0;
+        final boolean renderingToFbo = st.boundFboId != 0 && st.minimumSourceFbo != 0;
         if (st.viewportDirty && (st.viewportW <= 0 || st.viewportH <= 0)) return false;
         int queried = st.boundProgramObj == null ? 0 : st.boundProgramObj.graphicsLengthSlots();
         st.pipeline.setEmptyStorageSlots(st.emptyStorageSlots(resourceManager, queried));

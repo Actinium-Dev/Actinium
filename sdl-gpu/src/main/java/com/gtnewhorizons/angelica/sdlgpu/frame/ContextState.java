@@ -482,6 +482,9 @@ public final class ContextState extends ThreadRegistry.Owned {
 
     public int boundFboId;
     public int boundReadFboId;
+    public int minimumFbo;
+    /** Preserve the original raster coordinates during an image reduction. */
+    public int minimumSourceFbo = -1;
     public int defaultFboId;
     public int defaultReadBuffer = GL11.GL_BACK;
     public GLContextState mirroredContext;

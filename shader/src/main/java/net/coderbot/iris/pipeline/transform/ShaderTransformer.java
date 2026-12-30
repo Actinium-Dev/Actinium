@@ -4,6 +4,7 @@ import com.google.common.base.Stopwatch;
 import com.gtnewhorizons.angelica.glsm.CompatShaderTransformer;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.shader.FragmentDepthMinimum;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import dhj.embeddedt.embeddium.impl.gl.shader.ShaderConstants;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
@@ -20,6 +21,7 @@ import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
 import net.coderbot.iris.gl.shader.ShaderCompileException;
 import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
+import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.pipeline.AdaptiveShadowBoundsStats;
 import net.coderbot.iris.pipeline.transform.parameter.AttributeParameters;
 import net.coderbot.iris.pipeline.transform.parameter.ComputeParameters;
@@ -466,6 +468,18 @@ public class ShaderTransformer {
         String vertex = result.get(PatchShaderType.VERTEX);
         String fragment = result.get(PatchShaderType.FRAGMENT);
         boolean expanded = result.containsKey(PatchShaderType.GEOMETRY) || result.containsKey(PatchShaderType.TESS_EVAL);
+        if (!expanded && patchType != Patch.COMPOSITE) {
+            var minimum = FragmentDepthMinimum.split(fragment);
+            if (minimum != null) {
+                var image = RwImageStoreExtractor.activeCustomImages().get(minimum.image());
+                if (image != null && image.internalTextureFormat() == InternalTextureFormat.R32F
+                    && image.target() == TextureType.TEXTURE_2D) {
+                    // Both raster passes consume the same computed vertices, including any VS side effects.
+                    Iris.logger.info("Preserving {} fragment depth minimum for {}", patchType, minimum.image());
+                    return;
+                }
+            }
+        }
         var vsh = vertexMode == null || expanded ? null
             : RwImageStoreExtractor.tryExtract(vertex, PatchShaderType.VERTEX, patchType.name(), vertexMode);
         var fsh = patchType == Patch.COMPOSITE
