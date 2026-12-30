@@ -62,7 +62,7 @@ class FragmentDiscardGLTest extends GLStateManagerIntegrationFixture {
             GL20.glLinkProgram(program);
             assertEquals(GL11.GL_TRUE, GL20.glGetProgrami(program, GL20.GL_LINK_STATUS), () -> GL20.glGetProgramInfoLog(program));
             GL20.glUseProgram(program);
-            GL20.glUniform2i(GL20.glGetUniformLocation(program, "_vg_target_size"), 2, 1);
+            GL20.glUniform2i(GL20.glGetUniformLocation(program, "_vg_viewport_end"), 2, 1);
             int[] actual = new int[6];
             GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, buffer);
             GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, actual, GL15.GL_DYNAMIC_READ);

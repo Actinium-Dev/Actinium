@@ -32,11 +32,11 @@ import net.coderbot.iris.gl.texture.TextureAccess;
 import net.coderbot.iris.pipeline.PatchedShaderPrinter;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
-import net.coderbot.iris.pipeline.transform.PreRasterComputeDispatcher;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
 import net.coderbot.iris.postprocess.FullScreenQuadRenderer;
 import net.coderbot.iris.postprocess.FullscreenBlend;
+import net.coderbot.iris.postprocess.FullscreenReplay;
 import net.coderbot.iris.postprocess.PassPrograms;
 import net.coderbot.iris.rendertarget.RenderTargets;
 import net.coderbot.iris.samplers.IrisImages;
@@ -132,11 +132,11 @@ public class ShadowCompositeRenderer {
                 final Map<PatchShaderType, String> transformed = TransformPatcher.patchComposite(
                     source, TextureStage.SHADOWCOMP, pipeline.getTextureMap());
                 pass.program = createProgram(source, transformed, flipped, flippedAtLeastOnceSnapshot, renderTargets);
-                final String preComputeSource = transformed.get(PatchShaderType.COMPUTE);
-                pass.preRasterMode = RwImageStoreExtractor.parseSentinel(preComputeSource);
-                if (pass.preRasterMode != null) {
-                    pass.preRasterCompute = buildPreRasterCompute(source.getName(), preComputeSource,
-                        flipped, flippedAtLeastOnceSnapshot, renderTargets);
+                final String replaySource = transformed.get(PatchShaderType.COMPUTE);
+                var mode = RwImageStoreExtractor.parseSentinel(replaySource);
+                if (mode != null) {
+                    pass.replay = new FullscreenReplay(buildReplayProgram(source.getName(), replaySource,
+                        flipped, flippedAtLeastOnceSnapshot, renderTargets), mode);
                 }
                 pass.computes = createComputes(computes[i], flipped, flippedAtLeastOnceSnapshot, renderTargets);
                 int[] drawBuffers = directives.getDrawBuffers();
@@ -224,24 +224,25 @@ public class ShadowCompositeRenderer {
                         }
                     }
 
-                    float scaledWidth = renderTargets.getResolution() * renderPass.viewportScale.scale();
-                    float scaledHeight = renderTargets.getResolution() * renderPass.viewportScale.scale();
+                    int scaledWidth = (int) (renderTargets.getResolution() * renderPass.viewportScale.scale());
+                    int scaledHeight = (int) (renderTargets.getResolution() * renderPass.viewportScale.scale());
                     int beginWidth = (int) (renderTargets.getResolution() * renderPass.viewportScale.viewportX());
                     int beginHeight = (int) (renderTargets.getResolution() * renderPass.viewportScale.viewportY());
-                    GLSMRasterizer.glViewport(beginWidth, beginHeight, (int) scaledWidth, (int) scaledHeight);
+                    GLSMRasterizer.glViewport(beginWidth, beginHeight, scaledWidth, scaledHeight);
 
-                    if (renderPass.preRasterCompute != null) {
-                        renderPass.preRasterTargetSizeLoc = PreRasterComputeDispatcher.dispatch(
-                            renderPass.preRasterCompute, renderPass.preRasterMode, renderPass.preRasterTargetSizeLoc,
-                            (int) scaledWidth, (int) scaledHeight, customUniforms);
-                    }
+                    if (renderPass.replay != null) renderPass.replay.beforeDraw(customUniforms);
                     renderPass.framebuffer.bind();
                     try (var blend = renderPass.blend) {
                         blend.apply();
                         renderPass.program.use();
                         ShaderRenderCaptures.program("raster", renderPass.program.getProgramId(), renderPass.drawBuffers);
                         this.customUniforms.push(renderPass.program);
+                        FullScreenQuadRenderer.uploadCompositeMatrices();
                         quad.renderQuad();
+                    }
+                    if (renderPass.replay != null) {
+                        renderPass.replay.afterDraw(customUniforms, beginWidth, beginHeight, scaledWidth, scaledHeight,
+                            renderTargets.getResolution(), renderTargets.getResolution());
                     }
                 }
             }
@@ -278,7 +279,7 @@ public class ShadowCompositeRenderer {
     }
 
     private void bindResources(ProgramBuilder builder, IntSet flipped, IntSet flippedAtLeastOnceSnapshot,
-                               ShadowRenderTargets targets, boolean preRaster) {
+                               ShadowRenderTargets targets, boolean replay) {
         var samplers = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureIds, flippedAtLeastOnceSnapshot);
 
         CommonUniforms.addDynamicUniforms(builder, FogMode.OFF);
@@ -289,20 +290,20 @@ public class ShadowCompositeRenderer {
 
         IrisSamplers.addShadowSamplers(samplers, targets, flipped, pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
         IrisImages.addShadowColorImages(builder, targets, flipped);
-        if (!preRaster && RenderSystem.isGLES()) {
+        if (!replay && RenderSystem.isGLES()) {
             IrisImages.addRenderTargetImages(builder, mainFlipped, mainRenderTargets);
         }
         IrisImages.addCustomImages(builder, irisCustomImages);
         IrisSamplers.addCustomImages(samplers, irisCustomImages);
     }
 
-    private ComputeProgram buildPreRasterCompute(String name, String computeSource, IntSet flipped, IntSet flippedAtLeastOnceSnapshot, ShadowRenderTargets targets) {
+    private ComputeProgram buildReplayProgram(String name, String computeSource, IntSet flipped, IntSet flippedAtLeastOnceSnapshot, ShadowRenderTargets targets) {
         PatchedShaderPrinter.debugPatchedShaders(name + "_pre_compute", null, null, null, computeSource);
         final ProgramBuilder builder;
         try {
             builder = ProgramBuilder.beginCompute(name + "_pre", computeSource, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
         } catch (RuntimeException e) {
-            throw new RuntimeException("Pre-raster compute compilation failed for shadow composite " + name, e);
+            throw new RuntimeException("Storage replay compilation failed for shadow composite " + name, e);
         }
         return ownedPrograms.build(builder, b -> {
             bindResources(b, flipped, flippedAtLeastOnceSnapshot, targets, true);
@@ -359,9 +360,7 @@ public class ShadowCompositeRenderer {
         ViewportData viewportScale;
         FullscreenBlend blend;
         ComputeProgram[] computes;
-        @Nullable ComputeProgram preRasterCompute;
-        @Nullable RwImageStoreExtractor.RwExtractMode preRasterMode;
-        int preRasterTargetSizeLoc = PreRasterComputeDispatcher.LOC_UNRESOLVED;
+        @Nullable FullscreenReplay replay;
     }
 
     private static final class ComputeOnlyPass extends Pass {}

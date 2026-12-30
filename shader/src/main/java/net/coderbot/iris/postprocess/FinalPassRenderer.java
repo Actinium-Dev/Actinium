@@ -37,7 +37,6 @@ import net.coderbot.iris.pipeline.PatchedShaderPrinter;
 import net.coderbot.iris.pipeline.PipelineConstruction;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
-import net.coderbot.iris.pipeline.transform.PreRasterComputeDispatcher;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
 import net.coderbot.iris.rendertarget.FinalPassInputs;
@@ -170,10 +169,10 @@ public class FinalPassRenderer {
         ProgramDirectives directives = source.getDirectives();
         pass.sourceName = source.getName();
         pass.program = createProgramFromTransformed(source, transformed, flipped, flippedAtLeastOnce, shadows);
-        String preComputeSource = transformed.get(PatchShaderType.COMPUTE);
-        pass.preRasterMode = RwImageStoreExtractor.parseSentinel(preComputeSource);
-        if (pass.preRasterMode != null) {
-            pass.preRasterCompute = buildPreRasterCompute(source.getName(), preComputeSource, flipped, flippedAtLeastOnce, shadows);
+        String replaySource = transformed.get(PatchShaderType.COMPUTE);
+        var mode = RwImageStoreExtractor.parseSentinel(replaySource);
+        if (mode != null) {
+            pass.replay = new FullscreenReplay(buildReplayProgram(source.getName(), replaySource, flipped, flippedAtLeastOnce, shadows), mode);
         }
         pass.stageReadsFromAlt = flipped;
         pass.mipmappedBuffers = directives.getMipmappedBuffers();
@@ -206,8 +205,8 @@ public class FinalPassRenderer {
         }
         if (finalPass != null) {
             count = Math.max(count, finalPass.program.getActiveImages());
-            if (finalPass.preRasterCompute != null) {
-                count = Math.max(count, finalPass.preRasterCompute.getActiveImages());
+            if (finalPass.replay != null) {
+                count = Math.max(count, finalPass.replay.activeImages());
             }
         }
         return count;
@@ -264,7 +263,7 @@ public class FinalPassRenderer {
         if (finalPass != null) {
             IrisGlDebug.markStage("final:draw");
             FullScreenQuadRenderer.INSTANCE.renderPass(quad -> renderRasterPass(quad, width, height));
-            if (finalPass.program.getActiveImages() > 0 || finalPass.preRasterCompute != null) {
+            if (finalPass.program.getActiveImages() > 0 || finalPass.replay != null) {
                 RenderSystem.imageMemoryBarrier(GL42.GL_FRAMEBUFFER_BARRIER_BIT | GL42.GL_TEXTURE_UPDATE_BARRIER_BIT);
             }
             IrisGlDebug.check("final:quad-end");
@@ -295,11 +294,7 @@ public class FinalPassRenderer {
                 temporalInputs.setupMipmapping(index);
             }
         }
-        if (finalPass.preRasterCompute != null) {
-            finalPass.preRasterTargetSizeLoc = PreRasterComputeDispatcher.dispatch(
-                finalPass.preRasterCompute, finalPass.preRasterMode, finalPass.preRasterTargetSizeLoc,
-                width, height, customUniforms);
-        }
+        if (finalPass.replay != null) finalPass.replay.beforeDraw(customUniforms);
         finalPass.blend.apply();
         finalPass.program.use();
         ShaderRenderCaptures.program("raster", finalPass.program.getProgramId(), 0);
@@ -315,6 +310,7 @@ public class FinalPassRenderer {
         FullScreenQuadRenderer.uploadCompositeMatrices();
         IrisGlDebug.check("final:matrices");
         quad.renderQuad();
+        if (finalPass.replay != null) finalPass.replay.afterDraw(customUniforms, 0, 0, width, height, width, height);
         IrisGlDebug.check("final:render-quad");
         IrisGlDebug.logCurrentFramebufferSamples("final:" + finalPass.sourceName, 1);
     }
@@ -483,14 +479,14 @@ public class FinalPassRenderer {
         return buildProgram(builder, ProgramBuilder::build, flipped, flippedAtLeastOnceSnapshot, shadowTargetsSupplier);
     }
 
-    private ComputeProgram buildPreRasterCompute(String name, String computeSource, IntSet flipped,
+    private ComputeProgram buildReplayProgram(String name, String computeSource, IntSet flipped,
                                                  IntSet flippedAtLeastOnce, Supplier<ShadowRenderTargets> shadows) {
         PatchedShaderPrinter.debugPatchedShaders(name + "_pre_compute", null, null, null, computeSource);
         final ProgramBuilder builder;
         try {
             builder = ProgramBuilder.beginCompute(name + "_pre", computeSource, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
         } catch (RuntimeException e) {
-            throw new IllegalStateException("Pre-raster compute compilation failed for " + name, e);
+            throw new IllegalStateException("Storage replay compilation failed for " + name, e);
         }
         return buildProgram(builder, ProgramBuilder::buildCompute, flipped, flippedAtLeastOnce, shadows);
     }
@@ -551,9 +547,7 @@ public class FinalPassRenderer {
 
     private static final class Pass {
         Program program;
-        @Nullable ComputeProgram preRasterCompute;
-        @Nullable RwImageStoreExtractor.RwExtractMode preRasterMode;
-        int preRasterTargetSizeLoc = PreRasterComputeDispatcher.LOC_UNRESOLVED;
+        @Nullable FullscreenReplay replay;
         IntSet stageReadsFromAlt;
         IntSet mipmappedBuffers;
         String sourceName;

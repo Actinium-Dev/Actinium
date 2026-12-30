@@ -998,6 +998,8 @@ public final class RwImageStoreExtractor {
         out.append("layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;\n\n");
         emitImageDecls(out, writtenImages, nonWriteonlyImages, declared);
         out.append("\nuniform ivec2 _vg_target_size;\n");
+        out.append("uniform ivec2 _vg_viewport_origin;\n");
+        out.append("uniform ivec2 _vg_viewport_end;\n");
         out.append("vec4 _vg_gl_fragcoord_raw;\n");
         out.append("#define gl_FragCoord _vg_gl_fragcoord_raw\n");
     }
@@ -1028,9 +1030,10 @@ public final class RwImageStoreExtractor {
                 out.append("    _vg_body();\n");
             }
             case COMPOSITE_FSH -> {
-                out.append("    ivec2 px = ivec2(gl_GlobalInvocationID.xy);\n");
-                out.append("    if (px.x >= _vg_target_size.x || px.y >= _vg_target_size.y) return;\n");
-                out.append("    _vg_gl_fragcoord_raw = vec4(vec2(px) + 0.5, 0.0, 1.0);\n");
+                out.append("    ivec2 _vg_pixel = ivec2(gl_GlobalInvocationID.xy) + max(_vg_viewport_origin, ivec2(0));\n");
+                out.append("    if (any(greaterThanEqual(_vg_pixel, _vg_viewport_end))) return;\n");
+                out.append("    ivec2 px = _vg_pixel - _vg_viewport_origin;\n");
+                out.append("    _vg_gl_fragcoord_raw = vec4(vec2(_vg_pixel) + 0.5, 0.5, 1.0);\n");
                 out.append("    _vg_body();\n");
             }
             case VERTEX_REPLAY -> {

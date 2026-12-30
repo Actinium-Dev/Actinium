@@ -35,7 +35,6 @@ import net.coderbot.iris.gl.texture.TextureAccess;
 import net.coderbot.iris.pipeline.PatchedShaderPrinter;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
-import net.coderbot.iris.pipeline.transform.PreRasterComputeDispatcher;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
 import net.coderbot.iris.rendertarget.RenderTarget;
@@ -139,10 +138,11 @@ public class CompositeRenderer {
                 Map<PatchShaderType, String> transformed = getTransformed(source, precomputedTransformFutures, i, stageName);
                 pass.sourceName = source.getName();
                 pass.program = createProgramFromTransformed(source, transformed, flipped, flippedAtLeastOnceSnapshot, context.shadowTargetsSupplier());
-                final String preComputeSource = transformed.get(PatchShaderType.COMPUTE);
-                pass.preRasterMode = RwImageStoreExtractor.parseSentinel(preComputeSource);
-                if (pass.preRasterMode != null) {
-                    pass.preRasterCompute = buildPreRasterCompute(source.getName(), preComputeSource, flipped, flippedAtLeastOnceSnapshot, context.shadowTargetsSupplier());
+                final String replaySource = transformed.get(PatchShaderType.COMPUTE);
+                var mode = RwImageStoreExtractor.parseSentinel(replaySource);
+                if (mode != null) {
+                    pass.replay = new FullscreenReplay(buildReplayProgram(source.getName(), replaySource,
+                        flipped, flippedAtLeastOnceSnapshot, context.shadowTargetsSupplier()), mode);
                 }
                 pass.computes = createComputes(computes[i], flipped, flippedAtLeastOnceSnapshot, context);
 
@@ -340,18 +340,14 @@ public class CompositeRenderer {
                         }
                     }
 
-                    final float scaledWidth = renderPass.viewWidth * renderPass.viewportScale.scale();
-                    final float scaledHeight = renderPass.viewHeight * renderPass.viewportScale.scale();
-                    final float viewportX = renderPass.viewWidth * renderPass.viewportScale.viewportX();
-                    final float viewportY = renderPass.viewHeight * renderPass.viewportScale.viewportY();
-                    GLSMRasterizer.glViewport((int) viewportX, (int) viewportY, (int) scaledWidth, (int) scaledHeight);
+                    int scaledWidth = (int) (renderPass.viewWidth * renderPass.viewportScale.scale());
+                    int scaledHeight = (int) (renderPass.viewHeight * renderPass.viewportScale.scale());
+                    int viewportX = (int) (renderPass.viewWidth * renderPass.viewportScale.viewportX());
+                    int viewportY = (int) (renderPass.viewHeight * renderPass.viewportScale.viewportY());
+                    GLSMRasterizer.glViewport(viewportX, viewportY, scaledWidth, scaledHeight);
 
                     IrisGlDebug.markStage("composite:draw");
-                    if (renderPass.preRasterCompute != null) {
-                        renderPass.preRasterTargetSizeLoc = PreRasterComputeDispatcher.dispatch(
-                            renderPass.preRasterCompute, renderPass.preRasterMode, renderPass.preRasterTargetSizeLoc,
-                            renderPass.viewWidth, renderPass.viewHeight, customUniforms);
-                    }
+                    if (renderPass.replay != null) renderPass.replay.beforeDraw(customUniforms);
                     renderPass.framebuffer.bind();
                     IrisGlDebug.check("composite:bind-fbo");
                     try (var blend = renderPass.blend) {
@@ -374,6 +370,10 @@ public class CompositeRenderer {
                         IrisGlDebug.check("composite:render-quad");
                         IrisGlDebug.logCurrentFramebufferSamples("composite:" + renderPass.sourceName, renderPass.drawBuffers.length);
                     }
+                    if (renderPass.replay != null) {
+                        renderPass.replay.afterDraw(customUniforms, viewportX, viewportY, scaledWidth, scaledHeight,
+                            renderPass.viewWidth, renderPass.viewHeight);
+                    }
                 }
             }
         });
@@ -386,10 +386,7 @@ public class CompositeRenderer {
 		BlendModeOverride.restore();
 		GLSMPrograms.glUseProgram(0);
 
-		// NB: Unbinding all of these textures is necessary for proper shaderpack reloading.
 		for (int i = 0; i < SamplerLimits.get().getMaxTextureUnits(); i++) {
-			// Unbind all textures that we may have used.
-			// NB: This is necessary for shader pack reloading to work propely
 			GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + i);
 			GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
 		}
@@ -418,13 +415,13 @@ public class CompositeRenderer {
 		RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
 	}
 
-    private ComputeProgram buildPreRasterCompute(String name, String computeSource, IntSet flipped, IntSet flippedAtLeastOnceSnapshot, Supplier<ShadowRenderTargets> shadowTargetsSupplier) {
+    private ComputeProgram buildReplayProgram(String name, String computeSource, IntSet flipped, IntSet flippedAtLeastOnceSnapshot, Supplier<ShadowRenderTargets> shadowTargetsSupplier) {
 		PatchedShaderPrinter.debugPatchedShaders(name + "_pre_compute", null, null, null, computeSource);
 		final ProgramBuilder builder;
 		try {
 			builder = ProgramBuilder.beginCompute(name + "_pre", computeSource, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
 		} catch (RuntimeException e) {
-			throw new RuntimeException("Pre-raster compute compilation failed for " + name, e);
+			throw new RuntimeException("Storage replay compilation failed for " + name, e);
 		}
         return ownedPrograms.build(builder, b -> {
             bindResources(b, flipped, flippedAtLeastOnceSnapshot, shadowTargetsSupplier);
@@ -465,9 +462,7 @@ public class CompositeRenderer {
         String sourceName;
         Program program;
         ComputeProgram[] computes;
-        @Nullable ComputeProgram preRasterCompute;
-        @Nullable RwImageStoreExtractor.RwExtractMode preRasterMode;
-        int preRasterTargetSizeLoc = PreRasterComputeDispatcher.LOC_UNRESOLVED;
+        @Nullable FullscreenReplay replay;
         GlFramebuffer framebuffer;
         IntSet stageReadsFromAlt;
         IntSet mipmappedBuffers;
