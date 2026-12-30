@@ -256,7 +256,7 @@ public class ShaderTransformer {
 
         final String profileString = "#version " + versionString + " core\n";
 
-        String input = GlslTransformUtils.replaceTexture(compute);
+        String input = GlslTransformUtils.replaceTexture(GlslTransformUtils.protectUserNames(compute));
         input = GlslTransformUtils.renameReservedWords(input, versionInt);
 
         final var parsedShader = GlslTransformUtils.parseShader(input);
@@ -284,7 +284,7 @@ public class ShaderTransformer {
 
         final var extensions = versionPattern.matcher(GlslTransformUtils.getFormattedShader(parsedShader.pre(), "")).replaceFirst("").trim();
 
-        final String finalHeader = profileString + (extensions.isEmpty() ? "" : "\n" + extensions);
+        final String finalHeader = profileString + (extensions.isEmpty() ? "" : "\n" + GlslTransformUtils.restorePreprocessorNames(extensions));
         final StringBuilder formattedShaderBuilder = new StringBuilder();
 
         transformer.mutateTree(tree -> {
@@ -292,7 +292,7 @@ public class ShaderTransformer {
             formattedShaderBuilder.append(GlslTransformUtils.getFormattedShader(tree, finalHeader));
         });
 
-        String formattedShader = hoistTransformedVersion(formattedShaderBuilder.toString(), parameters.type);
+        String formattedShader = hoistTransformedVersion(GlslTransformUtils.restoreUserNames(formattedShaderBuilder.toString()), parameters.type);
 
         result.put(PatchShaderType.COMPUTE, formattedShader);
 
@@ -363,8 +363,7 @@ public class ShaderTransformer {
             final String profileString = "#version " + versionString + " core\n"
                 + (tessellation && useTessellationExtension() ? "#extension GL_ARB_tessellation_shader : require\n" : "");
 
-            // Reserved identifiers must be replaced before parsing.
-            input = GlslTransformUtils.replaceTexture(input);
+            input = GlslTransformUtils.replaceTexture(GlslTransformUtils.protectUserNames(input));
             input = GlslTransformUtils.renameReservedWords(input, versionInt);
             input = CompatShaderTransformer.fixupQualifiers(input, parameters.type == ShaderType.FRAGMENT);
             if (patchType == Patch.COMPOSITE && parameters.type == ShaderType.FRAGMENT) {
@@ -390,7 +389,7 @@ public class ShaderTransformer {
 
             // The insertion point may have been removed when pruning unused functions.
             types.put(type, patchType == Patch.DH_TERRAIN || hasIntermediateStages ? new Transformer(parsedShader.full()) : transformer);
-            prepatched.put(type, profileString + (extensions.isEmpty() ? "" : "\n" + extensions));
+            prepatched.put(type, profileString + (extensions.isEmpty() ? "" : "\n" + GlslTransformUtils.restorePreprocessorNames(extensions)));
         }
         // Cross-stage failures belong to the program as a whole.
         parameters.type = null;
@@ -432,7 +431,7 @@ public class ShaderTransformer {
                 formattedShaderBuilder.append(GlslTransformUtils.getFormattedShader(tree, finalHeader));
             });
 
-            String formattedShader = hoistTransformedVersion(formattedShaderBuilder.toString(), shaderType.glShaderType);
+            String formattedShader = hoistTransformedVersion(GlslTransformUtils.restoreUserNames(formattedShaderBuilder.toString()), shaderType.glShaderType);
 
             result.put(shaderType, formattedShader);
         }

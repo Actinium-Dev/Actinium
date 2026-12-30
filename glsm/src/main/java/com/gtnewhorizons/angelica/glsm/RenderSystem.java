@@ -392,7 +392,9 @@ public class RenderSystem {
 
     public static String getActiveUniform(int program, int index, int maxLength, IntBuffer sizeType) {
         GLStateManager.rejectExitCapture();
-        return RENDER_BACKEND.getActiveUniform(program, index, maxLength, sizeType);
+        String name = RENDER_BACKEND.getActiveUniform(program, index, maxLength, sizeType);
+        return GlslTransformUtils.usesLinkPrefix(name)
+            ? GlslTransformUtils.declaredUniform(name, CompatUniformManager.uniformAliases(program)) : name;
     }
 
     public static void readPixels(int x, int y, int width, int height, int format, int type, FloatBuffer pixels) {

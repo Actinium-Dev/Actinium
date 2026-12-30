@@ -5,7 +5,10 @@ import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
+import it.unimi.dsi.fastutil.ints.IntSets;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
+import net.coderbot.iris.gl.program.Program;
+import net.coderbot.iris.gl.program.ProgramBuilder;
 import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.shader.GlShader;
 import net.coderbot.iris.gl.shader.ProgramCreator;
@@ -44,7 +47,9 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
+import static net.coderbot.iris.gl.uniform.UniformUpdateFrequency.PER_FRAME;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.withSettings;
@@ -101,6 +106,52 @@ class LegacyTextureTransformGLTest extends GLStateManagerIntegrationFixture.With
             assertTrue(GL20.glGetUniformLocation(program, "auxiliary") >= 0);
         } finally {
             GLSMPrograms.glDeleteProgram(program);
+        }
+    }
+
+    @Test
+    void packUniformsSurviveReservedWordRenamesAndTransformCacheHits() {
+        String fragment = """
+            #version 330 compatibility
+            #define SAMPLE_Y sample[1]
+            uniform float sample[2];
+            uniform int actinium_renamed_sample;
+            uniform int actinium_renamed_sample_1;
+            uniform float actinium_renamed_sampler[2];
+            uniform sampler2D actinium_renamed_texture;
+            void main() {
+                vec2 uv = vec2(sample[0], SAMPLE_Y);
+                gl_FragColor = texture2D(actinium_renamed_texture, uv)
+                    * vec4(actinium_renamed_sample, actinium_renamed_sample_1, actinium_renamed_sampler[0], actinium_renamed_sampler[1]);
+            }
+            """;
+        for (int pass = 0; pass < 2; pass++) {
+            var stages = TransformPatcher.patchComposite(VERTEX, null, fragment);
+            try (var builder = ProgramBuilder.begin("reserved", stages.get(PatchShaderType.VERTEX),
+                    null, stages.get(PatchShaderType.FRAGMENT), IntSets.singleton(2))) {
+                int id = builder.getProgramId();
+                builder.uniform1f(PER_FRAME, "sample[1]", () -> 0.75f);
+                builder.uniform1i(PER_FRAME, "actinium_renamed_sample", () -> 8);
+                builder.uniform1i(PER_FRAME, "actinium_renamed_sample_1", () -> 5);
+                builder.uniform1f(PER_FRAME, "actinium_renamed_sampler[1]", () -> 0.25f);
+                builder.addExternalSampler(2, "actinium_renamed_texture");
+                var program = builder.build();
+                try {
+                    program.use();
+                    int location = GLSMPrograms.glGetUniformLocation(id, "sample[1]");
+                    assertNotEquals(-1, location);
+                    assertEquals(0.75f, GL20.glGetUniformf(id, location));
+                    assertEquals(8, GL20.glGetUniformi(id, GL20.glGetUniformLocation(id, "actinium_renamed_sample")));
+                    assertEquals(5, GL20.glGetUniformi(id, GL20.glGetUniformLocation(id, "actinium_renamed_sample_1")));
+                    assertEquals(0.25f, GL20.glGetUniformf(id, GL20.glGetUniformLocation(id, "actinium_renamed_sampler[1]")));
+                    assertEquals(2, GL20.glGetUniformi(id, GL20.glGetUniformLocation(id, "actinium_renamed_texture")));
+                    assertEquals(-1, GLSMPrograms.glGetUniformLocation(id, "sampler[1]"));
+                    assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+                } finally {
+                    Program.unbind();
+                    program.discard();
+                }
+            }
         }
     }
 

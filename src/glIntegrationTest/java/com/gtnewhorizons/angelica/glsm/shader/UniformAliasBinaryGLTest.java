@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class UniformAliasBinaryGLTest extends GLStateManagerIntegrationFixture {
     @ParameterizedTest
-    @ValueSource(strings = {"sample", "actinium_renamed_sample"})
+    @ValueSource(strings = {"sample", "actinium_renamed_sample", "both", "cross", "escaped"})
     void cachedProgramsRecoverOnlyNamesRewrittenByTheCompiler(String identifier, @TempDir Path root) {
         assumeTrue(GL.getCapabilities().OpenGL41 && GL11.glGetInteger(GL41.GL_NUM_PROGRAM_BINARY_FORMATS) > 0);
         installDefaultGlsmConfig();
@@ -34,11 +34,28 @@ class UniformAliasBinaryGLTest extends GLStateManagerIntegrationFixture {
         int vertex = GLSMPrograms.glCreateShader(GL20.GL_VERTEX_SHADER);
         int fragment = GLSMPrograms.glCreateShader(GL20.GL_FRAGMENT_SHADER);
         try {
-            String vertexSource = """
+            boolean crossStage = identifier.equals("cross") || identifier.equals("escaped");
+            String vertexSource = crossStage ? """
+                #version 330 core
+                uniform float sample[2];
+                void main() { gl_Position = vec4(sample[0] + sample[1]); }
+                """ : """
                 #version 330 core
                 void main() { float sample = 1.0; gl_Position = vec4(sample); }
                 """;
-            String fragmentSource = """
+            String explicit = identifier.equals("escaped") ? "actinium_glsl_keyword_sample" : "actinium_renamed_sample";
+            String fragmentSource = crossStage ? """
+                #version 330 core
+                out vec4 color;
+                uniform int %1$s[2];
+                void main() { color = vec4(%1$s[0] + %1$s[1]); }
+                """.formatted(explicit) : identifier.equals("both") ? """
+                #version 330 core
+                out vec4 color;
+                uniform float sample[2];
+                uniform int actinium_renamed_sample[2];
+                void main() { color = vec4(sample[0], sample[1], actinium_renamed_sample[0], actinium_renamed_sample[1]); }
+                """ : """
                 #version 330 core
                 out vec4 color;
                 uniform float %1$s[2];
@@ -83,9 +100,20 @@ class UniformAliasBinaryGLTest extends GLStateManagerIntegrationFixture {
     }
 
     private static void checkAlias(int program, String identifier) {
-        int linked = GL20.glGetUniformLocation(program, "actinium_renamed_sample[1]");
+        String name = switch (identifier) {
+            case "sample" -> "sample";
+            case "escaped" -> "actinium_glsl_keyword_sample";
+            default -> "actinium_renamed_sample";
+        };
+        int linked = GL20.glGetUniformLocation(program, GLSMPrograms.renamedUniform(program, name + "[1]"));
         assertTrue(linked >= 0);
-        assertEquals(linked, RenderSystem.getUniformLocation(program, identifier + "[1]"));
+        assertEquals(linked, RenderSystem.getUniformLocation(program, name + "[1]"));
+        if (!identifier.equals("sample") && !identifier.equals("actinium_renamed_sample")) {
+            int other = RenderSystem.getUniformLocation(program, "sample[1]");
+            assertTrue(other >= 0);
+            assertNotEquals(linked, other);
+            return;
+        }
         assertEquals(identifier.equals("sample") ? linked : -1, GLSMPrograms.glGetUniformLocation(program, "sample[1]"));
     }
 }

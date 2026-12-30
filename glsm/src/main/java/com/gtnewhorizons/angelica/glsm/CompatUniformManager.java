@@ -146,7 +146,7 @@ public class CompatUniformManager {
             for (int i = 0; i < LOC_COUNT; i++) {
                 locs[i] = RENDER_BACKEND.getUniformLocation(program, UNIFORM_NAMES[i]);
             }
-            state = programStates.storeLinkedProgram(program, linkEpoch, locs, GlslTransformUtils.uniformAliases(uniformNames));
+            state = programStates.storeLinkedProgram(program, linkEpoch, locs, uniformNames);
             if (state != null) {
                 GLStateManager.LOGGER.debug("CompatUniformManager: program {} has compat uniforms", program);
             }

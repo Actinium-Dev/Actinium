@@ -27,6 +27,9 @@ import java.util.regex.Pattern;
 
 public class GlslTransformUtils {
     private static final String RENAMED_PREFIX = "actinium_renamed_";
+    private static final String USER_PREFIX = RENAMED_PREFIX + "user_";
+    private static final String LINK_PREFIX = "actinium_glsl_keyword_";
+    private static final String ESCAPED_LINK_PREFIX = LINK_PREFIX + "user_";
     private static final String NULL_INITIALIZER = "GL_EXT_null_initializer";
 
     public static final Map<String, String> TEXTURE_RENAMES = Map.ofEntries(
@@ -75,15 +78,17 @@ public class GlslTransformUtils {
      */
     private static final int RESERVED_FROM_VERSION = 400;
 
-    private record Identifier(String name, int version, Pattern pattern, String replacement) {
+    private record Identifier(String name, int version, Pattern pattern, String replacement, String linkedName) {
         Identifier(String name, int version) {
-            this(name, version, Pattern.compile(name + "(?<=\\b" + name + ")\\b"), RENAMED_PREFIX + name);
+            this(name, version, Pattern.compile(name + "(?<=\\b" + name + ")\\b"), RENAMED_PREFIX + name, LINK_PREFIX + name);
         }
     }
 
     private static final Identifier[] RESERVED_WORDS = {
         new Identifier("sample", 0), new Identifier("new", 0), new Identifier("sampler", RESERVED_FROM_VERSION)
     };
+    private static final int ESCAPED_NAMES = 1 << RESERVED_WORDS.length;
+    private static final int ALL_WORDS = ESCAPED_NAMES - 1;
 
     /**
      * Initialises the ANTLR grammar classes during early startup, so their static tables are built
@@ -130,37 +135,65 @@ public class GlslTransformUtils {
         return source;
     }
 
+    public static boolean hasUserNames(String source) {
+        return source.contains(RENAMED_PREFIX);
+    }
+
+    /** Escape pack identifiers before the parser introduces its own temporary names. */
+    public static String protectUserNames(String source) {
+        return source.replace(RENAMED_PREFIX, USER_PREFIX);
+    }
+
+    public static String restoreUserNames(String source) {
+        return source.replace(USER_PREFIX, RENAMED_PREFIX);
+    }
+
+    /** Independently compiled stages must agree on each name even when only one uses the prefix. */
+    static String prepareForUpload(String source) {
+        return renamedUniform(source, ALL_WORDS);
+    }
+
+    static boolean usesLinkPrefix(String name) {
+        return name.contains(LINK_PREFIX);
+    }
+
     /** A cached binary has no attached stages. Its key still sees the same original sources. */
     public static int uniformNames(String source) {
         return uploadedUniformNames(source, null);
     }
 
     static int uploadedUniformNames(String source, String uploaded) {
-        if (uploaded != null && !uploaded.contains(RENAMED_PREFIX)) return 0;
-        int names = 0;
-        boolean explicit = source.contains(RENAMED_PREFIX);
+        if (uploaded != null && !usesLinkPrefix(uploaded)) return 0;
+        int names = usesLinkPrefix(source) && (uploaded == null || uploaded.contains(ESCAPED_LINK_PREFIX)) ? ESCAPED_NAMES : 0;
         for (int index = 0; index < RESERVED_WORDS.length; index++) {
             Identifier word = RESERVED_WORDS[index];
-            if (uploaded != null && !containsWholeWord(uploaded, word.replacement)) continue;
-            // Explicit declarations in any stage take precedence over another stage's local variables.
-            if (explicit && containsWholeWord(source, word.replacement)) names |= 1 << (index + RESERVED_WORDS.length);
-            else if (containsWholeWord(source, word.name)) names |= 1 << index;
+            if (containsWholeWord(source, word.name) && (uploaded == null || containsWholeWord(uploaded, word.linkedName))) {
+                names |= 1 << index;
+            }
         }
         return names;
     }
 
-    static int uniformAliases(int names) {
-        int explicit = names >>> RESERVED_WORDS.length;
-        return names & ~explicit & ((1 << RESERVED_WORDS.length) - 1);
-    }
-
     static String renamedUniform(String name, int aliases) {
+        if (aliases == 0) return name;
+        name = name.replace(LINK_PREFIX, ESCAPED_LINK_PREFIX);
         for (int index = 0; index < RESERVED_WORDS.length; index++) {
             if ((aliases & (1 << index)) == 0) continue;
             Identifier word = RESERVED_WORDS[index];
-            if (containsWholeWord(name, word.name)) name = word.pattern.matcher(name).replaceAll(word.replacement);
+            if (containsWholeWord(name, word.name)) name = word.pattern.matcher(name).replaceAll(word.linkedName);
         }
         return name;
+    }
+
+    /** Restore the names that pack code passes back to location queries. */
+    static String declaredUniform(String name, int aliases) {
+        if (aliases == 0) return name;
+        for (int index = 0; index < RESERVED_WORDS.length; index++) {
+            if ((aliases & (1 << index)) == 0) continue;
+            Identifier word = RESERVED_WORDS[index];
+            name = name.replace(word.linkedName, word.name);
+        }
+        return name.replace(ESCAPED_LINK_PREFIX, LINK_PREFIX);
     }
 
     public static String renameReservedWords(String source, int targetVersion) {
@@ -198,9 +231,18 @@ public class GlslTransformUtils {
      * but a keyword from 400 on.
      */
     public static String restoreReservedWords(String source, int targetVersion) {
+        return restoreReservedWords(source, targetVersion >= RESERVED_FROM_VERSION);
+    }
+
+    /** Iris restores the body before upload. Macro references must match it across GLSL versions. */
+    public static String restorePreprocessorNames(String source) {
+        return restoreReservedWords(source, false);
+    }
+
+    private static String restoreReservedWords(String source, boolean keepKeywords) {
         source = source.replace(RENAMED_PREFIX + "texture", "texture");
         source = source.replace(RENAMED_PREFIX + "new", "new");
-        if (targetVersion < RESERVED_FROM_VERSION) {
+        if (!keepKeywords) {
             // "sampler" first: the "sample" rename is a prefix of it.
             source = source.replace(RENAMED_PREFIX + "sampler", "sampler");
             source = source.replace(RENAMED_PREFIX + "sample", "sample");

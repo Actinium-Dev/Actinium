@@ -550,7 +550,9 @@ public final class ProgramBinaryCache {
 
         public Key stage(int shaderType, String source) {
             diskKey.str("stage").i(shaderType).str(source);
-            uniformNames |= GlslTransformUtils.uniformNames(source);
+            int names = GlslTransformUtils.uniformNames(source);
+            if (names != 0 || GlslTransformUtils.hasUserNames(source)) diskKey.str("preserve-user-names");
+            uniformNames |= names;
             return this;
         }
 

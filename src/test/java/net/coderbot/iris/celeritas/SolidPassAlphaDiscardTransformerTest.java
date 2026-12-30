@@ -233,6 +233,25 @@ class SolidPassAlphaDiscardTransformerTest {
     }
 
     @Test
+    void strippingTerrainDiscardsKeepsExplicitNamesAndTheirSuffixes() {
+        String shader = """
+            #version 330 core
+            uniform float actinium_renamed_sample;
+            uniform float actinium_renamed_samplerGain;
+            out vec4 fragColor;
+            void main() {
+                vec4 albedo = vec4(actinium_renamed_sample * actinium_renamed_samplerGain);
+                if (albedo.a < 0.1) { discard; return; }
+                fragColor = albedo;
+            }
+            """;
+        var tree = parse(transformSharedProgram(IrisTerrainPass.GBUFFER_SOLID, shader));
+        assertEquals(List.of("actinium_renamed_sample", "actinium_renamed_samplerGain", "fragColor", "albedo"),
+            declaredVariableNames(tree));
+        assertEquals(0, discards(tree).size());
+    }
+
+    @Test
     void failsFastOnUnparseableFragment() {
         String shader = """
             #version 330 core

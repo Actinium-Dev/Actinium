@@ -168,9 +168,9 @@ public final class GLSMPrograms {
         String original = source.toString();
         String src = original;
         if (!RenderSystem.isGLES() || !SpirvShaderTranslator.isGlslEs(src)) {
-            src = GlslTransformUtils.renameReservedWords(src, RENDER_BACKEND.getMinGLSLVersion());
+            src = GlslTransformUtils.prepareForUpload(src);
             if (ShaderManager.getInstance().isEnabled()) {
-                src = CompatShaderTransformer.transform(src, isFragmentShader(shader));
+                src = CompatShaderTransformer.transformPrepared(src, isFragmentShader(shader));
             }
         }
         RENDER_BACKEND.shaderSource(shader, src);
@@ -373,28 +373,25 @@ public final class GLSMPrograms {
     // Iris handles the texture/gtexture pair itself, including packs that declare both samplers.
     static int uniformLocation(int program, CharSequence name) {
         rejectExitCapture();
-        int loc = RENDER_BACKEND.getUniformLocation(program, name);
-        return loc == -1 ? renamedUniformLocation(program, name.toString()) : loc;
+        return RENDER_BACKEND.getUniformLocation(program, renamedUniform(program, name.toString()));
     }
 
     public static String renamedUniform(int program, String name) {
-        if (!name.startsWith("sample") && !name.startsWith("new") && name.indexOf('.') < 0) return name;
+        if (!name.startsWith("sample") && !name.startsWith("new") && name.indexOf('.') < 0
+            && !GlslTransformUtils.usesLinkPrefix(name)) return name;
         return GlslTransformUtils.renamedUniform(name, CompatUniformManager.uniformAliases(program));
-    }
-
-    private static int renamedUniformLocation(int program, String name) {
-        String renamed = renamedUniform(program, name);
-        return renamed.equals(name) ? -1 : RENDER_BACKEND.getUniformLocation(program, renamed);
     }
 
     public static int glGetUniformLocation(int program, ByteBuffer name) {
         rejectExitCapture();
+        if (CompatUniformManager.uniformAliases(program) != 0) {
+            return glGetUniformLocation(program, MemoryUtilities.memUTF8(name, MemoryUtilities.memLengthNT1(name)));
+        }
         int loc = RENDER_BACKEND.getUniformLocation(program, name);
         if (loc == -1 && isTextureBuffer(name)) {
             loc = RENDER_BACKEND.getUniformLocation(program, TEXTURE_RENAMED);
         }
-        if (loc != -1) return loc;
-        return renamedUniformLocation(program, MemoryUtilities.memUTF8(name, MemoryUtilities.memLengthNT1(name)));
+        return loc;
     }
 
     public static int glGetAttribLocation(int program, CharSequence name) {
@@ -470,20 +467,49 @@ public final class GLSMPrograms {
 
     public static void glGetActiveUniform(int program, int index, IntBuffer length, IntBuffer size, IntBuffer type, ByteBuffer name) {
         rejectExitCapture();
-        RENDER_BACKEND.getActiveUniform(program, index, length, size, type, name);
+        if (CompatUniformManager.uniformAliases(program) == 0) {
+            RENDER_BACKEND.getActiveUniform(program, index, length, size, type, name);
+        } else {
+            writeDeclaredUniform(program, index, length, size, type, name);
+        }
     }
 
     public static void glGetActiveUniform(int program, int index, int[] length, int[] size, int[] type, ByteBuffer name) {
-        RENDER_BACKEND.getActiveUniform(program, index, length, size, type, name);
+        rejectExitCapture();
+        if (CompatUniformManager.uniformAliases(program) == 0) {
+            RENDER_BACKEND.getActiveUniform(program, index, length, size, type, name);
+        } else {
+            writeDeclaredUniform(program, index, length == null ? null : IntBuffer.wrap(length),
+                size == null ? null : IntBuffer.wrap(size), type == null ? null : IntBuffer.wrap(type), name);
+        }
+    }
+
+    private static void writeDeclaredUniform(int program, int index, IntBuffer length, IntBuffer size, IntBuffer type, ByteBuffer name) {
+        try (var stack = MemoryStack.stackPush()) {
+            var sizeType = stack.mallocInt(2);
+            String declared = declaredUniform(program, index, name.remaining(), sizeType);
+            if (length != null) length.put(length.position(), declared.length());
+            if (size != null) size.put(size.position(), sizeType.get(0));
+            if (type != null) type.put(type.position(), sizeType.get(1));
+            if (name.hasRemaining()) name.duplicate().put(declared.getBytes(StandardCharsets.US_ASCII)).put((byte) 0);
+        }
+    }
+
+    // Truncating the driver's longer name first can cut off the entire identifier.
+    private static String declaredUniform(int program, int index, int maxLength, IntBuffer sizeType) {
+        int capacity = RENDER_BACKEND.getProgrami(program, GL20.GL_ACTIVE_UNIFORM_MAX_LENGTH);
+        String name = RenderSystem.getActiveUniform(program, index, capacity, sizeType);
+        return name.substring(0, Math.min(name.length(), Math.max(0, maxLength - 1)));
     }
 
     public static String glGetActiveUniform(int program, int index, int maxLength) {
-        // Legacy convenience form returning the active uniform name. Third-party mods
-        // (e.g. HammerLib) call GL20.glGetActiveUniform(program, index, maxLength) ->
-        // String, which the GL redirector rewrites to this class, so the same signature
-        // must exist here or the call fails with NoSuchMethodError during mod init.
-        IntBuffer sizeType = BufferUtils.createIntBuffer(2);
-        return RENDER_BACKEND.getActiveUniform(program, index, maxLength, sizeType);
+        // HammerLib calls the LWJGL 2 overload without a size/type buffer.
+        try (var stack = MemoryStack.stackPush()) {
+            var sizeType = stack.mallocInt(2);
+            return CompatUniformManager.uniformAliases(program) == 0
+                ? RenderSystem.getActiveUniform(program, index, maxLength, sizeType)
+                : declaredUniform(program, index, maxLength, sizeType);
+        }
     }
 
     public static void nglShaderSource(int shader, int count, long strings, long lengths) {

@@ -1,7 +1,6 @@
 package net.coderbot.iris.gl.program;
 
 import com.google.common.collect.ImmutableList;
-import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -195,10 +194,6 @@ public class ProgramUniforms {
 			String key = typeKey(name);
 			int glType = linkedTypes.getInt(key);
 			if (glType == GL11.GL_NONE) {
-				key = typeKey(GLSMPrograms.renamedUniform(linked.program(), name));
-				glType = linkedTypes.getInt(key);
-			}
-			if (glType == GL11.GL_NONE) {
 				Iris.logger.error("[{}] Missing active uniform type for {} at location {}. Disabling that uniform.", this.name, name, id);
 				return OptionalInt.empty();
 			}
@@ -216,7 +211,6 @@ public class ProgramUniforms {
 			return name.endsWith("]") && !linkedTypes.containsKey(name) ? arrayBase(name) : name;
 		}
 
-		// OpenGL reports the first element with [0], while SDL reports the base name.
 		private static String arrayBase(String name) {
 			return name.endsWith("]") ? name.substring(0, name.lastIndexOf('[')) : name;
 		}

@@ -15,10 +15,10 @@ class CompatProgramUniformStatesTest {
     @Test
     void renamedUniformsFollowLinkLifetimeEvenWithoutCompatLocations() {
         var states = new CompatProgramUniformStates();
-        int mask = GlslTransformUtils.uniformAliases(GlslTransformUtils.uniformNames("uniform float sample;"));
+        int mask = GlslTransformUtils.uniformNames("uniform float sample;");
         long first = states.invalidate(11);
         states.storeLinkedProgram(11, first, new int[]{-1}, mask);
-        assertEquals("actinium_renamed_sample", GlslTransformUtils.renamedUniform("sample", states.uniformAliases(11)));
+        assertEquals(GlslTransformUtils.prepareForUpload("sample"), GlslTransformUtils.renamedUniform("sample", states.uniformAliases(11)));
         long replacement = states.invalidate(11);
         states.storeLinkedProgram(11, replacement, new int[]{-1}, 0);
         states.storeLinkedProgram(11, first, new int[]{1}, mask);

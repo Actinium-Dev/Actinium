@@ -39,7 +39,7 @@ final class SolidPassAlphaDiscardTransformer {
         final int version = readVersion(pass, fragmentSource);
         // Legacy shaders can use newer keywords such as "sample" as identifiers.
         final ShaderParser.ParsedShader parsed = parse(pass,
-            GlslTransformUtils.renameReservedWords(fragmentSource, version));
+            GlslTransformUtils.renameReservedWords(GlslTransformUtils.protectUserNames(fragmentSource), version));
         final ObjectArrayList<GLSLParser.Selection_statementContext> guards = collectGuards(parsed.full(), opaqueFallback);
         if (guards.isEmpty()) {
             return fragmentSource;
@@ -53,12 +53,12 @@ final class SolidPassAlphaDiscardTransformer {
         Iris.logger.debug("[TerrainAlpha] pass={} opaqueFallback={} removed={}", pass, opaqueFallback, guards.size());
 
         GlslTransformUtils.restoreReservedWordsInTree(parsed.full());
-        final String header = GlslTransformUtils.restoreReservedWords(
-            GlslTransformUtils.getFormattedShader(parsed.pre(), "").trim(), version);
+        final String header = GlslTransformUtils.restorePreprocessorNames(
+            GlslTransformUtils.getFormattedShader(parsed.pre(), "").trim());
         if (!header.contains("#version")) {
             throw new IllegalStateException("Stripped fragment source has no #version directive: " + pass);
         }
-        return GlslTransformUtils.getFormattedShader(parsed.full(), header);
+        return GlslTransformUtils.restoreUserNames(GlslTransformUtils.getFormattedShader(parsed.full(), header));
     }
 
     private static int readVersion(IrisTerrainPass pass, String fragmentSource) {
