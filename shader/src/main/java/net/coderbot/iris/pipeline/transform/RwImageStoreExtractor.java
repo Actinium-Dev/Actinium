@@ -183,7 +183,7 @@ public final class RwImageStoreExtractor {
         }
 
         final Transformer tc = computeTransformer(root, images, readImages);
-        applyComputeMutations(tc, inputNames, mode);
+        applyComputeMutations(tc, inputNames, mode, images, declared);
         if (injectTransform) {
             ShaderTransformer.addIfNotExists(tc, "iris_ModelViewMatrix", "uniform mat4 iris_ModelViewMatrix;");
             ShaderTransformer.addIfNotExists(tc, "iris_ProjectionMatrix", "uniform mat4 iris_ProjectionMatrix;");
@@ -519,10 +519,11 @@ public final class RwImageStoreExtractor {
         return new Transformer(root);
     }
 
-    private static void applyComputeMutations(Transformer tc, Set<String> chunkAttrsUsed, RwExtractMode mode) {
+    private static void applyComputeMutations(Transformer tc, Set<String> chunkAttrsUsed, RwExtractMode mode,
+                                              ImageArguments images, Map<String, ImageDecl> declared) {
         String initializers = takeNonConstGlobalInitializers(tc, Set.of());
         if (!initializers.isEmpty()) tc.prependMain("{\n" + initializers + "}\n");
-        prepareComputeBody(tc, mode);
+        prepareComputeBody(tc, mode, images, declared);
         if (mode == RwExtractMode.CHUNK || mode == RwExtractMode.VERTEX_REPLAY) {
             if (mode == RwExtractMode.VERTEX_REPLAY) {
                 for (String name : chunkAttrsUsed) tc.removeVariable(name);
@@ -768,7 +769,8 @@ public final class RwImageStoreExtractor {
         for (int i = 0; i < node.getChildCount(); i++) blankAllTerminals(node.getChild(i));
     }
 
-    private static void prepareComputeBody(Transformer t, RwExtractMode mode) {
+    private static void prepareComputeBody(Transformer t, RwExtractMode mode, ImageArguments images, Map<String, ImageDecl> declared) {
+        if (mode == RwExtractMode.COMPOSITE_FSH) FragmentDiscard.lower(t, images, declared);
         t.mutateTree(tree -> {
             for (var function : GlslAstHelpers.collectAll(tree, GLSLParser.Function_definitionContext.class)) {
                 final var id = function.function_prototype().IDENTIFIER();
