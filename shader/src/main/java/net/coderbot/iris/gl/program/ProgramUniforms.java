@@ -4,8 +4,11 @@ import com.google.common.collect.ImmutableList;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.debug.IrisDebugOptions;
 import net.coderbot.iris.gl.state.ValueUpdateNotifier;
@@ -24,6 +27,7 @@ import org.lwjgl.opengl.GL30;
 
 import java.util.Objects;
 import java.util.OptionalInt;
+import java.util.Set;
 
 public class ProgramUniforms {
 	private static ProgramUniforms active;
@@ -126,7 +130,8 @@ public class ProgramUniforms {
         private final Object2ObjectMap<String, Uniform> perTick;
         private final Object2ObjectMap<String, Uniform> perFrame;
         private final Object2ObjectMap<String, Uniform> dynamic;
-        private final Object2ObjectMap<String, UniformType> uniformNames;
+        private final Set<String> checkedNames = new ObjectOpenHashSet<>();
+        private Object2IntMap<String> linkedTypes;
         private final Object2ObjectMap<String, UniformType> externalUniformNames;
 
 		protected Builder(String name, int program) {
@@ -138,7 +143,6 @@ public class ProgramUniforms {
             perTick = new Object2ObjectOpenHashMap<>();
             perFrame = new Object2ObjectOpenHashMap<>();
             dynamic = new Object2ObjectOpenHashMap<>();
-            uniformNames = new Object2ObjectOpenHashMap<>();
             externalUniformNames = new Object2ObjectOpenHashMap<>();
 		}
 
@@ -169,16 +173,36 @@ public class ProgramUniforms {
 				return OptionalInt.empty();
 			}
 
-			if ((!locations.containsKey(id) && !uniformNames.containsKey(name))) {
-				locations.put(id, name);
-				uniformNames.put(name, type);
-			} else {
-				Iris.logger.warn("[" + this.name + "] Duplicate uniform: " + type.toString().toLowerCase() + " " + name);
-
+			if (locations.containsKey(id)) {
+				Iris.logger.warn("[{}] Duplicate uniform: {} {}", this.name, type, name);
 				return OptionalInt.empty();
 			}
 
+			// Custom expressions retain locations and activate their inputs before buildUniforms().
+			if (linkedTypes == null) {
+				var types = new Object2IntOpenHashMap<String>();
+				linked.inspect((active, size, glType) -> types.put(arrayBase(active), glType));
+				linkedTypes = types;
+			}
+			String key = name.endsWith("]") && !linkedTypes.containsKey(name) ? arrayBase(name) : name;
+			int glType = linkedTypes.getInt(key);
+			if (glType == GL11.GL_NONE) {
+				Iris.logger.error("[{}] Missing active uniform type for {} at location {}. Disabling that uniform.", this.name, name, id);
+				return OptionalInt.empty();
+			}
+			checkedNames.add(key);
+			if (!accepts(glType, type)) {
+				Iris.logger.error("[{}] Wrong uniform type for {}: Iris is providing {} but the program expects {}. Disabling that uniform.",
+					this.name, name, type, getTypeName(glType));
+				return OptionalInt.empty();
+			}
+			locations.put(id, name);
 			return OptionalInt.of(id);
+		}
+
+		// OpenGL reports the first element with [0], while SDL reports the base name.
+		private static String arrayBase(String name) {
+			return name.endsWith("]") ? name.substring(0, name.lastIndexOf('[')) : name;
 		}
 
 		public LinkedUniforms getLinkedUniforms() {
@@ -192,62 +216,20 @@ public class ProgramUniforms {
 		}
 
 		private void validate(String name, int size, int type) {
-			if (name.isEmpty()) return;
-
-			final UniformType provided = uniformNames.get(name);
-			final UniformType expected = getExpectedType(type);
-
-			if (IrisDebugOptions.enableHardcodedCustomUniforms()) {
-				if (provided == null && !name.startsWith("gl_")) {
-					final String typeName = getTypeName(type);
-
-					if (isSampler(type) || isImage(type)) {
-						return;
-					}
-
-					final UniformType externalProvided = externalUniformNames.get(name);
-
-					if (externalProvided != null) {
-						if (externalProvided != expected) {
-							final String expectedName;
-
-							if (expected != null) {
-								expectedName = expected.toString();
-							} else {
-								expectedName = "(unsupported type: " + getTypeName(type) + ")";
-							}
-
-							Iris.logger.error("[" + this.name + "] Wrong uniform type for externally-managed uniform " + name + ": " + externalProvided + " is provided but the program expects " + expectedName + ".");
-						}
-
-						return;
-					}
-
-					if (size == 1) {
-						Iris.logger.warn("[" + this.name + "] Unsupported uniform: " + typeName + " " + name);
-					} else {
-						Iris.logger.warn("[" + this.name + "] Unsupported uniform: " + name + " of size " + size + " and type " + typeName);
-					}
-
-					return;
+			if (!IrisDebugOptions.enableHardcodedCustomUniforms() || name.isEmpty() || name.startsWith("gl_")
+					|| isSampler(type) || isImage(type)) return;
+			String key = arrayBase(name);
+			if (checkedNames.contains(key)) return;
+			var external = externalUniformNames.get(key);
+			if (external != null) {
+				if (!accepts(type, external)) {
+					Iris.logger.error("[{}] Wrong uniform type for externally-managed uniform {}: {} is provided but the program expects {}.",
+						this.name, name, external, getTypeName(type));
 				}
-			}
-
-			if (provided != null && provided != expected) {
-				String expectedName;
-
-				if (expected != null) {
-					expectedName = expected.toString();
-				} else {
-					expectedName = "(unsupported type: " + getTypeName(type) + ")";
-				}
-
-				Iris.logger.error("[" + this.name + "] Wrong uniform type for " + name + ": Iris is providing " + provided + " but the program expects " + expectedName + ". Disabling that uniform.");
-
-				once.remove(name);
-				perTick.remove(name);
-				perFrame.remove(name);
-				dynamic.remove(name);
+			} else if (size == 1) {
+				Iris.logger.warn("[{}] Unsupported uniform: {} {}", this.name, getTypeName(type), name);
+			} else {
+				Iris.logger.warn("[{}] Unsupported uniform: {} of size {} and type {}", this.name, name, size, getTypeName(type));
 			}
 		}
 
@@ -266,7 +248,7 @@ public class ProgramUniforms {
 
         @Override
 		public UniformHolder externallyManagedUniform(String name, UniformType type) {
-			externalUniformNames.put(name, type);
+			externalUniformNames.put(arrayBase(name), type);
 
 			return this;
 		}
@@ -277,6 +259,9 @@ public class ProgramUniforms {
             case GL11.GL_FLOAT -> "float";
             case GL11.GL_INT -> "int";
             case GL20.GL_BOOL -> "bool";
+            case GL20.GL_BOOL_VEC2 -> "bvec2";
+            case GL20.GL_BOOL_VEC3 -> "bvec3";
+            case GL20.GL_BOOL_VEC4 -> "bvec4";
             case GL20.GL_FLOAT_MAT4 -> "mat4";
             case GL20.GL_FLOAT_VEC4 -> "vec4";
             case GL20.GL_FLOAT_MAT3 -> "mat3";
@@ -284,6 +269,7 @@ public class ProgramUniforms {
             case GL20.GL_FLOAT_MAT2 -> "mat2";
             case GL20.GL_FLOAT_VEC2 -> "vec2";
             case GL20.GL_INT_VEC2 -> "ivec2";
+            case GL20.GL_INT_VEC3 -> "ivec3";
             case GL20.GL_INT_VEC4 -> "ivec4";
             case GL20.GL_SAMPLER_3D -> "sampler3D";
             case GL20.GL_SAMPLER_2D -> "sampler2D";
@@ -298,28 +284,24 @@ public class ProgramUniforms {
         };
 	}
 
-	private static UniformType getExpectedType(int type) {
+	private static boolean accepts(int type, UniformType provided) {
         return switch (type) {
-            case GL11.GL_FLOAT -> UniformType.FLOAT;
-            case GL11.GL_INT -> UniformType.INT;
-            case GL20.GL_BOOL -> UniformType.INT;
-            case GL20.GL_FLOAT_MAT4 -> UniformType.MAT4;
-            case GL20.GL_FLOAT_VEC4 -> UniformType.VEC4;
-            case GL20.GL_INT_VEC4 -> UniformType.VEC4I;
-            case GL20.GL_FLOAT_VEC3 -> UniformType.VEC3;
-            case GL20.GL_FLOAT_MAT3 -> UniformType.MAT3;
-            case GL20.GL_INT_VEC3 -> UniformType.VEC3I;
-            case GL20.GL_FLOAT_MAT2 -> null;
-            case GL20.GL_FLOAT_VEC2 -> UniformType.VEC2;
-            case GL20.GL_INT_VEC2 -> UniformType.VEC2I;
-            case GL20.GL_SAMPLER_3D -> UniformType.INT;
-            case GL20.GL_SAMPLER_2D -> UniformType.INT;
-            case GL30.GL_UNSIGNED_INT_SAMPLER_2D -> UniformType.INT;
-            case GL30.GL_UNSIGNED_INT_SAMPLER_3D -> UniformType.INT;
-            case GL20.GL_SAMPLER_1D -> UniformType.INT;
-            case GL20.GL_SAMPLER_2D_SHADOW -> UniformType.INT;
-            case GL20.GL_SAMPLER_1D_SHADOW -> UniformType.INT;
-            default -> null;
+            case GL11.GL_FLOAT -> provided == UniformType.FLOAT;
+            case GL11.GL_INT -> provided == UniformType.INT;
+            // glUniform accepts integer and floating-point components for boolean destinations.
+            case GL20.GL_BOOL -> provided == UniformType.INT || provided == UniformType.FLOAT || provided == UniformType.BOOL;
+            case GL20.GL_BOOL_VEC2 -> provided == UniformType.VEC2 || provided == UniformType.VEC2I;
+            case GL20.GL_BOOL_VEC3 -> provided == UniformType.VEC3 || provided == UniformType.VEC3I;
+            case GL20.GL_BOOL_VEC4 -> provided == UniformType.VEC4 || provided == UniformType.VEC4I;
+            case GL20.GL_FLOAT_MAT4 -> provided == UniformType.MAT4;
+            case GL20.GL_FLOAT_MAT3 -> provided == UniformType.MAT3;
+            case GL20.GL_FLOAT_VEC4 -> provided == UniformType.VEC4;
+            case GL20.GL_INT_VEC4 -> provided == UniformType.VEC4I;
+            case GL20.GL_FLOAT_VEC3 -> provided == UniformType.VEC3;
+            case GL20.GL_INT_VEC3 -> provided == UniformType.VEC3I;
+            case GL20.GL_FLOAT_VEC2 -> provided == UniformType.VEC2;
+            case GL20.GL_INT_VEC2 -> provided == UniformType.VEC2I;
+            default -> provided == UniformType.INT && isSampler(type);
         };
 	}
 
