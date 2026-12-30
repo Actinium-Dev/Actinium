@@ -189,7 +189,9 @@ public class CompatShaderTransformer {
     static ShaderDiskCache.Key diskKey(String source, boolean isFragment) {
         // Previously evaluated conditionals may have selected the wrong branch, even without a normal scale.
         final String layer;
-        if (GlslTransformUtils.hasUserNames(source)) {
+        if (GlslTransformUtils.hasSampleQualifier(source)) {
+            layer = "compat7";
+        } else if (GlslTransformUtils.hasUserNames(source)) {
             layer = "compat6";
         } else if (source.contains("define") && CONDITIONAL_DIRECTIVE.matcher(source).find()) {
             layer = "compat5";

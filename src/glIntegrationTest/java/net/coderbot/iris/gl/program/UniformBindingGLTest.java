@@ -273,6 +273,41 @@ class UniformBindingGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void prewarmedInterpolationKeepsLegacySampleMacroReferences(@TempDir Path root) {
+        assumeTrue(GL.getCapabilities().OpenGL41);
+        installDefaultGlsmConfig();
+        GLStateManager.bindDisplayContext(new Object(), context);
+        GLStateManager.markSplashComplete("UniformBindingGLTest");
+        String vertex = """
+            #version 410 core
+            sample out vec4 tint;
+            void main() { gl_Position = vec4(1.0); tint = vec4(0.5); }
+            """;
+        String fragment = """
+            #version 410 compatibility
+            #define CURRENT sample
+            uniform float sample;
+            sample in vec4 tint;
+            void main() { gl_FragColor = tint * CURRENT; }
+            """;
+        ShaderManager.enable();
+        ShaderDiskCache.configure(root, "interpolation");
+        try {
+            assertTrue(CompatShaderTransformer.prewarm(fragment, true));
+            CompatShaderTransformer.clearCache();
+            try (var builder = ProgramBuilder.begin("prewarmed", vertex, null, fragment, IntSets.EMPTY_SET)) {
+                int id = builder.getProgramId();
+                assertTrue(RenderSystem.getUniformLocation(id, "sample") >= 0);
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            }
+        } finally {
+            ShaderManager.disable();
+            CompatShaderTransformer.clearCache();
+            ShaderDiskCache.resetForTesting();
+        }
+    }
+
+    @Test
     void compatCacheKeepsExplicitAndGeneratedSamplerNamesDistinct(@TempDir Path root) {
         assumeTrue(GL.getCapabilities().OpenGL41);
         installDefaultGlsmConfig();

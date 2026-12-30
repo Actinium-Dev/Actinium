@@ -78,14 +78,33 @@ public class GlslTransformUtils {
      */
     private static final int RESERVED_FROM_VERSION = 400;
 
+    // A sample qualifier precedes a layout or a declaration, including inside interface blocks.
+    private static final String TRIVIA = "(?:\\s++|//[^\\r\\n]*+|/\\*(?s:.*?)\\*/)*+";
+    private static final Pattern SAMPLE_DECLARATION = Pattern.compile(TRIVIA
+        + "(?:layout\\b|[a-zA-Z_]\\w*+" + TRIVIA + "(?:\\[[^\\]]*+\\]" + TRIVIA + ")*+[a-zA-Z_])");
+
     private record Identifier(String name, int version, Pattern pattern, String replacement, String linkedName) {
         Identifier(String name, int version) {
             this(name, version, Pattern.compile(name + "(?<=\\b" + name + ")\\b"), RENAMED_PREFIX + name, LINK_PREFIX + name);
         }
+
+        String replace(String source, String target) {
+            if (!containsWholeWord(source, name)) return source;
+            Matcher word = pattern.matcher(source);
+            if (this != SAMPLE) return word.replaceAll(target);
+            StringBuilder result = null;
+            while (word.find()) {
+                if (isSampleQualifier(source, word)) continue;
+                if (result == null) result = new StringBuilder(source.length());
+                word.appendReplacement(result, target);
+            }
+            return result == null ? source : word.appendTail(result).toString();
+        }
     }
 
+    private static final Identifier SAMPLE = new Identifier("sample", 0);
     private static final Identifier[] RESERVED_WORDS = {
-        new Identifier("sample", 0), new Identifier("new", 0), new Identifier("sampler", RESERVED_FROM_VERSION)
+        SAMPLE, new Identifier("new", 0), new Identifier("sampler", RESERVED_FROM_VERSION)
     };
     private static final int ESCAPED_NAMES = 1 << RESERVED_WORDS.length;
     private static final int ALL_WORDS = ESCAPED_NAMES - 1;
@@ -139,6 +158,29 @@ public class GlslTransformUtils {
         return source.contains(RENAMED_PREFIX);
     }
 
+    public static boolean hasSampleQualifier(String source) {
+        return hasSample(source, true);
+    }
+
+    private static boolean hasSample(String source, boolean qualifier) {
+        if (!containsWholeWord(source, SAMPLE.name)) return false;
+        Matcher word = SAMPLE.pattern.matcher(source);
+        while (word.find()) {
+            if (isSampleQualifier(source, word) == qualifier) return true;
+        }
+        return false;
+    }
+
+    private static boolean isSampleQualifier(String source, Matcher word) {
+        if (word.end() == source.length()) return false;
+        Matcher declaration = SAMPLE_DECLARATION.matcher(source).region(word.end(), source.length());
+        if (!declaration.lookingAt()) return false;
+        // A macro ending in a reference to sample cannot borrow a type from the next line.
+        int line = source.lastIndexOf('\n', word.start()) + 1;
+        while (line < word.start() && Character.isWhitespace(source.charAt(line))) line++;
+        return source.charAt(line) != '#' || source.lastIndexOf('\n', declaration.end() - 1) < line;
+    }
+
     /** Escape pack identifiers before the parser introduces its own temporary names. */
     public static String protectUserNames(String source) {
         return source.replace(RENAMED_PREFIX, USER_PREFIX);
@@ -167,9 +209,8 @@ public class GlslTransformUtils {
         int names = usesLinkPrefix(source) && (uploaded == null || uploaded.contains(ESCAPED_LINK_PREFIX)) ? ESCAPED_NAMES : 0;
         for (int index = 0; index < RESERVED_WORDS.length; index++) {
             Identifier word = RESERVED_WORDS[index];
-            if (containsWholeWord(source, word.name) && (uploaded == null || containsWholeWord(uploaded, word.linkedName))) {
-                names |= 1 << index;
-            }
+            if (uploaded != null && !containsWholeWord(uploaded, word.linkedName)) continue;
+            if (word == SAMPLE ? hasSample(source, false) : containsWholeWord(source, word.name)) names |= 1 << index;
         }
         return names;
     }
@@ -180,7 +221,7 @@ public class GlslTransformUtils {
         for (int index = 0; index < RESERVED_WORDS.length; index++) {
             if ((aliases & (1 << index)) == 0) continue;
             Identifier word = RESERVED_WORDS[index];
-            if (containsWholeWord(name, word.name)) name = word.pattern.matcher(name).replaceAll(word.linkedName);
+            name = word.replace(name, word.linkedName);
         }
         return name;
     }
@@ -198,9 +239,7 @@ public class GlslTransformUtils {
 
     public static String renameReservedWords(String source, int targetVersion) {
         for (Identifier word : RESERVED_WORDS) {
-            if (targetVersion >= word.version && containsWholeWord(source, word.name)) {
-                source = word.pattern.matcher(source).replaceAll(word.replacement);
-            }
+            if (targetVersion >= word.version) source = word.replace(source, word.replacement);
         }
         return source;
     }

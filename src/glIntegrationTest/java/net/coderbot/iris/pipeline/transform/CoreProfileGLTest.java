@@ -69,6 +69,40 @@ class CoreProfileGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {
+        "sample %s vec4 tint;",
+        "layout(location=1) sample %s vec4 tint;",
+        "sample layout(location=1) %s vec4 tint;",
+        "%s sample highp vec4 tint;",
+        "sample /* per sample */ noperspective %s vec4 tint;",
+        "sample // interpolation\n %s vec4 tint;",
+        "%s Colors { smooth sample vec4 tint; };"
+    })
+    void sampleInterpolationAndLegacyUniformCanShareAStage(String declaration) {
+        assumeTrue(GL.getCapabilities().OpenGL43);
+        var stages = TransformPatcher.patchComposite("""
+            #version 430 core
+            %s
+            void main() {
+                %s
+                tint = vec4(0.25, 0.0, 0.75, 1.0);
+            }
+            """.formatted(declaration.formatted("out"), TRIANGLE), null, """
+            #version 430 core
+            %s
+            uniform float sample;
+            layout(location=0) out vec4 outColor0;
+            void main() { outColor0 = tint + vec4(0.0, sample, 0.0, 0.0); }
+            """.formatted(declaration.formatted("in")));
+        withProgram(stages, program -> {
+            int location = GLSMPrograms.glGetUniformLocation(program, "sample");
+            assertTrue(location >= 0);
+            GL20.glUniform1f(location, 0.5f);
+            draw(64, 128, 191);
+        });
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"150", "330", "330 core"})
     void bindsEntityColorLightAndMatricesWithoutCapturingLocalNames(String version) {
         String vertex = """
