@@ -80,10 +80,17 @@ class FragmentGradientsGLTest extends GLStateManagerIntegrationFixture {
             layout(binding=0, r32f) writeonly uniform image2D sink;
             layout(location=0) out vec4 color;
             vec4 shade(vec2 coord) { return texture(sampleTex, coord, 0.5) + dFdx(coord.x); }
-            void main() {
-                vec4 lit = shade(uv);
-                color = lit;
+            void sharpen(inout vec4 rgb, vec2 p) { rgb -= texture(sampleTex, p) * 0.1; }
+            void storePixel() {
                 imageStore(sink, ivec2(gl_FragCoord.xy) - 1, %s);
+            }
+            void main() {
+                vec2 p = uv;
+                if (gl_FragCoord.x > 2.0) p *= 0.5;
+                vec4 lit = shade(p);
+                sharpen(lit, p);
+                storePixel();
+                color = lit;
             }
             """.formatted(sample), true);
     }

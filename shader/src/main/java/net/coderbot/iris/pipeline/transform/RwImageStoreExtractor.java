@@ -221,7 +221,7 @@ public final class RwImageStoreExtractor {
         }
 
         boolean samples = fs != null && FragmentGradients.usesImplicitLod(fs);
-        if (samples && fragment == null) fs = RasterOnlyOutputs.remove(fs);
+        if (samples && fragment == null) fs = RasterOnlyOutputs.remove(fs, storage, images);
         final var gradients = samples ? new FragmentGradients(fs) : null;
         final var quad = vs == null ? null : CompositeVaryings.link(fs, vs, images, capture);
         String rasterVertex = capture ? quad.captureOnce(fragment) : null;
@@ -536,7 +536,7 @@ public final class RwImageStoreExtractor {
         }
     }
 
-    static boolean mayChangeState(ParseTree node, Set<String> functions) {
+    private static boolean mayChangeState(ParseTree node, Set<String> functions) {
         if (node instanceof GLSLParser.Assignment_operatorContext) return true;
         if (node instanceof TerminalNode leaf) {
             int token = leaf.getSymbol().getType();
