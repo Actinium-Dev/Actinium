@@ -16,6 +16,7 @@ import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import dhj.embeddedt.embeddium.impl.gl.shader.GlProgram;
 import dhj.embeddedt.embeddium.impl.render.chunk.ChunkRenderMatrices;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderPassConfiguration;
+import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
@@ -671,9 +672,10 @@ class PipelineConstructionGLTest extends GLStateManagerIntegrationFixture.WithDi
             #version 430 core
             layout(std430, binding=0) buffer Results { int value; };
             uniform float terrainGain;
+            in float mc_chunkFade;
             in vec3 vaPosition;
             void main() {
-                value = gl_VertexID + int(terrainGain);
+                value = gl_VertexID + int(terrainGain) + int(8.0 * mc_chunkFade);
                 gl_Position = vec4(vaPosition, 1.0);
             }
             """);
@@ -710,12 +712,15 @@ class PipelineConstructionGLTest extends GLStateManagerIntegrationFixture.WithDi
                     GLSMBuffers.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, RwImageStoreExtractor.VG_VBUF_SSBO_BINDING, vertices);
                     GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, BufferUtils.createByteBuffer(8 * format.getStride()), GL15.GL_STATIC_DRAW);
                     int id = replay.bind(new ChunkRenderMatrices(new Matrix4f(), new Matrix4f()), format);
+                    long[] loadTimes = new long[RenderRegion.REGION_SIZE];
+                    loadTimes[0] = 100;
+                    replay.chunkFade().set(150, loadTimes, 100, 200);
                     GL20.glUniform1i(GL20.glGetUniformLocation(id, "_vg_rangeCount"), 1);
                     GL20.glUniform1i(GL20.glGetUniformLocation(id, "_vg_vertexTotal"), 1);
                     GL43.glDispatchCompute(1, 1, 1);
                     int result = readCounter(GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING, 0));
-                    System.out.printf("[IrisTerrainReplay] shadow=%s firstVertex=7 gain=5 result=%d%n", shadow, result);
-                    assertEquals(12, result);
+                    System.out.printf("[IrisTerrainReplay] shadow=%s firstVertex=7 gain=5 fade=0.25 result=%d%n", shadow, result);
+                    assertEquals(14, result);
                 } finally {
                     ComputeProgram.unbind();
                     GLSMBuffers.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, binding, 0);

@@ -433,10 +433,10 @@ public class VintageRenderSectionManager extends RenderSectionManager {
         @Override
         protected @Nullable ChunkAnimationProvider prepareTerrainPass(ChunkRenderMatrices matrices, ChunkRenderListIterable lists,
                                                                      TerrainRenderPass pass, CameraTransform occlusionCamera,
-                                                                     CameraTransform camera) {
-            var animations = super.prepareTerrainPass(matrices, lists, pass, occlusionCamera, camera);
+                                                                     CameraTransform camera, long timestamp) {
+            var animations = super.prepareTerrainPass(matrices, lists, pass, occlusionCamera, camera, timestamp);
             return shadowVoxelizer.voxelize(matrices, lists, pass, pass.vertexType().getVertexFormat(),
-                occlusionCamera, camera, useBlockFaceCulling(), animations);
+                occlusionCamera, camera, useBlockFaceCulling(), timestamp, animations);
         }
 
         @Override

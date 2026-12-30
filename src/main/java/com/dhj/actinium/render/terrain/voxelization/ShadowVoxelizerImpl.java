@@ -33,6 +33,7 @@ import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
 
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 /** Replays the same section face ranges the terrain renderer uses, before rasterization starts. */
 final class ShadowVoxelizerImpl implements ShadowVoxelizer {
@@ -41,7 +42,7 @@ final class ShadowVoxelizerImpl implements ShadowVoxelizer {
     @Override
     public @Nullable ChunkAnimationProvider voxelize(ChunkRenderMatrices matrices, ChunkRenderListIterable renderLists,
         TerrainRenderPass renderPass, GlVertexFormat format, CameraTransform occlusionCamera, CameraTransform camera,
-        boolean useBlockFaceCulling, @Nullable ChunkAnimationProvider animations) {
+        boolean useBlockFaceCulling, long timestamp, @Nullable ChunkAnimationProvider animations) {
         if (RenderSystem.supportsGraphicsStageStorageWrites()) {
             return animations;
         }
@@ -63,7 +64,7 @@ final class ShadowVoxelizerImpl implements ShadowVoxelizer {
             var samples = walkPass(renderLists, renderPass, occlusionCamera, camera, useBlockFaceCulling, this.sink, capture, animations);
             try (CaptureScope ignored = capture == null ? CaptureScope.INACTIVE : capture.open(renderPass.name(), pass.isShadow())) {
                 ShaderRenderCaptures.program("compute", programId);
-                this.sink.flush();
+                this.sink.flush(compute.chunkFade(), timestamp, TimeUnit.MILLISECONDS.toNanos(renderPass.chunkFadeInDurationMs()));
             }
             return samples;
         } finally {

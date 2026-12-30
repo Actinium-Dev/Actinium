@@ -133,11 +133,12 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
             return;
         }
 
-        ChunkAnimationProvider animationProvider = prepareTerrainPass(matrices, renderLists, renderPass, occlusionCamera, camera);
+        long timestamp = System.nanoTime();
+        ChunkAnimationProvider animationProvider = prepareTerrainPass(matrices, renderLists, renderPass, occlusionCamera, camera, timestamp);
         this.begin(renderPass);
         try (var vertexBinding = this.activeProgram != null && renderPass.vertexFetchMode().isPulled()
                 ? this.bindTerrainVertexBuffer(renderPass) : null) {
-            this.drawPass(matrices, commandList, renderLists, renderPass, occlusionCamera, camera, vertexBinding, animationProvider);
+            this.drawPass(matrices, commandList, renderLists, renderPass, occlusionCamera, camera, vertexBinding, timestamp, animationProvider);
         } finally {
             this.end(renderPass);
         }
@@ -146,7 +147,7 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
     /** A pre-draw pass can sample section animations once and share them with the draw. */
     protected @Nullable ChunkAnimationProvider prepareTerrainPass(ChunkRenderMatrices matrices, ChunkRenderListIterable lists,
                                                                  TerrainRenderPass pass, CameraTransform occlusionCamera,
-                                                                 CameraTransform camera) {
+                                                                 CameraTransform camera, long timestamp) {
         return ChunkAnimationProviderHolder.getProvider();
     }
 
@@ -158,7 +159,7 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
 
     private void drawPass(ChunkRenderMatrices matrices, CommandList commandList, ChunkRenderListIterable renderLists,
                           TerrainRenderPass renderPass, CameraTransform occlusionCamera, CameraTransform camera,
-                          TerrainVertexBufferBinding vertexBinding, @Nullable ChunkAnimationProvider animationProvider) {
+                          TerrainVertexBufferBinding vertexBinding, long timestamp, @Nullable ChunkAnimationProvider animationProvider) {
         if (this.activeProgram != null) {
             boolean checkDrawErrors = RenderDebugHooksHolder.shouldCaptureGlState();
             long totalStartNanos = RenderDebugHooksHolder.beginRenderGlobalStageTiming();
@@ -185,8 +186,6 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
             this.currentVertexFormat = this.renderPassConfiguration.getVertexTypeForPass(this.currentRenderPass).getVertexFormat();
 
             this.configureShaderInterface(shader);
-
-            long timestamp = System.nanoTime();
 
             float[] animationOffsetBuffer = animationProvider != null ? new float[3] : null;
 

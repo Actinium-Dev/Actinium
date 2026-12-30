@@ -39,6 +39,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderListIterable;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.RenderVisualsService;
 import dhj.embeddedt.embeddium.impl.render.chunk.multidraw.BatchAssembler;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
+import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkFadeUniform;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegionManager;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegionTestFactory;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
@@ -320,7 +321,7 @@ class ShadowVoxelizerGLTest extends GLStateManagerIntegrationFixture {
             sink.region(region, region.getResources().getGeometryPage(0), 0, 0, 0);
             sink.range(0, 4);
 
-            assertThrows(IllegalStateException.class, sink::flush,
+            assertThrows(IllegalStateException.class, () -> sink.flush(new ChunkFadeUniform(-1), 0, 0),
                 "the OpenGL backend refuses the SDL encoder after the sink has uploaded and bound its buffers");
 
             assertEquals(genericBuffer, GLSMQueries.glGetInteger(GL43.GL_SHADER_STORAGE_BUFFER_BINDING));
@@ -454,7 +455,7 @@ class ShadowVoxelizerGLTest extends GLStateManagerIntegrationFixture {
                 regionVertices.add(vertex);
             }
         }
-        @Override public void flush() { }
+        @Override public void flush(ChunkFadeUniform fade, long timestamp, long durationNanos) { }
         @Override public void discard() { }
         @Override public void delete() { }
     }

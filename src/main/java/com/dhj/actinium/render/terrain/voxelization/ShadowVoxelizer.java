@@ -18,7 +18,7 @@ public interface ShadowVoxelizer {
     /** Replays visible terrain and returns the animation samples to use for its draw. */
     @Nullable ChunkAnimationProvider voxelize(ChunkRenderMatrices matrices, ChunkRenderListIterable renderLists,
         TerrainRenderPass renderPass, GlVertexFormat format, CameraTransform occlusionCamera, CameraTransform camera,
-        boolean useBlockFaceCulling, @Nullable ChunkAnimationProvider animations);
+        boolean useBlockFaceCulling, long timestamp, @Nullable ChunkAnimationProvider animations);
 
     /** Releases the buffers when the owning chunk renderer is deleted. */
     void delete();

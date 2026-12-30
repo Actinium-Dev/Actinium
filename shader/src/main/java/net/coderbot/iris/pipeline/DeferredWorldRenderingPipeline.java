@@ -29,6 +29,7 @@ import com.gtnewhorizons.angelica.rendering.RenderingState;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexFormat;
 import dhj.embeddedt.embeddium.impl.render.chunk.ChunkRenderMatrices;
+import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkFadeUniform;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuStage;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
@@ -2229,12 +2230,18 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         private final ComputeProgram program;
         private final ChunkVoxelizationLayout layout;
         private final TerrainMatrices uniforms;
+        private final ChunkFadeUniform fade;
 
         private TerrainReplay(ComputeProgram program, String source) {
             this.program = program;
             final int id = program.getProgramId();
             layout = new ChunkVoxelizationLayout(id, source);
             uniforms = new TerrainMatrices(id);
+            fade = new ChunkFadeUniform(GLSMPrograms.glGetUniformLocation(id, "iris_ChunkFade"));
+        }
+
+        public ChunkFadeUniform chunkFade() {
+            return fade;
         }
 
         public int bind(ChunkRenderMatrices matrices, GlVertexFormat format) {
