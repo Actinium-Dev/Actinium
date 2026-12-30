@@ -3,6 +3,8 @@ package net.coderbot.iris.gl.program;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import com.gtnewhorizons.angelica.glsm.backend.VertexWriteReplaySetup;
 import com.gtnewhorizons.angelica.glsm.recording.CommandRecorder;
 import com.gtnewhorizons.angelica.glsm.shader.ProgramBinaryCache;
 import it.unimi.dsi.fastutil.ints.IntSet;
@@ -52,10 +54,29 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 		return begin(name, vertexSource, geometrySource, null, null, fragmentSource, reservedTextureUnits);
 	}
 
-	public static ProgramBuilder begin(String name, @Nullable String vertexSource, @Nullable String geometrySource,
-									   @Nullable String tessControlSource, @Nullable String tessEvalSource,
+    public static ProgramBuilder begin(String name, @Nullable String vertexSource, @Nullable String geometrySource,
+                                       @Nullable String tessControlSource, @Nullable String tessEvalSource,
                                        @Nullable String fragmentSource, IntSet reservedTextureUnits) {
-		final RetainedPrograms.Sources sources = new RetainedPrograms.Sources(vertexSource, geometrySource, tessControlSource, tessEvalSource, fragmentSource, null);
+        return begin(name, vertexSource, geometrySource, tessControlSource, tessEvalSource, fragmentSource, reservedTextureUnits, null);
+    }
+
+    /** Different image writes can produce identical stripped vertex shaders with different active uniforms. */
+    public record VertexReplay(String source, VertexWriteReplaySetup setup) {
+        private void bind(int program) {
+            BackendManager.RENDER_BACKEND.setVertexWriteReplay(program, setup);
+        }
+
+        private void beforeLink(int program) {
+            ProgramCreator.bindDefaultAttributes(program);
+            bind(program);
+        }
+    }
+
+    public static ProgramBuilder begin(String name, @Nullable String vertexSource, @Nullable String geometrySource,
+                                       @Nullable String tessControlSource, @Nullable String tessEvalSource,
+                                       @Nullable String fragmentSource, IntSet reservedTextureUnits, @Nullable VertexReplay replay) {
+        final RetainedPrograms.Sources sources = new RetainedPrograms.Sources(vertexSource, geometrySource, tessControlSource,
+            tessEvalSource, fragmentSource, replay == null ? null : replay.source());
 		final int retained = RetainedPrograms.take(sources);
 		final ProgramBinaryCache.Key cacheKey = retained != 0 && !ProgramBinaryCache.isFullCompileRunning() ? null : ProgramCreator.cacheKey();
 		if (cacheKey != null) {
@@ -64,10 +85,11 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 			if (tessControlSource != null) cacheKey.stage(ShaderType.TESSELATION_CONTROL.id, tessControlSource);
 			if (tessEvalSource != null) cacheKey.stage(ShaderType.TESSELATION_EVAL.id, tessEvalSource);
 			if (fragmentSource != null) cacheKey.stage(ShaderType.FRAGMENT.id, fragmentSource);
+            if (replay != null) cacheKey.stage(ShaderType.COMPUTE.id, replay.source());
 		}
 		if (retained != 0) {
 			if (cacheKey == null || ProgramBinaryCache.saveRetained(cacheKey, retained)) {
-                return initialize(name, retained, reservedTextureUnits, sources);
+                return initialize(name, retained, reservedTextureUnits, sources, replay);
 			}
 			GLSMPrograms.glDeleteProgram(retained);
 		}
@@ -75,12 +97,12 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 		if (cacheKey != null) {
 			final int saved = ProgramCreator.load(name, cacheKey);
 			if (saved != 0) {
-                return initialize(name, saved, reservedTextureUnits, sources);
+                return initialize(name, saved, reservedTextureUnits, sources, replay);
 			}
 		}
 
         int program = compileGraphics(name, cacheKey, vertexSource, geometrySource, tessControlSource, tessEvalSource,
-            fragmentSource, GLSMPrograms::glShaderSource, ProgramCreator::bindDefaultAttributes);
+            fragmentSource, GLSMPrograms::glShaderSource, replay == null ? ProgramCreator::bindDefaultAttributes : replay::beforeLink);
         return initialize(name, program, reservedTextureUnits, sources);
     }
 
@@ -137,7 +159,13 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 	}
 
     private static ProgramBuilder initialize(String name, int program, IntSet reserved, RetainedPrograms.Sources sources) {
+        return initialize(name, program, reserved, sources, null);
+    }
+
+    private static ProgramBuilder initialize(String name, int program, IntSet reserved, RetainedPrograms.Sources sources,
+                                             @Nullable VertexReplay retainedReplay) {
         try {
+            if (retainedReplay != null) retainedReplay.bind(program);
             if (sources.tessEval() != null) GLSMPrograms.registerTrianglePatchProgram(program);
             var builder = new ProgramBuilder(name, program, reserved, sources);
             builder.initializeFallbackUniforms();

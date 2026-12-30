@@ -1891,7 +1891,7 @@ public final class ShaderManager {
         if (overBudget == null) overBudget = prog.vertexBlocks.sizeError();
         if (overBudget == null) overBudget = prog.fragmentBlocks.sizeError();
         if (overBudget == null) overBudget = prog.uniformBlocks.resolve(prog);
-        if (overBudget == null) overBudget = uniformDeclarationError(prog, vs, fs);
+        if (overBudget == null) overBudget = linkUniformDeclarations(prog, vs, fs);
         if (overBudget != null) {
             LOG.error("Program {}: {}. Rejecting link.", program, overBudget);
             prog.infoLog = overBudget;
@@ -1910,7 +1910,15 @@ public final class ShaderManager {
         prog.infoLog = "";
     }
 
-    private static String uniformDeclarationError(ProgramObject prog, ShaderObject... stages) {
+    private String linkUniformDeclarations(ProgramObject prog, ShaderObject... stages) {
+        if (prog.vertexWriteReplay != null) {
+            try {
+                final String error = prog.vertexWriteReplay.linkUniforms(this, prog);
+                if (error != null) return error;
+            } catch (UniformDeclarationConflict conflict) {
+                return conflict.getMessage();
+            }
+        }
         var structures = new HashMap<String, String>();
         var opaque = new HashMap<String, String>();
         for (var stage : stages) {
@@ -1983,7 +1991,7 @@ public final class ShaderManager {
             if (gs != null) mergeGeometryUniforms(prog, getProgram(prog.geometry.computeProgram()), true);
             mergeGeometryUniforms(prog, getProgram(prog.geometry.rasterProgram()), false);
             String blockError = prog.uniformBlocks.resolve(prog);
-            if (blockError == null) blockError = uniformDeclarationError(prog, vs, control, evaluation, gs, fs);
+            if (blockError == null) blockError = linkUniformDeclarations(prog, vs, control, evaluation, gs, fs);
             if (blockError != null) throw new IllegalArgumentException(blockError);
             prog.buildUniformSlotArrays();
             prog.geometry.linkUniforms();

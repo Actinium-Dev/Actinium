@@ -1352,12 +1352,11 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
 		PatchedShaderPrinter.debugPatchedShaders(source.getName(), vertex, geometry, tessControl, tessEval, fragment);
 
-        try (var builder = ProgramBuilder.begin(source.getName(), vertex, geometry, tessControl, tessEval, fragment,
-            IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS)) {
+        try (var replay = prepareVertexReplay(source.getName(), transformed, availability, shadow);
+             var builder = ProgramBuilder.begin(source.getName(), vertex, geometry, tessControl, tessEval, fragment,
+                 IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS, replay == null ? null : replay.link)) {
             wireGbufferProgram(builder, availability, shadow);
             final Program program = construction.own(builder.build());
-            vertexWriteReplays.attach(source.getName(), program, transformed,
-                (samplers, images) -> wireGbufferResources(samplers, images, availability, shadow));
             IrisGlDebug.logProgramSamplerState("create-pass", program.getProgramId(), availability.toString(), getPhase().name());
 
             final Pass pass = createPassInner(program, source.getDirectives(), shadow, id);
@@ -1366,8 +1365,18 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             if (shareKey != null) {
                 builtPrograms.put(shareKey, new BuiltProgram(program, pass));
             }
+            if (replay != null) replay.attach(program);
             return pass;
         }
+    }
+
+    @Nullable
+    private VertexWriteReplays.Pending prepareVertexReplay(String name, Map<PatchShaderType, String> transformed,
+                                                           InputAvailability availability, boolean shadow) {
+        final String source = transformed.get(PatchShaderType.COMPUTE);
+        if (source == null) return null;
+        return vertexWriteReplays.prepare(name, source,
+            (samplers, images) -> wireGbufferResources(samplers, images, availability, shadow));
     }
 
 	private void wireGbufferProgram(ProgramBuilder builder, InputAvailability availability, boolean shadow) {
@@ -1847,18 +1856,17 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		PatchedShaderPrinter.debugPatchedShaders(name, vertex, geometry, tessControl, tessEval, fragment);
 		final long linkToken = RenderProfiling.beginCpu(VARIANT_LINK);
 		linkingVariant = true;
-		try {
+        try (var replay = prepareVertexReplay(name, transformed, availability, shadow)) {
 			RenderProfiling.detail(linkToken, name);
             final ProgramBuilder builder = ProgramBuilder.begin(name, vertex, geometry, tessControl, tessEval, fragment,
-                IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
+                IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS, replay == null ? null : replay.link);
             try (builder) {
                 wireGbufferProgram(builder, availability, shadow);
                 final Program variant = builder.build();
                 try {
                     customUniforms.mapholderToPass(builder, variant);
-                    vertexWriteReplays.attach(name, variant, transformed,
-                        (samplers, images) -> wireGbufferResources(samplers, images, availability, shadow));
                     if (construction != null) construction.own(variant);
+                    if (replay != null) replay.attach(variant);
                     return variant;
                 } catch (RuntimeException | Error failure) {
                     PipelineConstruction.cleanup(failure, () -> customUniforms.removePass(variant));

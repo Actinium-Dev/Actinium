@@ -17,7 +17,6 @@ import net.coderbot.iris.gl.sampler.SamplerHolder;
 import net.coderbot.iris.gl.state.ValueUpdateNotifier;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.gl.texture.TextureType;
-import net.coderbot.iris.pipeline.transform.PatchShaderType;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor.VertexInput;
 import net.coderbot.iris.samplers.IrisSamplers;
@@ -25,7 +24,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.IntSupplier;
 
@@ -47,11 +45,34 @@ final class VertexWriteReplays {
         return writtenImagesByProgram.containsKey(program.getProgramId());
     }
 
-    void attach(String name, Program program, Map<PatchShaderType, String> transformed, BiConsumer<SamplerHolder, ImageHolder> wireResources) {
-        BackendManager.RENDER_BACKEND.setVertexWriteReplay(program.getProgramId(), null);
-        writtenImagesByProgram.remove(program.getProgramId());
-        final String source = transformed.get(PatchShaderType.COMPUTE);
-        if (RwImageStoreExtractor.parseSentinel(source) != RwImageStoreExtractor.RwExtractMode.VERTEX_REPLAY) return;
+    /** The pipeline takes ownership of the twin only after the graphics pass is ready. */
+    final class Pending implements AutoCloseable {
+        final ProgramBuilder.VertexReplay link;
+        private final ComputeProgram twin;
+        private final List<String> writtenImages;
+        private boolean attached;
+
+        Pending(ProgramBuilder.VertexReplay link, ComputeProgram twin, List<String> writtenImages) {
+            this.link = link;
+            this.twin = twin;
+            this.writtenImages = writtenImages;
+        }
+
+        void attach(Program program) {
+            writtenImagesByProgram.put(program.getProgramId(), writtenImages);
+            twins.add(twin);
+            attached = true;
+        }
+
+        @Override
+        public void close() {
+            if (!attached) twin.discard();
+        }
+    }
+
+    @Nullable
+    Pending prepare(String name, String source, BiConsumer<SamplerHolder, ImageHolder> wireResources) {
+        if (RwImageStoreExtractor.parseSentinel(source) != RwImageStoreExtractor.RwExtractMode.VERTEX_REPLAY) return null;
 
         final ComputeProgram twin;
         try (var builder = ProgramBuilder.beginCompute(name + "_vertex_replay", source, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS)) {
@@ -85,15 +106,13 @@ final class VertexWriteReplays {
                 inputNames[i] = inputs.get(i).name();
                 inputLocations[i] = inputs.get(i).location();
             }
-            BackendManager.RENDER_BACKEND.setVertexWriteReplay(program.getProgramId(), new VertexWriteReplaySetup(twin.getProgramId(),
+            var setup = new VertexWriteReplaySetup(twin.getProgramId(),
                 inputNames, inputLocations, resources.images, writtenImages.size(),
                 resources.samplerNames.toArray(new String[0]), resources.samplerUnits, resources.samplerTextures, resources.samplerObjects,
-                RwImageStoreExtractor.VG_REPLAY_VERTEX_BUFFER_BINDING, RwImageStoreExtractor.VG_REPLAY_VERTEX_BUFFER_COUNT, RwImageStoreExtractor.VG_REPLAY_INDEX_BUFFER_BINDING));
-            writtenImagesByProgram.put(program.getProgramId(), writtenImages);
-            twins.add(twin);
+                RwImageStoreExtractor.VG_REPLAY_VERTEX_BUFFER_BINDING, RwImageStoreExtractor.VG_REPLAY_VERTEX_BUFFER_COUNT,
+                RwImageStoreExtractor.VG_REPLAY_INDEX_BUFFER_BINDING);
+            return new Pending(new ProgramBuilder.VertexReplay(source, setup), twin, writtenImages);
         } catch (RuntimeException | Error failure) {
-            writtenImagesByProgram.remove(program.getProgramId());
-            PipelineConstruction.cleanup(failure, () -> BackendManager.RENDER_BACKEND.setVertexWriteReplay(program.getProgramId(), null));
             PipelineConstruction.cleanup(failure, twin::discard);
             throw failure;
         }

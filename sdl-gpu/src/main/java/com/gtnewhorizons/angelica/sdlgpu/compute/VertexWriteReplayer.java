@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.glsm.backend.VertexWriteReplaySetup;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
+import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
 import com.gtnewhorizons.angelica.glsm.texture.TextureTargets;
 import com.gtnewhorizons.angelica.sdlgpu.SDLGPURenderBackend;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
@@ -15,12 +16,15 @@ import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerLookup;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeStorageAliases;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UniformStaging;
+import com.gtnewhorizons.angelica.spirv.link.ProgramLinker;
+import com.gtnewhorizons.angelica.spirv.reflect.UboMember;
 import com.gtnewhorizons.angelica.spirv.transform.SamplerOverflow;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.Object2IntLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL15;
@@ -444,7 +448,7 @@ public final class VertexWriteReplayer {
             final float[] value = us.uniformDataBySlot != null && source < us.uniformDataBySlot.length ? us.uniformDataBySlot[source] : null;
             final long hash = hashes != null && source < hashes.length ? hashes[source] : 0L;
             if (uniformCount == uniformLengths.length) uniformLengths = Arrays.copyOf(uniformLengths, uniformLengths.length * 2);
-            if (value != null && replay.lastHashesApplied && hash == replay.lastHashes[u]) {
+            if (replay.lastHashesApplied && hash == replay.lastHashes[u]) {
                 uniformLengths[uniformCount++] = UNCHANGED;
                 continue;
             }
@@ -533,6 +537,36 @@ public final class VertexWriteReplayer {
             return new Replay(setup);
         }
 
+        private static boolean capturesUniform(ShaderManager.ProgramObject twin, int slot) {
+            return twin.locationKind[slot] == ShaderManager.ProgramObject.LOCATION_KIND_PLAIN
+                && twin.arrayIndexBySlot[slot] == 0 && twin.compute.infoBySlot[slot] != null
+                && !twin.locationName[slot].startsWith("_vg_");
+        }
+
+        /** Restore inputs read only by the vertex writes before GL reports the graphics program's active uniforms. */
+        @Nullable
+        public String linkUniforms(ShaderManager shaders, ShaderManager.ProgramObject graphics) {
+            final var twin = shaders.getProgram(replayProgram);
+            if (twin == null || !twin.linked || twin.sdlComputePipeline == 0)
+                return "Vertex write replay requires a linked compute program: " + replayProgram;
+            for (int slot = 0; slot < twin.uniformSlotCount; slot++) {
+                if (!capturesUniform(twin, slot)) continue;
+                final String name = twin.locationName[slot];
+                final int existing = graphics.nameToLocation.getInt(name);
+                if (graphics.allSamplerNames.contains(name) || graphics.allImageNames.contains(name))
+                    return "Conflicting vertex replay uniform types for " + GlslVulkanPreprocess.sourceName(name);
+                final var info = twin.compute.infoBySlot[slot];
+                final var member = new UboMember(name, info.offset(), info.size(), info.arrayStride(),
+                    info.vectorSize(), info.columns(), info.baseType(), info.arrayLen());
+                final int location = ProgramLinker.ensureLocation(graphics, member);
+                if (existing >= 0) continue;
+                // The compute slot supplies the CPU value's type without allocating space in either raster UBO.
+                graphics.compute.memberInfo.put(location, info);
+                graphics.locationToMemberInfo.put(location, info);
+            }
+            return null;
+        }
+
         IntSupplier[] images() {
             return setup.images();
         }
@@ -553,9 +587,8 @@ public final class VertexWriteReplayer {
             final IntArrayList sources = new IntArrayList();
             final IntArrayList targets = new IntArrayList();
             for (int target = 0; target < replay.uniformSlotCount; target++) {
+                if (!capturesUniform(replay, target)) continue;
                 final String name = replay.locationName[target];
-                if (name == null || name.startsWith("_vg_")) continue;
-                if (replay.locationKind[target] != ShaderManager.ProgramObject.LOCATION_KIND_PLAIN) continue;
                 final int source = graphics.nameToLocation.getInt(name);
                 if (source < 0) continue;
                 sources.add(source);
@@ -701,11 +734,22 @@ public final class VertexWriteReplayer {
     private void applyUniforms(ContextState st, Replay replay) {
         for (int u = 0; u < replay.uniformSources.length; u++) {
             final int len = uniformLengths[uniformCursor++];
-            if (len <= 0) continue;
-            final float[] value = pipelineApplier.reuseOrAlloc(st, replay.uniformTargets[u], len);
+            if (len == UNCHANGED) continue;
+            final int target = replay.uniformTargets[u];
+            if (len == 0) {
+                // A retained twin can still hold a value from before the graphics program was relinked.
+                final float[] previous = st.uniformStaging(st.boundProgramObj).uniformDataBySlot[target];
+                if (previous != null) {
+                    final float[] zeros = pipelineApplier.reuseOrAlloc(st, target, previous.length);
+                    Arrays.fill(zeros, 0);
+                    pipelineApplier.putUniform(st, target, zeros);
+                }
+                continue;
+            }
+            final float[] value = pipelineApplier.reuseOrAlloc(st, target, len);
             if (value != null) {
                 System.arraycopy(uniformValues, valueCursor, value, 0, len);
-                pipelineApplier.putUniform(st, replay.uniformTargets[u], value);
+                pipelineApplier.putUniform(st, target, value);
             }
             valueCursor += len;
         }

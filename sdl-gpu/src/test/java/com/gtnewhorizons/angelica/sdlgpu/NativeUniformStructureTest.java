@@ -1,11 +1,13 @@
 package com.gtnewhorizons.angelica.sdlgpu;
 
+import com.gtnewhorizons.angelica.glsm.backend.VertexWriteReplaySetup;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
@@ -15,16 +17,141 @@ import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL42;
+import org.lwjgl.opengl.GL43;
 
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.IntSupplier;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NativeUniformStructureTest extends MipSamplingFixture {
     private record Uniform(int size, int type) {}
+
+    private static VertexWriteReplaySetup replaySetup(int twin, int image) {
+        return new VertexWriteReplaySetup(twin, new String[0], new int[0], new IntSupplier[]{() -> image}, 1,
+            new String[0], new int[0], new IntSupplier[0], new IntSupplier[0], 16, 4, 20);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"uniform float bitand; void main(){color = vec4(bitand);}",
+        "uniform sampler2D bitand; void main(){color = texture(bitand, vec2(0));}"})
+    void replayRejectsIncompatibleGraphicsUniforms(String fragment) {
+        int twin = backend.createProgram();
+        attach(twin, GL43.GL_COMPUTE_SHADER, """
+            #version 430 core
+            layout(local_size_x=64) in;
+            layout(binding=0, rgba32f) writeonly uniform image2D result;
+            uniform ivec4 _vg_draw;
+            uniform int _vg_invocationBase, bitand;
+            void main() { imageStore(result, ivec2(_vg_invocationBase, _vg_draw.x), vec4(bitand)); }
+            """);
+        use(twin);
+        int graphics = backend.createProgram();
+        try {
+            attach(graphics, GL20.GL_VERTEX_SHADER, "#version 430 core\nvoid main(){gl_Position = vec4(1);}");
+            attach(graphics, GL20.GL_FRAGMENT_SHADER, "#version 430 core\nout vec4 color;\n" + fragment);
+            backend.setVertexWriteReplay(graphics, replaySetup(twin, texture(TARGET)));
+            backend.linkProgram(graphics);
+            assertEquals(GL11.GL_FALSE, backend.getProgrami(graphics, GL20.GL_LINK_STATUS));
+            assertTrue(backend.getProgramInfoLog(graphics, 4096).contains("bitand"));
+            backend.setVertexWriteReplay(graphics, null);
+            backend.linkProgram(graphics);
+            assertEquals(GL11.GL_TRUE, backend.getProgrami(graphics, GL20.GL_LINK_STATUS));
+        } finally {
+            backend.deleteProgram(graphics);
+        }
+    }
+
+    @Test
+    void prewarmedVertexReplayRestoresOnlyTheFieldsReadByImageWrites(@TempDir Path directory) {
+        colorTarget();
+        int image = texture(TARGET);
+        var pixels = BufferUtils.createByteBuffer(8 * Float.BYTES);
+        backend.texImage2D(TARGET, 0, GL30.GL_RGBA32F, 2, 1, 0, GL11.GL_RGBA, GL11.GL_FLOAT, pixels);
+        String declarations = """
+            uniform int frameCounter = 3;
+            uniform int values[2], unused;
+            struct Info { int value; mat2 basis; bvec2 bitand[2]; float gain; };
+            uniform Info info;
+            """;
+        String vertex = "#version 430 core\n" + declarations + """
+            layout(location=0) in vec2 position;
+            void main() { gl_Position = vec4(position, 0, 1); }
+            """;
+        String fragment = """
+            #version 430 core
+            uniform int column;
+            out vec4 color;
+            void main() { color = vec4(column); }
+            """;
+        String compute = "#version 430 core\n" + declarations + """
+            layout(local_size_x=64) in;
+            layout(binding=0, rgba32f) writeonly uniform image2D result;
+            uniform ivec4 _vg_draw;
+            uniform int _vg_invocationBase, column;
+            void main() {
+                if (int(gl_GlobalInvocationID.x) + _vg_invocationBase != 0 || _vg_draw.y == 0) return;
+                imageStore(result, ivec2(column, 0), vec4(frameCounter, values[1], info.value,
+                    info.basis[1][0] + dot(vec2(info.bitand[1]), vec2(1, 2))));
+            }
+            """;
+        int graphics = backend.createProgram();
+        try {
+            ShaderDiskCache.configure(directory, "vertex-replay");
+            for (int pass = 0; pass < 2; pass++) {
+                ShaderManager.clearPrewarmCache();
+                ShaderManager.prewarmSpirv(vertex, GL20.GL_VERTEX_SHADER);
+                ShaderManager.prewarmSpirv(fragment, GL20.GL_FRAGMENT_SHADER);
+                ShaderManager.prewarmSpirv(compute, GL43.GL_COMPUTE_SHADER);
+            }
+            int twin = backend.createProgram();
+            attach(twin, GL43.GL_COMPUTE_SHADER, compute);
+            use(twin);
+            backend.setVertexWriteReplay(graphics, replaySetup(twin, image));
+            attach(graphics, GL20.GL_VERTEX_SHADER, vertex);
+            attach(graphics, GL20.GL_FRAGMENT_SHADER, fragment);
+            use(graphics);
+            var integer = new Uniform(1, GL11.GL_INT);
+            assertEquals(Map.of("column", integer, "frameCounter", integer, "values[0]", new Uniform(2, GL11.GL_INT),
+                "info.value", integer, "info.basis", new Uniform(1, GL20.GL_FLOAT_MAT2),
+                "info.bitand[0]", new Uniform(2, GL20.GL_BOOL_VEC2)), activeUniforms(graphics));
+            for (String name : new String[]{"_vg_draw", "_vg_invocationBase", "unused", "info.gain", "values[2]"})
+                assertEquals(-1, backend.getUniformLocation(graphics, name), name);
+            backend.uniform1i(slot(graphics, "frameCounter"), 37);
+            backend.uniform1i(slot(graphics, "values[1]"), 7);
+            backend.uniform1i(slot(graphics, "info.value"), 8);
+            backend.uniformMatrix2(slot(graphics, "info.basis"), false,
+                BufferUtils.createFloatBuffer(4).put(new float[]{0, 0, 7, 0}).flip());
+            backend.uniform2f(slot(graphics, "info.bitand[1]"), -0f, -.25f);
+            backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+            backend.uniform1i(slot(graphics, "column"), 1);
+            backend.uniform1i(slot(graphics, "values[1]"), 5);
+            backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+            backend.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+            backend.getTextureImage(image, 0, GL11.GL_RGBA, GL11.GL_FLOAT, pixels.clear());
+            var result = new float[8];
+            pixels.rewind().asFloatBuffer().get(result);
+            assertArrayEquals(new float[]{37, 7, 8, 9, 37, 5, 8, 9}, result);
+            backend.linkProgram(graphics);
+            assertEquals(GL11.GL_TRUE, backend.getProgrami(graphics, GL20.GL_LINK_STATUS));
+            backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+            backend.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+            backend.getTextureImage(image, 0, GL11.GL_RGBA, GL11.GL_FLOAT, pixels.clear());
+            pixels.rewind().asFloatBuffer().get(result);
+            assertArrayEquals(new float[]{3, 0, 0, 0, 37, 5, 8, 9}, result);
+            backend.setVertexWriteReplay(graphics, null);
+            backend.linkProgram(graphics);
+            assertEquals(Map.of("column", integer), activeUniforms(graphics));
+        } finally {
+            backend.setVertexWriteReplay(graphics, null);
+            ShaderManager.clearPrewarmCache();
+            ShaderDiskCache.resetForTesting();
+        }
+    }
 
     @ParameterizedTest
     @EnumSource(Stage.class)
