@@ -193,7 +193,7 @@ public final class RwImageStoreExtractor {
         for (VertexInput input : inputs) inputNames.add(input.name());
         final Transformer tc = computeTransformer(root, writtenImages, readImages);
         applyComputeMutations(tc, writtenImages, declared, inputNames, RwExtractMode.VERTEX_REPLAY, nonWriteonlyImages);
-        final ReplayLayout layout = new ReplayLayout(inputs, readImages, replayHeader(inputs, writtenImages, readImages, collectSamplerNames(decls)));
+        final ReplayLayout layout = new ReplayLayout(inputs, readImages, replayHeader(inputs, writtenImages, readImages));
         final String compute = buildComputeOutput(parsed, RwExtractMode.VERTEX_REPLAY, writtenImages, nonWriteonlyImages, declared, List.of(), Set.of(), layout);
 
         return new Result(stripped, compute, writtenImages, RwExtractMode.VERTEX_REPLAY, atomicImages(root, writtenImages));
@@ -204,7 +204,6 @@ public final class RwImageStoreExtractor {
     private static final String REPLAY_INPUTS_HEADER = "// _vg_inputs:";
     private static final String REPLAY_IMAGES_HEADER = "// _vg_images:";
     private static final String REPLAY_READ_IMAGES_HEADER = "// _vg_read_images:";
-    private static final String REPLAY_SAMPLERS_HEADER = "// _vg_samplers:";
 
     private static StringBuilder inputHeader(List<VertexInput> inputs) {
         final StringBuilder out = new StringBuilder(REPLAY_INPUTS_HEADER);
@@ -212,14 +211,12 @@ public final class RwImageStoreExtractor {
         return out;
     }
 
-    private static String replayHeader(List<VertexInput> inputs, Set<String> writtenImages, List<String> readImages, List<String> samplers) {
+    private static String replayHeader(List<VertexInput> inputs, Set<String> writtenImages, List<String> readImages) {
         final StringBuilder out = inputHeader(inputs);
         out.append('\n').append(REPLAY_IMAGES_HEADER);
         for (String image : sortedImages(writtenImages)) out.append(' ').append(image);
         out.append('\n').append(REPLAY_READ_IMAGES_HEADER);
         for (String image : readImages) out.append(' ').append(image);
-        out.append('\n').append(REPLAY_SAMPLERS_HEADER);
-        for (String sampler : samplers) out.append(' ').append(sampler);
         return out.append('\n').toString();
     }
 
@@ -242,11 +239,6 @@ public final class RwImageStoreExtractor {
     /** The images a vertex-replay compute source only reads, in the order of their bindings after the written ones. */
     public static List<String> parseVertexReplayReadImages(String computeSource) {
         return headerTokens(computeSource, REPLAY_READ_IMAGES_HEADER);
-    }
-
-    /** The samplers a vertex-replay compute source declares. */
-    public static List<String> parseVertexReplaySamplers(String computeSource) {
-        return headerTokens(computeSource, REPLAY_SAMPLERS_HEADER);
     }
 
     /** The vertex inputs in descriptor order for a chunk or vertex-replay compute program. */
@@ -318,31 +310,6 @@ public final class RwImageStoreExtractor {
                 GLSLParser.Typeless_declarationContext typeless = (GLSLParser.Typeless_declarationContext) declaratorsArray[typelessIndex];
                 if (typeless == null || typeless.IDENTIFIER() == null || typeless.array_specifier() != null) return null;
                 out.add(new VertexInput(typeless.IDENTIFIER().getText(), type, location));
-            }
-        }
-        return out;
-    }
-
-    /** Global sampler uniforms, which the replay may read even after the graphics program stops reading them. */
-    private static List<String> collectSamplerNames(ObjectArrayList<GLSLParser.Single_declarationContext> decls) {
-        final List<String> out = new ObjectArrayList<>();
-        final var declsSize = decls.size();
-        final Object[] declsArray = decls.elements();
-        for (int declIndex = 0; declIndex < declsSize; declIndex++) {
-            GLSLParser.Single_declarationContext decl = (GLSLParser.Single_declarationContext) declsArray[declIndex];
-            final var fst = decl.fully_specified_type();
-            if (fst == null || fst.type_specifier() == null) continue;
-            if (GlslAstHelpers.enclosingOfType(decl, GLSLParser.Function_definitionContext.class) != null) continue;
-            final String type = fst.type_specifier().getText();
-            if (!type.startsWith("sampler") && !type.startsWith("isampler") && !type.startsWith("usampler")) continue;
-            final ObjectArrayList<GLSLParser.Typeless_declarationContext> declarators = new ObjectArrayList<>();
-            declarators.add(decl.typeless_declaration());
-            if (decl.getParent() instanceof GLSLParser.Init_declarator_listContext list) declarators.addAll(list.typeless_declaration());
-            final var declaratorsSize = declarators.size();
-            final Object[] declaratorsArray = declarators.elements();
-            for (int typelessIndex = 0; typelessIndex < declaratorsSize; typelessIndex++) {
-                GLSLParser.Typeless_declarationContext typeless = (GLSLParser.Typeless_declarationContext) declaratorsArray[typelessIndex];
-                if (typeless != null && typeless.IDENTIFIER() != null) out.add(typeless.IDENTIFIER().getText());
             }
         }
         return out;
