@@ -4854,4 +4854,8 @@ public class GLStateManager {
     public static PixelStoreState getPixelUnpackState() {
         return ctx().pixelUnpackState;
     }
+
+    static {
+        GlsmRuntime.markStateManagerInitialized();
+    }
 }
