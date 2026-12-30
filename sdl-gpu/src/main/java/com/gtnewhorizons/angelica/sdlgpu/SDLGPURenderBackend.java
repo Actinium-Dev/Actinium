@@ -4131,46 +4131,47 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void bindBufferBase(int target, int index, int buffer) {
-        final ContextState cs = s();
-        if (index >= 0 && index < ContextState.MAX_INDEXED_BUFFERS) {
-            switch (target) {
-                case GL31.GL_UNIFORM_BUFFER -> {
-                    final ContextState st = cs;
-                    st.boundUboByIndex[index] = buffer;
-                    st.uboRangeOffset[index] = 0;
-                    st.uboRangeSize[index] = 0;
-                    st.uboRangeGen++;
-                }
-                case GL43.GL_SHADER_STORAGE_BUFFER -> {
-                    cs.boundSsboByIndex[index] = buffer;
-                    cs.ssboRangeOffset[index] = 0;
-                    cs.ssboRangeSize[index] = 0;
-                    cs.ssboBindGen++;
-                }
-            }
-        }
-        bindBuffer(target, buffer);
+        bindIndexedBuffer(target, index, buffer, 0, 0, false);
     }
 
     @Override
     public void bindBufferRange(int target, int index, int buffer, long offset, long size) {
-        final ContextState cs = s();
-        if (index >= 0 && index < ContextState.MAX_INDEXED_BUFFERS) {
-            switch (target) {
-                case GL31.GL_UNIFORM_BUFFER -> {
-                    final ContextState st = cs;
-                    st.boundUboByIndex[index] = buffer;
-                    st.uboRangeOffset[index] = (int) offset;
-                    st.uboRangeSize[index] = (int) size;
-                    st.uboRangeGen++;
-                }
-                case GL43.GL_SHADER_STORAGE_BUFFER -> {
-                    cs.boundSsboByIndex[index] = buffer;
-                    cs.ssboRangeOffset[index] = buffer == 0 ? 0 : offset;
-                    cs.ssboRangeSize[index] = buffer == 0 ? 0 : size;
-                    cs.ssboBindGen++;
-                }
-            }
+        bindIndexedBuffer(target, index, buffer, offset, size, true);
+    }
+
+    private static boolean validBufferIndex(ContextState state, int index) {
+        if (index >= 0 && index < ContextState.MAX_INDEXED_BUFFERS) return true;
+        state.recordError(GL11.GL_INVALID_VALUE);
+        return false;
+    }
+
+    private void bindIndexedBuffer(int target, int index, int buffer, long offset, long size, boolean range) {
+        final ContextState state = s();
+        if (target != GL31.GL_UNIFORM_BUFFER && target != GL43.GL_SHADER_STORAGE_BUFFER) {
+            state.recordError(GL11.GL_INVALID_ENUM);
+            return;
+        }
+        if (!validBufferIndex(state, index)) return;
+        // The data store may be allocated or resized after this binding is established.
+        if (offset < 0 || (range && buffer != 0 && (size <= 0
+            || (target == GL43.GL_SHADER_STORAGE_BUFFER && offset % ContextState.STORAGE_BUFFER_OFFSET_ALIGNMENT != 0)))) {
+            state.recordError(GL11.GL_INVALID_VALUE);
+            return;
+        }
+        if (buffer == 0) {
+            offset = 0;
+            size = 0;
+        }
+        if (target == GL31.GL_UNIFORM_BUFFER) {
+            state.boundUboByIndex[index] = buffer;
+            state.uboRangeOffset[index] = offset;
+            state.uboRangeSize[index] = size;
+            state.uboRangeGen++;
+        } else {
+            state.boundSsboByIndex[index] = buffer;
+            state.ssboRangeOffset[index] = offset;
+            state.ssboRangeSize[index] = size;
+            state.ssboBindGen++;
         }
         bindBuffer(target, buffer);
     }
@@ -4202,12 +4203,20 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public int getIndexedBufferBinding(int target, int index) {
-        final ContextState cs = s();
-        if (index < 0 || index >= ContextState.MAX_INDEXED_BUFFERS) return 0;
-        return switch (target) {
-            case GL31.GL_UNIFORM_BUFFER -> cs.boundUboByIndex[index];
-            case GL43.GL_SHADER_STORAGE_BUFFER -> cs.boundSsboByIndex[index];
-            default -> 0;
+        final ContextState state = s();
+        if (target != GL31.GL_UNIFORM_BUFFER && target != GL43.GL_SHADER_STORAGE_BUFFER) {
+            state.recordError(GL11.GL_INVALID_ENUM);
+            return 0;
+        }
+        if (!validBufferIndex(state, index)) return 0;
+        return target == GL31.GL_UNIFORM_BUFFER ? state.boundUboByIndex[index] : state.boundSsboByIndex[index];
+    }
+
+    private static boolean isIndexedBufferQuery(int pname) {
+        return switch (pname) {
+            case GL31.GL_UNIFORM_BUFFER_BINDING, GL31.GL_UNIFORM_BUFFER_START, GL31.GL_UNIFORM_BUFFER_SIZE,
+                 GL43.GL_SHADER_STORAGE_BUFFER_BINDING, GL43.GL_SHADER_STORAGE_BUFFER_START, GL43.GL_SHADER_STORAGE_BUFFER_SIZE -> true;
+            default -> false;
         };
     }
 
@@ -4215,14 +4224,14 @@ public class SDLGPURenderBackend extends RenderBackend {
     public long getInteger64Indexed(int pname, int index) {
         final ContextState state = s();
         if (isVertexBindingQuery(pname)) return vertexBindingParam(state, pname, index);
-        if (index < 0 || index >= ContextState.MAX_INDEXED_BUFFERS) {
-            throw new IllegalArgumentException("Indexed buffer slot out of range: " + index);
-        }
+        if (isIndexedBufferQuery(pname) && !validBufferIndex(state, index)) return 0;
         return switch (pname) {
+            case GL43.GL_SHADER_STORAGE_BUFFER_BINDING -> state.boundSsboByIndex[index];
             case GL43.GL_SHADER_STORAGE_BUFFER_START -> state.ssboRangeOffset[index];
             case GL43.GL_SHADER_STORAGE_BUFFER_SIZE -> state.ssboRangeSize[index];
-            case GL31.GL_UNIFORM_BUFFER_START -> Integer.toUnsignedLong(state.uboRangeOffset[index]);
-            case GL31.GL_UNIFORM_BUFFER_SIZE -> Integer.toUnsignedLong(state.uboRangeSize[index]);
+            case GL31.GL_UNIFORM_BUFFER_BINDING -> state.boundUboByIndex[index];
+            case GL31.GL_UNIFORM_BUFFER_START -> state.uboRangeOffset[index];
+            case GL31.GL_UNIFORM_BUFFER_SIZE -> state.uboRangeSize[index];
             default -> getIntegerIndexed(pname, index);
         };
     }
@@ -4235,6 +4244,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public double getDoubleIndexed(int pname, int index) {
         if (isVertexBindingQuery(pname)) return vertexBindingParam(s(), pname, index);
+        if (isIndexedBufferQuery(pname)) return getInteger64Indexed(pname, index);
         return switch (pname) {
             case GL11.GL_VIEWPORT -> {
                 requireViewportZero(index);
@@ -4250,6 +4260,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public int getIntegerIndexed(int pname, int index) {
+        if (isIndexedBufferQuery(pname)) return (int) Math.min(Integer.MAX_VALUE, getInteger64Indexed(pname, index));
         final ContextState cs = s();
         if (isVertexBindingQuery(pname)) {
             final long value = vertexBindingParam(cs, pname, index);
@@ -5709,9 +5720,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             case GL30.GL_MAX_COLOR_ATTACHMENTS -> 8;
             case GL15.GL_ARRAY_BUFFER_BINDING -> cs.boundArrayBuffer;
             case GL31.GL_UNIFORM_BUFFER_BINDING -> cs.boundUniformBuffer;
-            case GL31.GL_MAX_UNIFORM_BUFFER_BINDINGS -> ContextState.MAX_INDEXED_BUFFERS;
             case GL31.GL_MAX_UNIFORM_BLOCK_SIZE -> UniformBlockBindings.MAX_BLOCK_BYTES;
-            case GL31.GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT -> 1;
             case GL31.GL_MAX_VERTEX_UNIFORM_BLOCKS, GL31.GL_MAX_FRAGMENT_UNIFORM_BLOCKS, GL31.GL_MAX_GEOMETRY_UNIFORM_BLOCKS,
                  GL40.GL_MAX_TESS_CONTROL_UNIFORM_BLOCKS, GL40.GL_MAX_TESS_EVALUATION_UNIFORM_BLOCKS,
                  GL43.GL_MAX_COMPUTE_UNIFORM_BLOCKS -> UniformBlockBindings.MAX_PER_STAGE;
@@ -5723,7 +5732,9 @@ public class SDLGPURenderBackend extends RenderBackend {
             case GL30.GL_MINOR_VERSION -> 6;
             case GL30.GL_NUM_EXTENSIONS -> ADVERTISED_EXTENSIONS.length;
             case GL42.GL_MAX_IMAGE_UNITS -> 8;
-            case GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS -> 13;
+            case GL31.GL_MAX_UNIFORM_BUFFER_BINDINGS, GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS -> ContextState.MAX_INDEXED_BUFFERS;
+            case GL31.GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT -> 1;
+            case GL43.GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT -> ContextState.STORAGE_BUFFER_OFFSET_ALIGNMENT;
             case GL43.GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS, GL43.GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS ->
                 ContextState.MAX_STORAGE_BUFFERS_PER_STAGE;
             case GL43.GL_MAX_DEBUG_GROUP_STACK_DEPTH -> 64;

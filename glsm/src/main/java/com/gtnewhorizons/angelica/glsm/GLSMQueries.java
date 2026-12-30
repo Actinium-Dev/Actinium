@@ -85,9 +85,9 @@ public final class GLSMQueries {
     public static long glGetInteger64i(int pname, int index) {
         DeferredTextureBinding.consume();
         rejectExitCapture();
-        final int count = indexedRasterCount(pname, index);
+        final int count = indexedComponentCount(pname, index);
         if (count < 0) return 0L;
-        if (count != 0) return integerRasterComponent(pname, index, 0);
+        if (count != 0) return indexedIntegerComponent(pname, index, 0);
         final long value = indexedLong(pname, index);
         return value != INVALID_VERTEX_BINDING_QUERY ? value : 0L;
     }
@@ -100,10 +100,10 @@ public final class GLSMQueries {
     public static void glGetInteger64i_v(int pname, int index, LongBuffer params) {
         DeferredTextureBinding.consume();
         rejectExitCapture();
-        final int count = indexedRasterCount(pname, index);
+        final int count = indexedComponentCount(pname, index);
         if (count < 0) return;
         if (count != 0) {
-            for (int i = 0; i < count; i++) params.put(params.position() + i, integerRasterComponent(pname, index, i));
+            for (int i = 0; i < count; i++) params.put(params.position() + i, indexedIntegerComponent(pname, index, i));
             return;
         }
         final long value = indexedLong(pname, index);
@@ -113,10 +113,10 @@ public final class GLSMQueries {
     public static void glGetInteger64i_v(int pname, int index, long[] params) {
         DeferredTextureBinding.consume();
         rejectExitCapture();
-        final int count = indexedRasterCount(pname, index);
+        final int count = indexedComponentCount(pname, index);
         if (count < 0 || params.length == 0) return;
         if (count != 0) {
-            for (int i = 0; i < Math.min(count, params.length); i++) params[i] = integerRasterComponent(pname, index, i);
+            for (int i = 0; i < Math.min(count, params.length); i++) params[i] = indexedIntegerComponent(pname, index, i);
             return;
         }
         final long value = indexedLong(pname, index);
@@ -421,7 +421,7 @@ public final class GLSMQueries {
 
         switch (pname) {
             case GL11.GL_VIEWPORT, GL11.GL_SCISSOR_BOX, GL11.GL_COLOR_WRITEMASK -> {
-                for (int i = 0; i < 4; i++) params.put(params.position() + i, integerRasterComponent(pname, 0, i));
+                for (int i = 0; i < 4; i++) params.put(params.position() + i, indexedIntegerComponent(pname, 0, i));
             }
 
             case GL11.GL_POLYGON_MODE -> {
@@ -497,7 +497,7 @@ public final class GLSMQueries {
             }
             case GL14.GL_CURRENT_SECONDARY_COLOR -> ctx().secondaryColor.get(params);
             case GL11.GL_VIEWPORT, GL11.GL_SCISSOR_BOX, GL11.GL_COLOR_WRITEMASK -> {
-                for (int i = 0; i < 4; i++) params.put(params.position() + i, (float) rasterComponent(pname, 0, i));
+                for (int i = 0; i < 4; i++) params.put(params.position() + i, (float) indexedComponent(pname, 0, i));
             }
             case GL11.GL_DEPTH_RANGE -> {
                 final int pos = params.position();
@@ -611,7 +611,7 @@ public final class GLSMQueries {
         switch (pname) {
             case GL11.GL_DEPTH_CLEAR_VALUE -> params.put(pos, glCtx.depthState.getClearValue());
             case GL11.GL_VIEWPORT, GL11.GL_SCISSOR_BOX, GL11.GL_COLOR_WRITEMASK -> {
-                for (int i = 0; i < 4; i++) params.put(pos + i, rasterComponent(pname, 0, i));
+                for (int i = 0; i < 4; i++) params.put(pos + i, indexedComponent(pname, 0, i));
             }
             case GL11.GL_DEPTH_RANGE -> {
                 params.put(pos, glCtx.viewportState.depthRangeNear);
@@ -755,9 +755,9 @@ public final class GLSMQueries {
             final long value = vertexBinding(pname, index);
             return value != INVALID_VERTEX_BINDING_QUERY ? vertexBindingInt(pname, value) : 0;
         }
-        final int count = indexedRasterCount(pname, index);
+        final int count = indexedComponentCount(pname, index);
         if (count < 0) return 0;
-        return count == 0 ? indexedIntegerOrBackend(pname, index) : integerRasterComponent(pname, index, 0);
+        return count == 0 ? indexedIntegerOrBackend(pname, index) : indexedIntegerComponent(pname, index, 0);
     }
 
     public static void glGetIntegeri(int pname, int index, IntBuffer params) {
@@ -772,10 +772,10 @@ public final class GLSMQueries {
             if (value != INVALID_VERTEX_BINDING_QUERY) params.put(params.position(), vertexBindingInt(pname, value));
             return;
         }
-        final int count = indexedRasterCount(pname, index);
+        final int count = indexedComponentCount(pname, index);
         if (count < 0) return;
         if (count != 0) {
-            for (int i = 0; i < count; i++) params.put(params.position() + i, integerRasterComponent(pname, index, i));
+            for (int i = 0; i < count; i++) params.put(params.position() + i, indexedIntegerComponent(pname, index, i));
             return;
         }
         params.put(params.position(), indexedIntegerOrBackend(pname, index));
@@ -790,10 +790,10 @@ public final class GLSMQueries {
             if (value != INVALID_VERTEX_BINDING_QUERY) params[0] = vertexBindingInt(pname, value);
             return;
         }
-        final int count = indexedRasterCount(pname, index);
+        final int count = indexedComponentCount(pname, index);
         if (count < 0) return;
         if (count != 0) {
-            for (int i = 0; i < Math.min(count, params.length); i++) params[i] = integerRasterComponent(pname, index, i);
+            for (int i = 0; i < Math.min(count, params.length); i++) params[i] = indexedIntegerComponent(pname, index, i);
             return;
         }
         params[0] = indexedIntegerOrBackend(pname, index);
@@ -807,10 +807,10 @@ public final class GLSMQueries {
             if (value != INVALID_VERTEX_BINDING_QUERY) params.put(params.position(), (byte) (value != 0L ? GL11.GL_TRUE : GL11.GL_FALSE));
             return;
         }
-        final int count = indexedRasterCount(pname, index);
+        final int count = indexedComponentCount(pname, index);
         if (count < 0) return;
         if (count != 0) {
-            for (int i = 0; i < count; i++) params.put(params.position() + i, (byte) (rasterComponent(pname, index, i) != 0 ? GL11.GL_TRUE : GL11.GL_FALSE));
+            for (int i = 0; i < count; i++) params.put(params.position() + i, (byte) (indexedComponent(pname, index, i) != 0 ? GL11.GL_TRUE : GL11.GL_FALSE));
             return;
         }
         params.put(params.position(), (byte) (indexedIntegerOrBackend(pname, index) != 0 ? GL11.GL_TRUE : GL11.GL_FALSE));
@@ -823,19 +823,27 @@ public final class GLSMQueries {
             return value != INVALID_VERTEX_BINDING_QUERY && value != 0L;
         }
         rejectExitCapture();
-        final int count = indexedRasterCount(pname, index);
+        final int count = indexedComponentCount(pname, index);
         if (count < 0) return false;
-        return count == 0 ? indexedIntegerOrBackend(pname, index) != 0 : rasterComponent(pname, index, 0) != 0;
+        return count == 0 ? indexedIntegerOrBackend(pname, index) != 0 : indexedComponent(pname, index, 0) != 0;
     }
 
     public static void glGetBooleani(int pname, int index, ByteBuffer params) {
         glGetBooleani_v(pname, index, params);
     }
 
-    private static int indexedRasterCount(int pname, int index) {
+    private static int indexedComponentCount(int pname, int index) {
         if (!isCachingEnabled()) return 0;
         final GLContextState glCtx = ctx();
         return switch (pname) {
+            case GL31.GL_UNIFORM_BUFFER_BINDING ->
+                GLSMBuffers.validIndexedBufferQuery(glCtx, GL31.GL_UNIFORM_BUFFER, index) ? 1 : -1;
+            case GL43.GL_SHADER_STORAGE_BUFFER_BINDING ->
+                GLSMBuffers.validIndexedBufferQuery(glCtx, GL43.GL_SHADER_STORAGE_BUFFER, index) ? 1 : -1;
+            case GL31.GL_UNIFORM_BUFFER_START, GL31.GL_UNIFORM_BUFFER_SIZE ->
+                GLSMBuffers.validIndexedBufferQuery(glCtx, GL31.GL_UNIFORM_BUFFER, index) ? 0 : -1;
+            case GL43.GL_SHADER_STORAGE_BUFFER_START, GL43.GL_SHADER_STORAGE_BUFFER_SIZE ->
+                GLSMBuffers.validIndexedBufferQuery(glCtx, GL43.GL_SHADER_STORAGE_BUFFER, index) ? 0 : -1;
             case GL11.GL_COLOR_WRITEMASK -> GLSMBlend.validateDrawBufferIndex(glCtx, index) ? 4 : -1;
             case GL11.GL_BLEND, GL11.GL_BLEND_SRC, GL11.GL_BLEND_DST, GL14.GL_BLEND_SRC_RGB,
                  GL14.GL_BLEND_DST_RGB, GL14.GL_BLEND_SRC_ALPHA, GL14.GL_BLEND_DST_ALPHA,
@@ -852,9 +860,10 @@ public final class GLSMQueries {
         };
     }
 
-    private static double rasterComponent(int pname, int index, int field) {
+    private static double indexedComponent(int pname, int index, int field) {
         final GLContextState glCtx = ctx();
         return switch (pname) {
+            case GL31.GL_UNIFORM_BUFFER_BINDING, GL43.GL_SHADER_STORAGE_BUFFER_BINDING -> indexedIntegerOrBackend(pname, index);
             case GL11.GL_COLOR_WRITEMASK -> (GLSMBlend.bufferColorMask(glCtx, index) >> field) & 1;
             case GL11.GL_BLEND -> GLSMEnable.isBufferBlendEnabled(glCtx, index) ? 1 : 0;
             case GL11.GL_SCISSOR_TEST -> GLSMEnable.isScissorEnabled(glCtx, index) ? 1 : 0;
@@ -866,12 +875,12 @@ public final class GLSMQueries {
             case GL11.GL_VIEWPORT -> GLSMRasterizer.viewportValue(glCtx, index, field);
             case GL11.GL_SCISSOR_BOX -> GLSMRasterizer.scissorValue(glCtx, index, field);
             case GL11.GL_DEPTH_RANGE -> GLSMDepthStencilAlpha.depthRangeValue(glCtx, index, field != 0);
-            default -> throw new IllegalArgumentException("Not an indexed raster query: " + pname);
+            default -> throw new IllegalArgumentException("Unknown indexed query: " + pname);
         };
     }
 
-    private static int integerRasterComponent(int pname, int index, int field) {
-        final double value = rasterComponent(pname, index, field);
+    private static int indexedIntegerComponent(int pname, int index, int field) {
+        final double value = indexedComponent(pname, index, field);
         return switch (pname) {
             case GL11.GL_VIEWPORT -> LegacyQueries.lround((float) value);
             case GL11.GL_DEPTH_RANGE -> (int) (Integer.MAX_VALUE * value);
@@ -890,18 +899,18 @@ public final class GLSMQueries {
     public static float glGetFloati(int pname, int index) {
         DeferredTextureBinding.consume();
         rejectExitCapture();
-        final int count = indexedRasterCount(pname, index);
+        final int count = indexedComponentCount(pname, index);
         if (count < 0) return 0;
-        return count == 0 ? RENDER_BACKEND.getFloatIndexed(pname, index) : (float) rasterComponent(pname, index, 0);
+        return count == 0 ? RENDER_BACKEND.getFloatIndexed(pname, index) : (float) indexedComponent(pname, index, 0);
     }
 
     public static void glGetFloati_v(int pname, int index, FloatBuffer params) {
         DeferredTextureBinding.consume();
         rejectExitCapture();
-        final int count = indexedRasterCount(pname, index);
+        final int count = indexedComponentCount(pname, index);
         if (count == 0) params.put(params.position(), RENDER_BACKEND.getFloatIndexed(pname, index));
         for (int i = 0, length = Math.min(count, params.remaining()); i < length; i++) {
-            params.put(params.position() + i, (float) rasterComponent(pname, index, i));
+            params.put(params.position() + i, (float) indexedComponent(pname, index, i));
         }
     }
 
@@ -925,18 +934,18 @@ public final class GLSMQueries {
     public static double glGetDoublei(int pname, int index) {
         DeferredTextureBinding.consume();
         rejectExitCapture();
-        final int count = indexedRasterCount(pname, index);
+        final int count = indexedComponentCount(pname, index);
         if (count < 0) return 0;
-        return count == 0 ? RENDER_BACKEND.getDoubleIndexed(pname, index) : rasterComponent(pname, index, 0);
+        return count == 0 ? RENDER_BACKEND.getDoubleIndexed(pname, index) : indexedComponent(pname, index, 0);
     }
 
     public static void glGetDoublei_v(int pname, int index, DoubleBuffer params) {
         DeferredTextureBinding.consume();
         rejectExitCapture();
-        final int count = indexedRasterCount(pname, index);
+        final int count = indexedComponentCount(pname, index);
         if (count == 0) params.put(params.position(), RENDER_BACKEND.getDoubleIndexed(pname, index));
         for (int i = 0, length = Math.min(count, params.remaining()); i < length; i++) {
-            params.put(params.position() + i, rasterComponent(pname, index, i));
+            params.put(params.position() + i, indexedComponent(pname, index, i));
         }
     }
 

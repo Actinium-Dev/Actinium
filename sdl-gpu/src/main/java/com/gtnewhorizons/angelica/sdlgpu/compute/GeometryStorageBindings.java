@@ -58,7 +58,7 @@ final class GeometryStorageBindings implements AutoCloseable {
             int buffer = st.boundUboByIndex[slot];
             long handle = resources.getBufferHandle(buffer);
             if (handle == 0) continue;
-            int offset = st.uboRangeOffset[slot];
+            long offset = st.uboRangeOffset[slot];
             long bytes = resources.getBufferSize(buffer) - offset;
             if (st.uboRangeSize[slot] > 0) bytes = Math.min(bytes, st.uboRangeSize[slot]);
             int declaredSize = map.ubos().blocks()[i].size();
@@ -68,7 +68,7 @@ final class GeometryStorageBindings implements AutoCloseable {
             if (frames.uniformBlockView(st, slot, declaredSize) != null) continue;
             if (uniformBlocks == null) uniformBlocks = new ByteBuffer[slots.length];
             var block = uniformBlocks[i] = MemoryUtilities.memAlloc(declaredSize);
-            readback.read(handle, offset, declaredSize, block);
+            readback.read(handle, BufferParams.sdlBytes(offset), declaredSize, block);
             if (block.flip().remaining() != declaredSize)
                 throw new IllegalStateException("Incomplete geometry UBO read at binding " + slot);
         }

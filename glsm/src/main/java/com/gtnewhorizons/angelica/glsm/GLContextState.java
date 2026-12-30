@@ -400,6 +400,9 @@ public class GLContextState {
     /** Depth of draws the FFP layer issues on its own behalf; such draws skip the extended-attribute rebuild. */
     public int internalDrawDepth;    /** Depth of buffer work the FFP layer issues on its own behalf; such calls do not invalidate the rebuild cache. */
     public int internalGlDepth;
+    /** Device limits are constant for the context. Resolve them on first use of each target. */
+    int uniformBufferLimit, storageBufferLimit;
+    int uniformBufferAlignment, storageBufferAlignment;
     /** Buffer bound to each indexed uniform buffer slot by {@code glBindBufferBase} and {@code glBindBufferRange}. */
     public final int[] uniformBufferBindings = new int[GLStateManager.INDEXED_BUFFER_SLOTS];
     /** Buffer bound to each indexed shader storage buffer slot, tracked the same way as the uniform slots. */

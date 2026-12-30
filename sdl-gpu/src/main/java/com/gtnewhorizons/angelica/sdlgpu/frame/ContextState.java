@@ -48,6 +48,8 @@ public final class ContextState extends ThreadRegistry.Owned {
 
     // Voxelization and vertex replay use GL bindings 16 to 20 before SDL remaps them to dense slots.
     public static final int MAX_INDEXED_BUFFERS = 32;
+    // Storage aliases in SPIR-V are addressed in whole words. Uniform views are byte slices.
+    public static final int STORAGE_BUFFER_OFFSET_ALIGNMENT = Integer.BYTES;
     public static final int MAX_IMAGE_UNITS = 8;
     public static final int MAX_SAMPLERS = 16;
     public static final int MAX_TEXTURE_UNITS = 32;
@@ -337,8 +339,8 @@ public final class ContextState extends ThreadRegistry.Owned {
         };
     }
     public final int[] boundUboByIndex = new int[MAX_INDEXED_BUFFERS];
-    public final int[] uboRangeOffset = new int[MAX_INDEXED_BUFFERS];
-    public final int[] uboRangeSize = new int[MAX_INDEXED_BUFFERS];
+    public final long[] uboRangeOffset = new long[MAX_INDEXED_BUFFERS];
+    public final long[] uboRangeSize = new long[MAX_INDEXED_BUFFERS];
     public final int[] boundSsboByIndex = new int[MAX_INDEXED_BUFFERS];
     public final long[] ssboRangeOffset = new long[MAX_INDEXED_BUFFERS];
     public final long[] ssboRangeSize = new long[MAX_INDEXED_BUFFERS];

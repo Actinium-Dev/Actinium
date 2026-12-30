@@ -101,24 +101,23 @@ public final class FrameManager {
 
     public ByteBuffer uniformBlockView(ContextState st, int binding, int declaredSize) {
         final int glId = st.boundUboByIndex[binding];
-        final int offset = st.uboRangeOffset[binding];
-        if (glId == 0 || offset < 0) return null;
-        long length = resourceManager.getBufferSize(glId) - offset;
+        final long startOffset = st.uboRangeOffset[binding];
+        if (glId == 0 || startOffset < 0) return null;
+        long length = resourceManager.getBufferSize(glId) - startOffset;
         if (declaredSize > 0) length = Math.min(length, declaredSize);
         if (st.uboRangeSize[binding] > 0) length = Math.min(length, st.uboRangeSize[binding]);
         if (length <= 0 || length > Integer.MAX_VALUE) return null;
         final int size = (int) length;
         final PersistentMapping mapping = resourceManager.getPersistentMapping(glId);
         final ByteBuffer shadow = resourceManager.getUboShadow(glId);
-        if (shadow != null && mapping != null && (mapping.sharesUniformStore
-            || (mapping.accessFlags & GL30.GL_MAP_FLUSH_EXPLICIT_BIT) != 0)) {
+        if (mapping != null && (shadow == null || (!mapping.sharesUniformStore
+            && (mapping.accessFlags & GL30.GL_MAP_FLUSH_EXPLICIT_BIT) == 0)) && mapping.covers(startOffset, size)) {
+            return getUboPushView(glId, mapping.staging, (int) mapping.stagingIndex(startOffset), size);
+        }
+        if (shadow == null || size > shadow.capacity() - startOffset) return null;
+        final int offset = (int) startOffset;
+        if (mapping == null || mapping.sharesUniformStore || (mapping.accessFlags & GL30.GL_MAP_FLUSH_EXPLICIT_BIT) != 0)
             return getUboPushView(glId, shadow, offset, size);
-        }
-        if (mapping != null && mapping.covers(offset, size)) {
-            return getUboPushView(glId, mapping.staging, (int) mapping.stagingIndex(offset), size);
-        }
-        if (shadow == null || size > shadow.capacity() - offset) return null;
-        if (mapping == null) return getUboPushView(glId, shadow, offset, size);
         final long start = Math.max(offset, mapping.offset);
         final long end = Math.min(offset + length, mapping.offset + mapping.length);
         if (end <= start) return getUboPushView(glId, shadow, offset, size);

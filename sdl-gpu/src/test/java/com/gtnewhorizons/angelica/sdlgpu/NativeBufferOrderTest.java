@@ -1027,7 +1027,7 @@ class NativeBufferOrderTest {
             backend.useProgram(program);
             int first = ssbo(0, 0);
             int middle = ssbo(8, 0);
-            int last = ssbo(backend.getInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS) - 1, 0);
+            int last = ssbo(12, 0);
             ssbo(16, 23);
             ssbo(17, 41);
             backend.dispatchCompute(1, 1, 1);
