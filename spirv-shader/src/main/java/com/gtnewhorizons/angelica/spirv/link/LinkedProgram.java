@@ -3,7 +3,6 @@ package com.gtnewhorizons.angelica.spirv.link;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import com.gtnewhorizons.angelica.spirv.reflect.StageReflection;
-import com.gtnewhorizons.angelica.spirv.transform.SamplerOverflow;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
@@ -209,10 +208,16 @@ public class LinkedProgram {
         return booleanWidths.length == 0 ? 0 : booleanWidths[slot];
     }
 
-    /** Shaderc assigns one descriptor per element of an opaque array inside a structure. */
+    /** GL exposes the innermost dimension as one uniform, including for arrays inside structures. */
     public static String splitOpaqueBase(String name) {
-        if (!name.endsWith("]") || name.indexOf('.') < 0) return null;
+        if (!name.endsWith("]")) return null;
         return name.substring(0, name.lastIndexOf('['));
+    }
+
+    public int splitOpaqueLocation(String name) {
+        if (splitOpaqueSlots == null) return -1;
+        int first = nameToLocation.getInt(name + "[0]");
+        return first >= 0 && splitOpaqueSlots[first] != null ? first : -1;
     }
 
     /** GL array order can differ from both the descriptor order and the uniform locations. */
@@ -230,21 +235,7 @@ public class LinkedProgram {
             if (arrays == null) arrays = new HashMap<>();
             arrays.computeIfAbsent(base, key -> new IntArrayList()).add(entry.getIntValue());
         }
-        if (arrays == null) return List.of();
-
-        // GL exposes the full array even if a stage only reads one descriptor.
-        for (var stage : stages) {
-            for (String resource : stage.reflection.unusedOpaqueNames()) {
-                String name = SamplerOverflow.originalName(resource);
-                if (nameToLocation.containsKey(name)) continue;
-                var slots = arrays.get(splitOpaqueBase(name));
-                if (slots == null) continue;
-                boolean sampler = allSamplerNames.contains(locationToName.get(slots.getInt(0)));
-                (sampler ? allSamplerNames : allImageNames).add(name);
-                slots.add(ProgramLinker.ensureLocation(this, name));
-            }
-        }
-        return arrays.values();
+        return arrays == null ? List.of() : arrays.values();
     }
 
     public void buildUniformSlotArrays() {

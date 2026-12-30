@@ -9,6 +9,7 @@ import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineApplier;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.ProgramObject;
 import com.gtnewhorizons.angelica.spirv.reflect.StageReflection;
+import com.gtnewhorizons.angelica.spirv.transform.OpaqueArrays;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import org.lwjgl.opengl.GL20;
@@ -189,9 +190,20 @@ public final class GeometryProgram implements AutoCloseable {
                 if (unit < 0) continue;
                 for (var variable : variables) {
                     String name = GlslVulkanPreprocess.targetName(variable.IDENTIFIER().getText());
-                    if (stage.declarations().stream().noneMatch(field -> !field.structure() && field.name().equals(name))) continue;
-                    boolean sampler = owner.allSamplerNames.contains(name);
-                    setInitialUnit(sampler ? owner.samplerTextureUnits : owner.imageTextureUnits, name, unit);
+                    List<Integer> dimensions = variable.array_specifier() == null && type.type_specifier().array_specifier() == null
+                        ? List.of() : stage.opaqueDimensions(name);
+                    if (dimensions.isEmpty()) {
+                        if (stage.declarations().stream().anyMatch(field -> !field.structure() && field.name().equals(name)))
+                            setInitialUnit(owner.allSamplerNames.contains(name) ? owner.samplerTextureUnits : owner.imageTextureUnits, name, unit);
+                        continue;
+                    }
+                    int count = dimensions.stream().reduce(1, Math::multiplyExact);
+                    for (int i = 0; i < count; i++) {
+                        String element = OpaqueArrays.elementName(name, dimensions, i);
+                        if (!stage.activeOpaque(element)) continue;
+                        setInitialUnit(owner.allSamplerNames.contains(element) ? owner.samplerTextureUnits : owner.imageTextureUnits,
+                            element, unit + i);
+                    }
                 }
             }
         }

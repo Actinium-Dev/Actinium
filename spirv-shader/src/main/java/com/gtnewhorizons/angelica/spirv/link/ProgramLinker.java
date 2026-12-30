@@ -43,7 +43,7 @@ public final class ProgramLinker {
 
     public static void applyStageImages(LinkedProgram prog, StageReflection stage, ShaderType type) {
         for (String name : stage.samplerNames()) {
-            if (!stage.unusedOpaqueNames().contains(name)) prog.allSamplerNames.add(name);
+            if (stage.activeOpaque(name)) prog.allSamplerNames.add(name);
         }
         final List<String> reflected = stage.storageImageNames();
         final List<String> names = new ObjectArrayList<>(reflected.size());
@@ -57,10 +57,10 @@ public final class ProgramLinker {
                 moved[i] = true;
                 read[i] = !stage.unusedOpaqueNames().contains(name);
                 prog.hasReadMovedSamplers |= read[i];
-                if (read[i]) prog.allSamplerNames.add(original);
+                if (stage.activeOpaque(name)) prog.allSamplerNames.add(original);
             } else {
                 names.add(name);
-                if (!stage.unusedOpaqueNames().contains(name)) prog.allImageNames.add(name);
+                if (stage.activeOpaque(name)) prog.allImageNames.add(name);
             }
         }
         final StageProgram target = prog.stages[type.ordinal()];
@@ -180,8 +180,23 @@ public final class ProgramLinker {
     }
 
     public static void registerOpaqueLocations(LinkedProgram prog) {
-        for (String name : prog.allSamplerNames) ensureLocation(prog, name);
-        for (String name : prog.allImageNames) ensureLocation(prog, name);
+        registerOpaqueLocations(prog, prog.allSamplerNames);
+        registerOpaqueLocations(prog, prog.allImageNames);
+    }
+
+    private static void registerOpaqueLocations(LinkedProgram prog, Set<String> names) {
+        for (String name : names) {
+            String base = LinkedProgram.splitOpaqueBase(name);
+            if (base == null) {
+                ensureLocation(prog, name);
+            } else if (!prog.nameToLocation.containsKey(name)) {
+                for (int i = 0; ; i++) {
+                    String element = base + "[" + i + "]";
+                    if (!names.contains(element)) break;
+                    ensureLocation(prog, element);
+                }
+            }
+        }
     }
 
     public static void applyAttribLocationsAndInputMask(LinkedProgram prog, StageReflection vs) {

@@ -52,6 +52,7 @@ import com.gtnewhorizons.angelica.spirv.reflect.SpvImageFormatMap;
 import com.gtnewhorizons.angelica.spirv.reflect.StageReflection;
 import com.gtnewhorizons.angelica.spirv.reflect.StageVariable;
 import com.gtnewhorizons.angelica.spirv.reflect.UboMember;
+import com.gtnewhorizons.angelica.spirv.transform.OpaqueArrays;
 import com.gtnewhorizons.angelica.spirv.transform.PrecisePositionChain;
 import com.gtnewhorizons.angelica.spirv.transform.SamplerOverflow;
 import com.gtnewhorizons.angelica.spirv.transform.ShaderTransform;
@@ -403,7 +404,7 @@ public final class ShaderManager {
     }
 
     static SpirvCompiler.Result compileModule(String source, int type, String label, boolean spirvDiskCache, boolean positionChain) {
-        var result = SpirvCompiler.compile(source, ShaderTransform.shaderKindFor(type), label, TRANSFORM_OPTIONS.compileOptions(), spirvDiskCache);
+        var result = OpaqueArrays.compile(source, ShaderTransform.shaderKindFor(type), label, TRANSFORM_OPTIONS.compileOptions(), spirvDiskCache);
         return StorageBufferArrays.lower(PrecisePositionChain.apply(result, positionChain));
     }
 
@@ -690,13 +691,6 @@ public final class ShaderManager {
         }
 
         final StageReflection refl = SpirvReflector.reflectStage(prog.compute.spirv, ShaderType.COMPUTE, bindings.ubos().defaultSlot());
-        bindingError = initialSamplerUnits(prog, refl, explicit, bindings.samplerGlSlots(),
-            Arrays.asList(bindings.roStorageTextureNames()), bindings.roStorageTextureGlSlots());
-        if (bindingError != null) {
-            prog.infoLog = bindingError;
-            LOG.error("Compute program {}: {}", program, bindingError);
-            return;
-        }
         prog.computeResources = refl.counts();
 
         prog.samplerUnitsDirty = true;
@@ -705,6 +699,19 @@ public final class ShaderManager {
             ProgramLinker.linkCompute(prog, refl, cs.compiledSource.boolUniforms());
         } catch (UniformDeclarationConflict conflict) {
             failUniformLink(program, prog, conflict);
+            return;
+        }
+
+        bindingError = initialUnits(prog, refl, explicit, refl.samplerNames(), bindings.samplerGlSlots(), true);
+        if (bindingError == null)
+            bindingError = initialUnits(prog, refl, explicit, Arrays.asList(bindings.roStorageTextureNames()),
+                bindings.roStorageTextureGlSlots(), false);
+        if (bindingError == null)
+            bindingError = initialUnits(prog, refl, explicit, Arrays.asList(bindings.rwStorageTextureNames()),
+                bindings.rwStorageTextureGlSlots(), false);
+        if (bindingError != null) {
+            prog.infoLog = bindingError;
+            LOG.error("Compute program {}: {}", program, bindingError);
             return;
         }
 
@@ -753,9 +760,15 @@ public final class ShaderManager {
             warnComputeAlias(program, prog, first, "the compute source failed to preprocess");
             return;
         }
-        final ComputeSamplerAliasRewrite.Result rewritten = ComputeSamplerAliasRewrite.rewrite(preprocessed, aliases);
+        var expansion = OpaqueArrays.expand(preprocessed);
+        if (!expansion.uniforms().isEmpty()) {
+            aliases.replaceAll(alias -> new ComputeSamplerAliasRewrite.Alias(expansion.identifier(alias.sampler()),
+                expansion.identifier(alias.image()), alias.format()));
+        }
+        final ComputeSamplerAliasRewrite.Result rewritten = ComputeSamplerAliasRewrite.rewrite(expansion.source(), aliases);
         if (rewritten.source() == null) {
-            final int failed = Arrays.asList(base.samplerNames()).indexOf(rewritten.sampler());
+            String sampler = expansion.uniforms().getOrDefault(rewritten.sampler(), rewritten.sampler());
+            final int failed = Arrays.asList(base.samplerNames()).indexOf(sampler);
             warnComputeAlias(program, prog, failed >= 0 ? failed : first, rewritten.reason());
             return;
         }
@@ -763,7 +776,8 @@ public final class ShaderManager {
             ShaderCapture.source("sdl:" + program, "compute_alias_variant",
                 () -> Map.of("program", program, "compute", rewritten.source(), "aliases", aliases.toString()));
         }
-        final SpirvCompiler.Result r = compileModule(rewritten.source(), GL43.GL_COMPUTE_SHADER, "alias" + program, true, false);
+        final SpirvCompiler.Result r = expansion.restore(
+            compileModule(rewritten.source(), GL43.GL_COMPUTE_SHADER, "alias" + program, true, false));
         if (r.spirv() == null) {
             warnComputeAlias(program, prog, first, "the rewritten shader failed to compile: " + r.error());
             return;
@@ -1388,10 +1402,8 @@ public final class ShaderManager {
         final String target = GlslVulkanPreprocess.targetName(name);
         final int exact = prog.nameToLocation.getInt(target);
         if (exact != -1) return exact;
-        if (target.indexOf('.') >= 0) {
-            int first = prog.nameToLocation.getInt(target + "[0]");
-            if (first >= 0 && prog.splitOpaqueSlots(first) != null) return first;
-        }
+        int first = prog.splitOpaqueLocation(target);
+        if (first >= 0) return first;
         final int index = UniformNames.arrayIndex(name);
         if (index < 0) return -1;
         final String array = name.substring(0, name.lastIndexOf('['));
@@ -1607,44 +1619,39 @@ public final class ShaderManager {
         final List<String> names = stage.storageImageNames();
         if (!blocks.hasNamedBlocks() && ((names.isEmpty() && stage.samplerNames().isEmpty()) || !source.contains("binding"))) return null;
         final Set<String> explicit = explicitBindings(source, prog.uniformBlocks, blocks);
-        for (int i = 0; i < names.size(); i++) {
-            final String name = names.get(i);
-            if (explicit.contains(name) && prog.allImageNames.contains(name)) prog.imageTextureUnits.put(name, map.roStorageTextureGlSlots()[i]);
-        }
-        return initialSamplerUnits(prog, stage, explicit, map.samplerGlSlots(), names, map.roStorageTextureGlSlots());
+        String error = initialUnits(prog, stage, explicit, stage.samplerNames(), map.samplerGlSlots(), true);
+        return error != null ? error : initialUnits(prog, stage, explicit, names, map.roStorageTextureGlSlots(), false);
     }
 
     // Shaderc assigns descriptor slots even to uniforms that default to unit zero in GL.
-    private static @Nullable String initialSamplerUnits(ProgramObject prog, StageReflection stage, Set<String> explicit,
-                                                       int[] samplers, List<String> images, int[] storage) {
+    private static @Nullable String initialUnits(ProgramObject prog, StageReflection stage, Set<String> explicit,
+                                                List<String> names, int[] units, boolean samplers) {
         if (explicit.isEmpty()) return null;
-        for (int i = 0; i < samplers.length; i++) {
-            String name = stage.samplerNames().get(i);
-            if (!explicit.contains(name) || stage.unusedOpaqueNames().contains(name)) continue;
-            String error = setSamplerUnit(prog, name, samplers[i]);
-            if (error != null) return error;
-        }
-        for (int i = 0; i < images.size(); i++) {
-            String name = images.get(i);
-            if (!SamplerOverflow.isMoved(name) || !explicit.contains(name) || stage.unusedOpaqueNames().contains(name)) continue;
-            String error = setSamplerUnit(prog, SamplerOverflow.originalName(name), storage[i]);
-            if (error != null) return error;
+        for (int i = 0; i < names.size(); i++) {
+            String resource = names.get(i);
+            if (!explicit.contains(opaqueUniform(resource)) || !stage.activeOpaque(resource)) continue;
+            boolean sampler = samplers || SamplerOverflow.isMoved(resource);
+            String name = SamplerOverflow.originalName(resource);
+            String kind = sampler ? "Sampler" : "Image";
+            int unit = units[i];
+            if (unit < 0 || unit >= (sampler ? ContextState.MAX_TEXTURE_UNITS : ContextState.MAX_IMAGE_UNITS))
+                return kind + " '" + GlslVulkanPreprocess.sourceName(name) + "' binding out of range: " + unit;
+            var assigned = sampler ? prog.samplerTextureUnits : prog.imageTextureUnits;
+            int previous = assigned.getInt(name);
+            if (previous >= 0 && previous != unit)
+                return kind + " '" + GlslVulkanPreprocess.sourceName(name) + "' has conflicting bindings " + previous + " and " + unit;
+            assigned.put(name, unit);
         }
         return null;
     }
 
-    private static @Nullable String setSamplerUnit(ProgramObject prog, String name, int unit) {
-        if (unit < 0 || unit >= ContextState.MAX_TEXTURE_UNITS)
-            return "Sampler '" + GlslVulkanPreprocess.sourceName(name) + "' binding out of range: " + unit;
-        int previous = prog.samplerTextureUnits.getInt(name);
-        if (previous >= 0 && previous != unit)
-            return "Sampler '" + GlslVulkanPreprocess.sourceName(name) + "' has conflicting bindings " + previous + " and " + unit;
-        prog.samplerTextureUnits.put(name, unit);
-        return null;
+    private static String opaqueUniform(String name) {
+        int start = name.indexOf('[');
+        return start < 0 || name.indexOf('.') >= 0 ? name : name.substring(0, start);
     }
 
     private static void resetImplicitUnits(int[] slots, String[] names, Set<String> explicit) {
-        for (int i = 0; i < slots.length; i++) if (!explicit.contains(names[i])) slots[i] = 0;
+        for (int i = 0; i < slots.length; i++) if (!explicit.contains(opaqueUniform(names[i]))) slots[i] = 0;
     }
 
     private static String computeBindingError(ComputeBindingMap map, boolean workgroupCount) {
@@ -1971,6 +1978,11 @@ public final class ShaderManager {
                     if (!flags.isEmpty()) type += flags;
                 } else {
                     if (declaration.singleElementArray()) type += "[1]";
+                    String root = opaqueUniform(name);
+                    if (!root.equals(name)) {
+                        for (int size : reflection.opaqueDimensions(root)) type += "[" + size + "]";
+                        name = root;
+                    }
                     int location = prog.nameToLocation.getInt(name);
                     if (location >= 0 && (prog.locationToMemberInfo.containsKey(location) || prog.anyBlockMemberInfo(location) != null))
                         return "Uniform '" + GlslVulkanPreprocess.sourceName(name) + "' is also declared as " + type;
