@@ -19,38 +19,45 @@ final class HlslBufferAtomics {
 
     private final IntBuffer words;
     private final BitSet buffers;
+    private final BitSet readOnly;
     private final int[] definitions;
     private final IntArrayList declarations = new IntArrayList();
     private final IntArrayList body = new IntArrayList();
     private int nextId;
     private int firstFunction;
 
-    private HlslBufferAtomics(IntBuffer words, BitSet buffers) {
+    private HlslBufferAtomics(IntBuffer words, BitSet buffers, BitSet readOnly) {
         this.words = words;
         this.buffers = buffers;
+        this.readOnly = readOnly;
         this.nextId = words.get(SpirvWords.BOUND_WORD);
         this.definitions = new int[nextId];
     }
 
     /** The caller releases the returned module only when a transformation allocated a copy. */
     static ByteBuffer lower(ByteBuffer module, int stage) {
-        if (stage != GL43.GL_COMPUTE_SHADER) return module;
+        boolean compute = stage == GL43.GL_COMPUTE_SHADER;
         IntBuffer words = module.asIntBuffer();
         for (int i = SpirvWords.HEADER_WORDS; i < words.limit(); i = SpirvWords.next(words, i)) {
-            if (SpirvWords.opcode(words, i) != Spv.SpvOpAtomicStore) continue;
+            int opcode = SpirvWords.opcode(words, i);
+            if (opcode != Spv.SpvOpAtomicLoad && !(compute && opcode == Spv.SpvOpAtomicStore)) continue;
+            BitSet readOnly = new BitSet();
             BitSet buffers = SpirvReflector.withSpvc(module, null, (compiler, resources, stack) -> {
+                if (!compute) DxbcCrossCompile.markReadOnlyGraphicsBuffers(compiler, resources, words, stack);
                 BitSet ids = new BitSet();
-                SpirvReflector.forEachResource(resources, Spvc.SPVC_RESOURCE_TYPE_STORAGE_BUFFER, stack,
-                    (index, block) -> ids.set(block.id()));
+                SpirvReflector.forEachResource(resources, Spvc.SPVC_RESOURCE_TYPE_STORAGE_BUFFER, stack, (index, block) -> {
+                    if (SpirvReflector.isStorageBufferReadOnly(compiler, block.id(), stack)) readOnly.set(block.id());
+                    if (compute || readOnly.get(block.id())) ids.set(block.id());
+                });
                 return ids;
             });
             if (buffers == null) throw new IllegalArgumentException("Cannot inspect atomic storage buffers");
-            return buffers.isEmpty() ? module : new HlslBufferAtomics(words, buffers).rewrite(module);
+            return buffers.isEmpty() ? module : new HlslBufferAtomics(words, buffers, readOnly).rewrite(module, compute);
         }
         return module;
     }
 
-    private ByteBuffer rewrite(ByteBuffer module) {
+    private ByteBuffer rewrite(ByteBuffer module, boolean compute) {
         int start = 0;
         for (int i = SpirvWords.HEADER_WORDS; i < words.limit(); i = SpirvWords.next(words, i)) {
             switch (SpirvWords.opcode(words, i)) {
@@ -61,16 +68,43 @@ final class HlslBufferAtomics {
                 }
                 case Spv.SpvOpAccessChain, Spv.SpvOpInBoundsAccessChain, Spv.SpvOpPtrAccessChain,
                     Spv.SpvOpInBoundsPtrAccessChain, Spv.SpvOpCopyObject -> {
-                    if (!buffers.get(words.get(i + 3))) continue;
+                    int base = words.get(i + 3);
+                    if (!buffers.get(base)) continue;
                     int pointer = words.get(i + 2);
                     buffers.set(pointer);
+                    if (readOnly.get(base)) readOnly.set(pointer);
                     definitions[pointer] = i;
+                }
+                case Spv.SpvOpAtomicLoad -> {
+                    int pointer = words.get(i + 3);
+                    if (bufferWordType(pointer) == 0) continue;
+                    int semantics = words.get(i + 5);
+                    int mask = semanticsMask(semantics);
+                    boolean acquire = compute && (mask & Spv.SpvMemorySemanticsAcquireMask) != 0 && (mask & STORAGE) != 0;
+                    if (!readOnly.get(pointer) && !acquire) continue;
+                    int end = SpirvWords.next(words, i);
+                    if (readOnly.get(pointer)) {
+                        // SDL's SRV cannot have concurrent writers. A naturally aligned word can be loaded directly.
+                        copy(start, i);
+                        boolean isVolatile = (mask & Spv.SpvMemorySemanticsVolatileMask) != 0;
+                        body.add((isVolatile ? 5 : 4) << 16 | Spv.SpvOpLoad);
+                        copy(i + 1, i + 4);
+                        if (isVolatile) body.add(Spv.SpvMemoryAccessVolatileMask);
+                    } else {
+                        copy(start, end);
+                    }
+                    if (acquire) barrier(words.get(i + 4), semantics, mask);
+                    start = end;
                 }
                 case Spv.SpvOpAtomicStore -> {
                     int type = bufferWordType(words.get(i + 1));
                     if (type == 0) continue;
                     copy(start, i);
-                    barrier(words.get(i + 2), words.get(i + 3), Spv.SpvMemorySemanticsReleaseMask);
+                    int semantics = words.get(i + 3);
+                    int mask = semanticsMask(semantics);
+                    if ((mask & Spv.SpvMemorySemanticsReleaseMask) != 0 && (mask & STORAGE) != 0) {
+                        barrier(words.get(i + 2), semantics, mask);
+                    }
                     // A typed result survives HLSL regeneration when SPIRV-Cross adds a helper function.
                     body.add(7 << 16 | Spv.SpvOpAtomicExchange);
                     body.add(type);
@@ -98,14 +132,16 @@ final class HlslBufferAtomics {
             && words.get(declaration + 2) == 32 ? type : 0;
     }
 
-    /** Interlocked operations alone do not order accesses to other addresses in HLSL. */
-    private void barrier(int scope, int semantics, int ordering) {
+    private int semanticsMask(int semantics) {
         int definition = definitions[semantics];
         if (definition == 0) throw new IllegalArgumentException("Expected constant atomic memory semantics");
-        if (SpirvWords.opcode(words, definition) == Spv.SpvOpConstantNull) return;
-        int mask = words.get(definition + 3);
-        if ((mask & ordering) == 0 || (mask & STORAGE) == 0) return;
+        return SpirvWords.opcode(words, definition) == Spv.SpvOpConstantNull ? 0 : words.get(definition + 3);
+    }
+
+    /** Interlocked operations alone do not order accesses to other addresses in HLSL. */
+    private void barrier(int scope, int semantics, int mask) {
         if ((mask & Spv.SpvMemorySemanticsVolatileMask) != 0) {
+            int definition = definitions[semantics];
             semantics = nextId++;
             declarations.add(4 << 16 | Spv.SpvOpConstant);
             declarations.add(words.get(definition + 1));

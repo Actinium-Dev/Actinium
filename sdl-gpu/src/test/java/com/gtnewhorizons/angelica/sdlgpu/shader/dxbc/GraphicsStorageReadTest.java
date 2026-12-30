@@ -19,6 +19,7 @@ class GraphicsStorageReadTest {
     void infersAccessPerBlockWithoutChangingStoredOrAtomicTargets() {
         var compiled = SpirvCompiler.compile("""
             #version 460 core
+            #extension GL_KHR_memory_scope_semantics : require
             struct Entry { uint index; uint value; };
             layout(std430, binding=0) buffer Inputs { Entry records[]; };
             layout(std430, binding=1) buffer History { Entry previous[]; };
@@ -27,10 +28,10 @@ class GraphicsStorageReadTest {
             layout(location=0) out vec4 result;
             void main() {
                 uint i = records[0].index;
-                uint value = records[i].value;
+                uint value = atomicLoad(records[i].value, gl_ScopeDevice, gl_StorageSemanticsBuffer, gl_SemanticsAcquire);
                 uint old = previous[i].value;
                 previous[i].value = value;
-                uint count = counts[i];
+                uint count = atomicLoad(counts[i], gl_ScopeDevice, gl_StorageSemanticsNone, gl_SemanticsRelaxed);
                 atomicAdd(counts[i], value);
                 result = vec4(value, old, count, factors.length());
             }

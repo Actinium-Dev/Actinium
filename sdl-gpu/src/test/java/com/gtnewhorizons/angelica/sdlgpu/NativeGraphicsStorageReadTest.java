@@ -97,6 +97,41 @@ class NativeGraphicsStorageReadTest extends MipSamplingFixture {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(Stage.class)
+    void scopedLoadsReadSignedAndUnsignedWordsFromTheBoundRanges(Stage stage) {
+        int samples = storage(GL_SHADER_STORAGE_BUFFER);
+        int indices = storage(GL_SHADER_STORAGE_BUFFER);
+        try {
+            if (stage != Stage.COMPUTE) colorTarget();
+            backend.bindBuffer(GL_SHADER_STORAGE_BUFFER, samples);
+            backend.bufferSubData(GL_SHADER_STORAGE_BUFFER, 0,
+                BufferUtils.createIntBuffer(2).put(new int[]{-7, 0x80000000}).flip());
+            backend.bindBufferRange(GL_SHADER_STORAGE_BUFFER, 3, samples, 0, 8);
+            backend.bindBufferRange(GL_SHADER_STORAGE_BUFFER, 4, samples, 16, 8);
+            backend.bindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, indices);
+            sampledProgram(stage, """
+                #extension GL_KHR_memory_scope_semantics : require
+                layout(std430,binding=3) readonly buffer Grid { int value; uint flags; } grid[2];
+                layout(std430,binding=5) buffer Indices { uint entries[]; };
+                vec4 loadValues() {
+                    int n = atomicLoad(grid[0].value, gl_ScopeDevice, gl_StorageSemanticsBuffer, gl_SemanticsAcquire);
+                    uint u = atomicLoad(grid[0].flags, gl_ScopeDevice, gl_StorageSemanticsNone, gl_SemanticsRelaxed);
+                    uint i = atomicLoad(entries[0], gl_ScopeDevice, gl_StorageSemanticsBuffer, gl_SemanticsAcquire);
+                    int m = atomicLoad(grid[i].value, gl_ScopeDevice, gl_StorageSemanticsNone, gl_SemanticsRelaxed);
+                    return vec4(n, u >> 31, i, m);
+                }
+                """, "loadValues()");
+            assertSample(stage, -7, 1, 1, 5);
+            backend.bindBufferRange(GL_SHADER_STORAGE_BUFFER, 4, samples, 24, 8);
+            assertSample(stage, -7, 1, 1, 7);
+            assertEquals(GL11.GL_NO_ERROR, backend.getError());
+        } finally {
+            backend.deleteBuffers(samples);
+            backend.deleteBuffers(indices);
+        }
+    }
+
     @Test
     void aRangeCanReadTheCpuResidentStore() {
         int buffer = storage(GL31.GL_UNIFORM_BUFFER);

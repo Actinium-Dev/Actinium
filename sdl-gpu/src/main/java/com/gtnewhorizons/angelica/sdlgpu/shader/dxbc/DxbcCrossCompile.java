@@ -36,9 +36,9 @@ public final class DxbcCrossCompile {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
     private static final String BACKEND = "DXBC";
 
-    private static final CrossCompileCache CACHE = new CrossCompileCache("dxbc-v6", () -> CrossCompileUtil.spvcId() + '|' + D3DCompiler.LIBRARY_ID, DxbcCrossCompile::crossCompileUncached);
+    private static final CrossCompileCache CACHE = new CrossCompileCache("dxbc-v7", () -> CrossCompileUtil.spvcId() + '|' + D3DCompiler.LIBRARY_ID, DxbcCrossCompile::crossCompileUncached);
 
-    private static final CrossCompileCache DXIL = new CrossCompileCache("dxil-texture-v6", () ->
+    private static final CrossCompileCache DXIL = new CrossCompileCache("dxil-texture-v7", () ->
         CrossCompileUtil.spvcId() + '|' + DxilCompiler.LIBRARY_ID, DxbcCrossCompile::compileDxilUncached);
 
     private DxbcCrossCompile() {}
@@ -200,7 +200,7 @@ public final class DxbcCrossCompile {
             switch (op) {
                 case Spv.SpvOpAccessChain, Spv.SpvOpInBoundsAccessChain, Spv.SpvOpPtrAccessChain,
                     Spv.SpvOpInBoundsPtrAccessChain, Spv.SpvOpCopyObject -> chains.add(i);
-                case Spv.SpvOpLoad, Spv.SpvOpArrayLength -> reads.set(words.get(i + 3));
+                case Spv.SpvOpLoad, Spv.SpvOpAtomicLoad, Spv.SpvOpArrayLength -> reads.set(words.get(i + 3));
                 case Spv.SpvOpCopyMemory, Spv.SpvOpCopyMemorySized -> {
                     otherUses.set(words.get(i + 1));
                     reads.set(words.get(i + 2));
