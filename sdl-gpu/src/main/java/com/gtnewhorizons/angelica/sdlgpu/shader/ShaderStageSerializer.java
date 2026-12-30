@@ -36,7 +36,7 @@ import static com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO.writeStr;
 
 final class ShaderStageSerializer {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
-    private static final int STAGE_VERSION = 7;
+    private static final int STAGE_VERSION = 8;
     private static final int TRANSFORM_VERSION = 5;
 
     record Stage(byte[] spirv, StageReflection reflection, GraphicsBindingMap bindingMap, Set<String> boolUniforms,
@@ -68,6 +68,7 @@ final class ShaderStageSerializer {
                 writeStr(out, block.name());
                 out.writeInt(block.binding());
                 out.writeInt(block.size());
+                writeStr(out, block.layout());
             }
             writeSortedStrs(out, stage.boolUniforms());
             writeIntsByName(out, stage.uniformDefaults());
@@ -97,7 +98,7 @@ final class ShaderStageSerializer {
         int count = readCount(in);
         if (count == 0) return Block.EMPTY;
         var blocks = new Block[count];
-        for (int i = 0; i < count; i++) blocks[i] = new Block(readStr(in), in.getInt(), in.getInt());
+        for (int i = 0; i < count; i++) blocks[i] = new Block(readStr(in), in.getInt(), in.getInt(), readStr(in));
         return blocks;
     }
 

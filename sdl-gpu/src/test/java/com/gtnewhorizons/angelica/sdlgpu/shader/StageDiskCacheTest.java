@@ -343,15 +343,54 @@ class StageDiskCacheTest {
         assertFalse(linked.uniformBlocks.bind(factors, 3));
         linked.uniformBlocks.bind(factors, 5);
         assertArrayEquals(linked.vertexBlocks.slots(), linked.fragmentBlocks.slots());
-        for (String invalid : List.of(vertex.replace("std140", "std140, binding = 0"),
-                vertex.replace("vec4 tint;", "vec4 spare; vec4 tint;"))) {
-            int program = manager.createProgram();
-            manager.attachShader(program, compile(VERTEX, invalid));
-            manager.attachShader(program, compile(GL20.GL_FRAGMENT_SHADER, fragment));
-            manager.linkProgram(program);
-            assertFalse(manager.isLinked(program));
-            assertTrue(manager.getProgramInfoLog(program).contains("Factors"), () -> manager.getProgramInfoLog(program));
+        link(vertex.replace("vec4 tint;", "layout(offset=0) vec4 tint;"), fragment);
+        rejectMismatch(vertex.replace("std140", "std140, binding = 0"), fragment);
+        rejectMismatch(vertex.replace("vec4 tint;", "vec4 spare; vec4 tint;"), fragment);
+        rejectMismatch(vertex.replace("tint", "weight"), fragment);
+        rejectMismatch(vertex.replace("vec4 tint;", "ivec4 tint;").replace("= a.tint;", "= vec4(a.tint);"), fragment);
+        String anonymous = vertex.replace(" a;", ";").replace("a.tint", "tint");
+        rejectMismatch(anonymous, fragment);
+        rejectMismatch(anonymous, fragment.replace("layout(std140, binding = 3) uniform Factors { vec4 tint; } b;",
+            "uniform vec4 tint;").replace("b.tint", "tint"));
+        rejectMismatch(anonymous, fragment.replace("Factors", "Lighting").replace(" b;", ";").replace("b.tint", "tint"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void comparesNestedMembersAndMatrixLayoutsAcrossCachedStages(boolean prewarm) {
+        String vertex = """
+            #version 460 core
+            struct Material { bvec4 mask; vec4 tint; };
+            layout(std140) uniform Factors { Material data[2]; mat4 m; } a;
+            void main() { gl_Position = a.m[0] + vec4(a.data[0].mask) + a.data[1].tint; }
+            """;
+        String fragment = """
+            #version 460 core
+            struct Material { bvec4 mask; vec4 tint; };
+            layout(std140) uniform Factors { Material data[2]; mat4 m; } b;
+            out vec4 color;
+            void main() { color = b.m[0] + vec4(b.data[0].mask) + b.data[1].tint; }
+            """;
+        if (prewarm) {
+            ShaderManager.prewarmSpirv(vertex, VERTEX);
+            ShaderManager.clearPrewarmCache();
+            ShaderManager.prewarmSpirv(vertex, VERTEX);
         }
+        link(vertex, fragment);
+        rejectMismatch(vertex, fragment.replace("std140", "std140, row_major"));
+        rejectMismatch(vertex, fragment.replace("mat4 m;", "vec4 m[4];"));
+        rejectMismatch(vertex, fragment.replace("bvec4", "uvec4"));
+        rejectMismatch(vertex, fragment.replace("tint", "weight"));
+        rejectMismatch(vertex, fragment.replace("vec4 tint;", "ivec4 tint;").replace("+ b.data[1].tint", "+ vec4(b.data[1].tint)"));
+    }
+
+    private void rejectMismatch(String vertex, String fragment) {
+        int program = manager.createProgram();
+        manager.attachShader(program, compile(VERTEX, vertex));
+        manager.attachShader(program, compile(GL20.GL_FRAGMENT_SHADER, fragment));
+        manager.linkProgram(program);
+        assertFalse(manager.isLinked(program), () -> vertex + fragment);
+        assertTrue(manager.getProgramInfoLog(program).contains("Factors"), () -> manager.getProgramInfoLog(program));
     }
 
     private ShaderManager.ProgramObject link(String vertex, String fragment) {

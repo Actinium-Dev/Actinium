@@ -24,6 +24,7 @@ import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerLookup;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UniformBlockBindings.Block;
+import com.gtnewhorizons.angelica.sdlgpu.shader.UniformBlockBindings.Fields;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UniformBlockBindings.Stage;
 import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileCache;
 import com.gtnewhorizons.angelica.sdlgpu.shader.cross.CrossCompileUtil;
@@ -643,7 +644,7 @@ public final class ShaderManager {
         String bindingError = bindings.roStorageTextureNames().length + Integer.bitCount(prog.computeIntegerSamplers) > ContextState.MAX_IMAGE_UNITS
             ? "Compute integer samplers and readonly images exceed SDL texture slots " + ContextState.MAX_IMAGE_UNITS
             : computeBindingError(bindings, prog.emulateWorkgroupCount);
-        if (bindingError == null) bindingError = prog.uniformBlocks.resolve();
+        if (bindingError == null) bindingError = prog.uniformBlocks.resolve(prog);
         if (bindingError != null) {
             prog.infoLog = bindingError;
             LOG.error("Compute program {}: {}", program, bindingError);
@@ -1414,7 +1415,8 @@ public final class ShaderManager {
             if (Spvc.spvc_compiler_get_declared_struct_size(compiler, type, pSize) != Spvc.SPVC_SUCCESS) {
                 throw new IllegalArgumentException("Cannot determine uniform block size for " + name);
             }
-            blocks[index] = new Block(name, binding, Math.toIntExact(pSize.get(0)));
+            String layout = SpirvReflector.GLSL_DEFAULT_BLOCK_NAME.equals(name) ? "" : Block.layout(compiler, type);
+            blocks[index] = new Block(name, binding, Math.toIntExact(pSize.get(0)), layout);
         });
         return blocks;
     }
@@ -1442,15 +1444,16 @@ public final class ShaderManager {
     private static void applyComputeBindings(ProgramObject prog, String source, ComputeBindingMap map) {
         if (map.samplerNames().length + map.roStorageTextureNames().length + map.rwStorageTextureNames().length == 0
             && !map.ubos().hasNamedBlocks()) return;
-        final Set<String> explicit = explicitBindings(source);
-        prog.uniformBlocks.add(map.ubos(), explicit);
+        final Set<String> explicit = explicitBindings(source, prog.uniformBlocks, map.ubos());
         resetImplicitUnits(map.samplerGlSlots(), map.samplerNames(), explicit);
         resetImplicitUnits(map.roStorageTextureGlSlots(), map.roStorageTextureNames(), explicit);
         resetImplicitUnits(map.rwStorageTextureGlSlots(), map.rwStorageTextureNames(), explicit);
     }
 
-    private static Set<String> explicitBindings(String source) {
+    private static Set<String> explicitBindings(String source, UniformBlockBindings blocks, Stage stage) {
         final Set<String> explicit = new ObjectOpenHashSet<>();
+        Map<String, Fields> structures = stage.hasNamedBlocks() ? new LinkedHashMap<>() : Map.of();
+        Map<String, Fields> declarations = stage.hasNamedBlocks() ? new LinkedHashMap<>() : Map.of();
         for (var external : GlslTransformUtils.parseFullQuiet(source).external_declaration()) {
             if (external.declaration() == null) continue;
             var declaration = external.declaration();
@@ -1459,9 +1462,19 @@ public final class ShaderManager {
             if (list != null && list.single_declaration() != null) {
                 var type = list.single_declaration().fully_specified_type();
                 if (type == null) continue;
+                if (stage.hasNamedBlocks()) {
+                    var structure = type.type_specifier().type_specifier_nonarray().struct_specifier();
+                    if (structure != null && structure.IDENTIFIER() != null)
+                        structures.put(structure.IDENTIFIER().getText(),
+                            Fields.read(structure.struct_declaration_list(), false, structures));
+                }
                 qualifiers = type.type_qualifier();
             }
             if (qualifiers == null || !ShaderIndex.hasStorageQualifier(qualifiers, "uniform")) continue;
+            if (stage.hasNamedBlocks() && declaration.struct_declaration_list() != null) {
+                declarations.put(declaration.IDENTIFIER(0).getText(), Fields.read(
+                    declaration.struct_declaration_list(), declaration.IDENTIFIER().size() == 1, structures));
+            }
             for (var qualifier : qualifiers.single_type_qualifier()) {
                 if (qualifier.layout_qualifier() == null) continue;
                 for (var layout : qualifier.layout_qualifier().layout_qualifier_id_list().layout_qualifier_id()) {
@@ -1476,14 +1489,14 @@ public final class ShaderManager {
                 }
             }
         }
+        blocks.add(stage, explicit, declarations);
         return explicit;
     }
 
     private static void applyGraphicsBindings(ProgramObject prog, String source, List<String> names, int[] bindings, Stage blocks) {
         if (names.isEmpty() && !blocks.hasNamedBlocks()) return;
         // Shaderc assigns descriptor slots even to images and blocks that start on GL unit zero.
-        final Set<String> explicit = explicitBindings(source);
-        prog.uniformBlocks.add(blocks, explicit);
+        final Set<String> explicit = explicitBindings(source, prog.uniformBlocks, blocks);
         for (int i = 0; i < names.size(); i++) {
             final String name = names.get(i);
             if (explicit.contains(name) && prog.allImageNames.contains(name)) prog.imageTextureUnits.put(name, bindings[i]);
@@ -1778,7 +1791,7 @@ public final class ShaderManager {
             overBudget = slotBudgetError("fragment", prog.fragmentResources, prog.fragmentImageIsMovedSampler, prog.fragmentIntegerSamplers);
         if (overBudget == null) overBudget = prog.vertexBlocks.sizeError();
         if (overBudget == null) overBudget = prog.fragmentBlocks.sizeError();
-        if (overBudget == null) overBudget = prog.uniformBlocks.resolve();
+        if (overBudget == null) overBudget = prog.uniformBlocks.resolve(prog);
         if (overBudget != null) {
             LOG.error("Program {}: {}. Rejecting link.", program, overBudget);
             prog.infoLog = overBudget;
@@ -1844,7 +1857,7 @@ public final class ShaderManager {
             if (evaluation != null) mergeGeometryUniforms(prog, getProgram(prog.geometry.evaluationProgram()), false);
             if (gs != null) mergeGeometryUniforms(prog, getProgram(prog.geometry.computeProgram()), true);
             mergeGeometryUniforms(prog, getProgram(prog.geometry.rasterProgram()), false);
-            String blockError = prog.uniformBlocks.resolve();
+            String blockError = prog.uniformBlocks.resolve(prog);
             if (blockError != null) throw new IllegalArgumentException(blockError);
             prog.buildUniformSlotArrays();
             prog.geometry.linkUniforms();

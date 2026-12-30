@@ -1,10 +1,16 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader;
 
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
+import com.gtnewhorizons.angelica.spirv.link.LinkedProgram;
 import com.gtnewhorizons.angelica.spirv.reflect.SpirvReflector;
+import org.lwjgl.util.spvc.Spv;
+import org.lwjgl.util.spvc.Spvc;
+import org.taumc.glsl.grammar.GLSLParser;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** Maps one GL block index to all SDL stage slots that read it, including lowered graphics stages. */
@@ -13,11 +19,45 @@ public final class UniformBlockBindings {
     public static final int MAX_BLOCK_BYTES = 32768;
 
     /** Immutable link inputs can be shared by cached shaders and multiple programs. */
-    public record Block(String name, int binding, int size) {
+    public record Block(String name, int binding, int size, String layout) {
         static final Block[] EMPTY = new Block[0];
 
         boolean isDefault() {
             return SpirvReflector.GLSL_DEFAULT_BLOCK_NAME.equals(name);
+        }
+
+        static String layout(long compiler, long type) {
+            var layout = new StringBuilder();
+            appendMembers(layout, compiler, type);
+            return layout.toString();
+        }
+
+        private static void appendMembers(StringBuilder layout, long compiler, long type) {
+            int id = Spvc.spvc_type_get_base_type_id(type);
+            layout.append('{');
+            for (int i = 0; i < Spvc.spvc_type_get_num_member_types(type); i++) {
+                int memberId = Spvc.spvc_type_get_member_type(type, i);
+                long member = Spvc.spvc_compiler_get_type_handle(compiler, memberId);
+                int base = Spvc.spvc_type_get_basetype(member);
+                layout.append(Spvc.spvc_compiler_get_member_name(compiler, id, i)).append('@')
+                    .append(Spvc.spvc_compiler_get_member_decoration(compiler, id, i, Spv.SpvDecorationOffset))
+                    .append(':').append(base).append('x').append(Spvc.spvc_type_get_vector_size(member));
+                int columns = Spvc.spvc_type_get_columns(member);
+                if (columns > 1) {
+                    layout.append('x').append(columns)
+                        .append(Spvc.spvc_compiler_has_member_decoration(compiler, id, i, Spv.SpvDecorationRowMajor) ? 'r' : 'c')
+                        .append(Spvc.spvc_compiler_get_member_decoration(compiler, id, i, Spv.SpvDecorationMatrixStride));
+                }
+                int dimensions = Spvc.spvc_type_get_num_array_dimensions(member);
+                for (int d = 0; d < dimensions; d++) {
+                    layout.append('[').append(Spvc.spvc_type_get_array_dimension(member, d)).append(']');
+                }
+                if (dimensions > 0) layout.append('@')
+                    .append(Spvc.spvc_compiler_get_decoration(compiler, memberId, Spv.SpvDecorationArrayStride));
+                if (base == Spvc.SPVC_BASETYPE_STRUCT) appendMembers(layout, compiler, member);
+                layout.append(';');
+            }
+            layout.append('}');
         }
     }
 
@@ -53,22 +93,46 @@ public final class UniformBlockBindings {
         }
     }
 
-    private record Linked(Stage stage, int explicitMask) {}
+    // Shaderc lowers booleans to unsigned integers. Keep their original field paths for GL interface matching.
+    record Fields(List<String> globals, List<String> booleans) {
+        static Fields read(GLSLParser.Struct_declaration_listContext fields, boolean anonymous,
+                           Map<String, Fields> structures) {
+            var globals = new ArrayList<String>();
+            var booleans = new ArrayList<String>();
+            for (var member : fields.struct_declaration()) {
+                String type = member.type_specifier().type_specifier_nonarray().getText();
+                Fields nested = structures.get(type);
+                for (var field : member.struct_declarator_list().struct_declarator()) {
+                    String name = field.IDENTIFIER().getText();
+                    if (anonymous) globals.add(name);
+                    if (nested != null) {
+                        for (String path : nested.booleans()) booleans.add(name + "." + path);
+                    } else if (type.equals("bool") || type.equals("bvec2") || type.equals("bvec3") || type.equals("bvec4")) {
+                        booleans.add(name);
+                    }
+                }
+            }
+            return new Fields(List.copyOf(globals), List.copyOf(booleans));
+        }
+    }
+
+    private record Linked(Stage stage, int slot, boolean explicit, Fields fields) {
+        Block block() { return stage.blocks()[slot]; }
+    }
 
     private final List<String> names = new ArrayList<>();
     private final List<Linked> stages = new ArrayList<>();
 
-    void add(Stage stage, Set<String> explicit) {
+    void add(Stage stage, Set<String> explicit, Map<String, Fields> declarations) {
         if (!stage.hasNamedBlocks()) return;
-        int mask = 0;
         for (int i = 0; i < stage.blocks().length; i++) {
             if (i == stage.defaultSlot()) continue;
             String name = stage.blocks()[i].name();
             if (!names.contains(name)) names.add(name);
-            if (explicit.contains(name)) mask |= 1 << i;
-            else stage.slots()[i] = 0;
+            boolean hasBinding = explicit.contains(name);
+            if (!hasBinding) stage.slots()[i] = 0;
+            stages.add(new Linked(stage, i, hasBinding, declarations.get(name)));
         }
-        stages.add(new Linked(stage, mask));
     }
 
     void include(UniformBlockBindings program) {
@@ -77,25 +141,34 @@ public final class UniformBlockBindings {
     }
 
     /** One explicit qualifier sets the initial binding of every matching declaration, including implicit ones. */
-    String resolve() {
+    String resolve(LinkedProgram program) {
+        if (names.isEmpty()) return null;
+        Map<String, String> globals = new HashMap<>();
         for (int index = 0; index < names.size(); index++) {
             String name = names.get(index);
             int initial = -1;
-            int size = -1;
+            Linked first = null;
             for (Linked linked : stages) {
-                Block[] blocks = linked.stage().blocks();
-                for (int i = 0; i < blocks.length; i++) {
-                    Block block = blocks[i];
-                    if (!name.equals(block.name())) continue;
-                    if (size >= 0 && size != block.size()) return "Uniform block size mismatch for " + name;
-                    size = block.size();
-                    if ((linked.explicitMask() & (1 << i)) == 0) continue;
-                    if (block.binding() < 0 || block.binding() >= ContextState.MAX_INDEXED_BUFFERS) {
-                        return "Uniform block " + name + " binding out of range: " + block.binding();
+                Block block = linked.block();
+                if (!name.equals(block.name())) continue;
+                if (linked.fields() == null) return "Missing uniform block declaration for " + name;
+                if (first == null) {
+                    first = linked;
+                    for (String field : linked.fields().globals()) {
+                        String previous = globals.putIfAbsent(field, name);
+                        if (previous != null) return "Uniform " + field + " occurs in both " + previous + " and " + name;
+                        if (program.nameToLocation.containsKey(field) || program.allSamplerNames.contains(field)
+                            || program.allImageNames.contains(field)) return "Uniform " + field + " conflicts with block " + name;
                     }
-                    if (initial >= 0 && initial != block.binding()) return "Uniform block binding mismatch for " + name;
-                    initial = block.binding();
+                } else if (first.block().size() != block.size() || !first.block().layout().equals(block.layout())
+                    || !first.fields().equals(linked.fields())) {
+                    return "Uniform block layout mismatch for " + name;
                 }
+                if (!linked.explicit()) continue;
+                if (block.binding() < 0 || block.binding() >= ContextState.MAX_INDEXED_BUFFERS)
+                    return "Uniform block " + name + " binding out of range: " + block.binding();
+                if (initial >= 0 && initial != block.binding()) return "Uniform block binding mismatch for " + name;
+                initial = block.binding();
             }
             if (initial >= 0) bind(index, initial);
         }
@@ -120,12 +193,10 @@ public final class UniformBlockBindings {
         String name = names.get(index);
         boolean changed = false;
         for (Linked linked : stages) {
-            Stage stage = linked.stage();
-            for (int i = 0; i < stage.blocks().length; i++) {
-                if (name.equals(stage.blocks()[i].name()) && stage.slots()[i] != binding) {
-                    stage.slots()[i] = binding;
-                    changed = true;
-                }
+            int[] slots = linked.stage().slots();
+            if (name.equals(linked.block().name()) && slots[linked.slot()] != binding) {
+                slots[linked.slot()] = binding;
+                changed = true;
             }
         }
         return changed;
@@ -133,7 +204,7 @@ public final class UniformBlockBindings {
 
     public int firstBinding() {
         if (stages.isEmpty()) return -1;
-        Stage first = stages.get(0).stage();
-        return first.slots()[first.defaultSlot() == 0 ? 1 : 0];
+        Linked first = stages.get(0);
+        return first.stage().slots()[first.slot()];
     }
 }
