@@ -29,6 +29,53 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ShaderTransformTest {
     private static final String HEADER = "#version 460 core\n";
 
+    @Test
+    void nestedImageHelpersPreserveScalarOverloadsAndForwardDeclarations() {
+        final String body = """
+            #extension GL_EXT_shader_image_load_formatted : require
+            layout(local_size_x = 1) in;
+            layout(binding = 0) readonly uniform uimage2D src[1];
+            layout(binding = 1) readonly uniform uimage2D mask;
+            layout(binding = 2, r32ui) writeonly uniform uimage2D result;
+            uvec4 fetchValue(ivec2, readonly uimage2D);
+            uvec4 fetchValue(ivec2 pixel, uint mask) { return uvec4(mask); }
+            uvec4 sampleAt(readonly uimage2D imageArg) {
+                return fetchValue(imageSize(imageArg) - 1, imageArg);
+            }
+            uvec4 fetchValue(ivec2 pixel, readonly uimage2D mask) {
+                return imageLoad((mask), pixel) + fetchValue(pixel, 1u);
+            }
+            void main() {
+                imageStore(result, ivec2(0), sampleAt((src)[0]) + sampleAt(mask));
+            }
+            """;
+        final TransformOptions options = new TransformOptions(true, true, true, 4, 4, true, SpirvCompiler.Options.vulkanForced460Core());
+        final StageReflection stage = assertEquivalent(options, body, GL43.GL_COMPUTE_SHADER, null, null);
+        assertEquals(Set.of("src", "mask", "result"), Set.copyOf(stage.storageImageNames()));
+        assertEquals(2, stage.numReadonlyStorageTextures());
+        assertEquals(1, stage.numReadwriteStorageTextures());
+    }
+
+    @Test
+    void arrayParameterAccessOnlyBindsTheDeclaredUniform() {
+        final String body = """
+            #extension GL_EXT_shader_image_load_formatted : require
+            layout(local_size_x = 1) in;
+            const int n = 1;
+            layout(binding = 0) readonly uniform iimage2D[n] pixels;
+            layout(binding = 2, rgba32i) writeonly uniform iimage2D result;
+            ivec4 sampleAt(readonly iimage2D[1]);
+            void main() { imageStore(result, ivec2(0), sampleAt(pixels)); }
+            ivec4 sampleAt(readonly iimage2D img[n]) {
+                return imageLoad(img[0], imageSize(img[0]) - 1);
+            }
+            """;
+        final TransformOptions options = new TransformOptions(true, true, true, 4, 4, true, SpirvCompiler.Options.vulkanForced460Core());
+        final StageReflection stage = assertEquivalent(options, body, GL43.GL_COMPUTE_SHADER, null, null);
+        assertEquals(Set.of("pixels", "result"), Set.copyOf(stage.storageImageNames()));
+        assertEquals(1, stage.numReadonlyStorageTextures());
+    }
+
     @ParameterizedTest
     @CsvSource({"true, ID, true", "false, ID, false", "true, Index, false"})
     void onlyGlInstanceIdRequiresDrawParametersOnVulkan(boolean relativeId, String suffix, boolean requiresDrawParameters) {

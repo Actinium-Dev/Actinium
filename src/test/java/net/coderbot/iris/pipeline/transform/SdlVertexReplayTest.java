@@ -71,6 +71,12 @@ class SdlVertexReplayTest {
             """.formatted(arguments));
         assertNotNull(replay);
         assertEquals(List.of("sourceA", "sourceB"), RwImageStoreExtractor.parseVertexReplayReadImages(replay.computeSource()));
+        var original = SpirvCompiler.compile(replay.computeSource(), Shaderc.shaderc_compute_shader, "image-helpers",
+            SpirvCompiler.Options.vulkanForced460Core(), false);
+        assertNotNull(original.spirv(), original::error);
+        memFree(original.spirv());
+        SdlShaderTransformsTest.assertCompiles(replay.strippedSource(), GL20.GL_VERTEX_SHADER);
+        SdlShaderTransformsTest.assertCompiles(replay.computeSource(), GL43.GL_COMPUTE_SHADER);
     }
 
     @ParameterizedTest

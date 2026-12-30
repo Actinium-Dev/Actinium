@@ -147,7 +147,7 @@ public final class ShaderTransform {
         }
         if (headerLen == 0) {
             if (movedSamplers && !meta.needsSamplerless()) GlslVulkanPreprocess.addSamplerlessExtension(index, edits);
-            return new Transformed(GlslVulkanPreprocess.applyEdits(source, edits), meta);
+            return new Transformed(meta.apply(index, edits), meta);
         }
         final boolean needsSamplerless = meta.needsSamplerless() || movedSamplers;
         if (edits.isEmpty() && !needsSamplerless) {
@@ -158,6 +158,6 @@ public final class ShaderTransform {
             final int nl = header.indexOf('\n');
             header = header.substring(0, nl) + "\n" + GlslVulkanPreprocess.SAMPLERLESS_EXTENSION + header.substring(nl);
         }
-        return new Transformed(header + GlslVulkanPreprocess.applyEdits(body, edits), meta);
+        return new Transformed(header + meta.apply(index, edits), meta);
     }
 }

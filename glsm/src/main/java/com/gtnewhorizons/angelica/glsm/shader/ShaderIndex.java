@@ -82,7 +82,18 @@ public final class ShaderIndex {
     }
 
     /** A visible variable's type, including array suffixes on the type or the declarator. */
-    public record Variable(GLSLParser.Type_specifierContext type, boolean array, boolean global) {}
+    public record Variable(GLSLParser.Type_specifierContext type, GLSLParser.@Nullable Array_specifierContext declaratorArray, boolean global) {
+        public boolean array() {
+            return declaratorArray != null || type.array_specifier() != null;
+        }
+
+        boolean singleElement(ConstantInts constants) {
+            if (declaratorArray != null && type.array_specifier() != null) return false;
+            final var array = declaratorArray != null ? declaratorArray : type.array_specifier();
+            return array != null && array.dimension().size() == 1
+                && Integer.valueOf(1).equals(constants.value(array.dimension(0).constant_expression()));
+        }
+    }
 
     /** Resolves an identifier at its use site. A declarator becomes visible after its initializer. */
     public static @Nullable Variable variableAt(ParserRuleContext use, String name) {
@@ -102,7 +113,7 @@ public final class ShaderIndex {
                 final var condition = loop.for_rest_statement() == null ? loop.condition() : loop.for_rest_statement().condition();
                 if (condition != null && condition.IDENTIFIER() != null && name.equals(condition.IDENTIFIER().getText())
                     && condition.getStop().getStopIndex() < position) {
-                    return new Variable(condition.fully_specified_type().type_specifier(), false, false);
+                    return new Variable(condition.fully_specified_type().type_specifier(), null, false);
                 }
                 if (loop.for_init_statement() != null && child != loop.for_init_statement()) {
                     final Variable variable = declaredBefore(loop.for_init_statement(), name, position, false);
@@ -114,7 +125,7 @@ public final class ShaderIndex {
                 for (var parameter : parameters.parameter_declaration()) {
                     final var d = parameter.parameter_declarator();
                     if (d != null && d.IDENTIFIER() != null && name.equals(d.IDENTIFIER().getText())) {
-                        return new Variable(d.type_specifier(), d.array_specifier() != null || d.type_specifier().array_specifier() != null, false);
+                        return new Variable(d.type_specifier(), d.array_specifier(), false);
                     }
                 }
             } else if (scope instanceof GLSLParser.Translation_unitContext root) {
@@ -140,7 +151,7 @@ public final class ShaderIndex {
             if (d.getStop().getStopIndex() >= position) break;
             if (d.IDENTIFIER() == null || !name.equals(d.IDENTIFIER().getText())) continue;
             final var type = list.single_declaration().fully_specified_type().type_specifier();
-            return new Variable(type, d.array_specifier() != null || type.array_specifier() != null, global);
+            return new Variable(type, d.array_specifier(), global);
         }
         return null;
     }

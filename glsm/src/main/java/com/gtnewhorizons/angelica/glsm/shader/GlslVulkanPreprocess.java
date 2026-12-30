@@ -121,9 +121,10 @@ public final class GlslVulkanPreprocess {
         }
 
         final List<Edit> edits = new ObjectArrayList<>();
-        final Metadata meta = collectEdits(new ShaderIndex(root, source), glShaderType, debugName, separateReadOnlyImages, edits);
+        final ShaderIndex index = new ShaderIndex(root, source);
+        final Metadata meta = collectEdits(index, glShaderType, debugName, separateReadOnlyImages, edits);
 
-        final Result out = new Result(applyEdits(source, edits), meta.boolUniforms(), meta.uniformDefaults(), meta.explicitVsInputs());
+        final Result out = new Result(meta.apply(index, edits), meta.boolUniforms(), meta.uniformDefaults(), meta.explicitVsInputs());
         synchronized (CACHE) {
             CACHE.putAndMoveToFirst(key, out);
             while (CACHE.size() > CACHE_MAX) CACHE.removeLast();
@@ -136,6 +137,11 @@ public final class GlslVulkanPreprocess {
                            boolean needsSamplerless) {
         public Metadata(Set<String> boolUniforms, Set<String> explicitVsInputs, boolean needsSamplerless) {
             this(boolUniforms, Map.of(), explicitVsInputs, needsSamplerless);
+        }
+
+        /** Copy function bodies after all stage edits so their overloads see the same input and uniform rewrites. */
+        public String apply(ShaderIndex index, List<Edit> edits) {
+            return applyEdits(index.source(), needsSamplerless ? ReadOnlyImageOverloads.expand(index, edits) : edits);
         }
     }
 
@@ -160,7 +166,6 @@ public final class GlslVulkanPreprocess {
         Map<String, int[]> defaults = Map.of();
         ConstantValues constants = null;
         final Set<String> explicitInputs = new ObjectOpenHashSet<>();
-        final Set<String> readOnlyImages = new ObjectOpenHashSet<>();
         boolean needsSamplerless = false;
 
         final var declarations = index.globalDeclarations();
@@ -246,9 +251,6 @@ public final class GlslVulkanPreprocess {
                     final String asTexture = separateTextureTypeForImage(type);
                     if (asTexture != null) {
                         needsSamplerless = true;
-                        for (GLSLParser.Typeless_declarationContext td : declarators) {
-                            if (td.IDENTIFIER() != null) readOnlyImages.add(td.IDENTIFIER().getText());
-                        }
                         final String binding = bindingExpression == null ? "" : "layout(binding = " + bindingExpression + ") ";
                         edits.add(new Edit(startIdx(fst), stopIdx(specifier), binding + "uniform " + asTexture));
                     }
@@ -256,10 +258,6 @@ public final class GlslVulkanPreprocess {
             }
         }
 
-        if (!readOnlyImages.isEmpty()) {
-            rewriteReadOnlyImageCalls(index.callsTo("imageLoad"), "texelFetch", readOnlyImages, edits);
-            rewriteReadOnlyImageCalls(index.callsTo("imageSize"), "textureSize", readOnlyImages, edits);
-        }
         if (needsSamplerless) {
             addSamplerlessExtension(index, edits);
         }
@@ -432,45 +430,33 @@ public final class GlslVulkanPreprocess {
         return result.append(')').toString();
     }
 
-    private static void rewriteReadOnlyImageCalls(List<GLSLParser.Postfix_expressionContext> calls, String replacement, Set<String> readOnlyImages, List<Edit> edits) {
-        final var calls1Size = calls.size();
-        if (calls1Size == 0) return;
-        final Object[] calls1Array = ((ObjectArrayList<GLSLParser.Postfix_expressionContext>) calls).elements();
-        for (int callIndex = 0; callIndex < calls1Size; callIndex++) {
-            GLSLParser.Postfix_expressionContext call = (GLSLParser.Postfix_expressionContext) calls1Array[callIndex];
-            if (call.RIGHT_PAREN() == null) continue;
-            final GLSLParser.Function_call_parametersContext params = call.function_call_parameters();
-            if (params == null || params.assignment_expression().isEmpty()) continue;
-            if (!readOnlyImages.contains(imageIdentifier(params.assignment_expression(0)))) continue;
-
-            final ParserRuleContext callee = (ParserRuleContext) call.getChild(0);
-            edits.add(new Edit(startIdx(callee), stopIdx(callee), replacement));
-            final int rparen = call.RIGHT_PAREN().getSymbol().getStartIndex();
-            edits.add(new Edit(rparen, rparen - 1, ", 0"));
-        }
-    }
-
     /** Resolves an image declaration through grouping and subscripts without rewriting the index expression. */
     public static String imageIdentifier(ParserRuleContext image) {
+        image = ungroup(image);
+        while (image instanceof GLSLParser.Postfix_expressionContext subscript && subscript.LEFT_BRACKET() != null) {
+            image = ungroup(subscript.postfix_expression());
+        }
+        return image.getStart() == image.getStop() ? image.getStart().getText() : "";
+    }
+
+    static ParserRuleContext ungroup(ParserRuleContext image) {
         while (image.getStart() != image.getStop()) {
-            if (image instanceof GLSLParser.Postfix_expressionContext subscript && subscript.LEFT_BRACKET() != null) {
-                image = subscript.postfix_expression();
-            } else if (image instanceof GLSLParser.Primary_expressionContext group && group.expression() != null) {
+            if (image instanceof GLSLParser.Primary_expressionContext group && group.expression() != null) {
                 image = group.expression();
             } else if (image.getChildCount() == 1 && image.getChild(0) instanceof ParserRuleContext nested) {
                 image = nested;
             } else {
-                return "";
+                break;
             }
         }
-        return image.getStart().getText();
+        return image;
     }
 
     public static void clearCache() {
         synchronized (CACHE) { CACHE.clear(); }
     }
 
-    private static @Nullable String separateTextureTypeForImage(String typeText) {
+    static @Nullable String separateTextureTypeForImage(String typeText) {
         final String dim = switch (typeText) {
             case "image1D", "iimage1D", "uimage1D" -> "1D";
             case "image2D", "iimage2D", "uimage2D" -> "2D";

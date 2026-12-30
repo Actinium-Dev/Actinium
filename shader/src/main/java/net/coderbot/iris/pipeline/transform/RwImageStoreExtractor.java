@@ -853,7 +853,8 @@ public final class RwImageStoreExtractor {
             var extension = directive.extension_directive();
             if (extension == null) continue;
             String name = extension.extension_name().getText();
-            if (name.equals("GL_EXT_null_initializer") || name.equals("GL_KHR_memory_scope_semantics")) {
+            if (name.equals("GL_EXT_null_initializer") || name.equals("GL_KHR_memory_scope_semantics")
+                || name.equals("GL_EXT_shader_image_load_formatted")) {
                 out.append("#extension ").append(name).append(" : ").append(extension.behavior().getText()).append('\n');
             }
         }

@@ -109,6 +109,122 @@ class NativeComputeImagesTest {
     }
 
     @Test
+    void sameHelperReadsSampledAndWritableImagesAcrossNestedCalls() {
+        var p = program("""
+            #extension GL_EXT_shader_image_load_formatted : require
+            layout(binding=0) readonly uniform image2D source[1];
+            layout(binding=1) uniform image2D history;
+            layout(binding=2, r32f) writeonly uniform image2D result;
+            vec4 fetchValue(readonly image2D source, ivec2 pixel) {
+                return imageLoad((source), pixel);
+            }
+            vec4 weighted(int x, readonly image2D a, readonly image2D b) {
+                ivec2 pixel = ivec2(x, imageSize(a).y - 1);
+                return 2.0 * fetchValue(a, pixel) + fetchValue(b, pixel);
+            }
+            void main() {
+                int x = int(gl_GlobalInvocationID.x);
+                vec4 a = weighted(x, (source)[0], history);
+                vec4 b = weighted(x, history, source[0]);
+                imageStore(history, ivec2(x, 0), a);
+                imageStore(result, ivec2(x, 0), b);
+            }
+            """);
+        assertTrue(p.linked, p.infoLog);
+        texture(21, 3f);
+        texture(22, 11f);
+        texture(23, 0f);
+        bind(0, 21, 0);
+        bind(1, 22, 0);
+        bind(2, 23, 0);
+        compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
+        expect(22, 0, 17f, 23f);
+        expect(23, 0, 25f, 31f);
+    }
+
+    @Test
+    void textureAndImageOverloadsReadTheirOwnInputs() {
+        var p = program("""
+            #extension GL_EXT_shader_image_load_formatted : require
+            #extension GL_EXT_samplerless_texture_functions : require
+            layout(binding=0) readonly uniform image2D source;
+            layout(binding=1) uniform texture2D tex;
+            layout(binding=2, r32f) writeonly uniform image2D result;
+            vec4 actinium_image_0(texture2D img, ivec2 p) { return vec4(p.x); }
+            vec4 sampleAt(readonly image2D img, ivec2 p) { return imageLoad(img, p); }
+            vec4 sampleAt(texture2D img, ivec2 p) { return texelFetch(img, p, 0) * 2.0; }
+            void main() {
+                ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+                imageStore(result, p, sampleAt(source, p) + sampleAt(tex, p) + actinium_image_0(tex, p));
+            }
+            """);
+        assertTrue(p.linked, p.infoLog);
+        texture(21, 3f);
+        texture(22, 11f);
+        texture(23, 0f);
+        bind(0, 21, 0);
+        bind(1, 22, 0);
+        bind(2, 23, 0);
+        compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
+        expect(23, 0, 25f, 32f);
+    }
+
+    @Test
+    void imageBuiltinOverloadsUseTheDeclaredCoordinateType() {
+        var p = program("""
+            #extension GL_EXT_shader_image_load_formatted : require
+            layout(binding=0) readonly uniform image2D source[1];
+            layout(binding=2, r32f) writeonly uniform image2D result;
+            vec4 imageLoad(readonly image2D img, float x) {
+                return imageLoad(img, ivec2(x, 0)) * 2.0;
+            }
+            vec4 imageSize(readonly image2D img, int x) {
+                return imageLoad(img, float(x)) + vec4(imageSize(img).x);
+            }
+            void main() {
+                int x = int(gl_GlobalInvocationID.x);
+                imageStore(result, ivec2(x, 0), imageSize(source[0], x) + imageLoad(source[0], ivec2(x, 0)));
+            }
+            """);
+        assertTrue(p.linked, p.infoLog);
+        texture(21, 3f);
+        texture(23, 0f);
+        bind(0, 21, 0);
+        bind(2, 23, 0);
+        compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
+        expect(23, 0, 11f, 17f);
+    }
+
+    @Test
+    void wholeImageArrayArgumentsKeepTheirLengthAndEvaluateTheIndexOnce() {
+        var p = program("""
+            #extension GL_EXT_shader_image_load_formatted : require
+            layout(binding=0) readonly uniform image2D source[1];
+            layout(binding=2, r32f) writeonly uniform image2D result;
+            vec4 readValue(readonly image2D img, int x) {
+                return imageLoad(img, ivec2(x, 0));
+            }
+            vec4 readValue(readonly image2D img[1], int x) {
+                int i = 0;
+                vec4 value = readValue((img)[i++], x);
+                return value + vec4(i + (img).length());
+            }
+            vec4 forwardArray(readonly image2D[1] src, int x) { return readValue(src, x); }
+            void main() {
+                int x = int(gl_GlobalInvocationID.x);
+                imageStore(result, ivec2(x, 0), forwardArray((source), x));
+            }
+            """);
+        assertTrue(p.linked, p.infoLog);
+        texture(21, 3f);
+        texture(23, 0f);
+        bind(0, 21, 0);
+        bind(2, 23, 0);
+        compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
+        expect(23, 0, 5f, 7f);
+    }
+
+    @Test
     void alternatingImagesRetainPromotedDataAndFollowRebinding() {
         var p = program("""
             layout(binding=2+1, r32f) readonly uniform image2D inputField;
