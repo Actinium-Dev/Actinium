@@ -52,6 +52,7 @@ import dhj.embeddedt.embeddium.impl.util.position.SectionPos;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL32;
 import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
+import dhj.embeddedt.embeddium.api.render.chunk.ChunkAnimationProvider;
 import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import com.dhj.actinium.world.WorldHeight;
@@ -414,9 +415,6 @@ public class VintageRenderSectionManager extends RenderSectionManager {
             }
 
             try {
-                this.shadowVoxelizer.voxelize(matrices, renderLists, renderPass,
-                    renderPass.vertexType().getVertexFormat(),
-                    occlusionCamera, camera, this.useBlockFaceCulling());
                 final boolean firstVertex = renderPass.primitiveType() == QuadPrimitiveType.TRIANGULATED_FIRST_VERTEX;
                 final int previous = firstVertex ? GLSMQueries.glGetInteger(GL32.GL_PROVOKING_VERTEX) : 0;
                 if (firstVertex) GLSMDraws.glProvokingVertex(GL32.GL_FIRST_VERTEX_CONVENTION);
@@ -430,6 +428,15 @@ public class VintageRenderSectionManager extends RenderSectionManager {
                     this.culler.endPass();
                 }
             }
+        }
+
+        @Override
+        protected @Nullable ChunkAnimationProvider prepareTerrainPass(ChunkRenderMatrices matrices, ChunkRenderListIterable lists,
+                                                                     TerrainRenderPass pass, CameraTransform occlusionCamera,
+                                                                     CameraTransform camera) {
+            var animations = super.prepareTerrainPass(matrices, lists, pass, occlusionCamera, camera);
+            return shadowVoxelizer.voxelize(matrices, lists, pass, pass.vertexType().getVertexFormat(),
+                occlusionCamera, camera, useBlockFaceCulling(), animations);
         }
 
         @Override

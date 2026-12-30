@@ -147,6 +147,37 @@ class ShadowVoxelizerGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void reusesEachVisibleAnimationSampleForTheReplayAndTheReversedTerrainDraw() {
+        var list = populate(0, TRANSLUCENT);
+        RenderRegion region = list.getRegion();
+        var moving = new RenderSection(region, 0, 0, 0, 0);
+        var still = new RenderSection(region, 1, 0, 0, 0);
+        region.addSection(moving);
+        region.addSection(still);
+        var sink = new RangeCollector();
+        var queries = new ArrayList<RenderSection>();
+        var draws = ShadowVoxelizerImpl.walkPass(new RenderLists(List.of(list)), TRANSLUCENT, CAMERA, CAMERA,
+            false, sink, null, (section, offset) -> {
+                queries.add(section);
+                if (section != moving) return false;
+                offset[0] = queries.size();
+                offset[1] = -7.25f;
+                offset[2] = 3.5f;
+                return true;
+            });
+        assertEquals(List.of(still, moving), queries);
+        float[] translation = new float[3];
+        assertFalse(draws.getSectionOffset(still, translation));
+        assertTrue(draws.getSectionOffset(moving, translation));
+        assertEquals(2, queries.size());
+        assertEquals(2, sink.offsets.size());
+        var base = sink.offsets.getFirst();
+        var animated = sink.offsets.getLast();
+        assertEquals((region.getOriginX() - CAMERA.intX) - CAMERA.fracX, base[0]);
+        for (int i = 0; i < 3; i++) assertEquals(base[i] + translation[i], animated[i]);
+    }
+
+    @Test
     void selectedSectionRetainsSharedVoxelRangesAndInvocationOffsets() throws Exception {
         boolean previousDebug = DebugCapabilities.isAvailable();
         DebugCapabilities.install(true);
@@ -163,7 +194,7 @@ class ShadowVoxelizerGLTest extends GLStateManagerIntegrationFixture {
             }
             RangeCollector sink = new RangeCollector();
             VoxelizationCapture capture = new VoxelizationCapture();
-            ShadowVoxelizerImpl.walkPass(new RenderLists(lists), SOLID, CAMERA, CAMERA, false, sink, capture);
+            ShadowVoxelizerImpl.walkPass(new RenderLists(lists), SOLID, CAMERA, CAMERA, false, sink, capture, null);
             try (CaptureScope scope = capture.open(SOLID.name(), true)) {
                 assertTrue(scope.selected());
                 assertEquals(RenderSubject.Kind.PASS, session.context().subject().kind());

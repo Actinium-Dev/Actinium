@@ -6,9 +6,11 @@ import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
+import dhj.embeddedt.embeddium.api.render.chunk.ChunkAnimationProvider;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexFormat;
 import dhj.embeddedt.embeddium.impl.render.chunk.ChunkRenderMatrices;
+import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataStorage;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataUnsafe;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderList;
@@ -17,6 +19,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.multidraw.BatchAssembler;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.celeritas.IrisCeleritasChunkShaderInterface;
 import net.coderbot.iris.celeritas.IrisTerrainPass;
@@ -25,27 +28,30 @@ import net.coderbot.iris.debug.ShaderRenderCaptures;
 import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.program.ProgramUniforms;
 import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
+
+import java.util.Map;
 
 /** Replays the same section face ranges the terrain renderer uses, before rasterization starts. */
 final class ShadowVoxelizerImpl implements ShadowVoxelizer {
     private final ShadowVoxelizationSink sink = new SdlShadowVoxelizationSinkImpl();
 
     @Override
-    public void voxelize(ChunkRenderMatrices matrices, ChunkRenderListIterable renderLists,
-                         TerrainRenderPass renderPass, GlVertexFormat format, CameraTransform occlusionCamera,
-                         CameraTransform camera, boolean useBlockFaceCulling) {
-        if (RenderSystem.supportsGraphicsStageStorageWrites() || !renderLists.hasPass(renderPass)) {
-            return;
+    public @Nullable ChunkAnimationProvider voxelize(ChunkRenderMatrices matrices, ChunkRenderListIterable renderLists,
+        TerrainRenderPass renderPass, GlVertexFormat format, CameraTransform occlusionCamera, CameraTransform camera,
+        boolean useBlockFaceCulling, @Nullable ChunkAnimationProvider animations) {
+        if (RenderSystem.supportsGraphicsStageStorageWrites()) {
+            return animations;
         }
         if (!(Iris.getPipelineManager().getPipelineNullable() instanceof DeferredWorldRenderingPipeline pipeline)) {
-            return;
+            return animations;
         }
         var pass = IrisTerrainPass.fromTerrainPass(renderPass, ShaderProviderHolder.isShadowPass());
         var compute = pipeline.getTerrainReplay(pass);
         if (compute == null) {
-            return;
+            return animations;
         }
         int previousProgram = GLSMQueries.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         int previousTexture = GL13.GL_TEXTURE0 + GLSMTextures.getActiveTextureUnitForServerState();
@@ -54,11 +60,12 @@ final class ShadowVoxelizerImpl implements ShadowVoxelizer {
             pipeline.getCeleritasTerrainPipeline().getPassInfo(pass).alphaTestOverride().apply();
             int programId = compute.bind(matrices, format);
             VoxelizationCapture capture = RenderCaptures.isActive() ? new VoxelizationCapture() : null;
-            walkPass(renderLists, renderPass, occlusionCamera, camera, useBlockFaceCulling, this.sink, capture);
+            var samples = walkPass(renderLists, renderPass, occlusionCamera, camera, useBlockFaceCulling, this.sink, capture, animations);
             try (CaptureScope ignored = capture == null ? CaptureScope.INACTIVE : capture.open(renderPass.name(), pass.isShadow())) {
                 ShaderRenderCaptures.program("compute", programId);
                 this.sink.flush();
             }
+            return samples;
         } finally {
             this.sink.discard();
             ProgramUniforms.clearActiveUniforms();
@@ -71,20 +78,25 @@ final class ShadowVoxelizerImpl implements ShadowVoxelizer {
 
     static void walkPass(ChunkRenderListIterable lists, TerrainRenderPass pass, CameraTransform occlusionCamera,
                          CameraTransform camera, boolean useBlockFaceCulling, ShadowVoxelizationSink sink) {
-        walkPass(lists, pass, occlusionCamera, camera, useBlockFaceCulling, sink, null);
+        walkPass(lists, pass, occlusionCamera, camera, useBlockFaceCulling, sink, null, null);
     }
 
-    static void walkPass(ChunkRenderListIterable lists, TerrainRenderPass pass, CameraTransform occlusionCamera,
-                         CameraTransform camera, boolean useBlockFaceCulling, ShadowVoxelizationSink sink, VoxelizationCapture capture) {
+    static @Nullable ChunkAnimationProvider walkPass(ChunkRenderListIterable lists, TerrainRenderPass pass,
+        CameraTransform occlusionCamera, CameraTransform camera, boolean useBlockFaceCulling, ShadowVoxelizationSink sink,
+        @Nullable VoxelizationCapture capture, @Nullable ChunkAnimationProvider animations) {
+        var samples = animations == null ? null : new AnimationOffsets(animations);
         int regions = lists.getNumRegions();
         for (int index = 0; index < regions; index++) {
             ChunkRenderList list = lists.getRegion(pass.isReverseOrder() ? regions - index - 1 : index);
-            walkRegion(list, pass, occlusionCamera, camera, useBlockFaceCulling && pass.allowsBlockFaceCulling() && !pass.isSorted(), sink, capture);
+            walkRegion(list, pass, occlusionCamera, camera, useBlockFaceCulling && pass.allowsBlockFaceCulling() && !pass.isSorted(),
+                sink, capture, samples);
         }
+        return samples;
     }
 
     private static void walkRegion(ChunkRenderList list, TerrainRenderPass pass, CameraTransform occlusionCamera,
-                                   CameraTransform camera, boolean useBlockFaceCulling, ShadowVoxelizationSink sink, VoxelizationCapture capture) {
+                                   CameraTransform camera, boolean useBlockFaceCulling, ShadowVoxelizationSink sink,
+                                   @Nullable VoxelizationCapture capture, @Nullable AnimationOffsets animations) {
         RenderRegion region = list.getRegion();
         SectionRenderDataStorage storage = region.getStorage(pass);
         var resources = region.getResources();
@@ -94,11 +106,20 @@ final class ShadowVoxelizerImpl implements ShadowVoxelizer {
         SectionRenderDataUnsafe.Strategy strategy = storage.getStrategy();
         byte[] sections = list.getSectionsWithGeometry();
         RenderRegion.GeometryPage bound = null;
-        for (int index = 0; index < list.getSectionsWithGeometryCount(); index++) {
-            int section = sections[index] & 0xFF;
+        int count = list.getSectionsWithGeometryCount();
+        float baseX = (region.getOriginX() - camera.intX) - camera.fracX;
+        float baseY = (region.getOriginY() - camera.intY) - camera.fracY;
+        float baseZ = (region.getOriginZ() - camera.intZ) - camera.fracZ;
+        float boundX = 0, boundY = 0, boundZ = 0;
+        for (int index = 0; index < count; index++) {
+            int section = sections[pass.isReverseOrder() ? count - index - 1 : index] & 0xFF;
             int slices = BatchAssembler.facingMask(region, occlusionCamera, section, useBlockFaceCulling)
                     & storage.getSliceMask(section);
             if (slices == 0) continue;
+            float[] offset = animations == null ? null : animations.sample(region.getSection(section));
+            float x = offset == null ? baseX : baseX + offset[0];
+            float y = offset == null ? baseY : baseY + offset[1];
+            float z = offset == null ? baseZ : baseZ + offset[2];
             var page = resources.getGeometryPage(storage.getGeometryArena(section));
             long row = storage.getDataPointer(section);
             long runs = BatchAssembler.packRuns(slices);
@@ -108,17 +129,44 @@ final class ShadowVoxelizerImpl implements ShadowVoxelizer {
                 if (end <= start) {
                     continue;
                 }
-                if (page != bound) {
-                    sink.region(region, page,
-                        (region.getOriginX() - camera.intX) - camera.fracX,
-                        (region.getOriginY() - camera.intY) - camera.fracY,
-                        (region.getOriginZ() - camera.intZ) - camera.fracZ);
+                if (page != bound || x != boundX || y != boundY || z != boundZ) {
+                    sink.region(region, page, x, y, z);
                     bound = page;
+                    boundX = x;
+                    boundY = y;
+                    boundZ = z;
                     if (capture != null) capture.region();
                 }
                 sink.range(start, end - start);
                 if (capture != null) capture.range(region, storage, section, start, end - start);
             }
+        }
+    }
+
+    /** Chunk Animator derives offsets from a live clock. The draw must use the sample taken for compute. */
+    private static final class AnimationOffsets implements ChunkAnimationProvider {
+        private final ChunkAnimationProvider provider;
+        private final Map<RenderSection, float[]> offsets = new Reference2ObjectOpenHashMap<>();
+        private float[] scratch = new float[3];
+
+        AnimationOffsets(ChunkAnimationProvider provider) {
+            this.provider = provider;
+        }
+
+        @Nullable float[] sample(@Nullable RenderSection section) {
+            if (section == null || !provider.getSectionOffset(section, scratch)) return null;
+            float[] value = scratch;
+            offsets.put(section, value);
+            scratch = new float[3];
+            return value;
+        }
+
+        @Override
+        public boolean getSectionOffset(RenderSection section, float[] out) {
+            float[] offset = offsets.get(section);
+            if (offset == null) return false;
+            System.arraycopy(offset, 0, out, 0, 3);
+            return true;
         }
     }
 
