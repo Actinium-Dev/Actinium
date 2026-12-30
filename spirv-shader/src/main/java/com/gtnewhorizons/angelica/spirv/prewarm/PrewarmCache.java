@@ -10,7 +10,6 @@ import com.gtnewhorizons.angelica.spirv.link.BindingPolicy;
 import com.gtnewhorizons.angelica.spirv.patch.SpirvPatcher;
 import com.gtnewhorizons.angelica.spirv.reflect.SpirvReflector;
 import com.gtnewhorizons.angelica.spirv.reflect.StageReflection;
-import com.gtnewhorizons.angelica.spirv.transform.PrecisePositionChain;
 import com.gtnewhorizons.angelica.spirv.transform.ShaderTransform;
 import com.gtnewhorizons.angelica.spirv.transform.TransformOptions;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
@@ -24,6 +23,13 @@ import java.util.Set;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 
 public final class PrewarmCache<M> {
+
+    /** Shares backend-specific module transforms with the runtime compiler. */
+    @FunctionalInterface
+    public interface Compiler {
+        /** Returns an owned module ready for binding assignment, or a compilation diagnostic. */
+        SpirvCompiler.Result compile(String source, int glShaderType, String label, boolean diskCache, boolean positionChain);
+    }
 
     public record Stage<M>(byte[] spirv, StageReflection reflection, M bindingMap, Set<String> boolUniforms,
                            Map<String, int[]> uniformDefaults, String source) {}
@@ -55,12 +61,14 @@ public final class PrewarmCache<M> {
     private final BindingPolicy<M> policy;
     private final TransformOptions options;
     private final int defaultUboBinding;
+    private final Compiler compiler;
     private final Store<M> store;
 
-    public PrewarmCache(BindingPolicy<M> policy, TransformOptions options, int defaultUboBinding, Store<M> store) {
+    public PrewarmCache(BindingPolicy<M> policy, TransformOptions options, int defaultUboBinding, Compiler compiler, Store<M> store) {
         this.policy = policy;
         this.options = options;
         this.defaultUboBinding = defaultUboBinding;
+        this.compiler = compiler;
         this.store = store;
     }
 
@@ -98,8 +106,7 @@ public final class PrewarmCache<M> {
 
         final ShaderTransform.Transformed transformed = ShaderTransform.applyPrewarmTransformsFull(options, key.source(), bodyTree,
             headerLen, glShaderType, key.perFrame(), key.perPass(), key.relativeInstanceId());
-        final SpirvCompiler.Result result = PrecisePositionChain.apply(SpirvCompiler.compile(transformed.source(),
-            ShaderTransform.shaderKindFor(glShaderType), "prewarm", options.compileOptions(), diskKey == null), key.positionChain());
+        final SpirvCompiler.Result result = compiler.compile(transformed.source(), glShaderType, "prewarm", diskKey == null, key.positionChain());
         final ByteBuffer spirv = result.spirv();
         if (spirv == null) return;
 

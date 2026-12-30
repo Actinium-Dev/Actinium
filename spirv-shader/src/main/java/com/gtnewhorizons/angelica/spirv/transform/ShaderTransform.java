@@ -97,6 +97,21 @@ public final class ShaderTransform {
         return preprocessed != null ? preprocessed : source;
     }
 
+    // shaderc assigns consecutive resource numbers even when GL starts each unbound instance array at zero.
+    private static void bindStorageArrays(ShaderIndex index, List<Edit> edits) {
+        declarations: for (var declaration : index.globalDeclarations()) {
+            if (declaration.array_specifier() == null || !ShaderIndex.hasStorageQualifier(declaration.type_qualifier(), "buffer")) continue;
+            for (var qualifier : declaration.type_qualifier().single_type_qualifier()) {
+                if (qualifier.layout_qualifier() == null) continue;
+                for (var id : qualifier.layout_qualifier().layout_qualifier_id_list().layout_qualifier_id()) {
+                    if ("binding".equals(id.getStart().getText())) continue declarations;
+                }
+            }
+            int start = GlslVulkanPreprocess.startIdx(declaration);
+            edits.add(new Edit(start, start - 1, "layout(binding = 0) "));
+        }
+    }
+
     private static Transformed transform(TransformOptions options, String original, String source, int headerLen, GLSLParser.Translation_unitContext tree,
                                          int glShaderType, String debugName, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass,
                                          boolean relativeInstanceId) {
@@ -110,6 +125,7 @@ public final class ShaderTransform {
         }
         final GlslVulkanPreprocess.Metadata meta = GlslVulkanPreprocess.collectEdits(index, glShaderType,
             options.samplerlessReadonlyImages(), relativeInstanceId, edits);
+        bindStorageArrays(index, edits);
         if (relativeInstanceId && stage == ShaderType.VERTEX) VertexDrawParameters.collectEdits(index, original, edits);
         if (stage == options.clipZStage()) {
             // At the same insertion point, gl_PerVertex must precede precise gl_Position.

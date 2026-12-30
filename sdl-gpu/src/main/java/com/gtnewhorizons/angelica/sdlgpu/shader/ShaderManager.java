@@ -154,7 +154,7 @@ public final class ShaderManager {
     private static final TransformOptions TRANSFORM_OPTIONS = new TransformOptions(true, true, true,
         ContextState.MAX_SAMPLERS, ContextState.MAX_IMAGE_UNITS, true, SpirvCompiler.Options.vulkanForced460Core());
     private static final PrewarmCache<GraphicsBindingMap> PREWARM_CACHE = new PrewarmCache<>(
-        GRAPHICS_POLICY, TRANSFORM_OPTIONS, DEFAULT_UBO_BINDING, new PrewarmStore());
+        GRAPHICS_POLICY, TRANSFORM_OPTIONS, DEFAULT_UBO_BINDING, ShaderManager::compileModule, new PrewarmStore());
     private static final int TRANSFORM_CACHE_MAX = 256;
     private static final Object2ObjectLinkedOpenHashMap<SourceKey, Transformed> TRANSFORM_CACHE = new Object2ObjectLinkedOpenHashMap<>();
 
@@ -398,10 +398,14 @@ public final class ShaderManager {
         return stage;
     }
 
+    static SpirvCompiler.Result compileModule(String source, int type, String label, boolean spirvDiskCache, boolean positionChain) {
+        var result = SpirvCompiler.compile(source, ShaderTransform.shaderKindFor(type), label, TRANSFORM_OPTIONS.compileOptions(), spirvDiskCache);
+        return StorageBufferArrays.lower(PrecisePositionChain.apply(result, positionChain));
+    }
+
     private static CompiledStage compileAndReflect(Transformed source, int type, String label,
                                                    boolean spirvDiskCache, boolean positionChain) {
-        final var result = PrecisePositionChain.apply(SpirvCompiler.compile(source.source(), ShaderTransform.shaderKindFor(type), label,
-            TRANSFORM_OPTIONS.compileOptions(), spirvDiskCache), positionChain);
+        final var result = compileModule(source.source(), type, label, spirvDiskCache, positionChain);
         final ByteBuffer spirv = result.spirv();
         if (spirv == null || !reflected(type)) return new CompiledStage(result, GraphicsBindingMap.EMPTY, StageReflection.EMPTY);
         try {
@@ -719,7 +723,7 @@ public final class ShaderManager {
             ShaderCapture.source("sdl:" + program, "compute_alias_variant",
                 () -> Map.of("program", program, "compute", rewritten.source(), "aliases", aliases.toString()));
         }
-        final SpirvCompiler.Result r = SpirvCompiler.compile(rewritten.source(), Shaderc.shaderc_compute_shader, "alias" + program, SpirvCompiler.Options.vulkanForced460Core());
+        final SpirvCompiler.Result r = compileModule(rewritten.source(), GL43.GL_COMPUTE_SHADER, "alias" + program, true, false);
         if (r.spirv() == null) {
             warnComputeAlias(program, prog, first, "the rewritten shader failed to compile: " + r.error());
             return;
@@ -965,7 +969,7 @@ public final class ShaderManager {
             LOG.warn("Vertex attribute conversion: program {} source rewrite failed for {}; falling back to normalized coercion, values will be scaled", program, attribs);
             return null;
         }
-        final SpirvCompiler.Result r = PrecisePositionChain.apply(SpirvCompiler.compile(src, Shaderc.shaderc_vertex_shader, "variant" + program, TRANSFORM_OPTIONS.compileOptions()), positionChain);
+        final SpirvCompiler.Result r = compileModule(src, GL20.GL_VERTEX_SHADER, "variant" + program, true, positionChain);
         if (r.spirv() == null) {
             LOG.warn("Vertex attribute conversion: program {} variant failed to compile ({}); falling back to normalized coercion, values will be scaled", program, r.error());
             return null;
@@ -1049,7 +1053,7 @@ public final class ShaderManager {
         final String src = packedSlots == 0 ? LogicOpLowering.lower(preprocessed, key, program)
             : LogicOpLowering.clampPackedOutputs(preprocessed, prog.fragment.reflection.outputs(), packedSlots);
         if (SystemProperties.dumpShaders()) dumpLogicOpSource(program, key, src);
-        final SpirvCompiler.Result r = SpirvCompiler.compile(src, Shaderc.shaderc_fragment_shader, label, TRANSFORM_OPTIONS.compileOptions());
+        final SpirvCompiler.Result r = compileModule(src, GL20.GL_FRAGMENT_SHADER, label, true, false);
         if (r.spirv() == null) throw new IllegalStateException("Fragment variant: program " + program + " failed to compile: " + r.error());
         try {
             final GraphicsBindingMap bindingMap = remapSpirvForSDLGPU(r.spirv(), GL20.GL_FRAGMENT_SHADER);

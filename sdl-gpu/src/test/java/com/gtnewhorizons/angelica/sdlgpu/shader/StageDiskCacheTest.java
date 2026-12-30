@@ -151,6 +151,39 @@ class StageDiskCacheTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
+    void storageArrayBindingsSurviveStageAndPrewarmCacheReloads(boolean prewarm) {
+        String vertex = """
+            #version 460 core
+            layout(std430, binding=6) readonly buffer Explicit { float x; } origin;
+            layout(std430) readonly buffer A { float x; } a[2];
+            layout(std430) readonly buffer B { float x; } b[2];
+            void main() { gl_Position = vec4(origin.x, a[1].x, b[gl_VertexID & 1].x, 1); }
+            """;
+        if (prewarm) ShaderManager.prewarmSpirv(vertex, VERTEX);
+        var first = link(vertex, FRAGMENT);
+        assertArrayEquals(new int[]{6, 0, 1, 0, 1}, first.vertexGraphicsBindingMap.roSsboGlSlots());
+        ShaderManager.clearPrewarmCache();
+        if (prewarm) ShaderManager.prewarmSpirv(vertex, VERTEX);
+        var cached = link(vertex, FRAGMENT);
+        assertArrayEquals(first.vertexGraphicsBindingMap.roSsboGlSlots(), cached.vertexGraphicsBindingMap.roSsboGlSlots());
+        assertEquals(-1, first.vertexSpirv.mismatch(cached.vertexSpirv));
+    }
+
+    @Test
+    void rejectsStorageArraysWhoseLastElementExceedsTheBindingLimit() {
+        int shader = manager.createShader(VERTEX);
+        manager.shaderSource(shader, """
+            #version 460 core
+            layout(std430, binding=%d) readonly buffer Input { vec4 value; } data[2];
+            void main() { gl_Position = data[1].value; }
+            """.formatted(ContextState.MAX_INDEXED_BUFFERS - 1));
+        manager.compileShader(shader);
+        assertFalse(manager.isCompiled(shader));
+        assertTrue(manager.getShaderInfoLog(shader).contains("SSBO array"), () -> manager.getShaderInfoLog(shader));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void diskHitUsesTheStoredModuleAndItsInputOffsets(boolean prewarm) {
         final String replacement = SOURCE.replace("position", "alternate");
         if (prewarm) ShaderManager.prewarmSpirv(replacement, VERTEX);
