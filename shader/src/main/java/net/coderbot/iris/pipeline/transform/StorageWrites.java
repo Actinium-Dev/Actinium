@@ -1,5 +1,6 @@
 package net.coderbot.iris.pipeline.transform;
 
+import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -7,6 +8,7 @@ import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.antlr.v4.runtime.ParserRuleContext;
 import org.antlr.v4.runtime.tree.ParseTree;
 import org.apache.commons.lang3.StringUtils;
+import org.taumc.glsl.grammar.GLSLLexer;
 import org.taumc.glsl.grammar.GLSLParser;
 
 import java.util.BitSet;
@@ -16,8 +18,15 @@ import java.util.Set;
 
 /** Raster statements whose SSBO effects can be replayed independently in compute. */
 record StorageWrites(List<Write> writes) {
-    private static final Set<String> ATOMICS = Set.of("atomicAdd", "atomicMin", "atomicMax", "atomicAnd",
-        "atomicOr", "atomicXor", "atomicExchange", "atomicCompSwap", "atomicStore");
+    private static boolean storageAtomic(String name, int arity) {
+        return switch (name) {
+            case "atomicStore" -> arity == 5;
+            case "atomicCompSwap" -> arity == 3 || arity == 8;
+            case "atomicAdd", "atomicMin", "atomicMax", "atomicAnd", "atomicOr", "atomicXor", "atomicExchange" ->
+                arity == 2 || arity == 5;
+            default -> false;
+        };
+    }
 
     record Write(String block, GLSLParser.Expression_statementContext statement) {
         GLSLParser.Function_definitionContext function() {
@@ -180,15 +189,18 @@ record StorageWrites(List<Write> writes) {
             var name = GlslAstHelpers.extractCallName(call);
             if (name == null) return enclosing;
             var args = GlslAstHelpers.argsOf(call);
-            if (ATOMICS.contains(name)) return inspect(call, args.get(0), enclosing);
             var overloads = functions.get(new Signature(name, args.size()));
+            boolean atomic = storageAtomic(name, args.size());
             if (overloads != null) {
-                var exact = overloads.size() == 1 ? overloads.get(0) : match(overloads, args);
+                var exact = !atomic && overloads.size() == 1 ? overloads.get(0) : match(overloads, args);
                 if (exact != null) {
                     checkCall(exact, args, name, enclosing);
-                } else {
-                    for (var callee : overloads) checkCall(callee, args, name, enclosing);
+                    return enclosing;
                 }
+            }
+            if (atomic) return inspect(call, args.get(0), enclosing);
+            if (overloads != null) {
+                for (var callee : overloads) checkCall(callee, args, name, enclosing);
             } else if (name.equals("imageStore") || name.startsWith("imageAtomic")
                 || (name.startsWith("atomicCounter") && !name.equals("atomicCounter"))
                 || name.startsWith("memoryBarrier") || name.equals("barrier") || name.equals("groupMemoryBarrier")) {
@@ -216,11 +228,11 @@ record StorageWrites(List<Write> writes) {
             }
         }
 
-        // Only exact field types can rule out competing overloads without evaluating GLSL conversions.
+        // Only exact argument types can rule out competing overloads without evaluating GLSL conversions.
         private Effects match(List<Effects> overloads, List<GLSLParser.Assignment_expressionContext> args) {
             var types = new String[args.size()];
             for (int i = 0; i < args.size(); i++) {
-                types[i] = fieldType(args.get(i));
+                types[i] = argumentType(args.get(i));
                 if (types[i] == null) return null;
             }
             for (var candidate : overloads) {
@@ -231,10 +243,27 @@ record StorageWrites(List<Write> writes) {
             return null;
         }
 
-        private String fieldType(ParseTree argument) {
+        private String argumentType(ParserRuleContext argument) {
+            var expression = GlslVulkanPreprocess.ungroup(argument);
+            if (expression instanceof GLSLParser.Postfix_expressionContext call && call.type_specifier() != null) {
+                return call.type_specifier().getText();
+            }
+            if (expression.getStart() == expression.getStop()) {
+                switch (expression.getStart().getType()) {
+                    case GLSLLexer.INTCONSTANT -> { return "int"; }
+                    case GLSLLexer.UINTCONSTANT -> { return "uint"; }
+                    case GLSLLexer.FLOATCONSTANT -> { return "float"; }
+                    case GLSLLexer.TRUE, GLSLLexer.FALSE -> { return "bool"; }
+                }
+            }
             String name = reference(argument, false);
+            if (name == null) return null;
             var block = blocks.get(name);
-            if (block == null || locals.contains(name)) return null;
+            if (block == null || locals.contains(name)) {
+                if (expression.getStart() != expression.getStop()) return null;
+                var variable = ShaderIndex.variableAt(argument, name);
+                return variable == null || variable.array() ? null : variable.type().getText();
+            }
             String field = reference(argument, true);
             String prefix = block.IDENTIFIER().size() > 1 ? name + dimensions(block.array_specifier()) + "." : "";
             for (var group : block.struct_declaration_list().struct_declaration()) {

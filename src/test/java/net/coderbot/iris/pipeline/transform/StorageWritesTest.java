@@ -165,6 +165,32 @@ class StorageWritesTest {
     }
 
     @Test
+    void distinguishesPackOverloadsFromTheStorageAtomicInTheSameShader() {
+        String source = """
+            #version 460 core
+            layout(std430, binding = 0) buffer Values { int bits[]; };
+            int atomicAdd() { return 1; }
+            int atomicAdd(int n) { return n + 3; }
+            int atomicAdd(int n, bool add) { return add ? n + 1 : n; }
+            int atomicAdd(int n, vec2 scale) { return int(n * scale.x); }
+            void main() {
+                int n = atomicAdd() + atomicAdd(bits[0]) + atomicAdd(bits[0], true);
+                vec2 scale = vec2(2.0);
+                n += atomicAdd(bits[0], scale);
+                n += atomicAdd(bits[0], vec2(2.0));
+                atomicAdd(bits[1], n);
+                gl_Position = vec4(n);
+            }
+            """;
+        var root = GlslTransformUtils.parseShader(source).full();
+        var update = GlslAstHelpers.collectAll(root, GLSLParser.Expression_statementContext.class).get(2);
+        assertEquals(List.of(new StorageWrites.Write("Values", update)), StorageWrites.analyze(root).writes());
+        var result = RwImageStoreExtractor.tryExtractVertexReplay(source);
+        SdlShaderTransformsTest.assertCompiles(result.strippedSource(), GL20.GL_VERTEX_SHADER);
+        SdlShaderTransformsTest.assertCompiles(result.computeSource(), GL43.GL_COMPUTE_SHADER);
+    }
+
+    @Test
     void stillRejectsAnOverloadedOutputToABufferMember() {
         var root = parse("""
             layout(std430, binding = 0) buffer Grid { int values[]; } cells[2];
