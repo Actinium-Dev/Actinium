@@ -100,6 +100,7 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.lwjgl.opengl.ARBGeometryShader4;
 import org.lwjgl.opengl.DrawableGL;
 import org.lwjgl.opengl.EXTTextureFilterAnisotropic;
 import org.lwjgl.opengl.GL11;
@@ -3507,7 +3508,17 @@ public class SDLGPURenderBackend extends RenderBackend {
         return Math.max(0, programParameter(program, pname));
     }
 
+    // LWJGL 3.4.3 exposes the ARB tokens in GL32. Recognize the core tokens from gl.xml too.
+    private static final int CORE_GEOMETRY_VERTICES_OUT = 0x8916;
+    private static final int CORE_GEOMETRY_INPUT_TYPE = 0x8917;
+    private static final int CORE_GEOMETRY_OUTPUT_TYPE = 0x8918;
+
     // A negative result leaves the caller's glGetProgramiv output untouched on error.
+    private int rejectStageQuery(int program, ShaderManager.ProgramObject prog) {
+        s().recordError(prog == null && !isShader(program) ? GL11.GL_INVALID_VALUE : GL11.GL_INVALID_OPERATION);
+        return -1;
+    }
+
     private int programParameter(int program, int pname) {
         return switch (pname) {
             case GL20.GL_LINK_STATUS, GL20.GL_VALIDATE_STATUS -> shaderManager.isLinked(program) ? 1 : 0;
@@ -3517,13 +3528,41 @@ public class SDLGPURenderBackend extends RenderBackend {
                 yield prog != null && prog.deletePending ? 1 : 0;
             }
             case GL20.GL_ATTACHED_SHADERS -> shaderManager.getAttachedShaderCount(program);
+            case CORE_GEOMETRY_VERTICES_OUT, ARBGeometryShader4.GL_GEOMETRY_VERTICES_OUT_ARB,
+                 CORE_GEOMETRY_INPUT_TYPE, ARBGeometryShader4.GL_GEOMETRY_INPUT_TYPE_ARB,
+                 CORE_GEOMETRY_OUTPUT_TYPE, ARBGeometryShader4.GL_GEOMETRY_OUTPUT_TYPE_ARB,
+                 GL40.GL_GEOMETRY_SHADER_INVOCATIONS -> {
+                var prog = shaderManager.getProgram(program);
+                // TES-only programs share the raster plan but have no geometry shader.
+                if (prog == null || !prog.linked || prog.geometry == null || prog.geometry.computeProgram() == 0) {
+                    yield rejectStageQuery(program, prog);
+                }
+                var plan = prog.geometry.plan();
+                yield switch (pname) {
+                    case CORE_GEOMETRY_VERTICES_OUT, ARBGeometryShader4.GL_GEOMETRY_VERTICES_OUT_ARB -> plan.maxVertices();
+                    case GL40.GL_GEOMETRY_SHADER_INVOCATIONS -> plan.invocations();
+                    case CORE_GEOMETRY_INPUT_TYPE, ARBGeometryShader4.GL_GEOMETRY_INPUT_TYPE_ARB -> switch (plan.inputTopology()) {
+                        case POINTS -> GL11.GL_POINTS;
+                        case LINES -> GL11.GL_LINES;
+                        case LINES_ADJACENCY -> GL32.GL_LINES_ADJACENCY;
+                        case TRIANGLES -> GL11.GL_TRIANGLES;
+                        case TRIANGLES_ADJACENCY -> GL32.GL_TRIANGLES_ADJACENCY;
+                    };
+                    case CORE_GEOMETRY_OUTPUT_TYPE, ARBGeometryShader4.GL_GEOMETRY_OUTPUT_TYPE_ARB -> switch (plan.outputTopology()) {
+                        case POINTS -> GL11.GL_POINTS;
+                        case LINES -> GL11.GL_LINE_STRIP;
+                        case TRIANGLES -> GL11.GL_TRIANGLE_STRIP;
+                        default -> throw new IllegalStateException("Invalid geometry output " + plan.outputTopology());
+                    };
+                    default -> throw new AssertionError(pname);
+                };
+            }
             case GL40.GL_TESS_CONTROL_OUTPUT_VERTICES, GL40.GL_TESS_GEN_MODE, GL40.GL_TESS_GEN_SPACING,
                  GL40.GL_TESS_GEN_VERTEX_ORDER, GL40.GL_TESS_GEN_POINT_MODE -> {
                 var prog = shaderManager.getProgram(program);
                 var plan = prog != null && prog.linked && prog.geometry != null ? prog.geometry.tessellation() : null;
                 if (plan == null || (pname == GL40.GL_TESS_CONTROL_OUTPUT_VERTICES && plan.controlVertices() == 0)) {
-                    s().recordError(prog == null ? GL11.GL_INVALID_VALUE : GL11.GL_INVALID_OPERATION);
-                    yield -1;
+                    yield rejectStageQuery(program, prog);
                 }
                 var domain = plan.domain();
                 yield switch (pname) {
@@ -3623,7 +3662,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (pname == GL43.GL_COMPUTE_WORK_GROUP_SIZE) {
             final ShaderManager.ProgramObject prog = shaderManager.getProgram(program);
             if (prog == null || !prog.linked || prog.compute.spirv == null) {
-                s().recordError(prog == null ? GL11.GL_INVALID_VALUE : GL11.GL_INVALID_OPERATION);
+                rejectStageQuery(program, prog);
                 return;
             }
             params.duplicate().put(SpirvPatcher.parseLocalSize(prog.compute.spirv));
