@@ -19,6 +19,7 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.FboState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PersistentBufferSync;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PixelOps;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
+import com.gtnewhorizons.angelica.sdlgpu.resource.TextureTransfers;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.MovedSamplerCopies;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerBinder;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.StorageBufferBinder;
@@ -39,7 +40,6 @@ import org.lwjgl.sdl.SDL_GPUBufferBinding;
 import org.lwjgl.sdl.SDL_GPUColorTargetInfo;
 import org.lwjgl.sdl.SDL_GPUDepthStencilTargetInfo;
 import org.lwjgl.sdl.SDL_GPUViewport;
-import org.lwjgl.sdl.SDL_Rect;
 
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
@@ -56,7 +56,6 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_STOREOP_STORE;
 import static org.lwjgl.sdl.SDLGPU.SDL_PushGPUFragmentUniformData;
 import static org.lwjgl.sdl.SDLGPU.SDL_PushGPUVertexUniformData;
 import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUBlendConstants;
-import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUScissor;
 import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUStencilReference;
 import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUViewport;
 import static org.lwjgl.sdl.SDLGPU.nSDL_BindGPUVertexBuffers;
@@ -84,8 +83,6 @@ public final class PipelineApplier {
     private DrawDispatch.FanUploadSink deferredUploadSink;
     public void setDeferredUploadSink(DrawDispatch.FanUploadSink sink) { this.deferredUploadSink = sink; }
     private final InstancedConstantBuffers instancedConstants;
-
-    private final int[] scissorRect = new int[4];
 
     public PipelineApplier(FrameManager frameManager, ResourceManager resourceManager, ShaderManager shaderManager, PipelineStore pipelineStore, FBOClearTracker fboClearTracker, PersistentBufferSync persistentSync, SamplerBinder samplerBinder, StorageTextureBinder storageTextureBinder, StorageBufferBinder storageBufferBinder, MovedSamplerCopies movedSamplerCopies) {
         this.frameManager = frameManager;
@@ -416,9 +413,53 @@ public final class PipelineApplier {
         st.ringChunkUsedBlocks = 0;
     }
 
-    private int fbo0Height(ContextState st) {
-        final int h = frameManager.getFbo0Height();
-        return h > 0 ? h : (int) (st.viewportY + st.viewportH);
+    private boolean intersectScissorTarget(int texture, int level, int[] scissorRect) {
+        final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(texture);
+        if (meta == null) {
+            LOG.warn("Missing texture metadata for draw attachment {} at mip {}, skipping draw", texture, level);
+            return false;
+        }
+        scissorRect[ScissorClamp.W] = Math.min(scissorRect[ScissorClamp.W], PixelOps.mipLevelSize(meta.width(), level));
+        scissorRect[ScissorClamp.H] = Math.min(scissorRect[ScissorClamp.H], TextureTransfers.mipHeight(meta, level));
+        return true;
+    }
+
+    private boolean applyScissor(ContextState st, long rp) {
+        // Draws and blits are mutually exclusive on a context, so its scratch rectangle is available here.
+        final int[] scissorRect = st.blitRect;
+        final int width, height;
+        if (st.boundFboId == 0) {
+            width = frameManager.getFbo0Width();
+            height = frameManager.getFbo0Height();
+        } else {
+            final FboState fbo = resourceManager.getFbo(st.boundFboId);
+            if (fbo == null || (!fbo.hasAnyColor && fbo.depthTexture == 0)) {
+                LOG.warn("No draw attachments for FBO {}, skipping draw", st.boundFboId);
+                return false;
+            }
+            // SDL limits a pass to the intersection of its active attachment mip levels.
+            scissorRect[ScissorClamp.W] = Integer.MAX_VALUE;
+            scissorRect[ScissorClamp.H] = Integer.MAX_VALUE;
+            for (int db : fbo.drawBuffers) {
+                if (db < 0 || fbo.colorTextures[db] == 0) continue;
+                if (!intersectScissorTarget(fbo.colorGlIds[db], fbo.colorLevels[db], scissorRect)) return false;
+            }
+            if (fbo.depthTexture != 0 && !intersectScissorTarget(fbo.depthGlId, fbo.depthLevel, scissorRect)) return false;
+            width = scissorRect[ScissorClamp.W];
+            height = scissorRect[ScissorClamp.H];
+        }
+
+        if (!st.scissorEnabled) {
+            // A viewport change must not leave the next draw clipped to the previous viewport.
+            FullscreenPass.setScissor(rp, st, 0, 0, width, height);
+        } else {
+            if (!ScissorClamp.clamp(st.scissorX, st.scissorY, st.scissorW, st.scissorH, width, height, scissorRect)) return false;
+            final int y = st.boundFboId == 0
+                ? height - scissorRect[ScissorClamp.Y] - scissorRect[ScissorClamp.H]
+                : scissorRect[ScissorClamp.Y];
+            FullscreenPass.setScissor(rp, st, scissorRect[ScissorClamp.X], y, scissorRect[ScissorClamp.W], scissorRect[ScissorClamp.H]);
+        }
+        return true;
     }
 
     public boolean applyPipelineAndState(ContextState st) {
@@ -490,10 +531,7 @@ public final class PipelineApplier {
         }
 
         final boolean renderingToFbo = st.boundFboId != 0;
-        final FboState fboState = renderingToFbo ? resourceManager.getFbo(st.boundFboId) : null;
-        if (renderingToFbo && fboState == null) {
-            LOG.warn("applyPipelineAndState: boundFboId={} but FboState is null - bound FBO was deleted; draws will use viewport-derived fallback height", st.boundFboId);
-        }
+        if (st.viewportDirty && (st.viewportW <= 0 || st.viewportH <= 0)) return false;
         final long pipeline = st.pipeline.getOrCreatePipeline(pipelineStore, st, renderingToFbo);
         if (pipeline == 0) {
             LOG.warn("applyPipelineAndState: pipeline==0 for boundProgram={} vs={} fs={} inputMask=0x{}; draw skipped",
@@ -520,7 +558,7 @@ public final class PipelineApplier {
                 vpY = st.viewportY + st.viewportH;
                 vpH = -st.viewportH;
             } else {
-                vpY = fbo0Height(st) - st.viewportY - st.viewportH;
+                vpY = frameManager.getFbo0Height() - st.viewportY - st.viewportH;
                 vpH = st.viewportH;
             }
             final long addr = st.cachedViewport.address();
@@ -535,41 +573,7 @@ public final class PipelineApplier {
         }
 
         if (st.scissorDirty) {
-            final int sx, sy, sw, sh;
-            if (st.scissorEnabled) {
-                sx = st.scissorX;
-                sy = renderingToFbo ? st.scissorY : (fbo0Height(st) - st.scissorY - st.scissorH);
-                sw = st.scissorW;
-                sh = st.scissorH;
-                if ((sw <= 0 || sh <= 0)) {
-                    LOG.warn("applyPipelineAndState: scissor degenerate (x={} y={} w={} h={}) - all fragments clipped; boundProgram={} boundFbo={} scissorEn={} src=[{},{},{},{}]", sx, sy, sw, sh, st.boundProgram, st.boundFboId, st.scissorEnabled, st.scissorX, st.scissorY, st.scissorW, st.scissorH);
-                }
-            } else {
-                sx = (int) st.viewportX;
-                sy = renderingToFbo ? (int) st.viewportY : (int) (fbo0Height(st) - st.viewportY - st.viewportH);
-                sw = (int) st.viewportW;
-                sh = (int) st.viewportH;
-            }
-
-            final boolean haveFboSize = renderingToFbo && fboState != null;
-            final int targetW = haveFboSize ? fboState.width : frameManager.getFbo0Width();
-            final int targetH = haveFboSize ? fboState.height : frameManager.getFbo0Height();
-            final boolean nonEmpty = ScissorClamp.clamp(sx, sy, sw, sh, targetW, targetH, scissorRect);
-            final int cx = scissorRect[ScissorClamp.X];
-            final int cy = scissorRect[ScissorClamp.Y];
-            final int cw = scissorRect[ScissorClamp.W];
-            final int ch = scissorRect[ScissorClamp.H];
-            if ((cx != sx || cy != sy || cw != sw || ch != sh)) {
-                LOG.warn("applyPipelineAndState: scissor (x={} y={} w={} h={}) is outside the {}x{} target - clamped to (x={} y={} w={} h={}); boundProgram={} boundFbo={} scissorEn={}", sx, sy, sw, sh, targetW, targetH, cx, cy, cw, ch, st.boundProgram, st.boundFboId, st.scissorEnabled);
-            }
-            if (!nonEmpty) return false;
-
-            final long addr = st.cachedScissor.address();
-            MemoryAccess.putInt(addr + SDL_Rect.X, cx);
-            MemoryAccess.putInt(addr + SDL_Rect.Y, cy);
-            MemoryAccess.putInt(addr + SDL_Rect.W, cw);
-            MemoryAccess.putInt(addr + SDL_Rect.H, ch);
-            SDL_SetGPUScissor(rp, st.cachedScissor);
+            if (!applyScissor(st, rp)) return false;
             st.scissorDirty = false;
         }
 
