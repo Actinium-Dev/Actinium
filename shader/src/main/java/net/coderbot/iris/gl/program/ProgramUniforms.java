@@ -23,6 +23,7 @@ import net.coderbot.iris.uniforms.SystemTimeUniforms;
 import net.coderbot.iris.uniforms.WorldTimeUniforms;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL21;
 
 import java.util.Objects;
 import java.util.OptionalInt;
@@ -276,6 +277,12 @@ public class ProgramUniforms {
             case GL20.GL_FLOAT_MAT3 -> "mat3";
             case GL20.GL_FLOAT_VEC3 -> "vec3";
             case GL20.GL_FLOAT_MAT2 -> "mat2";
+            case GL21.GL_FLOAT_MAT2x3 -> "mat2x3";
+            case GL21.GL_FLOAT_MAT2x4 -> "mat2x4";
+            case GL21.GL_FLOAT_MAT3x2 -> "mat3x2";
+            case GL21.GL_FLOAT_MAT3x4 -> "mat3x4";
+            case GL21.GL_FLOAT_MAT4x2 -> "mat4x2";
+            case GL21.GL_FLOAT_MAT4x3 -> "mat4x3";
             case GL20.GL_FLOAT_VEC2 -> "vec2";
             case GL20.GL_INT_VEC2 -> "ivec2";
             case GL20.GL_INT_VEC3 -> "ivec3";

@@ -10,6 +10,7 @@ import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
 import it.unimi.dsi.fastutil.ints.IntSets;
 import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
+import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.joml.Vector3i;
 import org.joml.Vector4f;
@@ -229,6 +230,41 @@ class UniformBindingGLTest extends GLStateManagerIntegrationFixture {
                 assertEquals(7, GL20.glGetUniformi(id, RenderSystem.getUniformLocation(id, "actinium_glsl_keyword_sample")));
                 assertEquals(0.25f, GL20.glGetUniformf(id, RenderSystem.getUniformLocation(id, "inputs.sample")));
                 assertEquals(4, GL20.glGetUniformi(id, RenderSystem.getUniformLocation(id, "inputs.actinium_glsl_keyword_sample")));
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            } finally {
+                Program.unbind();
+                program.discard();
+            }
+        }
+    }
+
+    @Test
+    void mat4ProviderLeavesRectangularMatrixInitializersIntact() {
+        installDefaultGlsmConfig();
+        GLStateManager.bindDisplayContext(new Object(), context);
+        try (var builder = ProgramBuilder.begin("rectangular", VERTEX, null, """
+            #version 330 core
+            uniform mat4x3 gbufferProjection = mat4x3(3);
+            uniform mat4 gbufferModelView = mat4(2);
+            out vec4 color;
+            void main() { color = vec4(gbufferProjection[0], gbufferModelView[0][0]); }
+            """, IntSets.EMPTY_SET)) {
+            int id = builder.getProgramId();
+            var rejected = new AtomicInteger();
+            builder.uniformMatrix(PER_FRAME, "gbufferProjection", () -> {
+                rejected.incrementAndGet();
+                return new Matrix4f().scale(9);
+            });
+            builder.uniformMatrix(PER_FRAME, "gbufferModelView", () -> new Matrix4f().scale(5));
+            var program = builder.build();
+            try {
+                program.use();
+                assertEquals(0, rejected.get());
+                var values = new float[16];
+                GL20.glGetUniformfv(id, RenderSystem.getUniformLocation(id, "gbufferProjection"), values);
+                assertEquals(3f, values[0]);
+                GL20.glGetUniformfv(id, RenderSystem.getUniformLocation(id, "gbufferModelView"), values);
+                assertEquals(5f, values[0]);
                 assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
             } finally {
                 Program.unbind();

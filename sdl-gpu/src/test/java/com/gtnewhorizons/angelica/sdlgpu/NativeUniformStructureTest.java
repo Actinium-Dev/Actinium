@@ -9,6 +9,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL42;
@@ -22,6 +23,26 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NativeUniformStructureTest extends MipSamplingFixture {
     private record Uniform(int size, int type) {}
+
+    @ParameterizedTest
+    @EnumSource(Stage.class)
+    void rectangularMatricesExposeTheirDeclaredColumnAndRowCounts(Stage stage) {
+        if (stage != Stage.COMPUTE) colorTarget();
+        int program = sampledProgram(stage, """
+            uniform mat2x3 a = mat2x3(2);
+            uniform mat3x2 b = mat3x2(3);
+            uniform mat2x4 c = mat2x4(4);
+            uniform mat4x2 d = mat4x2(5);
+            uniform mat3x4 e = mat3x4(6);
+            uniform mat4x3 f = mat4x3(7);
+            uniform mat4 square = mat4(8);
+            """, "vec4(a[1][1] + b[1][1], c[1][1] + d[1][1], e[2][2] + f[2][2], square[3][3])");
+        assertEquals(Map.of("a", new Uniform(1, GL21.GL_FLOAT_MAT2x3), "b", new Uniform(1, GL21.GL_FLOAT_MAT3x2),
+            "c", new Uniform(1, GL21.GL_FLOAT_MAT2x4), "d", new Uniform(1, GL21.GL_FLOAT_MAT4x2),
+            "e", new Uniform(1, GL21.GL_FLOAT_MAT3x4), "f", new Uniform(1, GL21.GL_FLOAT_MAT4x3),
+            "square", new Uniform(1, GL20.GL_FLOAT_MAT4)), activeUniforms(program));
+        assertSample(stage, 5, 9, 13, 8);
+    }
 
     @ParameterizedTest
     @EnumSource(Stage.class)

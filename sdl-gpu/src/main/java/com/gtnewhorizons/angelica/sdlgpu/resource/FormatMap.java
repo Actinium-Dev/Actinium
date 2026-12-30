@@ -7,6 +7,7 @@ import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL40;
@@ -16,6 +17,13 @@ import org.lwjgl.util.spvc.Spvc;
 import static org.lwjgl.sdl.SDLGPU.*;
 
 public final class FormatMap {
+    // GLSL spells matrix dimensions in column, row order.
+    private static final int[][] FLOAT_MATRICES = {
+        {GL20.GL_FLOAT_MAT2, GL21.GL_FLOAT_MAT2x3, GL21.GL_FLOAT_MAT2x4},
+        {GL21.GL_FLOAT_MAT3x2, GL20.GL_FLOAT_MAT3, GL21.GL_FLOAT_MAT3x4},
+        {GL21.GL_FLOAT_MAT4x2, GL21.GL_FLOAT_MAT4x3, GL20.GL_FLOAT_MAT4}
+    };
+
     private FormatMap() {}
 
     public static int mapPrimitiveType(int glMode) {
@@ -162,12 +170,7 @@ public final class FormatMap {
                 case 3 -> GL20.GL_FLOAT_VEC3;
                 default -> GL20.GL_FLOAT_VEC4;
             };
-            if (c == v) return switch (v) {
-                case 2 -> GL20.GL_FLOAT_MAT2;
-                case 3 -> GL20.GL_FLOAT_MAT3;
-                default -> GL20.GL_FLOAT_MAT4;
-            };
-            return GL20.GL_FLOAT_MAT4;
+            return FLOAT_MATRICES[c - 2][v - 2];
         }
         if (base == Spvc.SPVC_BASETYPE_INT32) {
             return switch (v) {
