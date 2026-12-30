@@ -8,6 +8,7 @@ import net.coderbot.iris.postprocess.FullScreenQuadRenderer;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL42;
+import org.lwjgl.opengl.GL43;
 
 public final class PreRasterComputeDispatcher {
     public static final int LOC_UNRESOLVED = -2;
@@ -16,27 +17,26 @@ public final class PreRasterComputeDispatcher {
 
     public static int dispatch(ComputeProgram compute, RwImageStoreExtractor.RwExtractMode mode, int cachedTargetSizeLoc, int width, int height, CustomUniforms uniforms) {
         final int prevProgram = GLSMQueries.glGetInteger(GL20.GL_CURRENT_PROGRAM);
-        compute.use();
-        uniforms.push(compute);
-        if (mode == RwImageStoreExtractor.RwExtractMode.COMPOSITE_VSH) FullScreenQuadRenderer.uploadCompositeMatrices();
-        int targetSizeLoc = cachedTargetSizeLoc;
-        if (mode == RwImageStoreExtractor.RwExtractMode.COMPOSITE_FSH) {
-            if (targetSizeLoc == LOC_UNRESOLVED) {
-                targetSizeLoc = GLSMPrograms.glGetUniformLocation(compute.getProgramId(), "_vg_target_size");
+        try {
+            compute.use();
+            uniforms.push(compute);
+            if (mode == RwImageStoreExtractor.RwExtractMode.COMPOSITE_VSH) FullScreenQuadRenderer.uploadCompositeMatrices();
+            int gx = 1;
+            int gy = 1;
+            if (mode == RwImageStoreExtractor.RwExtractMode.COMPOSITE_FSH) {
+                if (cachedTargetSizeLoc == LOC_UNRESOLVED) {
+                    cachedTargetSizeLoc = GLSMPrograms.glGetUniformLocation(compute.getProgramId(), "_vg_target_size");
+                }
+                if (cachedTargetSizeLoc >= 0) GLSMPrograms.glUniform2i(cachedTargetSizeLoc, width, height);
+                gx = (width + 7) / 8;
+                gy = (height + 7) / 8;
             }
-            if (targetSizeLoc >= 0) {
-                GLSMPrograms.glUniform2i(targetSizeLoc, width, height);
-            }
+            GLSMPrograms.glDispatchCompute(gx, gy, 1);
+            RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT
+                | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+            return cachedTargetSizeLoc;
+        } finally {
+            GLSMPrograms.glUseProgram(prevProgram);
         }
-        final int gx, gy, gz;
-        switch (mode) {
-            case COMPOSITE_VSH -> { gx = 1; gy = 1; gz = 1; }
-            case COMPOSITE_FSH -> { gx = (width + 7) / 8; gy = (height + 7) / 8; gz = 1; }
-            default -> { gx = 1; gy = 1; gz = 1; }
-        }
-        GLSMPrograms.glDispatchCompute(gx, gy, gz);
-        RenderSystem.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
-        GLSMPrograms.glUseProgram(prevProgram);
-        return targetSizeLoc;
     }
 }

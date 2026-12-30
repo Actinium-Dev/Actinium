@@ -475,11 +475,15 @@ public class ShaderTransformer {
         final RwImageStoreExtractor.Result fshResult = (fsh != null) ? RwImageStoreExtractor.tryExtract(fsh, PatchShaderType.FRAGMENT, patchType.name()) : null;
 
         if (vshResult != null && fshResult != null) {
-            throw new RuntimeException("Program " + patchType.name() + " writes images from both VSH and FSH. Compute replay supports one writing stage per program");
+            throw new IllegalArgumentException("Program " + patchType.name() + " needs both vertex and fragment storage write replays");
         }
         final RwImageStoreExtractor.Result extracted = vshResult != null ? vshResult : fshResult;
         if (extracted == null) return;
         final PatchShaderType stage = vshResult != null ? PatchShaderType.VERTEX : PatchShaderType.FRAGMENT;
+        if (!extracted.writtenBuffers().isEmpty() && patchType != Patch.COMPOSITE
+            && (patchType != Patch.CELERITAS_TERRAIN || stage != PatchShaderType.VERTEX)) {
+            throw new IllegalArgumentException("Cannot replay " + patchType + " " + stage + " SSBO writes to " + extracted.writtenBuffers());
+        }
         result.put(stage, extracted.strippedSource());
         if (patchType != Patch.COMPOSITE && patchType != Patch.CELERITAS_TERRAIN) {
             Iris.logger.info("[RwImageStoreExtractor] Dropped image writes from {} (written={})", patchType.name(), extracted.writtenImages());
@@ -487,18 +491,27 @@ public class ShaderTransformer {
             Iris.logger.info("[RwImageStoreExtractor] Dropped image writes from {}, they need image atomics this backend cannot run (written={})", patchType.name(), extracted.writtenImages());
         } else {
             result.put(PatchShaderType.COMPUTE, extracted.computeSource());
-            Iris.logger.info("[RwImageStoreExtractor] Extracted compute pre-pass for {} (mode={}, written={})", patchType.name(), extracted.mode(), extracted.writtenImages());
+            Iris.logger.info("[RwImageStoreExtractor] Extracted compute pre-pass for {} (mode={}, images={}, buffers={})",
+                patchType.name(), extracted.mode(), extracted.writtenImages(), extracted.writtenBuffers());
         }
     }
 
     private static boolean needsUnsupportedAtomics(RwImageStoreExtractor.Result extracted, Predicate<String> imageAtomics) {
-        return !extracted.atomicImages().stream().allMatch(imageAtomics);
+        if (extracted.atomicImages().stream().allMatch(imageAtomics)) return false;
+        if (!extracted.writtenBuffers().isEmpty()) {
+            throw new IllegalArgumentException("SSBO writes to " + extracted.writtenBuffers()
+                + " require unsupported image atomics on " + extracted.atomicImages());
+        }
+        return true;
     }
 
     private static void extractVertexReplay(EnumMap<PatchShaderType, String> result, String vertex, Predicate<String> imageAtomics) {
         final String fsh = result.get(PatchShaderType.FRAGMENT);
         final RwImageStoreExtractor.Result fshResult = (fsh != null) ? RwImageStoreExtractor.tryExtract(fsh, PatchShaderType.FRAGMENT, Patch.ATTRIBUTES.name()) : null;
         if (fshResult != null) {
+            if (!fshResult.writtenBuffers().isEmpty()) {
+                throw new IllegalArgumentException("Cannot replay per-fragment SSBO writes to " + fshResult.writtenBuffers() + " without raster coverage");
+            }
             result.put(PatchShaderType.FRAGMENT, fshResult.strippedSource());
             Iris.logger.info("[RwImageStoreExtractor] Dropped fragment image writes from ATTRIBUTES (written={})", fshResult.writtenImages());
         }
@@ -515,7 +528,8 @@ public class ShaderTransformer {
             return;
         }
         result.put(PatchShaderType.COMPUTE, vshResult.computeSource());
-        Iris.logger.info("[RwImageStoreExtractor] Extracted vertex replay for ATTRIBUTES (written={})", vshResult.writtenImages());
+        Iris.logger.info("[RwImageStoreExtractor] Extracted vertex replay for ATTRIBUTES (images={}, buffers={})",
+            vshResult.writtenImages(), vshResult.writtenBuffers());
     }
 
     private static void doTransform(Transformer transformer, Patch patchType, Parameters parameters, int versionInt) {

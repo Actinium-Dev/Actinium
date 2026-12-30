@@ -61,7 +61,8 @@ final class SdlShadowVoxelizationSinkImpl implements ShadowVoxelizationSink {
             } finally {
                 backend.endVoxelizationBatch(encoder);
             }
-            GLSMBuffers.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
+            GLSMBuffers.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT
+                | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
         } finally {
             previousVertexBuffer.restore(VERTEX_BINDING);
             previousRangeBuffer.restore(RANGE_BINDING);

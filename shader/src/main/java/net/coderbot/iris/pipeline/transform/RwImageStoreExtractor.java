@@ -29,6 +29,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 
 public final class RwImageStoreExtractor {
 
@@ -45,7 +46,8 @@ public final class RwImageStoreExtractor {
 
     public record VertexInput(String name, String glslType, int location) {}
 
-    public record Result(String strippedSource, String computeSource, Set<String> writtenImages, RwExtractMode mode, Set<String> atomicImages) {}
+    public record Result(String strippedSource, String computeSource, Set<String> writtenImages, RwExtractMode mode,
+                         Set<String> atomicImages, Set<String> writtenBuffers) {}
 
     public record ImageDecl(String name, String glslType, String layoutFormat) {
         private String declaration() {
@@ -110,12 +112,17 @@ public final class RwImageStoreExtractor {
         "at_midBlock", "at_tangent", "mc_Entity", "mc_midTexCoord", "iris_Vertex", "iris_Normal", "iris_Color",
         "iris_MultiTexCoord0", "iris_MultiTexCoord1");
 
+    private static final Pattern BUFFER_KEYWORD = Pattern.compile("\\bbuffer\\b");
+
     public static Result tryExtract(String source, PatchShaderType stage, String programName) {
         return tryExtract(source, stage, programName, null);
     }
 
     public static Result tryExtract(String source, PatchShaderType stage, String programName, RwExtractMode vertexMode) {
-        if (source == null || !mayWriteImages(source)) return null;
+        if (source == null) return null;
+        final boolean hasImages = source.contains("imageStore") || source.contains("imageAtomic");
+        final boolean hasBuffers = source.contains("buffer") && BUFFER_KEYWORD.matcher(source).find();
+        if (!hasImages && !hasBuffers) return null;
         if (stage != PatchShaderType.VERTEX && stage != PatchShaderType.FRAGMENT) return null;
 
         if (stage == PatchShaderType.VERTEX && vertexMode == RwExtractMode.CHUNK) {
@@ -124,6 +131,8 @@ public final class RwImageStoreExtractor {
         final ShaderParser.ParsedShader parsed = GlslTransformUtils.parseShader(source);
         final GLSLParser.Translation_unitContext root = parsed.full();
 
+        final StorageWrites storage = hasBuffers ? StorageWrites.analyze(root) : new StorageWrites(List.of());
+        if (!hasImages && storage.isEmpty()) return null;
         final ObjectArrayList<GLSLParser.Single_declarationContext> decls = new ObjectArrayList<>();
         final ObjectArrayList<GLSLParser.Postfix_expressionContext> exprs = new ObjectArrayList<>();
         GlslAstHelpers.collectInto(root,
@@ -134,69 +143,49 @@ public final class RwImageStoreExtractor {
         final Set<String> writtenImages = new ObjectLinkedOpenHashSet<>();
         final Set<String> nonWriteonlyImages = new ObjectLinkedOpenHashSet<>();
         final Set<String> atomicImages = classifyImageCalls(exprs, declared, writtenImages, nonWriteonlyImages);
-        if (writtenImages.isEmpty()) return null;
+        if (writtenImages.isEmpty() && storage.isEmpty()) return null;
+        final Set<String> writtenBuffers = new ObjectLinkedOpenHashSet<>();
+        for (var write : storage.writes()) writtenBuffers.add(write.block());
 
-        List<VertexInput> inputs = stage == PatchShaderType.VERTEX && (vertexMode == null || vertexMode == RwExtractMode.CHUNK)
+        List<VertexInput> inputs = stage == PatchShaderType.VERTEX && vertexMode != RwExtractMode.COMPOSITE_VSH
             ? collectVertexInputs(decls) : List.of();
         if (vertexMode == null && inputs != null && inputs.stream().anyMatch(input -> TERRAIN_INPUT_NAMES.contains(input.name()))) {
             return tryExtract(source, stage, programName, RwExtractMode.CHUNK);
         }
         final RwExtractMode mode = stage == PatchShaderType.FRAGMENT ? RwExtractMode.COMPOSITE_FSH
             : vertexMode == null ? RwExtractMode.COMPOSITE_VSH : vertexMode;
-        if (mode != RwExtractMode.CHUNK) inputs = List.of();
-        if (inputs == null) throw new UnknownAttributeException("Unsupported terrain vertex input in " + programName);
-        final Set<String> quadInputs = (mode == RwExtractMode.COMPOSITE_VSH) ? declaredQuadInputs(decls) : Set.of();
-        final boolean definesFtransform = definesFunction(root, "iris_ftransform");
+        final String stripped = buildRasterOutputViaSourceSlicing(source, root, exprs, writtenImages, declared, storage, writtenBuffers);
+        if (inputs == null) {
+            if (mode == RwExtractMode.VERTEX_REPLAY && storage.isEmpty()) {
+                return new Result(stripped, null, writtenImages, mode, atomicImages, writtenBuffers);
+            }
+            throw new UnknownAttributeException("Unsupported vertex input for storage writes in " + programName);
+        }
+        final Set<String> quadInputs = mode == RwExtractMode.COMPOSITE_VSH ? declaredQuadInputs(decls) : Set.of();
+        final boolean injectTransform = mode == RwExtractMode.COMPOSITE_VSH && !definesFunction(root, "iris_ftransform");
+        ReplayLayout replay = null;
+        Set<String> inputNames = quadInputs;
+        List<String> readImages = List.of();
+        if (mode == RwExtractMode.VERTEX_REPLAY) {
+            readImages = readOnlyImages(exprs, declared, writtenImages);
+            replay = new ReplayLayout(inputs, readImages, replayHeader(inputs, writtenImages, readImages));
+            inputNames = new ObjectLinkedOpenHashSet<>();
+            for (VertexInput input : inputs) inputNames.add(input.name());
+        }
 
-        final String stripped = buildRasterOutputViaSourceSlicing(source, root, exprs, writtenImages, declared);
-
-        final Transformer tc = computeTransformer(root, writtenImages, List.of());
-        applyComputeMutations(tc, quadInputs, mode);
-        if (mode == RwExtractMode.COMPOSITE_VSH && !definesFtransform) {
+        final Transformer tc = computeTransformer(root, writtenImages, readImages);
+        applyComputeMutations(tc, inputNames, mode);
+        if (injectTransform) {
             ShaderTransformer.addIfNotExists(tc, "iris_ModelViewMatrix", "uniform mat4 iris_ModelViewMatrix;");
             ShaderTransformer.addIfNotExists(tc, "iris_ProjectionMatrix", "uniform mat4 iris_ProjectionMatrix;");
             tc.injectFunction("vec4 iris_ftransform() { return iris_ProjectionMatrix * iris_ModelViewMatrix * gl_Vertex; }");
         }
-        final String compute = buildComputeOutput(parsed, mode, writtenImages, nonWriteonlyImages, declared, inputs, quadInputs, null);
-
-        return new Result(stripped, compute, writtenImages, mode, atomicImages);
-    }
-
-    private static boolean mayWriteImages(String source) {
-        return source.contains("imageStore") || source.contains("imageAtomic");
+        final String compute = buildComputeOutput(parsed, mode, writtenImages, nonWriteonlyImages, declared, inputs, quadInputs, replay);
+        return new Result(stripped, compute, writtenImages, mode, atomicImages, writtenBuffers);
     }
 
     public static Result tryExtractVertexReplay(String source) {
-        if (source == null || !mayWriteImages(source)) return null;
-
-        final ShaderParser.ParsedShader parsed = GlslTransformUtils.parseShader(source);
-        final GLSLParser.Translation_unitContext root = parsed.full();
-
-        final ObjectArrayList<GLSLParser.Single_declarationContext> decls = new ObjectArrayList<>();
-        final ObjectArrayList<GLSLParser.Postfix_expressionContext> exprs = new ObjectArrayList<>();
-        GlslAstHelpers.collectInto(root,
-            new List[] { decls, exprs },
-            new Class<?>[] { GLSLParser.Single_declarationContext.class, GLSLParser.Postfix_expressionContext.class });
-
-        final Map<String, ImageDecl> declared = collectImageDecls(root, source);
-        final Set<String> writtenImages = new ObjectLinkedOpenHashSet<>();
-        final Set<String> nonWriteonlyImages = new ObjectLinkedOpenHashSet<>();
-        final Set<String> atomicImages = classifyImageCalls(exprs, declared, writtenImages, nonWriteonlyImages);
-        if (writtenImages.isEmpty()) return null;
-
-        final String stripped = buildRasterOutputViaSourceSlicing(source, root, exprs, writtenImages, declared);
-        final List<VertexInput> inputs = collectVertexInputs(decls);
-        if (inputs == null) return new Result(stripped, null, writtenImages, RwExtractMode.VERTEX_REPLAY, Set.of());
-
-        final List<String> readImages = readOnlyImages(exprs, declared, writtenImages);
-        final Set<String> inputNames = new ObjectLinkedOpenHashSet<>();
-        for (VertexInput input : inputs) inputNames.add(input.name());
-        final Transformer tc = computeTransformer(root, writtenImages, readImages);
-        applyComputeMutations(tc, inputNames, RwExtractMode.VERTEX_REPLAY);
-        final ReplayLayout layout = new ReplayLayout(inputs, readImages, replayHeader(inputs, writtenImages, readImages));
-        final String compute = buildComputeOutput(parsed, RwExtractMode.VERTEX_REPLAY, writtenImages, nonWriteonlyImages, declared, List.of(), Set.of(), layout);
-
-        return new Result(stripped, compute, writtenImages, RwExtractMode.VERTEX_REPLAY, atomicImages);
+        return tryExtract(source, PatchShaderType.VERTEX, Patch.ATTRIBUTES.name(), RwExtractMode.VERTEX_REPLAY);
     }
 
     private record ReplayLayout(List<VertexInput> inputs, List<String> readImages, String header) {}
@@ -405,8 +394,23 @@ public final class RwImageStoreExtractor {
     private record SourceEdit(int start, int stop, String replacement) {}
 
     private static String buildRasterOutputViaSourceSlicing(String source, GLSLParser.Translation_unitContext root,
-            ObjectArrayList<GLSLParser.Postfix_expressionContext> exprs, Set<String> writtenImages, Map<String, ImageDecl> declared) {
+            ObjectArrayList<GLSLParser.Postfix_expressionContext> exprs, Set<String> writtenImages, Map<String, ImageDecl> declared,
+            StorageWrites storage, Set<String> writtenBuffers) {
         final ObjectArrayList<SourceEdit> edits = new ObjectArrayList<>();
+        if (!storage.isEmpty()) {
+            for (var write : storage.writes()) edits.add(replaceOf(write.statement(), ";"));
+            for (var external : root.external_declaration()) {
+                var d = external.declaration();
+                if (d == null || d.struct_declaration_list() == null || !writtenBuffers.contains(d.IDENTIFIER(0).getText())
+                    || !ShaderIndex.hasStorageQualifier(d.type_qualifier(), "buffer")) continue;
+                for (var qualifier : d.type_qualifier().single_type_qualifier()) {
+                    if (qualifier.storage_qualifier() == null) continue;
+                    if ("writeonly".equals(qualifier.getText())) edits.add(replaceOf(qualifier, ""));
+                    if ("buffer".equals(qualifier.getText())) edits.add(replaceOf(qualifier, "readonly buffer"));
+                }
+            }
+            if (writtenImages.isEmpty()) return applyEdits(source, edits);
+        }
         final Set<String> readImages = new ObjectLinkedOpenHashSet<>();
         for (var expr : exprs) {
             final String call = GlslAstHelpers.extractCallName(expr);

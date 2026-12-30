@@ -3,9 +3,9 @@ package net.coderbot.iris.pipeline;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.VertexWriteReplaySetup;
 import com.gtnewhorizons.angelica.glsm.shader.OpaqueUniformTypes;
-import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
-import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntIterator;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.gl.image.ImageHolder;
@@ -28,39 +28,29 @@ import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.IntSupplier;
 
-/**
- * SDL-GPU only allows image writes from compute, so a gbuffers/shadow vertex shader that writes images gets a compute
- * twin that the backend runs over every draw made with the program.
- */
+/** Owns the compute programs SDL uses to replay each draw's vertex image and storage buffer writes. */
 final class VertexWriteReplays {
 
     private final ObjectArrayList<ComputeProgram> twins = new ObjectArrayList<>();
-    private final Int2ObjectMap<List<String>> writtenImagesByProgram = new Int2ObjectOpenHashMap<>();
+    private final IntSet attachedPrograms = new IntOpenHashSet();
 
-    boolean writesImage(Program program, String image) {
-        final List<String> images = writtenImagesByProgram.get(program.getProgramId());
-        return images != null && images.contains(image);
-    }
-
-    boolean writesImages(Program program) {
-        return writtenImagesByProgram.containsKey(program.getProgramId());
+    boolean hasReplay(Program program) {
+        return attachedPrograms.contains(program.getProgramId());
     }
 
     /** The pipeline takes ownership of the twin only after the graphics pass is ready. */
     final class Pending implements AutoCloseable {
         final ProgramBuilder.VertexReplay link;
         private final ComputeProgram twin;
-        private final List<String> writtenImages;
         private boolean attached;
 
-        Pending(ProgramBuilder.VertexReplay link, ComputeProgram twin, List<String> writtenImages) {
+        Pending(ProgramBuilder.VertexReplay link, ComputeProgram twin) {
             this.link = link;
             this.twin = twin;
-            this.writtenImages = writtenImages;
         }
 
         void attach(Program program) {
-            writtenImagesByProgram.put(program.getProgramId(), writtenImages);
+            attachedPrograms.add(program.getProgramId());
             twins.add(twin);
             attached = true;
         }
@@ -79,7 +69,7 @@ final class VertexWriteReplays {
         try (var builder = ProgramBuilder.beginCompute(name + "_vertex_replay", source, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS)) {
             twin = builder.buildCompute();
         } catch (RuntimeException e) {
-            throw new IllegalStateException("Failed to compile vertex image write replay for " + name, e);
+            throw new IllegalStateException("Failed to compile vertex write replay for " + name, e);
         }
 
         try {
@@ -91,7 +81,7 @@ final class VertexWriteReplays {
             if (resources.bindWorldDefault != null) resources.bindWorldDefault.run();
             for (int i = 0; i < resources.images.length; i++) {
                 if (resources.images[i] == null) {
-                    throw new IllegalStateException("Vertex image write replay for " + name
+                    throw new IllegalStateException("Vertex write replay for " + name
                         + " uses an unavailable image: " + resources.imageNames.get(i));
                 }
             }
@@ -108,7 +98,7 @@ final class VertexWriteReplays {
                 resources.samplerNames.toArray(new String[0]), resources.samplerUnits, resources.samplerTextures, resources.samplerObjects,
                 RwImageStoreExtractor.VG_REPLAY_VERTEX_BUFFER_BINDING, RwImageStoreExtractor.VG_REPLAY_VERTEX_BUFFER_COUNT,
                 RwImageStoreExtractor.VG_REPLAY_INDEX_BUFFER_BINDING);
-            return new Pending(new ProgramBuilder.VertexReplay(source, setup), twin, writtenImages);
+            return new Pending(new ProgramBuilder.VertexReplay(source, setup), twin);
         } catch (RuntimeException | Error failure) {
             PipelineConstruction.cleanup(failure, twin::discard);
             throw failure;
@@ -120,11 +110,11 @@ final class VertexWriteReplays {
     }
 
     void release(@Nullable Throwable failure) {
-        for (IntIterator it = writtenImagesByProgram.keySet().iterator(); it.hasNext(); ) {
+        for (IntIterator it = attachedPrograms.iterator(); it.hasNext(); ) {
             int program = it.nextInt();
             PipelineConstruction.cleanup(failure, () -> BackendManager.RENDER_BACKEND.setVertexWriteReplay(program, null));
         }
-        writtenImagesByProgram.clear();
+        attachedPrograms.clear();
         for (ComputeProgram twin : twins) {
             if (failure == null) twin.destroy();
             else PipelineConstruction.cleanup(failure, twin::discard);

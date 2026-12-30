@@ -667,7 +667,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                         if (!condition.isShadow()) continue;
                         Pass pass = table.match(condition, SHADOW_INPUTS);
                         Program program = pass == null ? null : pass.getProgram();
-                        if (program != null && (program.getActiveImages() > 0 || vertexWriteReplays.writesImages(program)
+                        if (program != null && (program.getActiveImages() > 0 || vertexWriteReplays.hasReplay(program)
                             || pass.variantSource.getGeometrySource().isPresent())) {
                             usesImages = true;
                             break;
