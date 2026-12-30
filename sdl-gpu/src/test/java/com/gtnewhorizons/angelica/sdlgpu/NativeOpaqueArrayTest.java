@@ -27,6 +27,32 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class NativeOpaqueArrayTest extends MipSamplingFixture {
     @ParameterizedTest
     @EnumSource(Stage.class)
+    void independentSamplerArgumentsEvaluateEachIndexAndTheFunctionOnce(Stage stage) {
+        overflowTextures(ContextState.MAX_SAMPLERS);
+        int program = sampledProgram(stage, """
+            layout(binding=0) uniform sampler2D tex[%d];
+            uniform int offset;
+            vec4 shade(sampler2D a, sampler2D b, sampler2D c, sampler2D d, sampler2D e, sampler2D f, inout int calls) {
+                ++calls;
+                return vec4(texelFetch(a, ivec2(0), 0).r + 2. * texelFetch(b, ivec2(0), 0).r,
+                            texelFetch(c, ivec2(0), 0).r + 2. * texelFetch(d, ivec2(0), 0).r,
+                            texelFetch(e, ivec2(0), 0).r + 2. * texelFetch(f, ivec2(0), 0).r, 0);
+            }
+            vec4 chosen() {
+                int i = offset, j = i + 1, k = i + 2, l = i + 3, m = i + 4, n = i + 5, calls = 0;
+                vec4 color = shade((tex[i++]), tex[j++], tex[k++], tex[l++], tex[m++], tex[n++], calls);
+                color.w = float(100 * calls + i + j + k + l + m + n);
+                return color;
+            }
+            """.formatted(ContextState.MAX_SAMPLERS), "chosen()");
+        backend.uniform1i(slot(program, "offset"), 0);
+        assertSample(stage, 5, 11, 17, 121);
+        backend.uniform1i(slot(program, "offset"), 2);
+        assertSample(stage, 11, 17, 23, 133);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Stage.class)
     void nestedSamplerFieldsKeepOrdinaryUniformsAndFunctionArguments(Stage stage) {
         textures(false);
         int program = sampledProgram(stage, """

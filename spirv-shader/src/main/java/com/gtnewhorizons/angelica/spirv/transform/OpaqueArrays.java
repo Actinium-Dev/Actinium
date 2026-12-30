@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.spirv.transform;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
 import com.gtnewhorizons.angelica.glsm.shader.ConstantInts;
 import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
 import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.Edit;
@@ -12,15 +13,19 @@ import it.unimi.dsi.fastutil.ints.IntArrayList;
 import org.antlr.v4.runtime.ParserRuleContext;
 import org.antlr.v4.runtime.Token;
 import org.antlr.v4.runtime.tree.ParseTree;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.util.shaderc.Shaderc;
 import org.lwjgl.util.spvc.Spv;
 import org.taumc.glsl.grammar.GLSLParser;
 
+import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -36,6 +41,7 @@ import static com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.ungrou
 
 /** Splits GL sampler and image arrays for backends with one descriptor per binding. */
 public final class OpaqueArrays {
+    private static final Logger LOG = LogManager.getLogger("Actinium-SPIRV");
     private static final Pattern TYPE = Pattern.compile(
         "[iu]?(?:sampler|image|texture)(?:[123]D(?:MS)?(?:Array|Rect)?|Cube(?:Array)?|Buffer)(?:Shadow)?");
     private static final Pattern DECLARATION = Pattern.compile("\\b" + TYPE + "\\s*(?:\\[|\\b\\w+(?:\\s*,\\s*\\w+)*\\s*\\[)");
@@ -129,6 +135,8 @@ public final class OpaqueArrays {
     private final Map<String, String> uniforms = new HashMap<>();
     private final Map<GLSLParser.Type_specifierContext, Map<String, Array>> arrays = new HashMap<>();
     private final Map<String, GLSLParser.Struct_specifierContext> structures = new HashMap<>();
+    private final Map<String, BitSet> indexedCalls = new HashMap<>();
+    private final Map<GLSLParser.Type_specifierContext, Argument> indexedParameters = new HashMap<>();
     private final Map<String, String> overloads = new HashMap<>();
     private final Set<String> reserved = new HashSet<>();
     private final Set<String> names = new HashSet<>();
@@ -136,6 +144,8 @@ public final class OpaqueArrays {
     private final Map<String, String> projections = new HashMap<>();
     private final List<Token> nonUniform;
     private final NavigableMap<Integer, Edit> edits = new TreeMap<>();
+    private final NavigableMap<Integer, Integer> nestedBranches = new TreeMap<>();
+    private int branches;
     private int nextName;
     private int samplerCount;
 
@@ -155,6 +165,12 @@ public final class OpaqueArrays {
                 uniform(declaration);
         }
         if (arrays.isEmpty()) return new Expansion(source, Map.of());
+        if (nonUniform.isEmpty()) {
+            for (var external : index.root().external_declaration()) {
+                var function = external.function_definition();
+                if (function != null) selectAtUse(function.function_prototype());
+            }
+        }
         for (var external : index.root().external_declaration()) {
             var function = external.function_definition() != null ? external.function_definition().function_prototype()
                 : external.declaration() != null ? external.declaration().function_prototype() : null;
@@ -303,6 +319,54 @@ public final class OpaqueArrays {
             }
         }
         edits.put(declaration.start(), new Edit(declaration.start(), declaration.stop(), split.toString()));
+    }
+
+    /** Move independent selections to the uses of scalar sampler parameters when every caller supplies the same descriptors. */
+    private void selectAtUse(GLSLParser.Function_prototypeContext function) {
+        if (function.function_parameters() == null || function.IDENTIFIER() == null) return;
+        var params = function.function_parameters().parameter_declaration();
+        if (params.size() < 2) return;
+        String name = function.IDENTIFIER().getText();
+        var calls = index.callsTo(name);
+        if (calls.isEmpty() || index.occurrences(name).size() != calls.size() + 1) return;
+        var selected = new BitSet();
+        var selectors = new Argument[params.size()];
+        nextParameter:
+        for (int i = 0; i < params.size(); i++) {
+            var decl = params.get(i).parameter_declarator();
+            if (decl == null || decl.array_specifier() != null || decl.type_specifier().array_specifier() != null) continue;
+            String type = decl.type_specifier().getText();
+            if (!type.contains("sampler") || !TYPE.matcher(type).matches()) continue;
+            for (var call : calls) {
+                if (call.function_call_parameters() == null) return;
+                var args = call.function_call_parameters().assignment_expression();
+                if (args.size() != params.size()) return;
+                var arg = args.get(i);
+                var use = use(arg);
+                if (use == null || !type.equals(use.array().type()) || use.indices().size() != use.array().dimensions().size()
+                    || ShaderIndex.variableAt(function, GlslVulkanPreprocess.imageIdentifier(arg)) == null) continue nextParameter;
+                var candidate = argument(use);
+                if (candidate.selector().isEmpty() || selectors[i] != null && !selectors[i].values().equals(candidate.values()))
+                    continue nextParameter;
+                selectors[i] = new Argument(decl.IDENTIFIER().getText(), candidate.values(), null);
+            }
+            selected.set(i);
+        }
+        if (selected.cardinality() < 2) return;
+        indexedCalls.put(name, selected);
+        for (int i = selected.nextSetBit(0); i >= 0; i = selected.nextSetBit(i + 1)) {
+            var decl = params.get(i).parameter_declarator();
+            indexedParameters.put(decl.type_specifier(), selectors[i]);
+            replace(decl.type_specifier(), "int");
+        }
+    }
+
+    private @Nullable Argument indexedParameter(ParserRuleContext arg) {
+        if (indexedParameters.isEmpty()) return null;
+        var id = ungroup(arg);
+        if (id.getStart() != id.getStop()) return null;
+        var variable = ShaderIndex.variableAt(id, id.getText());
+        return variable == null ? null : indexedParameters.get(variable.type());
     }
 
     private void parameters(GLSLParser.Function_prototypeContext function) {
@@ -454,7 +518,11 @@ public final class OpaqueArrays {
         boolean changed = false;
         for (int i = 0; i < args.size(); i++) {
             Use use = use(args.get(i));
-            if (use == null) continue;
+            if (use == null) {
+                arguments[i] = indexedParameter(args.get(i));
+                changed |= arguments[i] != null;
+                continue;
+            }
             var dims = use.array().dimensions();
             if (!use.array().resources().isEmpty()) {
                 shape.append(i).append(':').append(use.array().type()).append(dims.subList(use.indices().size(), dims.size()));
@@ -464,6 +532,11 @@ public final class OpaqueArrays {
         }
         if (!changed) return;
         String callee = ShaderIndex.calleeName(call);
+        var selected = indexedCalls.get(callee);
+        if (selected != null && GLSMDebug.isEnabled()) {
+            LOG.info("[IrisOpaqueArrays] function={} indexedParameters={} callsBefore={} callsAfter={}",
+                callee, selected.cardinality(), combinations(arguments, null), combinations(arguments, selected));
+        }
         if (!shape.isEmpty()) callee = overloads.getOrDefault(callee + shape, callee);
         var expression = new StringBuilder();
         var values = new String[args.size()];
@@ -475,17 +548,64 @@ public final class OpaqueArrays {
                 values[i] = argument.values().get(0);
             } else {
                 String selector = capture(expression, "int", argument.selector());
-                arguments[i] = new Argument(selector, argument.values(), argument.nonUniformSampler());
+                if (selected != null && selected.get(i)) {
+                    values[i] = selector;
+                    arguments[i] = null;
+                } else {
+                    arguments[i] = new Argument(selector, argument.values(), argument.nonUniformSampler());
+                }
             }
         }
         boolean dynamic = !expression.isEmpty();
         if (arguments[0] != null && arguments[0].nonUniformSampler() != null && IMPLICIT_LOD.contains(callee)) {
             sample(expression, callee, arguments[0], values);
         } else {
+            checkExpansion(call, arguments, selected);
             call(expression, callee, arguments, 0, values);
         }
         if (dynamic) expression.append(')');
         replace(call, expression.toString());
+    }
+
+    private static BigInteger combinations(Argument[] arguments, @Nullable BitSet selected) {
+        var count = BigInteger.ONE;
+        for (int i = 0; i < arguments.length; i++) {
+            if (arguments[i] != null && (selected == null || !selected.get(i)))
+                count = count.multiply(BigInteger.valueOf(arguments[i].values().size()));
+        }
+        return count;
+    }
+
+    private void checkExpansion(GLSLParser.Postfix_expressionContext call, Argument[] arguments, @Nullable BitSet selected) {
+        long count = 1;
+        for (var arg : arguments) {
+            if (arg == null) continue;
+            count *= arg.values().size();
+            if (count > SpirvWords.MAX_ID_BOUND) break;
+        }
+        if (count == 1) return;
+        // Each ordinary argument is duplicated in every branch. Captured selector expressions run once.
+        int start = startIdx(call);
+        var children = nestedBranches.subMap(start, true, stopIdx(call), true);
+        int nested = 0, repeated = 0;
+        if (!children.isEmpty()) {
+            for (int value : children.values()) nested += value;
+            var args = call.function_call_parameters().assignment_expression();
+            for (int i = 0; i < arguments.length; i++) {
+                if (arguments[i] != null || selected != null && selected.get(i)) continue;
+                for (int value : children.subMap(startIdx(args.get(i)), true, stopIdx(args.get(i)), true).values()) repeated += value;
+            }
+        }
+        long added = (count - 1) * (repeated + 1);
+        // Each conditional in shaderc uses three block labels, a selector load and an equality result.
+        if ((branches + added) * 5 >= SpirvWords.MAX_ID_BOUND) {
+            throw new IllegalArgumentException(ShaderIndex.calleeName(call) + " requires " + combinations(arguments, null)
+                + " descriptor combinations with " + repeated + " nested branches each, exceeding the SPIR-V id bound of "
+                + SpirvWords.MAX_ID_BOUND);
+        }
+        branches += (int) added;
+        children.clear();
+        nestedBranches.put(start, nested + (int) added);
     }
 
     private Argument argument(Use use) {

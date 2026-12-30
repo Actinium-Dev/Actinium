@@ -17,18 +17,64 @@ import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.util.spvc.Spv;
 
+import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 import static com.gtnewhorizons.angelica.spirv.util.SpirvTestShaders.compileOrFail;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ShaderTransformTest {
     private static final String HEADER = "#version 460 core\n";
+
+    @Test
+    void nestedSelectionsAccountForArgumentsDuplicatedByTheirCaller() {
+        String source = HEADER + """
+            uniform sampler2D tex[2][12];
+            uniform int a, b, c;
+            out vec4 color;
+            vec4 blend(sampler2D x, sampler2D y, sampler2D z, vec4 value) {
+                return value + texelFetch(x, ivec2(0), 0) + texelFetch(y, ivec2(0), 0) + texelFetch(z, ivec2(0), 0);
+            }
+            void main() {
+                color = blend(tex[0][a], tex[0][b], tex[0][c],
+                    blend(tex[1][a], tex[1][b], tex[1][c], vec4(0)));
+            }
+            """;
+        var options = new TransformOptions(true, true, true, 16, 8, true, SpirvCompiler.Options.vulkanForced460Core());
+        var result = OpaqueArrays.compile(source, ShaderTransform.shaderKindFor(GL20.GL_FRAGMENT_SHADER), "nested_args", options, false);
+        assertNull(result.spirv());
+        assertNotNull(result.error());
+        assertTrue(result.error().contains("blend") && result.error().contains("nested") && result.error().contains("SPIR-V"), result.error());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"16, 6", "16, 20"})
+    void ambiguousSamplerCallsReportTheRequiredDescriptorCombinations(int length, int parameters) {
+        String formals = IntStream.range(0, parameters).mapToObj(i -> "sampler2D p" + i).collect(Collectors.joining(", "));
+        String arguments = IntStream.range(0, parameters).mapToObj(i -> "tex[indices[" + i + "]]").collect(Collectors.joining(", "));
+        String source = HEADER + """
+            uniform sampler2D tex[%d];
+            uniform int indices[%d];
+            out vec4 color;
+            vec4 shade(float x) { return vec4(x); }
+            vec4 shade(%s) { return texelFetch(p0, ivec2(0), 0); }
+            void main() { color = shade(%s); }
+            """.formatted(length, parameters, formals, arguments);
+        var options = new TransformOptions(true, true, true, length, 8, true, SpirvCompiler.Options.vulkanForced460Core());
+        var result = OpaqueArrays.compile(source, ShaderTransform.shaderKindFor(GL20.GL_FRAGMENT_SHADER), "many_args", options, false);
+        assertNull(result.spirv());
+        assertNotNull(result.error());
+        String required = BigInteger.valueOf(length).pow(parameters).toString();
+        assertTrue(result.error().contains("shade") && result.error().contains(required) && result.error().contains("SPIR-V"), result.error());
+    }
 
     @Test
     void nestedImageHelpersPreserveScalarOverloadsAndForwardDeclarations() {

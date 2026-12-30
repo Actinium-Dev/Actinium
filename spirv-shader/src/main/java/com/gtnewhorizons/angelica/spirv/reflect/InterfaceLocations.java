@@ -10,11 +10,12 @@ import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.util.Arrays;
 
+import static com.gtnewhorizons.angelica.spirv.util.SpirvWords.MAX_ID_BOUND;
+
 public final class InterfaceLocations {
 
     private static final int DOUBLE_WIDTH = 64;
     private static final int NO_LOCATION = -1;
-    private static final int MAX_ID_BOUND = 4_194_303;
 
     private final Int2IntOpenHashMap locationCounts = newCountMap();
     private boolean flatInputs;
