@@ -457,79 +457,48 @@ public class ShaderTransformer {
 
     static void extractRwImageStores(EnumMap<PatchShaderType, String> result, Patch patchType, Predicate<String> imageAtomics) {
         if (result.containsKey(PatchShaderType.COMPUTE)) return;
-        // SDL executes the original vertex shader in compute before tessellation or geometry expansion.
-        String vertex = result.containsKey(PatchShaderType.GEOMETRY) || result.containsKey(PatchShaderType.TESS_EVAL)
-            ? null : result.get(PatchShaderType.VERTEX);
-        if (patchType == Patch.ATTRIBUTES) {
-            extractVertexReplay(result, vertex, imageAtomics);
-            return;
-        }
-
-        final String fsh = result.get(PatchShaderType.FRAGMENT);
-        final RwImageStoreExtractor.RwExtractMode vertexMode = switch (patchType) {
+        final var vertexMode = switch (patchType) {
+            case ATTRIBUTES -> RwImageStoreExtractor.RwExtractMode.VERTEX_REPLAY;
             case CELERITAS_TERRAIN -> RwImageStoreExtractor.RwExtractMode.CHUNK;
             case COMPOSITE -> RwImageStoreExtractor.RwExtractMode.COMPOSITE_VSH;
             default -> null;
         };
-        final RwImageStoreExtractor.Result vshResult = vertex != null ? RwImageStoreExtractor.tryExtract(vertex, PatchShaderType.VERTEX, patchType.name(), vertexMode) : null;
-        final RwImageStoreExtractor.Result fshResult = (fsh != null) ? RwImageStoreExtractor.tryExtract(fsh, PatchShaderType.FRAGMENT, patchType.name()) : null;
-
-        if (vshResult != null && fshResult != null) {
-            throw new IllegalArgumentException("Program " + patchType.name() + " needs both vertex and fragment storage write replays");
-        }
-        final RwImageStoreExtractor.Result extracted = vshResult != null ? vshResult : fshResult;
-        if (extracted == null) return;
-        final PatchShaderType stage = vshResult != null ? PatchShaderType.VERTEX : PatchShaderType.FRAGMENT;
-        if (!extracted.writtenBuffers().isEmpty() && patchType != Patch.COMPOSITE
-            && (patchType != Patch.CELERITAS_TERRAIN || stage != PatchShaderType.VERTEX)) {
-            throw new IllegalArgumentException("Cannot replay " + patchType + " " + stage + " SSBO writes to " + extracted.writtenBuffers());
-        }
-        result.put(stage, extracted.strippedSource());
-        if (patchType != Patch.COMPOSITE && patchType != Patch.CELERITAS_TERRAIN) {
-            Iris.logger.info("[RwImageStoreExtractor] Dropped image writes from {} (written={})", patchType.name(), extracted.writtenImages());
-        } else if (needsUnsupportedAtomics(extracted, imageAtomics)) {
-            Iris.logger.info("[RwImageStoreExtractor] Dropped image writes from {}, they need image atomics this backend cannot run (written={})", patchType.name(), extracted.writtenImages());
-        } else {
-            result.put(PatchShaderType.COMPUTE, extracted.computeSource());
-            Iris.logger.info("[RwImageStoreExtractor] Extracted compute pre-pass for {} (mode={}, images={}, buffers={})",
-                patchType.name(), extracted.mode(), extracted.writtenImages(), extracted.writtenBuffers());
-        }
-    }
-
-    private static boolean needsUnsupportedAtomics(RwImageStoreExtractor.Result extracted, Predicate<String> imageAtomics) {
-        if (extracted.atomicImages().stream().allMatch(imageAtomics)) return false;
-        if (!extracted.writtenBuffers().isEmpty()) {
-            throw new IllegalArgumentException("SSBO writes to " + extracted.writtenBuffers()
-                + " require unsupported image atomics on " + extracted.atomicImages());
-        }
-        return true;
-    }
-
-    private static void extractVertexReplay(EnumMap<PatchShaderType, String> result, String vertex, Predicate<String> imageAtomics) {
-        final String fsh = result.get(PatchShaderType.FRAGMENT);
-        final RwImageStoreExtractor.Result fshResult = (fsh != null) ? RwImageStoreExtractor.tryExtract(fsh, PatchShaderType.FRAGMENT, Patch.ATTRIBUTES.name()) : null;
-        if (fshResult != null) {
-            if (!fshResult.writtenBuffers().isEmpty()) {
-                throw new IllegalArgumentException("Cannot replay per-fragment SSBO writes to " + fshResult.writtenBuffers() + " without raster coverage");
+        String vertex = result.get(PatchShaderType.VERTEX);
+        String fragment = result.get(PatchShaderType.FRAGMENT);
+        var fsh = RwImageStoreExtractor.tryExtract(fragment, PatchShaderType.FRAGMENT, patchType.name());
+        if (fsh != null) {
+            if (patchType == Patch.COMPOSITE) {
+                // SDL executes any original vertex writes before rasterizing this fragment replay.
+                installReplay(result, patchType, PatchShaderType.FRAGMENT, fsh, imageAtomics);
+                return;
             }
-            result.put(PatchShaderType.FRAGMENT, fshResult.strippedSource());
-            Iris.logger.info("[RwImageStoreExtractor] Dropped fragment image writes from ATTRIBUTES (written={})", fshResult.writtenImages());
+            if (!fsh.writtenBuffers().isEmpty()) {
+                throw new IllegalArgumentException("Cannot replay per-fragment SSBO writes to " + fsh.writtenBuffers() + " without raster coverage");
+            }
+            result.put(PatchShaderType.FRAGMENT, fsh.strippedSource());
+            Iris.logger.warn("[RwImageStoreExtractor] Dropped {} fragment image writes without raster coverage ({})",
+                patchType, fsh.writtenImages());
         }
+        if (vertexMode == null || result.containsKey(PatchShaderType.GEOMETRY) || result.containsKey(PatchShaderType.TESS_EVAL)) return;
+        var vsh = RwImageStoreExtractor.tryExtract(vertex, PatchShaderType.VERTEX, patchType.name(), vertexMode);
+        if (vsh != null) installReplay(result, patchType, PatchShaderType.VERTEX, vsh, imageAtomics);
+    }
 
-        final RwImageStoreExtractor.Result vshResult = vertex != null ? RwImageStoreExtractor.tryExtractVertexReplay(vertex) : null;
-        if (vshResult == null) return;
-        result.put(PatchShaderType.VERTEX, vshResult.strippedSource());
-        if (vshResult.computeSource() == null) {
-            Iris.logger.info("[RwImageStoreExtractor] Dropped vertex image writes from ATTRIBUTES, an input cannot be replayed (written={})", vshResult.writtenImages());
+    private static void installReplay(EnumMap<PatchShaderType, String> result, Patch patch, PatchShaderType stage,
+                                      RwImageStoreExtractor.Result replay, Predicate<String> imageAtomics) {
+        result.put(stage, replay.strippedSource());
+        if (!replay.atomicImages().stream().allMatch(imageAtomics)) {
+            if (!replay.writtenBuffers().isEmpty()) {
+                throw new IllegalArgumentException("SSBO writes to " + replay.writtenBuffers()
+                    + " require unsupported image atomics on " + replay.atomicImages());
+            }
+            Iris.logger.warn("[RwImageStoreExtractor] Dropped {} {} writes requiring unsupported image atomics ({})",
+                patch, stage, replay.atomicImages());
             return;
         }
-        if (needsUnsupportedAtomics(vshResult, imageAtomics)) {
-            Iris.logger.info("[RwImageStoreExtractor] Dropped vertex image writes from ATTRIBUTES, they need image atomics this backend cannot run (written={})", vshResult.writtenImages());
-            return;
-        }
-        result.put(PatchShaderType.COMPUTE, vshResult.computeSource());
-        Iris.logger.info("[RwImageStoreExtractor] Extracted vertex replay for ATTRIBUTES (images={}, buffers={})",
-            vshResult.writtenImages(), vshResult.writtenBuffers());
+        result.put(PatchShaderType.COMPUTE, replay.computeSource());
+        Iris.logger.info("[RwImageStoreExtractor] Extracted {} replay for {} (images={}, buffers={})",
+            replay.mode(), patch, replay.writtenImages(), replay.writtenBuffers());
     }
 
     private static void doTransform(Transformer transformer, Patch patchType, Parameters parameters, int versionInt) {

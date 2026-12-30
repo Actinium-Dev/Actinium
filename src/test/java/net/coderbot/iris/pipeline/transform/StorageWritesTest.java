@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -67,10 +68,10 @@ class StorageWritesTest {
     void replaysMixedImageAndBufferWritesTogetherAndKeepsBufferReads() {
         String source = """
             #version 460 core
-            layout(std430, binding = 0) buffer Blocks { uint data[]; };
+            layout(std430, binding = 0) buffer Blocks { uint seed; uint data[]; };
             layout(r32ui) uniform uimage2D mask;
             void main() {
-                uint value = data[0];
+                uint value = seed;
                 data[gl_VertexID + 1] = value;
                 imageStore(mask, ivec2(gl_VertexID, 0), uvec4(value));
                 gl_Position = vec4(value);
@@ -81,6 +82,61 @@ class StorageWritesTest {
         assertEquals(Set.of("mask"), result.writtenImages());
         SdlShaderTransformsTest.assertCompiles(result.strippedSource(), GL20.GL_VERTEX_SHADER);
         SdlShaderTransformsTest.assertCompiles(result.computeSource(), GL43.GL_COMPUTE_SHADER);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "bits[i] = 7; value = bits[i];",
+        "value = atomicAdd(bits[i], 1);",
+        "value = bits[i]++;",
+        "((grid[i]).data[1]).z = 7; value = grid[i].data[1].z;",
+        "grid[i].data[0].x = 7; value = grid[i].data[1].r;",
+        "imageStore(marks, ivec2(i, 0), uvec4(7)); value = int(imageLoad(marks, ivec2(i, 0)).r);",
+        "value = int(imageAtomicAdd(marks, ivec2(i, 0), 1u));"
+    })
+    void vertexResultsUseTheSameInvocationAsStorageEffects(String body) {
+        String source = """
+            #version 460 core
+            layout(std430, binding=0) buffer Values { int bits[]; };
+            layout(std430, binding=1) buffer Grid { ivec4 data[2]; } grid[2];
+            layout(r32ui) uniform uimage2D marks;
+            layout(location=0) flat out int value;
+            void main() {
+                int i = gl_VertexID & 1;
+                %s
+                gl_Position = vec4(value);
+            }
+            """.formatted(body);
+        for (Patch patch : List.of(Patch.ATTRIBUTES, Patch.CELERITAS_TERRAIN, Patch.COMPOSITE, Patch.DH_TERRAIN)) {
+            var stages = new EnumMap<PatchShaderType, String>(PatchShaderType.class);
+            stages.put(PatchShaderType.VERTEX, source);
+            ShaderTransformer.extractRwImageStores(stages, patch, image -> true);
+            assertSame(source, stages.get(PatchShaderType.VERTEX));
+            assertNull(stages.get(PatchShaderType.COMPUTE));
+        }
+        SdlShaderTransformsTest.assertCompiles(source, GL20.GL_VERTEX_SHADER);
+    }
+
+    @Test
+    void compositeExecutesVertexWritesOnceWhenItsFragmentAlsoWrites() {
+        var stages = new EnumMap<PatchShaderType, String>(PatchShaderType.class);
+        String vertex = """
+            #version 460 core
+            layout(std430, binding=0) buffer Vertices { int count; };
+            void main() { atomicAdd(count, 1); gl_Position = vec4(1); }
+            """;
+        stages.put(PatchShaderType.VERTEX, vertex);
+        stages.put(PatchShaderType.FRAGMENT, """
+            #version 460 core
+            layout(std430, binding=1) buffer Pixels { int visible; };
+            void main() { atomicAdd(visible, 1); }
+            """);
+        ShaderTransformer.extractRwImageStores(stages, Patch.COMPOSITE, image -> true);
+        assertSame(vertex, stages.get(PatchShaderType.VERTEX));
+        String compute = stages.get(PatchShaderType.COMPUTE);
+        var writes = StorageWrites.analyze(GlslTransformUtils.parseShader(compute).full()).writes();
+        assertEquals(List.of("Pixels"), writes.stream().map(StorageWrites.Write::block).toList());
+        SdlShaderTransformsTest.assertCompiles(compute, GL43.GL_COMPUTE_SHADER);
     }
 
     @Test
@@ -145,9 +201,8 @@ class StorageWritesTest {
             new StorageWrites.Write("Grid", statements.get(0)),
             new StorageWrites.Write("Grid", statements.get(1))
         ), StorageWrites.analyze(root).writes());
-        var result = RwImageStoreExtractor.tryExtractVertexReplay(source);
-        SdlShaderTransformsTest.assertCompiles(result.computeSource(), GL43.GL_COMPUTE_SHADER);
-        SdlShaderTransformsTest.assertCompiles(result.strippedSource(), GL20.GL_VERTEX_SHADER);
+        assertNull(RwImageStoreExtractor.tryExtractVertexReplay(source));
+        SdlShaderTransformsTest.assertCompiles(source, GL20.GL_VERTEX_SHADER);
     }
 
     @Test
@@ -185,9 +240,8 @@ class StorageWritesTest {
         var root = GlslTransformUtils.parseShader(source).full();
         var update = GlslAstHelpers.collectAll(root, GLSLParser.Expression_statementContext.class).get(2);
         assertEquals(List.of(new StorageWrites.Write("Values", update)), StorageWrites.analyze(root).writes());
-        var result = RwImageStoreExtractor.tryExtractVertexReplay(source);
-        SdlShaderTransformsTest.assertCompiles(result.strippedSource(), GL20.GL_VERTEX_SHADER);
-        SdlShaderTransformsTest.assertCompiles(result.computeSource(), GL43.GL_COMPUTE_SHADER);
+        assertNull(RwImageStoreExtractor.tryExtractVertexReplay(source));
+        SdlShaderTransformsTest.assertCompiles(source, GL20.GL_VERTEX_SHADER);
     }
 
     @Test

@@ -309,7 +309,7 @@ class SdlShaderTransformsTest {
     }
 
     @Test
-    void vertexReplayKeepsRasterLoadsOfTheWrittenVolume() {
+    void vertexExecutionSharesReadsAndWritesOfTheSameVolume() {
         SamplerToStorageImageRewriter.setActiveCandidates(Set.of(
             new SamplerToStorageImageRewriter.Candidate("voxelSampler", "voxelImage", "r16ui", 3, false)));
         Transformer vertex = parse("""
@@ -329,13 +329,9 @@ class SdlShaderTransformsTest {
         ShaderTransformer.extractRwImageStores(stages, Patch.ATTRIBUTES, image -> true);
 
         String raster = stages.get(PatchShaderType.VERTEX);
-        String replay = stages.get(PatchShaderType.COMPUTE);
-        assertReadonlyVolume(raster);
-        assertEquals(List.of("imageLoad", "imageSize"), calls(raster).stream().filter(name -> name.startsWith("image")).toList());
-        assertEquals(List.of("voxelImage"), RwImageStoreExtractor.parseVertexReplayImages(replay));
-        assertTrue(calls(replay).stream().anyMatch("imageStore"::equals));
+        assertNull(stages.get(PatchShaderType.COMPUTE));
+        assertEquals(List.of("imageLoad", "imageSize", "imageStore"), calls(raster).stream().filter(name -> name.startsWith("image")).toList());
         assertCompiles(raster, GL20.GL_VERTEX_SHADER);
-        assertCompiles(replay, GL43.GL_COMPUTE_SHADER);
     }
 
     private static void assertReadonlyVolume(String source) {

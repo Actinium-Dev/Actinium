@@ -127,8 +127,8 @@ class SdlVertexReplayTest {
             #version 460 core
             layout(r32ui) uniform %s;
             void main() {
-                uint previous = imageAtomicAdd(((counter)[0]), ivec2(0), 1u);
-                gl_Position = vec4(previous);
+                imageAtomicAdd(((counter)[0]), ivec2(0), 1u);
+                gl_Position = vec4(1);
             }
             """.formatted(image);
         var replay = RwImageStoreExtractor.tryExtractVertexReplay(source);

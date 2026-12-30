@@ -33,6 +33,7 @@ final class ImageArguments {
     private record Function(List<String> types, List<GLSLParser.Parameter_declarationContext> params) {}
 
     final Set<String> written = new ObjectLinkedOpenHashSet<>();
+    final Set<String> loaded = new ObjectLinkedOpenHashSet<>();
     final Set<String> nonWriteonly = new ObjectLinkedOpenHashSet<>();
     final Set<String> atomics = new ObjectLinkedOpenHashSet<>();
     final Set<String> raster = new ObjectLinkedOpenHashSet<>();
@@ -113,6 +114,7 @@ final class ImageArguments {
 
     private void collect(String name, Image image, Set<Image> visited) {
         if (!visited.add(image)) return;
+        if (image.read) loaded.add(name);
         if (image.atomic) {
             atomics.add(name);
             nonWriteonly.add(name);
@@ -130,7 +132,7 @@ final class ImageArguments {
 
     private void analyze(GLSLParser.Postfix_expressionContext call, String name) {
         boolean writes = RwImageStoreExtractor.RW_CALLS.contains(name);
-        boolean builtin = writes || name.equals("imageLoad") || name.equals("imageSize");
+        boolean builtin = writes || name.equals("imageLoad") || name.equals("imageAtomicLoad") || name.equals("imageSize");
         if (!builtin && functions.isEmpty()) return;
         var args = GlslAstHelpers.argsOf(call);
         if (args.isEmpty()) return;

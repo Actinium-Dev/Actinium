@@ -17,7 +17,9 @@ import java.util.Map;
 import java.util.Set;
 
 /** Raster statements whose SSBO effects can be replayed independently in compute. */
-record StorageWrites(List<Write> writes) {
+record StorageWrites(List<Write> writes, boolean readsModifiedField) {
+    static final StorageWrites NONE = new StorageWrites(List.of(), false);
+
     private static boolean storageAtomic(String name, int arity) {
         return switch (name) {
             case "atomicStore" -> arity == 5;
@@ -34,8 +36,12 @@ record StorageWrites(List<Write> writes) {
         }
     }
 
-    private static IllegalArgumentException unsupported(String block, ParserRuleContext op, String reason) {
-        return new IllegalArgumentException("SSBO " + block + " at line " + op.getStart().getLine() + ": " + reason);
+    static final class DependentWrite extends IllegalArgumentException {
+        DependentWrite(String message) { super(message); }
+    }
+
+    private static DependentWrite unsupported(String block, ParserRuleContext op, String reason) {
+        return new DependentWrite("SSBO " + block + " at line " + op.getStart().getLine() + ": " + reason);
     }
 
     boolean isEmpty() {
@@ -59,9 +65,10 @@ record StorageWrites(List<Write> writes) {
                 }
             }
         }
-        if (analyzer.blocks.isEmpty()) return new StorageWrites(List.of());
+        if (analyzer.blocks.isEmpty()) return NONE;
         analyzer.scan(declarations);
-        return new StorageWrites(List.copyOf(analyzer.writes));
+        if (analyzer.writes.isEmpty()) return NONE;
+        return new StorageWrites(List.copyOf(analyzer.writes), analyzer.reads.stream().anyMatch(analyzer.targets::contains));
     }
 
     private record Signature(String name, int arity) {}
@@ -97,6 +104,8 @@ record StorageWrites(List<Write> writes) {
         final ObjectArrayList<String> locals = new ObjectArrayList<>();
         final List<Write> writes = new ObjectArrayList<>();
         final Map<Signature, List<Effects>> functions = new Object2ObjectOpenHashMap<>();
+        final Set<String> targets = new ObjectOpenHashSet<>();
+        final Set<String> reads = new ObjectOpenHashSet<>();
         final List<Dependency> dependencies = new ObjectArrayList<>();
         Effects current;
 
@@ -160,6 +169,10 @@ record StorageWrites(List<Write> writes) {
             } else if (node instanceof GLSLParser.Unary_expressionContext u && (u.INC_OP() != null || u.DEC_OP() != null)) {
                 enclosing = inspect(node, u.unary_expression(), enclosing);
             } else if (node instanceof GLSLParser.Postfix_expressionContext p) {
+                if (enclosing == null && p.primary_expression() != null && p.primary_expression().variable_identifier() != null) {
+                    String name = p.primary_expression().variable_identifier().getText();
+                    if (blocks.containsKey(name) && !locals.contains(name)) reads.add(field(p, name));
+                }
                 if (p.INC_OP() != null || p.DEC_OP() != null) {
                     enclosing = inspect(node, p.postfix_expression(), enclosing);
                 } else if (p.LEFT_PAREN() != null) {
@@ -280,6 +293,19 @@ record StorageWrites(List<Write> writes) {
             return array == null ? "" : StringUtils.repeat("[]", array.dimension().size());
         }
 
+        // Any subscript, nested member or swizzle may alias another access to the same block field.
+        private String field(ParseTree node, String name) {
+            if (blocks.get(name).IDENTIFIER().size() == 1) return name;
+            while (node.getParent() instanceof ParserRuleContext parent) {
+                if (parent instanceof GLSLParser.Postfix_expressionContext p && p.DOT() != null)
+                    return name + "." + p.field_selection().getText();
+                if (parent.getChildCount() > 1 && !(parent instanceof GLSLParser.Primary_expressionContext)
+                    && !(parent instanceof GLSLParser.Postfix_expressionContext p && p.LEFT_BRACKET() != null)) break;
+                node = parent;
+            }
+            return name;
+        }
+
         void output(ParserRuleContext argument, Write enclosing, String call) {
             var block = writtenBlock(argument);
             if (block != null || enclosing != null) {
@@ -295,13 +321,18 @@ record StorageWrites(List<Write> writes) {
             return block == null ? null : block.IDENTIFIER(0).getText();
         }
 
-        Write inspect(ParserRuleContext op, ParseTree target, Write enclosing) {
+        Write inspect(ParserRuleContext op, ParserRuleContext target, Write enclosing) {
             if (enclosing != null) throw unsupported(enclosing.block, op, "nested write in index or value");
             var block = writtenBlock(target);
             if (block == null) return null;
             for (var parent = op.getParent(); parent != null; parent = parent.getParent()) {
                 if (parent instanceof GLSLParser.Expression_statementContext statement
                     && parent.getParent() instanceof GLSLParser.Simple_statementContext) {
+                    var base = GlslVulkanPreprocess.ungroup(target);
+                    while (base instanceof GLSLParser.Postfix_expressionContext p && p.postfix_expression() != null) {
+                        base = GlslVulkanPreprocess.ungroup(p.postfix_expression());
+                    }
+                    targets.add(field(base, base.getText()));
                     var write = new Write(block, statement);
                     writes.add(write);
                     return write;

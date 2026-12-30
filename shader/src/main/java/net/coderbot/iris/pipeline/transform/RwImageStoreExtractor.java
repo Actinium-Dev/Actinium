@@ -10,6 +10,7 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
+import net.coderbot.iris.Iris;
 import net.coderbot.iris.gl.image.ImageInformation;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.shaderpack.preprocessor.JcppProcessor;
@@ -63,10 +64,6 @@ public final class RwImageStoreExtractor {
         }
     }
 
-    public static class UnknownAttributeException extends RuntimeException {
-        public UnknownAttributeException(String msg) { super(msg); }
-    }
-
     private RwImageStoreExtractor() {}
 
     public static final int VG_VBUF_SSBO_BINDING = 16;
@@ -106,7 +103,7 @@ public final class RwImageStoreExtractor {
     }
 
     static final Set<String> RW_CALLS = Set.of(
-        "imageStore",
+        "imageStore", "imageAtomicStore",
         "imageAtomicAdd", "imageAtomicAnd", "imageAtomicOr", "imageAtomicXor",
         "imageAtomicMin", "imageAtomicMax", "imageAtomicExchange", "imageAtomicCompSwap"
     );
@@ -133,7 +130,14 @@ public final class RwImageStoreExtractor {
         final ShaderParser.ParsedShader parsed = GlslTransformUtils.parseShader(source);
         final GLSLParser.Translation_unitContext root = parsed.full();
 
-        final StorageWrites storage = hasBuffers ? StorageWrites.analyze(root) : new StorageWrites(List.of());
+        final StorageWrites storage;
+        try {
+            storage = hasBuffers ? StorageWrites.analyze(root) : StorageWrites.NONE;
+        } catch (StorageWrites.DependentWrite dependent) {
+            if (stage != PatchShaderType.VERTEX) throw dependent;
+            Iris.logger.info("[RwImageStoreExtractor] Keeping {} vertex writes together with raster outputs ({})", programName, dependent.getMessage());
+            return null;
+        }
         if (!hasImages && storage.isEmpty()) return null;
         final ObjectArrayList<GLSLParser.Single_declarationContext> decls = new ObjectArrayList<>();
         final ObjectArrayList<GLSLParser.Postfix_expressionContext> exprs = new ObjectArrayList<>();
@@ -141,11 +145,19 @@ public final class RwImageStoreExtractor {
             new List[] { decls, exprs },
             new Class<?>[] { GLSLParser.Single_declarationContext.class, GLSLParser.Postfix_expressionContext.class });
 
-        final Map<String, ImageDecl> declared = collectImageDecls(root, source);
+        final Map<String, ImageDecl> declared = collectImageDecls(root, source, stage);
+        if (declared == null) return null;
         final var images = new ImageArguments(root, source, declared.keySet(), exprs);
         final Set<String> writtenImages = images.written;
         final Set<String> atomicImages = images.atomics;
         if (writtenImages.isEmpty() && storage.isEmpty()) return null;
+        // SDL runs the intact vertex stage once in compute when its writes can change position or varyings.
+        if (stage == PatchShaderType.VERTEX && (storage.readsModifiedField()
+            || !Collections.disjoint(images.loaded, writtenImages)
+            || images.stores.keySet().stream().anyMatch(call -> !isCallTopLevelStatement(call)))) {
+            Iris.logger.info("[RwImageStoreExtractor] Keeping {} vertex reads and writes in one invocation", programName);
+            return null;
+        }
         // A readable parameter and its actual image must have matching GLSL formats.
         if (!activeCustomImages.isEmpty()) {
             declared.replaceAll((name, image) -> images.requiresDeclaredFormat(name) ? image : image.withStorageFormat());
@@ -162,13 +174,11 @@ public final class RwImageStoreExtractor {
             : vertexMode == null ? RwExtractMode.COMPOSITE_VSH : vertexMode;
         final Set<String> functions = writtenImages.isEmpty() && mode != RwExtractMode.COMPOSITE_VSH
             ? Set.of() : functionNames(root);
-        final String stripped = buildRasterOutputViaSourceSlicing(source, root, images, declared, storage, writtenBuffers, functions);
         if (inputs == null) {
-            if (mode == RwExtractMode.VERTEX_REPLAY && storage.isEmpty()) {
-                return new Result(stripped, null, writtenImages, mode, atomicImages, writtenBuffers);
-            }
-            throw new UnknownAttributeException("Unsupported vertex input for storage writes in " + programName);
+            Iris.logger.info("[RwImageStoreExtractor] Preserving {} vertex inputs for compute execution", programName);
+            return null;
         }
+        final String stripped = buildRasterOutputViaSourceSlicing(source, root, images, declared, storage, writtenBuffers, functions);
         final Set<String> quadInputs = mode == RwExtractMode.COMPOSITE_VSH ? declaredQuadInputs(decls) : Set.of();
         final boolean injectTransform = mode == RwExtractMode.COMPOSITE_VSH && !functions.contains("iris_ftransform");
         ReplayLayout replay = null;
@@ -306,7 +316,7 @@ public final class RwImageStoreExtractor {
             && ShaderIndex.hasStorageQualifier(type.type_qualifier(), "uniform") ? list : null;
     }
 
-    private static Map<String, ImageDecl> collectImageDecls(GLSLParser.Translation_unitContext root, String source) {
+    private static Map<String, ImageDecl> collectImageDecls(GLSLParser.Translation_unitContext root, String source, PatchShaderType stage) {
         final Object2ObjectMap<String, ImageDecl> out = new Object2ObjectLinkedOpenHashMap<>();
         ConstantInts constants = null;
         for (var external : root.external_declaration()) {
@@ -317,13 +327,15 @@ public final class RwImageStoreExtractor {
             final String glslType = type.type_specifier().type_specifier_nonarray().getText();
             final String format = extractLayoutFormat(type);
             for (var variable : ShaderIndex.declarators(list)) {
-                if (typeArray != null && variable.array_specifier() != null) continue;
                 final var array = typeArray != null ? typeArray : variable.array_specifier();
                 if (array != null) {
                     // Each replay binding supplies one texture. The prelude precedes the pack's constants.
-                    if (array.dimension().size() != 1) continue;
                     if (constants == null) constants = new ConstantInts(new ShaderIndex(root, source));
-                    if (!Integer.valueOf(1).equals(constants.value(array.dimension(0).constant_expression()))) continue;
+                    if (typeArray != null && variable.array_specifier() != null || array.dimension().size() != 1
+                        || !Integer.valueOf(1).equals(constants.value(array.dimension(0).constant_expression()))) {
+                        if (stage == PatchShaderType.VERTEX) return null;
+                        continue;
+                    }
                 }
                 final String name = variable.IDENTIFIER().getText();
                 out.putIfAbsent(name, new ImageDecl(name, array == null ? glslType : glslType + "[1]", format));

@@ -29,7 +29,7 @@ class ImageArgumentsTest {
 
     @Test
     void readsAnImageBeforeAStoreToTheSameBinding() {
-        var replay = extract("""
+        String vertex = HEADER + """
             uniform image2D history;
             vec4 prior(readonly image2D a) { return imageLoad(a, ivec2(0)); }
             void main() {
@@ -37,10 +37,10 @@ class ImageArgumentsTest {
                 imageStore(history, ivec2(1), p);
                 gl_Position = p;
             }
-            """);
-        assertEquals(List.of(), RwImageStoreExtractor.parseVertexReplayReadImages(replay.computeSource()));
-        assertEquals(1, instructions(replay.strippedSource(), GL20.GL_VERTEX_SHADER, Spv.SpvOpImageFetch));
-        assertEquals(1, instructions(replay.computeSource(), GL43.GL_COMPUTE_SHADER, Spv.SpvOpImageRead));
+            """;
+        assertNull(RwImageStoreExtractor.tryExtractVertexReplay(vertex));
+        assertEquals(1, instructions(vertex, GL20.GL_VERTEX_SHADER, Spv.SpvOpImageWrite));
+        assertEquals(1, instructions(vertex, GL20.GL_VERTEX_SHADER, Spv.SpvOpImageRead));
     }
 
     @ParameterizedTest
@@ -110,19 +110,17 @@ class ImageArgumentsTest {
 
     @Test
     void keepsTheIndexUpdateInsideANestedAtomicArgument() {
-        var replay = RwImageStoreExtractor.tryExtractVertexReplay(HEADER + """
+        String vertex = HEADER + """
             layout(r32ui) uniform uimage2D history, aux;
             void main() {
                 int idx = 0;
                 imageStore(history, ivec2(0), uvec4(imageAtomicAdd(aux, ivec2(idx++, 0), 1u)));
                 gl_Position = vec4(idx);
             }
-            """);
-        assertNotNull(replay);
-        assertEquals(Set.of("history", "aux"), replay.writtenImages());
-        assertEquals(Set.of("aux"), replay.atomicImages());
-        assertEquals(1, instructions(replay.strippedSource(), GL20.GL_VERTEX_SHADER, Spv.SpvOpIAdd));
-        assertEquals(1, instructions(replay.computeSource(), GL43.GL_COMPUTE_SHADER, Spv.SpvOpAtomicIAdd));
+            """;
+        assertNull(RwImageStoreExtractor.tryExtractVertexReplay(vertex));
+        assertEquals(1, instructions(vertex, GL20.GL_VERTEX_SHADER, Spv.SpvOpIAdd));
+        assertEquals(1, instructions(vertex, GL20.GL_VERTEX_SHADER, Spv.SpvOpAtomicIAdd));
     }
 
     @Test
