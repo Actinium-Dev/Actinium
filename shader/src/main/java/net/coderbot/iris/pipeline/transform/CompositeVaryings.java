@@ -29,15 +29,15 @@ final class CompositeVaryings {
     private final boolean captured;
 
     static CompositeVaryings link(ShaderIndex fragment, ShaderIndex vs, ImageArguments images, boolean capture) {
-        var fs = new CompositeInterface(fragment, false);
         String prefix = "_vg_quad_";
         while (vs.source().contains(prefix) || fragment.source().contains(prefix)) prefix += "_";
-        return new CompositeVaryings(vs, fs, images, prefix, capture);
+        return new CompositeVaryings(vs, fragment, images, prefix, capture);
     }
 
-    private CompositeVaryings(ShaderIndex vs, CompositeInterface fs, ImageArguments images, String prefix, boolean capture) {
+    private CompositeVaryings(ShaderIndex vs, ShaderIndex fragment, ImageArguments images, String prefix, boolean capture) {
         this.prefix = prefix;
         captured = capture;
+        var fs = new CompositeInterface(fragment, false);
         var outputs = new CompositeInterface(vs, true);
         for (var input : fs.slots) {
             var output = outputs.producer(input);
@@ -74,7 +74,11 @@ final class CompositeVaryings {
                 if (d.IDENTIFIER().size() != shared.IDENTIFIER().size()) {
                     throw new IllegalArgumentException("Composite interface block instances disagree for " + block);
                 }
-                if (d.IDENTIFIER().size() > 1) names.put(d.IDENTIFIER(1).getText(), shared.IDENTIFIER(1).getText());
+                if (d.IDENTIFIER().size() > 1 && !d.IDENTIFIER(1).getText().equals(shared.IDENTIFIER(1).getText())) {
+                    String instance = prefix + "block_" + block;
+                    renameInstance(vs, d, instance);
+                    renameInstance(fragment, shared, instance);
+                }
                 // A buffer read in one stage may be written in the other.
                 shared.type_qualifier().children.removeIf(q -> ("readonly".equals(q.getText()) || "writeonly".equals(q.getText()))
                     && !hasStorageQualifier(d.type_qualifier(), q.getText()));
@@ -96,6 +100,17 @@ final class CompositeVaryings {
         }
         rename(vs.root(), names, outputs);
         vertex = new Transformer(vs.root());
+    }
+
+    // Either stage may shadow the other stage's instance name in a local scope.
+    private static void renameInstance(ShaderIndex index, GLSLParser.DeclarationContext block, String target) {
+        var instance = (CommonToken) block.IDENTIFIER(1).getSymbol();
+        String name = instance.getText();
+        for (var use : GlslAstHelpers.collectAll(index.root(), GLSLParser.Variable_identifierContext.class)) {
+            if (name.equals(use.getText()) && !(use.getParent() instanceof GLSLParser.Field_selectionContext)
+                && ShaderIndex.variableAt(use, name) == null) ((CommonToken) use.getStart()).setText(target);
+        }
+        instance.setText(target);
     }
 
     // Struct fields and vector swizzles do not share the namespace of global variables.
