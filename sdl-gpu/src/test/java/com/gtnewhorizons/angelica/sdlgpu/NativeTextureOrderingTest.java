@@ -10,6 +10,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
@@ -512,6 +513,51 @@ class NativeTextureOrderingTest extends MipSamplingFixture {
             }
         } finally {
             backend.disable(GL11.GL_SCISSOR_TEST);
+            backend.setVertexWriteReplay(graphics, null);
+        }
+    }
+
+    @Test
+    void aliasedReplaySamplersCanMoveIndependentlyBetweenQueuedDraws() {
+        colorTarget();
+        int image = colorTexture(0, 0);
+        backend.activeTexture(GL13.GL_TEXTURE1);
+        colorTexture(RED, RED);
+        backend.activeTexture(GL13.GL_TEXTURE2);
+        colorTexture(WHITE, WHITE);
+        backend.activeTexture(GL13.GL_TEXTURE0);
+        String samplers = "uniform sampler2D src, bitand[1];";
+        String sample = "vec4(1.0 - texelFetch(src, ivec2(0), 0).g, texelFetch(bitand[0], ivec2(0), 0).gb, 1)";
+        int twin = backend.createProgram();
+        attach(twin, GL43.GL_COMPUTE_SHADER, """
+            #version 430 core
+            layout(local_size_x = 64) in;
+            layout(binding = 0, rgba8) writeonly uniform image2D dst;
+            uniform ivec4 _vg_draw;
+            uniform int _vg_invocationBase;
+            %s
+            void main() {
+                if (_vg_invocationBase + int(gl_GlobalInvocationID.x) == 0)
+                    imageStore(dst, ivec2(_vg_draw.x / 3, 0), %s);
+            }
+            """.formatted(samplers, sample));
+        use(twin);
+        int graphics = sampledProgram(Stage.FRAGMENT, samplers, sample);
+        backend.setVertexWriteReplay(graphics, new VertexWriteReplaySetup(twin, new String[0], new int[0],
+            new IntSupplier[]{() -> image}, 1, new String[]{"src", "bitand[0]"}, new int[]{1, 1},
+            new IntSupplier[2], new IntSupplier[2], 0, 0, 0));
+        try {
+            backend.bufferData(GL15.GL_ARRAY_BUFFER, new float[]{-1,-1, 3,-1, -1,3, -1,-1, 3,-1, -1,3}, GL15.GL_STATIC_DRAW);
+            int second = backend.getUniformLocation(graphics, "bitand[0]");
+            backend.uniform1i(backend.getUniformLocation(graphics, "src"), 1);
+            backend.uniform1i(second, 1);
+            backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+            backend.uniform1iv(second, BufferUtils.createIntBuffer(1).put(0, 2));
+            backend.drawArrays(GL11.GL_TRIANGLES, 3, 3);
+            backend.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+            assertPixels(image, 0, RED, WHITE);
+            assertEquals(GL11.GL_NO_ERROR, backend.getError());
+        } finally {
             backend.setVertexWriteReplay(graphics, null);
         }
     }
