@@ -37,8 +37,8 @@ import static com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO.writeStr;
 
 final class ShaderStageSerializer {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
-    private static final int STAGE_VERSION = 15;
-    private static final int TRANSFORM_VERSION = 10;
+    private static final int STAGE_VERSION = 16;
+    private static final int TRANSFORM_VERSION = 11;
 
     record Stage(byte[] spirv, StageReflection reflection, GraphicsBindingMap bindingMap, Set<String> boolUniforms,
                  Map<String, int[]> uniformDefaults, String source) {}
@@ -145,6 +145,7 @@ final class ShaderStageSerializer {
             writeStr(stream, declaration.name());
             writeStr(stream, declaration.type());
             stream.writeBoolean(declaration.structure());
+            stream.writeBoolean(declaration.singleElementArray());
         });
         writeList(out, r.inputs(), ShaderStageSerializer::writeVariable);
         writeList(out, r.outputs(), ShaderStageSerializer::writeVariable);
@@ -171,7 +172,8 @@ final class ShaderStageSerializer {
         final List<String> storageImageNames = readStrList(in);
         final int uboSize = in.getInt();
         final List<UboMember> uboMembers = readList(in, ShaderStageSerializer::readMember);
-        final var declarations = readList(in, data -> new UniformDeclaration(readStr(data), readStr(data), data.get() != 0));
+        final var declarations = readList(in, data -> new UniformDeclaration(readStr(data), readStr(data),
+            data.get() != 0, data.get() != 0));
         final List<StageVariable> inputs = readList(in, ShaderStageSerializer::readVariable);
         final List<StageVariable> outputs = readList(in, ShaderStageSerializer::readVariable);
         final boolean hasFlatInputs = in.get() != 0;

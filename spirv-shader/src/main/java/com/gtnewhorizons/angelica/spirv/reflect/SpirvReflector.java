@@ -349,7 +349,7 @@ public final class SpirvReflector {
                 if (active != null && member.baseType() == Spvc.SPVC_BASETYPE_STRUCT) {
                     var layout = new StringBuilder();
                     appendType(layout, field);
-                    declarations.add(new UniformDeclaration(member.name(), layout.toString(), true));
+                    declarations.add(new UniformDeclaration(member.name(), layout.toString(), true, false));
                 }
                 if (active != null && !active[i]) continue;
                 if (member.baseType() != Spvc.SPVC_BASETYPE_STRUCT && dimensions <= 1) {
@@ -476,7 +476,11 @@ public final class SpirvReflector {
                 if (active.contains(resource.id())) {
                     long image = Spvc.spvc_compiler_get_type_handle(compiler, resource.base_type_id());
                     boolean sampler = type == Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE || SamplerOverflow.isMoved(name);
-                    declarations.add(new UniformDeclaration(SamplerOverflow.originalName(name), imageType(compiler, image, sampler), false));
+                    long declared = Spvc.spvc_compiler_get_type_handle(compiler, resource.type_id());
+                    boolean singleElementArray = Spvc.spvc_type_get_num_array_dimensions(declared) == 1
+                        && Spvc.spvc_type_array_dimension_is_literal(declared, 0) && Spvc.spvc_type_get_array_dimension(declared, 0) == 1;
+                    declarations.add(new UniformDeclaration(SamplerOverflow.originalName(name),
+                        imageType(compiler, image, sampler), false, singleElementArray));
                 } else {
                     unused.add(name);
                 }

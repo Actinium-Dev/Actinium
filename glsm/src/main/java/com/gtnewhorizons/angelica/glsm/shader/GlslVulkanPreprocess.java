@@ -239,19 +239,18 @@ public final class GlslVulkanPreprocess {
                 edits.add(new Edit(td.EQUAL().getSymbol().getStartIndex(), stopIdx(td.initializer()), ""));
             }
 
-            if (separateReadOnlyImages && hasUniform && fst.type_specifier() != null) {
-                final String typeText = fst.type_specifier().getText();
-                if (separateTextureType(typeText) != null) {
+            if (separateReadOnlyImages && hasUniform) {
+                if (separateTextureType(type) != null) {
                     needsSamplerless = true;
                 } else if (hasReadonly) {
-                    final String asTexture = separateTextureTypeForImage(typeText);
+                    final String asTexture = separateTextureTypeForImage(type);
                     if (asTexture != null) {
                         needsSamplerless = true;
                         for (GLSLParser.Typeless_declarationContext td : declarators) {
                             if (td.IDENTIFIER() != null) readOnlyImages.add(td.IDENTIFIER().getText());
                         }
                         final String binding = bindingExpression == null ? "" : "layout(binding = " + bindingExpression + ") ";
-                        edits.add(new Edit(startIdx(fst), stopIdx(fst), binding + "uniform " + asTexture));
+                        edits.add(new Edit(startIdx(fst), stopIdx(specifier), binding + "uniform " + asTexture));
                     }
                 }
             }
@@ -442,13 +441,29 @@ public final class GlslVulkanPreprocess {
             if (call.RIGHT_PAREN() == null) continue;
             final GLSLParser.Function_call_parametersContext params = call.function_call_parameters();
             if (params == null || params.assignment_expression().isEmpty()) continue;
-            if (!readOnlyImages.contains(params.assignment_expression(0).getText())) continue;
+            if (!isReadOnlyImage(params.assignment_expression(0), readOnlyImages)) continue;
 
             final ParserRuleContext callee = (ParserRuleContext) call.getChild(0);
             edits.add(new Edit(startIdx(callee), stopIdx(callee), replacement));
             final int rparen = call.RIGHT_PAREN().getSymbol().getStartIndex();
             edits.add(new Edit(rparen, rparen - 1, ", 0"));
         }
+    }
+
+    private static boolean isReadOnlyImage(ParserRuleContext image, Set<String> readOnlyImages) {
+        // Resolve the declaration through parentheses and subscripts without changing the index expression.
+        while (image.getStart() != image.getStop()) {
+            if (image instanceof GLSLParser.Postfix_expressionContext subscript && subscript.LEFT_BRACKET() != null) {
+                image = subscript.postfix_expression();
+            } else if (image instanceof GLSLParser.Primary_expressionContext group && group.expression() != null) {
+                image = group.expression();
+            } else if (image.getChildCount() == 1 && image.getChild(0) instanceof ParserRuleContext nested) {
+                image = nested;
+            } else {
+                return false;
+            }
+        }
+        return readOnlyImages.contains(image.getStart().getText());
     }
 
     public static void clearCache() {

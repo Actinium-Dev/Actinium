@@ -8,6 +8,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
@@ -23,6 +25,55 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NativeUniformStructureTest extends MipSamplingFixture {
     private record Uniform(int size, int type) {}
+
+    @ParameterizedTest
+    @EnumSource(Stage.class)
+    void singleElementResourceArraysShareBaseAndIndexedBindings(Stage stage) {
+        int large = images(GL30.GL_R32F);
+        int small = texture(TARGET);
+        backend.texImage2D(TARGET, 0, GL30.GL_R32F, 1, 1, 0, GL11.GL_RED, GL11.GL_FLOAT,
+            BufferUtils.createByteBuffer(4).putFloat(.25f).flip());
+        backend.activeTexture(GL13.GL_TEXTURE2);
+        backend.bindTexture(TARGET, large);
+        backend.activeTexture(GL13.GL_TEXTURE0);
+        int program = sampledProgram(stage, """
+            uniform sampler2D[1] layers;
+            struct Material { sampler2D detail[1]; };
+            uniform Material paint;
+            layout(r32f) readonly uniform image2D source[1];
+            layout(r32f) readonly uniform image2D[1] mirror;
+            """, """
+            vec4(texelFetch(layers[0], ivec2(0), 0).r, texelFetch(paint.detail[0], ivec2(0), 0).r,
+                imageLoad(source[0], ivec2(0)).r + imageSize((mirror)[0]).x,
+                imageLoad((mirror[0]), ivec2(0)).r + imageSize(source[0]).x)
+            """);
+        var sampler = new Uniform(1, GL20.GL_SAMPLER_2D);
+        var image = new Uniform(1, GL42.GL_IMAGE_2D);
+        var expected = Map.of("layers[0]", sampler, "paint.detail[0]", sampler, "source[0]", image, "mirror[0]", image);
+        assertEquals(expected, activeUniforms(program));
+        for (String base : new String[]{"layers", "paint.detail", "source", "mirror"}) {
+            assertEquals(slot(program, base), slot(program, base + "[0]"));
+            assertEquals(-1, backend.getUniformLocation(program, base + "[1]"));
+        }
+        backend.bindImageTexture(0, small, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
+        backend.bindImageTexture(1, large, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
+        try {
+            backend.uniform1i(slot(program, "layers"), 2);
+            backend.uniform1i(slot(program, "source[0]"), 1);
+            assertSample(stage, .875f, .25f, 1.875f, 8.25f);
+            backend.uniform1i(slot(program, "layers[0]"), 0);
+            backend.uniform1i(slot(program, "paint.detail"), 2);
+            backend.uniform1i(slot(program, "source"), 0);
+            backend.uniform1i(slot(program, "mirror[0]"), 1);
+            assertSample(stage, .25f, .875f, 8.25f, 1.875f);
+            backend.linkProgram(program);
+            assertEquals(GL11.GL_TRUE, backend.getProgrami(program, GL20.GL_LINK_STATUS));
+            assertEquals(expected, activeUniforms(program));
+            assertSample(stage, .25f, .25f, 1.25f, 1.25f);
+        } finally {
+            for (int i = 0; i < 2; i++) backend.bindImageTexture(i, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
+        }
+    }
 
     @ParameterizedTest
     @EnumSource(Stage.class)
@@ -75,21 +126,21 @@ class NativeUniformStructureTest extends MipSamplingFixture {
     void prewarmedGeometryProgramExposesEveryStageWithItsGlType(@TempDir Path directory) {
         String vertex = """
             #version 430 core
-            uniform sampler2DArray layers;
-            void main() { gl_Position = textureLod(layers, vec3(0), 0); }
+            uniform sampler2DArray layers[1];
+            void main() { gl_Position = textureLod(layers[0], vec3(0), 0); }
             """;
         String geometry = """
             #version 430 core
             layout(points) in;
             layout(points, max_vertices=1) out;
-            uniform samplerCube sky;
-            void main() { gl_Position = gl_in[0].gl_Position + textureLod(sky, vec3(1), 0); EmitVertex(); }
+            uniform samplerCube sky[1];
+            void main() { gl_Position = gl_in[0].gl_Position + textureLod(sky[0], vec3(1), 0); EmitVertex(); }
             """;
         String fragment = """
             #version 430 core
-            layout(r32ui) readonly uniform uimage2D pixels;
+            layout(r32ui) readonly uniform uimage2D pixels[1];
             out vec4 color;
-            void main() { color = vec4(imageLoad(pixels, ivec2(0))); }
+            void main() { color = vec4(imageLoad(pixels[0], ivec2(0))); }
             """;
         ShaderManager.clearPrewarmCache();
         try {
@@ -104,8 +155,8 @@ class NativeUniformStructureTest extends MipSamplingFixture {
             attach(program, GL32.GL_GEOMETRY_SHADER, geometry);
             attach(program, GL20.GL_FRAGMENT_SHADER, fragment);
             use(program);
-            assertEquals(Map.of("layers", new Uniform(1, GL30.GL_SAMPLER_2D_ARRAY),
-                "sky", new Uniform(1, GL20.GL_SAMPLER_CUBE), "pixels", new Uniform(1, GL42.GL_UNSIGNED_INT_IMAGE_2D)),
+            assertEquals(Map.of("layers[0]", new Uniform(1, GL30.GL_SAMPLER_2D_ARRAY),
+                "sky[0]", new Uniform(1, GL20.GL_SAMPLER_CUBE), "pixels[0]", new Uniform(1, GL42.GL_UNSIGNED_INT_IMAGE_2D)),
                 activeUniforms(program));
         } finally {
             ShaderManager.clearPrewarmCache();

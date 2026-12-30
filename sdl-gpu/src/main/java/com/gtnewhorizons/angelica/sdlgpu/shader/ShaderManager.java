@@ -1344,8 +1344,14 @@ public final class ShaderManager {
     public int getUniformLocation(int program, String name) {
         final ProgramObject prog = getProgram(program);
         if (prog == null || !prog.linked) return -1;
-        final int exact = prog.nameToLocation.getInt(GlslVulkanPreprocess.targetName(name));
+        final String target = GlslVulkanPreprocess.targetName(name);
+        final int exact = prog.nameToLocation.getInt(target);
         if (exact != -1) return exact;
+        // Shaderc splits opaque structure members into individual resources named field[0].
+        if (target.indexOf('.') >= 0 && !target.endsWith("]")) {
+            int first = prog.nameToLocation.getInt(target + "[0]");
+            return first >= 0 && prog.locationKind[first] != ProgramObject.LOCATION_KIND_PLAIN ? first : -1;
+        }
         final int index = UniformNames.arrayIndex(name);
         if (index < 0) return -1;
         final String array = name.substring(0, name.lastIndexOf('['));

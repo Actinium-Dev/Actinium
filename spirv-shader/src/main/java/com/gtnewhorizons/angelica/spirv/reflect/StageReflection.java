@@ -22,7 +22,7 @@ public record StageReflection(
     List<UniformDeclaration> declarations
 ) {
     /** Complete structure layouts and opaque types survive pruning of unused fields. */
-    public record UniformDeclaration(String name, String type, boolean structure) {}
+    public record UniformDeclaration(String name, String type, boolean structure, boolean singleElementArray) {}
 
     public static final StageReflection EMPTY = new StageReflection(
         ResourceCounts.EMPTY, List.of(), List.of(), List.of(), List.of(), 0, List.of(), List.of(), List.of(),

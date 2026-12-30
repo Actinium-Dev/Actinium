@@ -241,6 +241,12 @@ public class LinkedProgram {
         final List<StageProgram> withUniforms = new ObjectArrayList<>(stages.length);
         final StageProgram secondStorageStage = secondUniformStage();
         for (StageProgram stage : stages) {
+            // A single descriptor can represent both GL names for a one-element resource array.
+            for (var declaration : stage.reflection.declarations()) {
+                if (!declaration.singleElementArray()) continue;
+                int slot = nameToLocation.getInt(declaration.name());
+                if (slot >= 0 && locationKind[slot] != LOCATION_KIND_PLAIN) arrayLenBySlot[slot] = 1;
+            }
             final boolean hasMembers = !stage.memberInfo.isEmpty();
             stage.infoBySlot = hasMembers || stage == vertex || stage == secondStorageStage ? new UniformMemberInfo[n] : EMPTY_INFO;
             if (!hasMembers) continue;

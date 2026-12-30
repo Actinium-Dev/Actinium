@@ -24,11 +24,11 @@ class ShaderStageSerializerTest {
     void cachedStageDistinguishesComparisonSamplersFromOrdinaryDepthReads() {
         String source = """
             #version 460 core
-            layout(binding = 0) uniform sampler2D rawDepth;
+            layout(binding = 0) uniform sampler2D rawDepth[1];
             layout(binding = 1) uniform sampler2DShadow filteredDepth;
             layout(location = 0) out vec4 result;
             void main() {
-                result = texture(rawDepth, vec2(0.5)) + texture(filteredDepth, vec3(0.5));
+                result = texture(rawDepth[0], vec2(0.5)) + texture(filteredDepth, vec3(0.5));
             }
             """;
         var result = SpirvCompiler.compile(source, Shaderc.shaderc_fragment_shader, "cached_shadow",
@@ -42,8 +42,8 @@ class ShaderStageSerializerTest {
             var cached = ShaderStageSerializer.decode(ShaderStageSerializer.encode(stage));
             assertNotNull(cached);
             assertEquals(Set.of("rawDepth", "filteredDepth"), Set.copyOf(cached.reflection().samplerNames()));
-            assertEquals(Set.of(new UniformDeclaration("rawDepth", "sampler2D", false),
-                new UniformDeclaration("filteredDepth", "sampler2DShadow", false)), Set.copyOf(cached.reflection().declarations()));
+            assertEquals(Set.of(new UniformDeclaration("rawDepth", "sampler2D", false, true),
+                new UniformDeclaration("filteredDepth", "sampler2DShadow", false, false)), Set.copyOf(cached.reflection().declarations()));
         } finally {
             memFree(spirv);
         }
