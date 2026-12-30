@@ -21,6 +21,7 @@ import com.gtnewhorizons.angelica.glsm.hooks.ShaderTransformPostProcessor;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.shader.ConstantInts;
+import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import com.gtnewhorizons.angelica.glsm.texture.ProxyTexture;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
@@ -3644,11 +3645,8 @@ public class SDLGPURenderBackend extends RenderBackend {
                 } else {
                     glType = GL20.GL_FLOAT_VEC4;
                 }
-                if (prog.boolUniforms.contains(name)) {
-                    glType = FormatMap.remapUnsignedIntToBool(glType);
-                }
             }
-            result.add(new UniformEntry(name, glType, arrayLen));
+            result.add(new UniformEntry(GlslVulkanPreprocess.sourceName(name), glType, arrayLen));
         }
         result.sort(Comparator.comparing(UniformEntry::name));
         final List<UniformEntry> immutable = Collections.unmodifiableList(result);
@@ -3769,7 +3767,6 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int base = location - index;
         final float[] data = s().uniformStaging(prog).uniformDataBySlot[base];
         final int count = Math.min(params.remaining(), info.vectorSize() * info.columns());
-        final boolean bool = prog.boolUniforms.contains(prog.locationName[base]);
         final int start = index * info.wordsPerElement();
         for (int i = 0; i < count; i++) {
             final int offset = start + (info.baseType() == Spvc.SPVC_BASETYPE_FP64 ? 2 * i : i);
@@ -3781,7 +3778,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                     final int high = data != null && offset + 1 < data.length ? Float.floatToRawIntBits(data[offset + 1]) : 0;
                     yield Double.longBitsToDouble((long) high << 32 | Integer.toUnsignedLong(bits));
                 }
-                case Spvc.SPVC_BASETYPE_UINT32 -> bool ? (bits == 0 ? 0 : 1) : Integer.toUnsignedLong(bits);
+                case Spvc.SPVC_BASETYPE_UINT32 -> Integer.toUnsignedLong(bits);
                 case Spvc.SPVC_BASETYPE_BOOLEAN -> bits == 0 ? 0 : 1;
                 default -> bits;
             };
@@ -3830,7 +3827,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final float[] a = pipelineApplier.reuseOrAlloc(st, location, 1);
         if (a == null) return;
         a[0] = Float.intBitsToFloat(v0);
-        pipelineApplier.putUniform(st, location, a);
+        pipelineApplier.putIntUniform(st, location, a);
     }
 
     @Override
@@ -3840,7 +3837,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final float[] a = pipelineApplier.reuseOrAlloc(st, location, 1);
         if (a == null) return;
         a[0] = v0;
-        pipelineApplier.putUniform(st, location, a);
+        pipelineApplier.putFloatUniform(st, location, a);
     }
 
     @Override
@@ -3851,7 +3848,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (a == null) return;
         a[0] = v0;
         a[1] = v1;
-        pipelineApplier.putUniform(st, location, a);
+        pipelineApplier.putFloatUniform(st, location, a);
     }
 
     @Override
@@ -3862,7 +3859,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (a == null) return;
         a[0] = Float.intBitsToFloat(v0);
         a[1] = Float.intBitsToFloat(v1);
-        pipelineApplier.putUniform(st, location, a);
+        pipelineApplier.putIntUniform(st, location, a);
     }
 
     @Override
@@ -3874,7 +3871,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         a[0] = v0;
         a[1] = v1;
         a[2] = v2;
-        pipelineApplier.putUniform(st, location, a);
+        pipelineApplier.putFloatUniform(st, location, a);
     }
 
     @Override
@@ -3886,7 +3883,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         a[0] = Float.intBitsToFloat(v0);
         a[1] = Float.intBitsToFloat(v1);
         a[2] = Float.intBitsToFloat(v2);
-        pipelineApplier.putUniform(st, location, a);
+        pipelineApplier.putIntUniform(st, location, a);
     }
 
     @Override
@@ -3899,7 +3896,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         a[1] = v1;
         a[2] = v2;
         a[3] = v3;
-        pipelineApplier.putUniform(st, location, a);
+        pipelineApplier.putFloatUniform(st, location, a);
     }
 
     @Override
@@ -3912,7 +3909,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         a[1] = Float.intBitsToFloat(v1);
         a[2] = Float.intBitsToFloat(v2);
         a[3] = Float.intBitsToFloat(v3);
-        pipelineApplier.putUniform(st, location, a);
+        pipelineApplier.putIntUniform(st, location, a);
     }
 
     @Override
@@ -3953,7 +3950,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final float[] v = pipelineApplier.reuseOrAlloc(st, location, n);
         if (v == null) return;
         for (int i = 0; i < n; i++) v[i] = Float.intBitsToFloat(value.get(pos + i));
-        pipelineApplier.putUniform(st, location, v);
+        pipelineApplier.putIntUniform(st, location, v);
     }
 
     @Override
@@ -3987,7 +3984,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final float[] a = pipelineApplier.reuseOrAlloc(st, location, values.length);
         if (a == null) return;
         System.arraycopy(values, 0, a, 0, values.length);
-        pipelineApplier.putUniform(st, location, a);
+        pipelineApplier.putFloatUniform(st, location, a);
     }
 
     @Override

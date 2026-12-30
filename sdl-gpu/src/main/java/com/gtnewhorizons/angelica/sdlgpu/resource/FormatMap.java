@@ -195,14 +195,4 @@ public final class FormatMap {
         }
         return GL20.GL_FLOAT_VEC4;
     }
-
-    public static int remapUnsignedIntToBool(int glType) {
-        return switch (glType) {
-            case GL11.GL_UNSIGNED_INT -> GL20.GL_BOOL;
-            case GL30.GL_UNSIGNED_INT_VEC2 -> GL20.GL_BOOL_VEC2;
-            case GL30.GL_UNSIGNED_INT_VEC3 -> GL20.GL_BOOL_VEC3;
-            case GL30.GL_UNSIGNED_INT_VEC4 -> GL20.GL_BOOL_VEC4;
-            default -> glType;
-        };
-    }
 }

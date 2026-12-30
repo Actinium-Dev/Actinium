@@ -31,6 +31,7 @@ public class LinkedProgram {
     public final StageProgram compute;
     public final StageProgram[] stages;
     private StageProgram[] uniformStages = new StageProgram[0];
+    private boolean[] booleanSlots = NO_FLAGS;
 
     public ByteBuffer computeSpirv;
     public ByteBuffer fragmentSpirv;
@@ -111,7 +112,6 @@ public class LinkedProgram {
         return m;
     }
     public final HashSet<String> allSamplerNames = new HashSet<>();
-    public final HashSet<String> boolUniforms = new HashSet<>();
     private List<String> activeUniformNames;
     List<String> activeAttribNames;
 
@@ -166,6 +166,7 @@ public class LinkedProgram {
     public void resetUniformLayout() {
         nextUniformLocation = 0;
         uniformSlotCount = 0;
+        booleanSlots = NO_FLAGS;
         vertexUboSize = 0;
         fragmentUboSize = 0;
         activeUniformNames = null;
@@ -190,6 +191,10 @@ public class LinkedProgram {
 
     public StageProgram secondUniformStage() {
         return compute.reflection != StageReflection.EMPTY ? compute : fragment;
+    }
+
+    public boolean isBooleanUniform(int slot) {
+        return booleanSlots.length != 0 && booleanSlots[slot];
     }
 
     public void buildUniformSlotArrays() {
@@ -221,6 +226,7 @@ public class LinkedProgram {
                 arrayIndexBySlot[base + i] = i;
             }
         }
+        booleanSlots = NO_FLAGS;
         for (int b = 0; b < BLOCK_COUNT; b++) {
             blockInfoBySlot[b] = new UniformMemberInfo[n];
             for (var it = FastutilIterators.fastIterator(blockMemberInfo[b]); it.hasNext(); ) {
@@ -250,6 +256,10 @@ public class LinkedProgram {
         if (base < 0 || base >= n) return;
         bySlot[base] = info;
         final int len = arrayLenBySlot[base];
+        if (info.baseType() == Spvc.SPVC_BASETYPE_BOOLEAN) {
+            if (booleanSlots == NO_FLAGS) booleanSlots = new boolean[n];
+            Arrays.fill(booleanSlots, base, base + Math.max(1, len), true);
+        }
         for (int i = 1; i < len; i++) bySlot[base + i] = info.element(i);
     }
 

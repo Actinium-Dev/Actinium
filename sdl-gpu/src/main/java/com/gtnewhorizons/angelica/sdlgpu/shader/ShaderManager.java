@@ -9,6 +9,7 @@ import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.PerFrameUniformBlock;
 import com.gtnewhorizons.angelica.glsm.hooks.PerFrameUniformBlock.Member;
+import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
@@ -1283,11 +1284,12 @@ public final class ShaderManager {
     public int getUniformLocation(int program, String name) {
         final ProgramObject prog = getProgram(program);
         if (prog == null || !prog.linked) return -1;
-        final int exact = prog.nameToLocation.getInt(name);
+        final int exact = prog.nameToLocation.getInt(GlslVulkanPreprocess.targetName(name));
         if (exact != -1) return exact;
         final int index = UniformNames.arrayIndex(name);
         if (index < 0) return -1;
-        final int base = prog.nameToLocation.getInt(name.substring(0, name.lastIndexOf('[')));
+        final String array = name.substring(0, name.lastIndexOf('['));
+        final int base = prog.nameToLocation.getInt(GlslVulkanPreprocess.targetName(array));
         if (base < 0 || base >= prog.uniformSlotCount || index >= prog.arrayLenBySlot[base]) return -1;
         return base + index;
     }
@@ -1711,8 +1713,9 @@ public final class ShaderManager {
         try {
             String drawUniform = device.hasShaderDrawParameters() && !vs.reflection.uboMembers().isEmpty()
                 ? VertexDrawParameters.uniformName(vs.compiledOriginalSource) : null;
-            prog.drawParametersOffset = ProgramLinker.applyUboMembers(prog, vs.reflection, ShaderType.VERTEX, drawUniform);
-            ProgramLinker.applyUboMembers(prog, fs.reflection, ShaderType.FRAGMENT);
+            prog.drawParametersOffset = ProgramLinker.applyUboMembers(prog, vs.reflection, ShaderType.VERTEX,
+                drawUniform, vs.compiledSource.boolUniforms());
+            ProgramLinker.applyUboMembers(prog, fs.reflection, ShaderType.FRAGMENT, null, fs.compiledSource.boolUniforms());
             ProgramLinker.applyBlockMembers(prog, vs.reflection);
             ProgramLinker.applyBlockMembers(prog, fs.reflection);
         } catch (UniformDeclarationConflict conflict) {
@@ -1760,9 +1763,6 @@ public final class ShaderManager {
         ProgramLinker.applyStageImages(prog, vs.reflection, ShaderType.VERTEX);
         ProgramLinker.applyStageImages(prog, fs.reflection, ShaderType.FRAGMENT);
         prog.imageTextureUnits.clear();
-        prog.boolUniforms.clear();
-        prog.boolUniforms.addAll(vs.compiledSource.boolUniforms());
-        prog.boolUniforms.addAll(fs.compiledSource.boolUniforms());
         LOG.debug("Program {} resources: VS={} FS={} vsSamplers={} fsSamplers={}", program,
             prog.vertexResources, prog.fragmentResources, prog.vertexSamplerNames, prog.fragmentSamplerNames);
         if (prog.vertexGraphicsBindingMap.rwStorageTextureGlSlots().length > 0
@@ -1812,7 +1812,6 @@ public final class ShaderManager {
                 if (stage == null) continue;
                 prog.stages[stage.stage.ordinal()].applyReflection(
                     SpirvReflector.reflectStage(stage.spirv, stage.stage, DEFAULT_UBO_BINDING));
-                prog.boolUniforms.addAll(stage.compiledSource.boolUniforms());
             }
             prog.vertexInputSetId = internVertexInputSet(prog.vertexInputMask, prog.vertexInputVecSize, prog.vertexInputBaseType);
             String vertexSource = vs.compiledOriginalSource;
@@ -1840,8 +1839,6 @@ public final class ShaderManager {
             final ProgramObject raster = getProgram(prog.geometry.rasterProgram());
             prog.fragment.applyReflection(raster.fragment.reflection);
             prog.maxFragOutputLocation = raster.maxFragOutputLocation;
-            prog.boolUniforms.addAll(vs.compiledSource.boolUniforms());
-            prog.boolUniforms.addAll(fs.compiledSource.boolUniforms());
             mergeGeometryUniforms(prog, getProgram(prog.geometry.vertexComputeProgram()), false);
             if (control != null) mergeGeometryUniforms(prog, getProgram(prog.geometry.controlProgram()), false);
             if (evaluation != null) mergeGeometryUniforms(prog, getProgram(prog.geometry.evaluationProgram()), false);
@@ -1895,7 +1892,6 @@ public final class ShaderManager {
 
     private static void mergeGeometryUniforms(ProgramObject owner, ProgramObject stage, boolean geometryCompute) {
         owner.uniformBlocks.include(stage.uniformBlocks);
-        owner.boolUniforms.addAll(stage.boolUniforms);
         for (var it = FastutilIterators.fastIterator(stage.nameToLocation); it.hasNext();) {
             var entry = it.next();
             String name = entry.getKey();

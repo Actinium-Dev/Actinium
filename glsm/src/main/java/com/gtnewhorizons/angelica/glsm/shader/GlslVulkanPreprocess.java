@@ -129,7 +129,7 @@ public final class GlslVulkanPreprocess {
         return out;
     }
 
-    /** Defaults use rewritten names. An empty array marks an initializer that could not be evaluated. */
+    /** Uniforms use rewritten names. An empty array marks an initializer that could not be evaluated. */
     public record Metadata(Set<String> boolUniforms, Map<String, int[]> uniformDefaults, Set<String> explicitVsInputs,
                            boolean needsSamplerless) {
         public Metadata(Set<String> boolUniforms, Set<String> explicitVsInputs, boolean needsSamplerless) {
@@ -202,15 +202,15 @@ public final class GlslVulkanPreprocess {
             for (GLSLParser.Typeless_declarationContext td : declarators) {
                 if (td.IDENTIFIER() == null) continue;
                 final String name = td.IDENTIFIER().getText();
-                if (boolDecl) bools.add(name);
-                if (explicitInputDecl && renameIdentifiers) explicitInputs.add(IDENTIFIER_RENAMES.getOrDefault(name, name));
+                final String key = renameIdentifiers ? targetName(name) : name;
+                if (boolDecl) bools.add(key);
+                if (explicitInputDecl && renameIdentifiers) explicitInputs.add(key);
                 if (!hasUniform || td.EQUAL() == null || td.initializer() == null) continue;
                 if (constants == null) {
                     constants = new ConstantValues(index);
                     defaults = new Object2ObjectOpenHashMap<>();
                 }
                 final ConstantValues.Value value = constants.initialValue(fst.type_specifier(), td);
-                final String key = renameIdentifiers ? IDENTIFIER_RENAMES.getOrDefault(name, name) : name;
                 defaults.put(key, value == null ? new int[0] : value.words());
                 if (value != null && value.type().length() > 0) {
                     final var array = td.array_specifier() != null ? td.array_specifier() : fst.type_specifier().array_specifier();
@@ -260,9 +260,15 @@ public final class GlslVulkanPreprocess {
         return new Metadata(bools, defaults, explicitInputs, needsSamplerless);
     }
 
+    public static String targetName(String name) {
+        return IDENTIFIER_RENAMES.getOrDefault(name, name);
+    }
+
     public static String sourceName(String name) {
         if (SAMPLER_RENAMED.equals(name)) return "sampler";
-        return name.startsWith(RESERVED_RENAMED_PREFIX) ? name.substring(RESERVED_RENAMED_PREFIX.length()) : name;
+        if (!name.startsWith(RESERVED_RENAMED_PREFIX)) return name;
+        final String source = name.substring(RESERVED_RENAMED_PREFIX.length());
+        return TARGET_RESERVED.contains(source) ? source : name;
     }
 
     public static boolean renamesIdentifier(String name) {
@@ -423,6 +429,10 @@ public final class GlslVulkanPreprocess {
     }
 
     private static boolean isBool(GLSLParser.Fully_specified_typeContext fst) {
-        return fst.type_specifier() != null && fst.type_specifier().type_specifier_nonarray() != null && "bool".equals(fst.type_specifier().type_specifier_nonarray().getText());
+        if (fst.type_specifier() == null || fst.type_specifier().type_specifier_nonarray() == null) return false;
+        return switch (fst.type_specifier().type_specifier_nonarray().getText()) {
+            case "bool", "bvec2", "bvec3", "bvec4" -> true;
+            default -> false;
+        };
     }
 }

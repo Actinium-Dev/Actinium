@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.spirv.link;
 
+import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import com.gtnewhorizons.angelica.spirv.patch.SpirvPatcher;
 import com.gtnewhorizons.angelica.spirv.reflect.BlockReflection;
@@ -8,6 +9,7 @@ import com.gtnewhorizons.angelica.spirv.reflect.UboMember;
 import com.gtnewhorizons.angelica.spirv.transform.SamplerOverflow;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import org.lwjgl.util.spvc.Spvc;
 
 import java.util.List;
 import java.util.Set;
@@ -82,7 +84,7 @@ public final class ProgramLinker {
 
     public static final class UniformDeclarationConflict extends RuntimeException {
         private UniformDeclarationConflict(String name, UniformMemberInfo previous, UboMember member) {
-            super("Uniform '" + name + "' has conflicting declarations: "
+            super("Uniform '" + GlslVulkanPreprocess.sourceName(name) + "' has conflicting declarations: "
                 + describe(previous.baseType(), previous.vectorSize(), previous.columns(),
                     previous.arrayStride() > 0 ? previous.arrayLen() : 0)
                 + " versus " + describe(member.baseType(), member.vectorSize(), member.columns(),
@@ -96,21 +98,23 @@ public final class ProgramLinker {
     }
 
     public static void applyUboMembers(LinkedProgram prog, StageReflection refl, ShaderType type) {
-        applyUboMembers(prog, refl, type, null);
+        applyUboMembers(prog, refl, type, null, Set.of());
     }
 
     /** Returns the byte offset of a backend-owned uniform without exposing it through the GL program API. */
-    public static int applyUboMembers(LinkedProgram prog, StageReflection refl, ShaderType type, String privateName) {
+    public static int applyUboMembers(LinkedProgram prog, StageReflection refl, ShaderType type, String privateName,
+                                      Set<String> boolUniforms) {
         final StageProgram stage = prog.stages[type.ordinal()];
         stage.uboSize = refl.uboSize();
         if (type == ShaderType.VERTEX) prog.vertexUboSize = stage.uboSize;
         if (type == ShaderType.FRAGMENT || type == ShaderType.COMPUTE) prog.fragmentUboSize = stage.uboSize;
         int privateOffset = -1;
-        for (UboMember m : refl.uboMembers()) {
-            if (m.name().equals(privateName)) {
-                privateOffset = m.offset();
+        for (UboMember member : refl.uboMembers()) {
+            if (member.name().equals(privateName)) {
+                privateOffset = member.offset();
                 continue;
             }
+            final UboMember m = declaredMember(member, boolUniforms);
             final int loc = ensureLocation(prog, m);
             final UniformMemberInfo info = new UniformMemberInfo(
                 m.offset(), m.size(), m.arrayStride(), type == ShaderType.VERTEX,
@@ -120,6 +124,13 @@ public final class ProgramLinker {
             stage.memberInfo.put(loc, info);
         }
         return privateOffset;
+    }
+
+    private static UboMember declaredMember(UboMember member, Set<String> boolUniforms) {
+        // Shaderc stores boolean block members as uint. Resolve the type before comparing stages.
+        if (member.baseType() != Spvc.SPVC_BASETYPE_UINT32 || !boolUniforms.contains(member.name())) return member;
+        return new UboMember(member.name(), member.offset(), member.size(), member.arrayStride(), member.vectorSize(),
+            member.columns(), Spvc.SPVC_BASETYPE_BOOLEAN, member.arrayLen());
     }
 
     public static void applyBlockMembers(LinkedProgram prog, StageReflection refl) {
@@ -203,10 +214,8 @@ public final class ProgramLinker {
         prog.hasReadMovedSamplers = false;
         applyStageImages(prog, refl, ShaderType.COMPUTE);
         prog.imageTextureUnits.clear();
-        prog.boolUniforms.clear();
-        prog.boolUniforms.addAll(boolUniforms);
 
-        applyUboMembers(prog, refl, ShaderType.COMPUTE);
+        applyUboMembers(prog, refl, ShaderType.COMPUTE, null, boolUniforms);
         registerExtraNames(prog, refl);
         registerSamplerLocations(prog, refl);
         registerMovedSamplerLocations(prog, prog.fragmentImageNames, prog.fragmentMovedSamplerRead);

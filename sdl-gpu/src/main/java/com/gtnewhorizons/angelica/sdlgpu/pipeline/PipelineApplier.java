@@ -769,6 +769,23 @@ public final class PipelineApplier {
         return new float[length];
     }
 
+    public void putFloatUniform(ContextState st, int location, float[] data) {
+        if (st.boundProgramObj.isBooleanUniform(location)) {
+            // -0.0f has the same bits as Integer.MIN_VALUE but a different truth value.
+            for (int i = 0; i < data.length; i++) data[i] = Float.intBitsToFloat(data[i] == 0f ? 0 : 1);
+        }
+        putUniform(st, location, data);
+    }
+
+    public void putIntUniform(ContextState st, int location, float[] data) {
+        if (st.boundProgramObj.isBooleanUniform(location)) {
+            for (int i = 0; i < data.length; i++) {
+                data[i] = Float.intBitsToFloat(Float.floatToRawIntBits(data[i]) == 0 ? 0 : 1);
+            }
+        }
+        putUniform(st, location, data);
+    }
+
     public void putUniformFv(ContextState st, int location, FloatBuffer value) {
         final ShaderManager.ProgramObject prog = st.boundProgramObj;
         if (prog == null || location < 0 || location >= prog.uniformSlotCount) return;
@@ -777,7 +794,7 @@ public final class PipelineApplier {
         if (prog.arrayLenBySlot[location] > 0) {
             final float[] v = st.uniformStaging(prog).arrayScratch(location, n);
             value.get(pos, v);
-            putUniform(st, location, v);
+            putFloatUniform(st, location, v);
             return;
         }
         final float[] existing = st.uniformStaging(prog).uniformDataBySlot[location];
@@ -787,12 +804,12 @@ public final class PipelineApplier {
             } else if (prog.anyBlockMemberInfo(location) == null) {
                 return;
             }
-            putUniform(st, location, existing);
+            putFloatUniform(st, location, existing);
             return;
         }
         final float[] v = new float[n];
         value.get(pos, v);
-        putUniform(st, location, v);
+        putFloatUniform(st, location, v);
     }
 
     static boolean contentEquals(float[] existing, FloatBuffer value, int pos, int n) {
