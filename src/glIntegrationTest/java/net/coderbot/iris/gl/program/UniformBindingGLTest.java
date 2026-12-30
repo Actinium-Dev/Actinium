@@ -4,6 +4,8 @@ import com.gtnewhorizons.angelica.glsm.CompatShaderTransformer;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import it.unimi.dsi.fastutil.ints.IntSets;
 import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
@@ -100,17 +102,48 @@ class UniformBindingGLTest extends GLStateManagerIntegrationFixture {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"sample", "sampler", "new"})
+    void aPrefixAloneDoesNotIntroduceAnAlias(String word) {
+        installDefaultGlsmConfig();
+        GLStateManager.bindDisplayContext(new Object(), context);
+        String declared = "actinium_renamed_" + word;
+        String source = """
+            #version 330 core
+            out vec4 color;
+            uniform int %1$s[2];
+            void main() { color = vec4(%1$s[0] + %1$s[1]); }
+            """.formatted(declared);
+        try (var builder = ProgramBuilder.begin("explicit", VERTEX, null, source, IntSets.EMPTY_SET)) {
+            int id = builder.getProgramId();
+            assertTrue(GL20.glGetUniformLocation(id, declared + "[1]") >= 0);
+            assertEquals(-1, GLSMPrograms.glGetUniformLocation(id, word));
+            assertEquals(-1, RenderSystem.getUniformLocation(id, word + "[1]"));
+            assertFalse(builder.hasSampler(word + "[0]"));
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        }
+    }
+
     @Test
-    void samplerArrayUsesTheShaderVersionAboveTheBackendMinimum() {
+    void samplerAliasesFollowCompiledStagesAcrossPrewarmAndRelink() {
         assumeTrue(GL.getCapabilities().OpenGL41);
         installDefaultGlsmConfig();
         GLStateManager.bindDisplayContext(new Object(), context);
-        int id = GL41.glCreateShaderProgramv(GL20.GL_FRAGMENT_SHADER, CompatShaderTransformer.transform("""
+        GLStateManager.markSplashComplete("UniformBindingGLTest");
+        String source = """
             #version 410 compatibility
             uniform sampler2D sampler[2];
             void main() { gl_FragColor = texture2D(sampler[0], vec2(0.0)) + texture2D(sampler[1], vec2(1.0)); }
-            """, true));
+            """;
+        ShaderManager.enable();
+        int id = GLSMPrograms.glCreateProgram();
+        int shader = GLSMPrograms.glCreateShader(GL20.GL_FRAGMENT_SHADER);
         try {
+            assertTrue(CompatShaderTransformer.prewarm(source, true));
+            GLSMPrograms.glShaderSource(shader, source);
+            GLSMPrograms.glCompileShader(shader);
+            GLSMPrograms.glAttachShader(id, shader);
+            GLSMPrograms.glLinkProgram(id);
             assertEquals(GL11.GL_TRUE, GL20.glGetProgrami(id, GL20.GL_LINK_STATUS), GL20.glGetProgramInfoLog(id));
             var samplers = ProgramSamplers.builder(id, IntSets.singleton(2));
             assertTrue(samplers.hasSampler("sampler"));
@@ -121,18 +154,38 @@ class UniformBindingGLTest extends GLStateManagerIntegrationFixture {
             int location = GL20.glGetUniformLocation(id, "actinium_renamed_sampler[1]");
             assertEquals(2, GL20.glGetUniformi(id, location));
             byte[] text = "sampler[1]".getBytes(StandardCharsets.UTF_8);
-            var name = BufferUtils.createByteBuffer(text.length + 2);
+            var name = BufferUtils.createByteBuffer(text.length + 3);
             name.position(1);
-            name.put(text).put((byte) 0);
+            name.put(text).put((byte) 0).put((byte) 'x');
             name.flip();
             name.position(1);
             assertEquals(location, GLSMPrograms.glGetUniformLocation(id, name));
             assertEquals(1, name.position());
             assertEquals(location, GLSMPrograms.glGetUniformLocation(id, "sampler[1]"));
+            GLSMPrograms.glShaderSource(shader, """
+                #version 410 core
+                out vec4 color;
+                uniform sampler2D actinium_renamed_sampler[2];
+                void main() {
+                    color = texture(actinium_renamed_sampler[0], vec2(0.0)) + texture(actinium_renamed_sampler[1], vec2(1.0));
+                }
+                """);
+            GLSMPrograms.glLinkProgram(id);
+            assertEquals(GL11.GL_TRUE, GL20.glGetProgrami(id, GL20.GL_LINK_STATUS), GL20.glGetProgramInfoLog(id));
+            assertTrue(RenderSystem.getUniformLocation(id, "sampler[1]") >= 0);
+            GLSMPrograms.glCompileShader(shader);
+            assertTrue(RenderSystem.getUniformLocation(id, "sampler[1]") >= 0);
+            GLSMPrograms.glLinkProgram(id);
+            assertEquals(GL11.GL_TRUE, GL20.glGetProgrami(id, GL20.GL_LINK_STATUS), GL20.glGetProgramInfoLog(id));
+            assertTrue(RenderSystem.getUniformLocation(id, "actinium_renamed_sampler[1]") >= 0);
+            assertEquals(-1, GLSMPrograms.glGetUniformLocation(id, name));
+            assertEquals(-1, RenderSystem.getUniformLocation(id, "sampler"));
             assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
         } finally {
+            ShaderManager.disable();
             Program.unbind();
-            GL20.glDeleteProgram(id);
+            GLSMPrograms.glDeleteProgram(id);
+            GLSMPrograms.glDeleteShader(shader);
         }
     }
 

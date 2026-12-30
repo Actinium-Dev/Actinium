@@ -418,8 +418,7 @@ public class RenderSystem {
     }
 
     public static void detachShader(int program, int shader) {
-        GLStateManager.rejectExitCapture();
-        RENDER_BACKEND.detachShader(program, shader);
+        GLSMPrograms.glDetachShader(program, shader);
     }
 
     public static void framebufferTexture2D(int fb, int fbtarget, int attachment, int target, int texture, int levels) {

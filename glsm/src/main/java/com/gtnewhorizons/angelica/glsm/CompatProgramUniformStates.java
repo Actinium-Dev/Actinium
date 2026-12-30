@@ -1,7 +1,8 @@
 package com.gtnewhorizons.angelica.glsm;
 
-import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 
 /**
  * Stores compat uniform state by linked OpenGL program identifier.
@@ -13,12 +14,14 @@ import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 final class CompatProgramUniformStates {
 
     private final Int2ObjectOpenHashMap<CompatProgramUniformState> states = new Int2ObjectOpenHashMap<>();
+    private final Int2IntOpenHashMap aliases = new Int2IntOpenHashMap();
     private final Int2LongOpenHashMap lifecycleEpochs = new Int2LongOpenHashMap();
     private long nextLifecycleEpoch;
 
     /** Retire the name while contexts still drawing with the previous executable retain their own reference. */
     synchronized long invalidate(int program) {
         states.remove(program);
+        aliases.remove(program);
         long lifecycleEpoch = ++nextLifecycleEpoch;
         lifecycleEpochs.put(program, lifecycleEpoch);
         return lifecycleEpoch;
@@ -31,11 +34,16 @@ final class CompatProgramUniformStates {
      * @param lifecycleEpoch returned before the link began
      * @param locations in {@link CompatUniformManager} index order
      */
-    synchronized CompatProgramUniformState storeLinkedProgram(int program, long lifecycleEpoch, int[] locations) {
+    CompatProgramUniformState storeLinkedProgram(int program, long lifecycleEpoch, int[] locations) {
+        return storeLinkedProgram(program, lifecycleEpoch, locations, 0);
+    }
+
+    synchronized CompatProgramUniformState storeLinkedProgram(int program, long lifecycleEpoch, int[] locations, int uniformAliases) {
         if (lifecycleEpochs.getOrDefault(program, 0L) != lifecycleEpoch) {
             return null;
         }
 
+        if (uniformAliases != 0) aliases.put(program, uniformAliases);
         for (int location : locations) {
             if (location != -1) {
                 CompatProgramUniformState state = new CompatProgramUniformState(locations);
@@ -44,6 +52,10 @@ final class CompatProgramUniformStates {
             }
         }
         return null;
+    }
+
+    synchronized int uniformAliases(int program) {
+        return aliases.get(program);
     }
 
     /**

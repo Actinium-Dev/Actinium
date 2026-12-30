@@ -3,6 +3,7 @@ package com.gtnewhorizons.angelica.glsm.shader;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
@@ -134,7 +135,7 @@ public final class ProgramBinaryCache {
         final ByteBuffer data = MemoryUtilities.memAlloc(blob.data().length);
         try {
             data.put(blob.data()).flip();
-            GLSMPrograms.glProgramBinary(program, format, data);
+            GLSMPrograms.glProgramBinary(program, format, data, key.uniformNames);
         } finally {
             MemoryUtilities.memFree(data);
         }
@@ -541,6 +542,7 @@ public final class ProgramBinaryCache {
 
     public static final class Key {
         private final ShaderDiskCache.Key diskKey;
+        private int uniformNames;
 
         private Key(ShaderDiskCache.Key diskKey) {
             this.diskKey = diskKey;
@@ -548,6 +550,7 @@ public final class ProgramBinaryCache {
 
         public Key stage(int shaderType, String source) {
             diskKey.str("stage").i(shaderType).str(source);
+            uniformNames |= GlslTransformUtils.uniformNames(source);
             return this;
         }
 

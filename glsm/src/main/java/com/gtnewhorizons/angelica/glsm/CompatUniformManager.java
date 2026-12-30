@@ -131,6 +131,14 @@ public class CompatUniformManager {
     }
 
     public static void onLinkProgram(int program, long linkEpoch) {
+        onLinkProgram(program, linkEpoch, 0);
+    }
+
+    static int uniformAliases(int program) {
+        return programStates.uniformAliases(program);
+    }
+
+    static void onLinkProgram(int program, long linkEpoch, int uniformNames) {
         boolean linked = RENDER_BACKEND.getProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_TRUE;
         CompatProgramUniformState state = null;
         if (linked) {
@@ -138,7 +146,7 @@ public class CompatUniformManager {
             for (int i = 0; i < LOC_COUNT; i++) {
                 locs[i] = RENDER_BACKEND.getUniformLocation(program, UNIFORM_NAMES[i]);
             }
-            state = programStates.storeLinkedProgram(program, linkEpoch, locs);
+            state = programStates.storeLinkedProgram(program, linkEpoch, locs, GlslTransformUtils.uniformAliases(uniformNames));
             if (state != null) {
                 GLStateManager.LOGGER.debug("CompatUniformManager: program {} has compat uniforms", program);
             }

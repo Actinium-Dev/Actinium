@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureChanges;
@@ -43,6 +44,8 @@ public final class GLSMPrograms {
 
     // glShaderSource replaces the queryable text before it replaces the compiled fragment inputs.
     private static final ConcurrentHashMap<Integer, String> compiledPassthroughVertices = new ConcurrentHashMap<>();
+    private record ShaderNames(int uploaded, int compiled) {}
+    private static final ConcurrentHashMap<Integer, ShaderNames> shaderNames = new ConcurrentHashMap<>();
 
     private GLSMPrograms() {}
 
@@ -162,16 +165,18 @@ public final class GLSMPrograms {
             compiledPassthroughVertices.computeIfAbsent(shader,
                 id -> CompatShaderTransformer.generatePassthroughVertexShader(glGetShaderSource(id)));
         }
-        String src = source.toString();
-        if (RenderSystem.isGLES() && SpirvShaderTranslator.isGlslEs(src)) {
-            RENDER_BACKEND.shaderSource(shader, src);
-            return;
-        }
-        src = GlslTransformUtils.renameReservedWords(src, RENDER_BACKEND.getMinGLSLVersion());
-        if (ShaderManager.getInstance().isEnabled()) {
-            src = CompatShaderTransformer.transform(src, isFragmentShader(shader));
+        String original = source.toString();
+        String src = original;
+        if (!RenderSystem.isGLES() || !SpirvShaderTranslator.isGlslEs(src)) {
+            src = GlslTransformUtils.renameReservedWords(src, RENDER_BACKEND.getMinGLSLVersion());
+            if (ShaderManager.getInstance().isEnabled()) {
+                src = CompatShaderTransformer.transform(src, isFragmentShader(shader));
+            }
         }
         RENDER_BACKEND.shaderSource(shader, src);
+        int names = GlslTransformUtils.uploadedUniformNames(original, src);
+        ShaderNames previous = shaderNames.isEmpty() ? null : shaderNames.get(shader);
+        if (names != 0 || previous != null) shaderNames.put(shader, new ShaderNames(names, previous == null ? 0 : previous.compiled));
     }
 
     static String passthroughVertexSource(int fragmentShader) {
@@ -179,9 +184,34 @@ public final class GLSMPrograms {
         return compiled != null ? compiled : CompatShaderTransformer.generatePassthroughVertexShader(glGetShaderSource(fragmentShader));
     }
 
-    private static void discardDeletedFragments() {
+    private static void discardDeletedShader(int shader) {
+        if ((!shaderNames.isEmpty() && shaderNames.containsKey(shader)) || compiledPassthroughVertices.containsKey(shader)) {
+            if (RENDER_BACKEND.isShader(shader)) return;
+            shaderNames.remove(shader);
+            compiledPassthroughVertices.remove(shader);
+        }
+    }
+
+    private static void discardDeletedShaders() {
         if (!compiledPassthroughVertices.isEmpty()) {
             compiledPassthroughVertices.keySet().removeIf(shader -> !RENDER_BACKEND.isShader(shader));
+        }
+        if (!shaderNames.isEmpty()) shaderNames.keySet().removeIf(shader -> !RENDER_BACKEND.isShader(shader));
+    }
+
+    private static int attachedUniformNames(int program) {
+        if (shaderNames.isEmpty()) return 0;
+        int count = RENDER_BACKEND.getProgrami(program, GL20.GL_ATTACHED_SHADERS);
+        if (count == 0) return 0;
+        try (var stack = MemoryStack.stackPush()) {
+            var shaders = stack.mallocInt(count);
+            RENDER_BACKEND.getAttachedShaders(program, null, shaders);
+            int names = 0;
+            for (int i = 0; i < count; i++) {
+                ShaderNames stage = shaderNames.get(shaders.get(i));
+                if (stage != null) names |= stage.compiled;
+            }
+            return names;
         }
     }
 
@@ -219,7 +249,7 @@ public final class GLSMPrograms {
         }
         CaptureResources.programLinked(program, "link_program");
         ProvokingVertexEmulation.onProgramLinked();
-        CompatUniformManager.onLinkProgram(program, linkEpoch);
+        CompatUniformManager.onLinkProgram(program, linkEpoch, attachedUniformNames(program));
     }
 
     public static void glDeleteProgram(int program) {
@@ -235,7 +265,7 @@ public final class GLSMPrograms {
         }
         RENDER_BACKEND.deleteProgram(program);
         ctx().trianglePatchPrograms.remove(program);
-        discardDeletedFragments();
+        discardDeletedShaders();
         CaptureResources.deleted("program", program);
         programLifetimeGeneration++;
     }
@@ -244,14 +274,21 @@ public final class GLSMPrograms {
         int shader = RENDER_BACKEND.createShader(type);
         // The last unbind of a deleted program can free an attached shader name.
         compiledPassthroughVertices.remove(shader);
+        if (!shaderNames.isEmpty()) shaderNames.remove(shader);
         return shader;
     }
 
     public static void glCompileShader(int shader) {
         rejectExitCapture();
         RENDER_BACKEND.compileShader(shader);
-        if (compiledPassthroughVertices.containsKey(shader) && RENDER_BACKEND.getShaderi(shader, GL20.GL_COMPILE_STATUS) == GL11.GL_TRUE) {
+        ShaderNames names = shaderNames.isEmpty() ? null : shaderNames.get(shader);
+        if ((names != null || compiledPassthroughVertices.containsKey(shader))
+            && RENDER_BACKEND.getShaderi(shader, GL20.GL_COMPILE_STATUS) == GL11.GL_TRUE) {
             compiledPassthroughVertices.remove(shader);
+            if (names != null) {
+                if (names.uploaded == 0) shaderNames.remove(shader);
+                else shaderNames.put(shader, new ShaderNames(names.uploaded, names.uploaded));
+            }
         }
     }
 
@@ -270,7 +307,7 @@ public final class GLSMPrograms {
     public static void glDeleteShader(int shader) {
         rejectExitCapture();
         RENDER_BACKEND.deleteShader(shader);
-        discardDeletedFragments();
+        discardDeletedShader(shader);
     }
 
     public static void glBindAttribLocation(int program, int index, CharSequence name) {
@@ -340,16 +377,14 @@ public final class GLSMPrograms {
         return loc == -1 ? renamedUniformLocation(program, name.toString()) : loc;
     }
 
+    public static String renamedUniform(int program, String name) {
+        if (!name.startsWith("sample") && !name.startsWith("new") && name.indexOf('.') < 0) return name;
+        return GlslTransformUtils.renamedUniform(name, CompatUniformManager.uniformAliases(program));
+    }
+
     private static int renamedUniformLocation(int program, String name) {
-        String renamed = GlslTransformUtils.renamedUniform(name);
-        if (renamed.equals(name)) return -1;
-        int location = RENDER_BACKEND.getUniformLocation(program, renamed);
-        if (location != -1 && name.endsWith("]")) {
-            // An out-of-bounds element of an existing array must not bind a distinct, longer array.
-            String base = name.substring(0, name.lastIndexOf('['));
-            if (RENDER_BACKEND.getUniformLocation(program, base) != -1) return -1;
-        }
-        return location;
+        String renamed = renamedUniform(program, name);
+        return renamed.equals(name) ? -1 : RENDER_BACKEND.getUniformLocation(program, renamed);
     }
 
     public static int glGetUniformLocation(int program, ByteBuffer name) {
@@ -359,9 +394,7 @@ public final class GLSMPrograms {
             loc = RENDER_BACKEND.getUniformLocation(program, TEXTURE_RENAMED);
         }
         if (loc != -1) return loc;
-        int length = name.remaining();
-        if (length != 0 && name.get(name.limit() - 1) == 0) length--;
-        return renamedUniformLocation(program, MemoryUtilities.memUTF8(name, length));
+        return renamedUniformLocation(program, MemoryUtilities.memUTF8(name, MemoryUtilities.memLengthNT1(name)));
     }
 
     public static int glGetAttribLocation(int program, CharSequence name) {
@@ -475,7 +508,7 @@ public final class GLSMPrograms {
     public static void glDetachShader(int program, int shader) {
         rejectExitCapture();
         RENDER_BACKEND.detachShader(program, shader);
-        discardDeletedFragments();
+        discardDeletedShader(shader);
     }
 
     public static void glValidateProgram(int program) {
@@ -706,13 +739,17 @@ public final class GLSMPrograms {
     }
 
     public static void glProgramBinary(int program, int binaryFormat, ByteBuffer binary) {
+        glProgramBinary(program, binaryFormat, binary, 0);
+    }
+
+    public static void glProgramBinary(int program, int binaryFormat, ByteBuffer binary, int uniformNames) {
         rejectExitCapture();
         RENDER_BACKEND.programBinary(program, binaryFormat, binary);
         ProvokingVertexEmulation.onProgramLinked();
         CaptureResources.programLinked(program, "program_binary");
         if (RENDER_BACKEND.getProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_TRUE) {
             discardPatchTopology(program);
-            CompatUniformManager.onLinkProgram(program, CompatUniformManager.beforeLinkProgram(program));
+            CompatUniformManager.onLinkProgram(program, CompatUniformManager.beforeLinkProgram(program), uniformNames);
         }
     }
 

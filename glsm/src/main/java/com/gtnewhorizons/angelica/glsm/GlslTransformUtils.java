@@ -1,9 +1,5 @@
 package com.gtnewhorizons.angelica.glsm;
 
-import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
-import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
-import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
-import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import org.antlr.v4.runtime.BailErrorStrategy;
 import org.antlr.v4.runtime.BufferedTokenStream;
 import org.antlr.v4.runtime.CharStreams;
@@ -79,19 +75,15 @@ public class GlslTransformUtils {
      */
     private static final int RESERVED_FROM_VERSION = 400;
 
-    private static final Int2ObjectMap<List<ReservedWordRename>> VERSIONED_RESERVED_WORDS;
-
-    static {
-        Int2ObjectMap<List<ReservedWordRename>> renames = new Int2ObjectOpenHashMap<>();
-        renames.put(0, List.of(
-            new ReservedWordRename(Pattern.compile("sample(?<=\\bsample)\\b"), RENAMED_PREFIX + "sample"),
-            new ReservedWordRename(Pattern.compile("new(?<=\\bnew)\\b"), RENAMED_PREFIX + "new")
-        ));
-        renames.put(400, List.of(
-            new ReservedWordRename(Pattern.compile("sampler(?<=\\bsampler)\\b(?!\\d)"), RENAMED_PREFIX + "sampler")
-        ));
-        VERSIONED_RESERVED_WORDS = Int2ObjectMaps.unmodifiable(renames);
+    private record Identifier(String name, int version, Pattern pattern, String replacement) {
+        Identifier(String name, int version) {
+            this(name, version, Pattern.compile(name + "(?<=\\b" + name + ")\\b"), RENAMED_PREFIX + name);
+        }
     }
+
+    private static final Identifier[] RESERVED_WORDS = {
+        new Identifier("sample", 0), new Identifier("new", 0), new Identifier("sampler", RESERVED_FROM_VERSION)
+    };
 
     /**
      * Initialises the ANTLR grammar classes during early startup, so their static tables are built
@@ -138,23 +130,43 @@ public class GlslTransformUtils {
         return source;
     }
 
-    /** A linked program can target a higher GLSL version than the backend minimum. */
-    public static String renamedUniform(String name) {
-        if (!name.startsWith("sample") && !name.startsWith("new") && name.indexOf('.') < 0) return name;
-        return renameReservedWords(name, RESERVED_FROM_VERSION);
+    /** A cached binary has no attached stages. Its key still sees the same original sources. */
+    public static int uniformNames(String source) {
+        return uploadedUniformNames(source, null);
+    }
+
+    static int uploadedUniformNames(String source, String uploaded) {
+        if (uploaded != null && !uploaded.contains(RENAMED_PREFIX)) return 0;
+        int names = 0;
+        boolean explicit = source.contains(RENAMED_PREFIX);
+        for (int index = 0; index < RESERVED_WORDS.length; index++) {
+            Identifier word = RESERVED_WORDS[index];
+            if (uploaded != null && !containsWholeWord(uploaded, word.replacement)) continue;
+            // Explicit declarations in any stage take precedence over another stage's local variables.
+            if (explicit && containsWholeWord(source, word.replacement)) names |= 1 << (index + RESERVED_WORDS.length);
+            else if (containsWholeWord(source, word.name)) names |= 1 << index;
+        }
+        return names;
+    }
+
+    static int uniformAliases(int names) {
+        int explicit = names >>> RESERVED_WORDS.length;
+        return names & ~explicit & ((1 << RESERVED_WORDS.length) - 1);
+    }
+
+    static String renamedUniform(String name, int aliases) {
+        for (int index = 0; index < RESERVED_WORDS.length; index++) {
+            if ((aliases & (1 << index)) == 0) continue;
+            Identifier word = RESERVED_WORDS[index];
+            if (containsWholeWord(name, word.name)) name = word.pattern.matcher(name).replaceAll(word.replacement);
+        }
+        return name;
     }
 
     public static String renameReservedWords(String source, int targetVersion) {
-        if (!containsWholeWord(source, "sample") && !containsWholeWord(source, "new")
-            && (targetVersion < 400 || !containsWholeWord(source, "sampler"))) {
-            return source;
-        }
-        for (var iterator = FastutilIterators.fastIterator(VERSIONED_RESERVED_WORDS); iterator.hasNext(); ) {
-            var entry = iterator.next();
-            if (targetVersion >= entry.getIntKey()) {
-                for (var rename : entry.getValue()) {
-                    source = rename.pattern().matcher(source).replaceAll(rename.replacement());
-                }
+        for (Identifier word : RESERVED_WORDS) {
+            if (targetVersion >= word.version && containsWholeWord(source, word.name)) {
+                source = word.pattern.matcher(source).replaceAll(word.replacement);
             }
         }
         return source;
