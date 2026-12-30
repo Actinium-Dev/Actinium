@@ -865,9 +865,10 @@ class NativeBufferOrderTest {
         assertTrue(backend.unmapBuffer(target));
     }
 
-    @Test
-    void gpuWrittenIndirectCommandsReadTheComputeResult() {
-        final int commands = store(SSBO, words(3, 1, 0, 0, 0));
+    @ParameterizedTest
+    @ValueSource(ints = {SSBO, GL40.GL_DRAW_INDIRECT_BUFFER})
+    void gpuWrittenIndirectCommandsReadTheComputeResult(int allocationTarget) {
+        final int commands = store(allocationTarget, words(3, 1, 0, 0, 0));
         backend.bindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, commands);
         assertIndirectWords(3, 1, 0, 0, 0);
         backend.bindBufferBase(SSBO, 2, commands);
@@ -876,6 +877,19 @@ class NativeBufferOrderTest {
         backend.dispatchCompute(1, 1, 1);
         backend.memoryBarrier(GL43.GL_COMMAND_BARRIER_BIT);
         assertIndirectWords(9, 1, 0, 0, 0);
+    }
+
+    @Test
+    void dispatchUsesGroupCountsWrittenAfterIndirectAllocation() {
+        int commands = store(GL43.GL_DISPATCH_INDIRECT_BUFFER, words(1, 1, 1));
+        backend.bindBufferBase(SSBO, 2, commands);
+        ssbo(3, 2);
+        backend.useProgram(compute);
+        backend.dispatchCompute(1, 1, 1);
+        backend.memoryBarrier(GL43.GL_COMMAND_BARRIER_BIT);
+        int sum = ssbo(2, 0);
+        backend.dispatchComputeIndirect(0);
+        assertEquals(6, readWord(sum));
     }
 
     private void assertIndirectWords(int... expected) {

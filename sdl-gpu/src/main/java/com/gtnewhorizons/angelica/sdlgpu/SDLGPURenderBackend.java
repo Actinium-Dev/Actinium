@@ -1785,8 +1785,9 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (offset < 0 || offset > resourceManager.getBufferSize(buffer) - size)
             throw new IllegalArgumentException("Draw reads outside buffer " + buffer);
         drainMappedWrites(st, buffer);
-        // A shader may have overwritten the indices or indirect commands since their upload.
-        if ((resourceManager.getBufferUsage(buffer) & SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE) != 0) {
+        // Indirect shadows are invalidated on SSBO binding and writes, independent of allocation flags.
+        if (target != GL40.GL_DRAW_INDIRECT_BUFFER
+            && (resourceManager.getBufferUsage(buffer) & SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE) != 0) {
             downloadBufferBlocking(resourceManager.getBufferHandle(buffer), Math.toIntExact(offset), size, data);
         } else {
             getBufferSubData(target, offset, data);

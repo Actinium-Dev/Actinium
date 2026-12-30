@@ -80,7 +80,6 @@ import static org.lwjgl.sdl.SDLGPU.SDL_EndGPUCopyPass;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPUTextureSupportsFormat;
 import static org.lwjgl.sdl.SDLGPU.SDL_GenerateMipmapsForGPUTexture;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
-import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_VERTEX;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FILTER_LINEAR;
@@ -1769,8 +1768,7 @@ public final class ResourceManager {
     public boolean readIndirectShadow(int glId, long offset, ByteBuffer destination) {
         rLock.lock();
         try {
-            if ((bufferUsages.get(glId) & SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE) != 0
-                || persistentMappings.containsKey(glId)) return false;
+            if (persistentMappings.containsKey(glId)) return false;
             final ByteBuffer shadow = indirectShadows.get(glId);
             final int length = destination.remaining();
             if (shadow == null || offset < 0 || offset > shadow.limit() - length) return false;
