@@ -234,7 +234,12 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
         final int topCenter = this.width / 2 - 76;
         final boolean inWorld = this.mc.world != null;
 
-        this.shaderPackList = new ShaderPackSelectionList(this, this.mc, this.width, this.height, 32, this.height - 58, 0, this.width);
+        if (shaderPackList == null) {
+            shaderPackList = new ShaderPackSelectionList(this, mc, width, height, 32, height - 58, 0, width);
+        } else {
+            shaderPackList.setDimensions(width, height, 32, height - 58);
+            shaderPackList.refresh();
+        }
         this.buttonList.clear();
         this.screenshotSettingsButton = null;
         String previousQuery = searchBox == null ? null : searchBox.getText();
@@ -262,11 +267,9 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
             this.shaderOptionList = null;
         }
 
-        if (inWorld) {
-            this.shaderPackList.setRenderBackground(false);
-            if (shaderOptionList != null) {
-                this.shaderOptionList.setRenderBackground(false);
-            }
+        shaderPackList.setRenderBackground(!inWorld);
+        if (inWorld && shaderOptionList != null) {
+            shaderOptionList.setRenderBackground(false);
         }
 
         if (!this.guiHidden) {
@@ -486,7 +489,9 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
             }
         }
 
-        refreshScreenSwitchButton();
+        if (shaderPackList != null) {
+            shaderPackList.getTopButtonRow().setShadersEnabled(Iris.getIrisConfig().areShadersEnabled());
+        }
     }
 
     public void refreshScreenSwitchButton() {
@@ -698,6 +703,8 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
         } catch (IOException e) {
             Iris.logger.error("Failed to apply shader pack selection", e);
             refreshForChangedPack();
+            // Returning from the error screen must use the restored or retried selection.
+            shaderPackList.setSelected(null);
             this.mc.displayGuiScreen(ShaderLoadFailure.screenOver(this));
             return false;
         }

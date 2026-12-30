@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.spirv.reflect;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import com.gtnewhorizons.angelica.spirv.transform.PerFrameBlockInjector;
 import com.gtnewhorizons.angelica.spirv.transform.SamplerOverflow;
 import it.unimi.dsi.fastutil.ints.AbstractIntComparator;
@@ -144,17 +145,26 @@ public final class SpirvReflector {
     }
 
     public static StageReflection reflect(ByteBuffer spirv, boolean isVertex, int defaultUboBinding) {
-        return reflect(spirv, isVertex, defaultUboBinding, Set.of());
+        return reflectStage(spirv, isVertex ? ShaderType.VERTEX : ShaderType.FRAGMENT, defaultUboBinding);
     }
 
     public static StageReflection reflect(ByteBuffer spirv, boolean isVertex, int defaultUboBinding, Set<String> explicitInputs) {
-        if (spirv == null) return StageReflection.EMPTY;
-        return withSpvc(spirv, StageReflection.EMPTY,
-            (compiler, resources, stack) -> reflectStageImpl(compiler, resources, stack, isVertex, defaultUboBinding, explicitInputs));
+        return reflectStage(spirv, isVertex ? ShaderType.VERTEX : ShaderType.FRAGMENT, defaultUboBinding, explicitInputs);
     }
 
-    private static StageReflection reflectStageImpl(long compiler, long resources, MemoryStack stack, boolean isVertex,
-                                                     int defaultUboBinding, Set<String> explicitInputs) {
+    public static StageReflection reflectStage(ByteBuffer spirv, ShaderType stage, int defaultUboBinding) {
+        return reflectStage(spirv, stage, defaultUboBinding, Set.of());
+    }
+
+    public static StageReflection reflectStage(ByteBuffer spirv, ShaderType stage, int defaultUboBinding, Set<String> explicitInputs) {
+        if (spirv == null) return StageReflection.EMPTY;
+        final InterfaceLocations locations = InterfaceLocations.scan(spirv, stage);
+        return withSpvc(spirv, StageReflection.EMPTY,
+            (compiler, resources, stack) -> reflectStageImpl(compiler, resources, stack, stage, defaultUboBinding, explicitInputs, locations));
+    }
+
+    private static StageReflection reflectStageImpl(long compiler, long resources, MemoryStack stack, ShaderType stage,
+                                                     int defaultUboBinding, Set<String> explicitInputs, InterfaceLocations locations) {
         final int numUBOs = countResources(resources, Spvc.SPVC_RESOURCE_TYPE_UNIFORM_BUFFER, stack);
         final int[] roRwBuf = countStorageBuffersSplit(resources, compiler, stack);
         final int[] roRwImg = countStorageImagesSplit(resources, compiler, stack);
@@ -214,76 +224,25 @@ public final class SpirvReflector {
             }
         }
 
-        final List<VsInput> vsInputs = new ObjectArrayList<>();
-        final List<VsOutput> vsOutputs = new ObjectArrayList<>();
-        final List<FsInput> fsInputs = new ObjectArrayList<>();
-        int maxOutputLocation = -1;
-        final IntBuffer pBinaryOffset = stack.ints(0);
-
-        final PointerBuffer pInList = stack.pointers(0);
-        if (isVertex) {
-            final int inputCount = resourceList(resources, Spvc.SPVC_RESOURCE_TYPE_STAGE_INPUT, pInList, stack);
-            if (inputCount > 0) {
-                final IntOpenHashSet activeIds = activeStageInputs(compiler, stack);
-                final SpvcReflectedResource.Buffer items = SpvcReflectedResource.create(pInList.get(0), inputCount);
-                for (int i = 0; i < inputCount; i++) {
-                    final SpvcReflectedResource it = items.get(i);
-                    final String name = it.nameString();
-                    if (name == null || name.isEmpty()) continue;
-                    final int loc = Spvc.spvc_compiler_get_decoration(compiler, it.id(), Spv.SpvDecorationLocation);
-                    final long typeHandle = Spvc.spvc_compiler_get_type_handle(compiler, it.type_id());
-                    final int vecSize = Spvc.spvc_type_get_vector_size(typeHandle);
-                    final int baseType = Spvc.spvc_type_get_basetype(typeHandle);
-                    if (!Spvc.spvc_compiler_get_binary_offset_for_decoration(compiler, it.id(), Spv.SpvDecorationLocation, pBinaryOffset))
-                        continue;
-                    int slots = 0;
-                    if (activeIds.contains(it.id())) {
-                        slots = Spvc.spvc_type_get_columns(typeHandle) * ((vecSize * Spvc.spvc_type_get_bit_width(typeHandle) + 127) / 128);
-                        for (int dim = 0; dim < Spvc.spvc_type_get_num_array_dimensions(typeHandle); dim++) {
-                            final long elements = Integer.toUnsignedLong(Spvc.spvc_type_get_array_dimension(typeHandle, dim));
-                            slots = (int) Math.min(Integer.MAX_VALUE, slots * elements);
-                        }
-                    }
-                    vsInputs.add(new VsInput(name, pBinaryOffset.get(0), loc, vecSize, baseType, slots, explicitInputs.contains(name)));
+        final List<StageVariable> inputs = new ObjectArrayList<>();
+        final List<StageVariable> outputs = new ObjectArrayList<>();
+        final int[] maxOutputLocation = { -1 };
+        final IntBuffer binaryOffset = stack.ints(0);
+        if (stage != ShaderType.COMPUTE) {
+            final IntOpenHashSet activeInputs = activeStageInputs(compiler, stack);
+            forEachResource(resources, Spvc.SPVC_RESOURCE_TYPE_STAGE_INPUT, stack, (i, resource) -> {
+                final StageVariable input = stageVariable(compiler, resource, binaryOffset, locations, true,
+                    activeInputs.contains(resource.id()), explicitInputs);
+                if (input != null) inputs.add(input);
+            });
+            forEachResource(resources, Spvc.SPVC_RESOURCE_TYPE_STAGE_OUTPUT, stack, (i, resource) -> {
+                final StageVariable output = stageVariable(compiler, resource, binaryOffset, locations, false, true, Set.of());
+                if (output == null) return;
+                outputs.add(output);
+                if (stage == ShaderType.FRAGMENT) {
+                    maxOutputLocation[0] = Math.max(maxOutputLocation[0], output.location() + output.locationCount() - 1);
                 }
-            }
-            final PointerBuffer pOutList = stack.pointers(0);
-            final int outputCount = resourceList(resources, Spvc.SPVC_RESOURCE_TYPE_STAGE_OUTPUT, pOutList, stack);
-            if (outputCount > 0) {
-                final SpvcReflectedResource.Buffer items = SpvcReflectedResource.create(pOutList.get(0), outputCount);
-                for (int i = 0; i < outputCount; i++) {
-                    final SpvcReflectedResource it = items.get(i);
-                    final String name = it.nameString();
-                    if (name == null || name.isEmpty()) continue;
-                    final int loc = Spvc.spvc_compiler_get_decoration(compiler, it.id(), Spv.SpvDecorationLocation);
-                    vsOutputs.add(new VsOutput(name, loc));
-                }
-            }
-        } else {
-            final int inputCount = resourceList(resources, Spvc.SPVC_RESOURCE_TYPE_STAGE_INPUT, pInList, stack);
-            if (inputCount > 0) {
-                final IntOpenHashSet activeIds = activeStageInputs(compiler, stack);
-                final SpvcReflectedResource.Buffer items = SpvcReflectedResource.create(pInList.get(0), inputCount);
-                for (int i = 0; i < inputCount; i++) {
-                    final SpvcReflectedResource it = items.get(i);
-                    if (!activeIds.contains(it.id())) continue;
-                    final String name = it.nameString();
-                    if (name == null || name.isEmpty()) continue;
-                    final int loc = Spvc.spvc_compiler_get_decoration(compiler, it.id(), Spv.SpvDecorationLocation);
-                    if (!Spvc.spvc_compiler_get_binary_offset_for_decoration(compiler, it.id(), Spv.SpvDecorationLocation, pBinaryOffset))
-                        continue;
-                    fsInputs.add(new FsInput(name, pBinaryOffset.get(0), loc));
-                }
-            }
-            final PointerBuffer pFsOutList = stack.pointers(0);
-            final int outputCount = resourceList(resources, Spvc.SPVC_RESOURCE_TYPE_STAGE_OUTPUT, pFsOutList, stack);
-            if (outputCount > 0) {
-                final SpvcReflectedResource.Buffer items = SpvcReflectedResource.create(pFsOutList.get(0), outputCount);
-                for (int i = 0; i < outputCount; i++) {
-                    maxOutputLocation = Math.max(maxOutputLocation,
-                        Spvc.spvc_compiler_get_decoration(compiler, items.get(i).id(), Spv.SpvDecorationLocation));
-                }
-            }
+            });
         }
 
         return new StageReflection(
@@ -294,13 +253,27 @@ public final class SpirvReflector {
             storageImageNames,
             uboSize,
             uboMembers,
-            vsInputs,
-            vsOutputs,
-            fsInputs,
-            maxOutputLocation,
+            inputs,
+            outputs,
+            maxOutputLocation[0],
             roRwBuf[0], roRwBuf[1],
             roRwImg[0], roRwImg[1],
-            blocks);
+            blocks,
+            locations.hasFlatInputs());
+    }
+
+    private static StageVariable stageVariable(long compiler, SpvcReflectedResource resource, IntBuffer binaryOffset,
+                                               InterfaceLocations locations, boolean input, boolean active, Set<String> explicitInputs) {
+        final String name = resource.nameString();
+        final int id = resource.id();
+        if (name == null || name.isEmpty() || !Spvc.spvc_compiler_has_decoration(compiler, id, Spv.SpvDecorationLocation)) return null;
+        final boolean hasOffset = Spvc.spvc_compiler_get_binary_offset_for_decoration(compiler, id, Spv.SpvDecorationLocation, binaryOffset);
+        if (input && !hasOffset) return null;
+        final int location = Spvc.spvc_compiler_get_decoration(compiler, id, Spv.SpvDecorationLocation);
+        final long type = Spvc.spvc_compiler_get_type_handle(compiler, resource.type_id());
+        return new StageVariable(name, location, locations.count(id), hasOffset ? binaryOffset.get(0) : StageVariable.NO_BINARY_OFFSET,
+            Spvc.spvc_compiler_has_decoration(compiler, id, Spv.SpvDecorationPatch), Spvc.spvc_type_get_vector_size(type),
+            Spvc.spvc_type_get_basetype(type), explicitInputs.contains(name), active);
     }
 
     public static IntOpenHashSet activeStageInputs(long compiler, MemoryStack stack) {

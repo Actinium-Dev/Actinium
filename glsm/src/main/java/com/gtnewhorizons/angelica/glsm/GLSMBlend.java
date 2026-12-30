@@ -29,6 +29,7 @@ import static com.gtnewhorizons.angelica.glsm.GLStateManager.ctx;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.isCachingEnabled;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.issueBlendFunc;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.mod;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.recordError;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.postBlendFuncChange;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.postVanillaBlendChange;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.postVanillaBlendChangeIfMoved;
@@ -126,10 +127,11 @@ public final class GLSMBlend {
         }
         final boolean caching = isCachingEnabled();
         final boolean bypass = BYPASS_CACHE || !caching;
-        if (bypass || ctx().blendState.getEquationRgb() != modeRGB || ctx().blendState.getEquationAlpha() != modeAlpha) {
+        if (bypass || ctx().bufferBlendEquations.hasOverrides() || ctx().blendState.getEquationRgb() != modeRGB || ctx().blendState.getEquationAlpha() != modeAlpha) {
             int[] previous = captureEquation();
             beforeUncapturedStateChange();
             if (caching) {
+                ctx().bufferBlendEquations.resetOverrides();
                 mod(ctx().blendState);
                 ctx().blendState.setEquationRgb(modeRGB);
                 ctx().blendState.setEquationAlpha(modeAlpha);
@@ -160,12 +162,16 @@ public final class GLSMBlend {
         }
         final boolean caching = isCachingEnabled();
         final boolean bypass = BYPASS_CACHE || !caching;
-        if (bypass || red != ctx().colorMask.red || green != ctx().colorMask.green || blue != ctx().colorMask.blue || alpha != ctx().colorMask.alpha) {
+        if (bypass || ctx().bufferColorMasks.hasOverrides() || red != ctx().colorMask.red || green != ctx().colorMask.green || blue != ctx().colorMask.blue || alpha != ctx().colorMask.alpha) {
             var mask = ctx().colorMask;
             List<Boolean> previous = RenderCaptures.wants(CaptureEvidence.STATE_CHANGES)
                 ? List.of(mask.red, mask.green, mask.blue, mask.alpha) : null;
             if (red != ctx().colorMask.red || green != ctx().colorMask.green || blue != ctx().colorMask.blue || alpha != ctx().colorMask.alpha) ctx().invalidateModelDrawInputs();
-            if (caching) mod(ctx().colorMask).setAll(red, green, blue, alpha);
+            if (caching) {
+                if (ctx().bufferColorMasks.hasOverrides()) beforeUncapturedStateChange();
+                ctx().bufferColorMasks.resetOverrides();
+                mod(ctx().colorMask).setAll(red, green, blue, alpha);
+            }
             issueColorMask(red, green, blue, alpha);
             if (previous != null) CaptureChanges.values("color_mask", previous, List.of(red, green, blue, alpha));
         }
@@ -280,7 +286,11 @@ public final class GLSMBlend {
 
     record BlendFactors(int srcRgb, int dstRgb, int srcAlpha, int dstAlpha) {
         void apply(int buffer) {
-            RENDER_BACKEND.blendFuncSeparatei(buffer, srcRgb, dstRgb, srcAlpha, dstAlpha);
+            final boolean coverage = accumulatingCoverage();
+            final boolean preserve = coverage && preservesCoverage(srcRgb, dstRgb);
+            RENDER_BACKEND.blendFuncSeparatei(buffer, srcRgb, dstRgb,
+                GLStateManager.emittedBlendSrcAlpha(coverage, preserve, srcAlpha),
+                GLStateManager.emittedBlendDstAlpha(coverage, preserve, dstAlpha));
         }
     }
 
@@ -319,18 +329,135 @@ public final class GLSMBlend {
         };
     }
 
+    public static void glBlendFunci(int buf, int src, int dst) {
+        glBlendFuncSeparatei(buf, src, dst, src, dst);
+    }
+
     public static void glBlendFuncSeparatei(int buf, int srcRGB, int dstRGB, int srcAlpha, int dstAlpha) {
         rejectExitCapture();
-        final GLContextState glCtx = ctx();
-        final BlendFactors factors = new BlendFactors(srcRGB, dstRGB, srcAlpha, dstAlpha);
-        if (isCachingEnabled() && validDrawBufferIndex(glCtx, buf)
-            && isBlendFactor(srcRGB) && isBlendFactor(dstRGB) && isBlendFactor(srcAlpha) && isBlendFactor(dstAlpha)) {
-            if (!factors.equals(glCtx.bufferBlendFuncs.get(buf))) {
-                beforeUncapturedStateChange();
-                glCtx.bufferBlendFuncs.set(buf, factors);
-            }
+        final RecordMode mode = DisplayListManager.getRecordMode();
+        if (mode != RecordMode.NONE) {
+            DisplayListManager.recordStateCommand(() -> glBlendFuncSeparatei(buf, srcRGB, dstRGB, srcAlpha, dstAlpha));
+            if (mode == RecordMode.COMPILE) return;
         }
+        final GLContextState glCtx = ctx();
+        if (!validateDrawBufferIndex(glCtx, buf)) return;
+        if (!isBlendFactor(srcRGB) || !isBlendFactor(dstRGB) || !isBlendFactor(srcAlpha) || !isBlendFactor(dstAlpha)) {
+            recordError(GL11.GL_INVALID_ENUM);
+            return;
+        }
+        final boolean caching = isCachingEnabled();
+        if (!BYPASS_CACHE && caching && !glCtx.blendState.isFuncUnknown()
+            && getBufferBlendFactor(glCtx, buf, GL14.GL_BLEND_SRC_RGB) == srcRGB
+            && getBufferBlendFactor(glCtx, buf, GL14.GL_BLEND_DST_RGB) == dstRGB
+            && getBufferBlendFactor(glCtx, buf, GL14.GL_BLEND_SRC_ALPHA) == srcAlpha
+            && getBufferBlendFactor(glCtx, buf, GL14.GL_BLEND_DST_ALPHA) == dstAlpha) return;
+        beforeUncapturedStateChange();
+        final BlendFactors factors = new BlendFactors(srcRGB, dstRGB, srcAlpha, dstAlpha);
+        if (caching) glCtx.bufferBlendFuncs.set(buf, factors);
         factors.apply(buf);
+    }
+
+    static boolean validateDrawBufferIndex(GLContextState glCtx, int buf) {
+        if (validDrawBufferIndex(glCtx, buf)) return true;
+        recordError(GL11.GL_INVALID_VALUE);
+        return false;
+    }
+
+    record BlendEquation(int rgb, int alpha) {
+        void apply(int buffer) {
+            RENDER_BACKEND.blendEquationSeparatei(buffer, rgb, alpha);
+        }
+    }
+
+    static int bufferBlendEquation(GLContextState glCtx, int buf, boolean alpha) {
+        final BlendEquation equation = glCtx.bufferBlendEquations.get(buf);
+        if (equation != null) return alpha ? equation.alpha() : equation.rgb();
+        return alpha ? glCtx.blendState.getEquationAlpha() : glCtx.blendState.getEquationRgb();
+    }
+
+    public static void glBlendEquationi(int buf, int mode) {
+        glBlendEquationSeparatei(buf, mode, mode);
+    }
+
+    public static void glBlendEquationSeparatei(int buf, int rgb, int alpha) {
+        rejectExitCapture();
+        final RecordMode mode = DisplayListManager.getRecordMode();
+        if (mode != RecordMode.NONE) {
+            DisplayListManager.recordStateCommand(() -> glBlendEquationSeparatei(buf, rgb, alpha));
+            if (mode == RecordMode.COMPILE) return;
+        }
+        final GLContextState glCtx = ctx();
+        if (!validateDrawBufferIndex(glCtx, buf)) return;
+        if (!isBlendEquation(rgb) || !isBlendEquation(alpha)) {
+            recordError(GL11.GL_INVALID_ENUM);
+            return;
+        }
+        final boolean caching = isCachingEnabled();
+        if (!BYPASS_CACHE && caching && bufferBlendEquation(glCtx, buf, false) == rgb && bufferBlendEquation(glCtx, buf, true) == alpha) return;
+        beforeUncapturedStateChange();
+        final BlendEquation equation = new BlendEquation(rgb, alpha);
+        if (caching) glCtx.bufferBlendEquations.set(buf, equation);
+        equation.apply(buf);
+    }
+
+    private static boolean isBlendEquation(int mode) {
+        return switch (mode) {
+            case GL14.GL_FUNC_ADD, GL14.GL_FUNC_SUBTRACT, GL14.GL_FUNC_REVERSE_SUBTRACT, GL14.GL_MIN, GL14.GL_MAX -> true;
+            default -> false;
+        };
+    }
+
+    static void replayBufferBlendEquations(GLContextState glCtx) {
+        for (var iterator = glCtx.bufferBlendEquations.entries().fastIterator(); iterator.hasNext(); ) {
+            final var entry = iterator.next();
+            entry.getValue().apply(entry.getIntKey());
+        }
+    }
+
+    static final int MASK_RED = 1;
+    static final int MASK_GREEN = 2;
+    static final int MASK_BLUE = 4;
+    static final int MASK_ALPHA = 8;
+
+    private static int maskBits(boolean red, boolean green, boolean blue, boolean alpha) {
+        return (red ? MASK_RED : 0) | (green ? MASK_GREEN : 0) | (blue ? MASK_BLUE : 0) | (alpha ? MASK_ALPHA : 0);
+    }
+
+    static int bufferColorMask(GLContextState glCtx, int buf) {
+        final Integer bits = glCtx.bufferColorMasks.get(buf);
+        final ColorMask mask = glCtx.colorMask;
+        return bits != null ? bits : maskBits(mask.red, mask.green, mask.blue, mask.alpha);
+    }
+
+    public static void glColorMaski(int buf, boolean red, boolean green, boolean blue, boolean alpha) {
+        rejectExitCapture();
+        final RecordMode mode = DisplayListManager.getRecordMode();
+        if (mode != RecordMode.NONE) {
+            DisplayListManager.recordStateCommand(() -> glColorMaski(buf, red, green, blue, alpha));
+            if (mode == RecordMode.COMPILE) return;
+        }
+        final GLContextState glCtx = ctx();
+        if (!validateDrawBufferIndex(glCtx, buf)) return;
+        final boolean caching = isCachingEnabled();
+        final int bits = maskBits(red, green, blue, alpha);
+        if (!BYPASS_CACHE && caching && bufferColorMask(glCtx, buf) == bits) return;
+        beforeUncapturedStateChange();
+        if (caching) glCtx.bufferColorMasks.set(buf, bits);
+        issueBufferColorMask(glCtx, buf, bits);
+    }
+
+    private static void issueBufferColorMask(GLContextState glCtx, int buf, int bits) {
+        final boolean alpha = capturingUi(glCtx) ? (bits & (MASK_RED | MASK_GREEN | MASK_BLUE)) != 0 : (bits & MASK_ALPHA) != 0;
+        RENDER_BACKEND.colorMaski(buf, (bits & MASK_RED) != 0, (bits & MASK_GREEN) != 0, (bits & MASK_BLUE) != 0, alpha);
+    }
+
+    static void restoreColorMasks(GLContextState glCtx) {
+        issueColorMask(glCtx.colorMask);
+        for (var iterator = glCtx.bufferColorMasks.entries().fastIterator(); iterator.hasNext(); ) {
+            final var entry = iterator.next();
+            issueBufferColorMask(glCtx, entry.getIntKey(), entry.getValue());
+        }
     }
 
     static void replayBufferBlendFuncs(GLContextState glCtx) {
@@ -420,7 +547,7 @@ public final class GLSMBlend {
     static void reissueCoverageState() {
         reissueBlendFunc();
         ColorMask mask = ctx().colorMask;
-        if (mask.alpha != (mask.red || mask.green || mask.blue)) issueColorMask(mask);
+        if (ctx().bufferColorMasks.hasOverrides() || mask.alpha != (mask.red || mask.green || mask.blue)) restoreColorMasks(ctx());
     }
 
     static void issueColorMask(ColorMask mask) {
@@ -451,12 +578,13 @@ public final class GLSMBlend {
             }
             final boolean caching = isCachingEnabled();
             final boolean bypass = BYPASS_CACHE || !caching;
-            if (bypass || ctx().blendState.getEquationRgb() != mode || ctx().blendState.getEquationAlpha() != mode) {
+            if (bypass || ctx().bufferBlendEquations.hasOverrides() || ctx().blendState.getEquationRgb() != mode || ctx().blendState.getEquationAlpha() != mode) {
                 int[] previous = captureEquation();
                 // The batch records the blend factors per draw but not the equation, so changing it
                 // has to drain what is already queued.
                 beforeUncapturedStateChange();
                 if (caching) {
+                    ctx().bufferBlendEquations.resetOverrides();
                     mod(ctx().blendState);
                     ctx().blendState.setEquationRgb(mode);
                     ctx().blendState.setEquationAlpha(mode);

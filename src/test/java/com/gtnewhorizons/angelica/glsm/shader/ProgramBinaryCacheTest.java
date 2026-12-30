@@ -1,5 +1,7 @@
 package com.gtnewhorizons.angelica.glsm.shader;
 
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -13,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
 /**
  * Covers the whole-pack compile session: which entries survive a finished run, when the marker that lets a
@@ -70,6 +73,57 @@ class ProgramBinaryCacheTest {
             assertNotNull(ShaderDiskCache.getBlob(key("pulled").diskKey()));
         } finally {
             GLSMConfig.useVertexPulling = original;
+        }
+    }
+
+    @Test
+    void aLaterFolderCanRetryAfterBinaryExtractionFailed() {
+        var shared = key("retry");
+        try (var capabilities = mockStatic(RenderSystem.class);
+             var programs = mockStatic(GLSMPrograms.class)) {
+            capabilities.when(RenderSystem::supportsProgramBinary).thenReturn(true);
+            ProgramBinaryCache.beginFullCompile();
+            ProgramBinaryCache.beginFolderCompile("settings", "first");
+            ProgramBinaryCache.save(shared, 0);
+            ProgramBinaryCache.endFolderCompile();
+            assertFalse(ProgramBinaryCache.isFolderCompiled("settings", "first"));
+
+            seed(shared, (byte) 1);
+            ProgramBinaryCache.beginFolderCompile("settings", "second");
+            assertTrue(ProgramBinaryCache.saveRetained(shared, 0));
+            ProgramBinaryCache.endFolderCompile();
+            assertTrue(ProgramBinaryCache.isFolderCompiled("settings", "second"));
+            ProgramBinaryCache.finishFullCompile("settings");
+            assertFalse(ProgramBinaryCache.wasCompiledFor("settings"));
+        }
+    }
+
+    @Test
+    void rebuildingTwoFoldersSharesTheProgramAndCreditsBothMarkers() {
+        var shared = key("shared");
+        seed(shared, (byte) 1);
+        try (var capabilities = mockStatic(RenderSystem.class)) {
+            capabilities.when(RenderSystem::supportsProgramBinary).thenReturn(true);
+            ProgramBinaryCache.beginFolderCompile("settings", "second");
+            assertTrue(ProgramBinaryCache.saveRetained(shared, 0));
+            ProgramBinaryCache.endFolderCompile();
+
+            ProgramBinaryCache.beginFullCompile();
+            ProgramBinaryCache.beginFolderCompile("settings", "first");
+            assertTrue(ProgramBinaryCache.saveRetained(shared, 0));
+            ProgramBinaryCache.endFolderCompile();
+            ProgramBinaryCache.forgetFolder("settings", "second");
+            assertNotNull(ShaderDiskCache.getBlob(shared.diskKey()));
+
+            ProgramBinaryCache.beginFolderCompile("settings", "second");
+            ProgramBinaryCache.save(key("shared"), 0);
+            ProgramBinaryCache.endFolderCompile();
+            ProgramBinaryCache.finishFullCompile("settings");
+            assertTrue(ProgramBinaryCache.wasCompiledFor("settings"));
+            assertTrue(ProgramBinaryCache.isFolderCompiled("settings", "first"));
+            assertTrue(ProgramBinaryCache.isFolderCompiled("settings", "second"));
+            ProgramBinaryCache.forgetFolder("settings", "second");
+            assertNull(ShaderDiskCache.getBlob(shared.diskKey()));
         }
     }
 

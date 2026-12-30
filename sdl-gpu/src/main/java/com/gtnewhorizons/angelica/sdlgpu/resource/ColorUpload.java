@@ -14,7 +14,9 @@ import java.util.function.IntFunction;
 
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16_UNORM;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16_UNORM;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
 
 /** Encodes client color components into the SDL texture layout. */
@@ -25,6 +27,7 @@ final class ColorUpload {
     private ColorUpload() {}
 
     static boolean supports(int storage, int format, int type, ContextState.PixelStoreState store) {
+        if (storage == SDL_GPU_TEXTUREFORMAT_R16_UNORM || storage == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM) return true;
         if (PixelPack.isUnorm8x4(storage)) {
             // Keep the byte copy, swizzle and legacy expansion kernels for byte-aligned components.
             if (type == GL11.GL_UNSIGNED_BYTE) {
@@ -61,7 +64,7 @@ final class ColorUpload {
         final boolean r11 = storage == SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT;
         final boolean float32 = storage == SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
         final boolean rgb9 = internalFormat == GL30.GL_RGB9_E5;
-        final boolean opaque = rgb9 || internalFormat == GL30.GL_RGB16F || internalFormat == GL30.GL_RGB32F;
+        final boolean opaque = rgb9 || internalFormat == GL11.GL_RGB16 || internalFormat == GL30.GL_RGB16F || internalFormat == GL30.GL_RGB32F;
         final int outputTexelBytes = PixelOps.sdlFormatTexelBytes(storage);
         final int pixelBytes = PixelOps.glPixelSize(format, type);
         final int alignment = store != null ? store.unpackAlignment : unorm8 ? 1 : 4;
@@ -77,15 +80,10 @@ final class ColorUpload {
             (height - 1L) * stride + (long) width * pixelBytes)) > source.limit())
             throw new IllegalArgumentException("Pixel unpack layout exceeds source buffer");
         final boolean swapped = store != null && store.unpackSwapBytes;
-        final boolean sameComponents = switch (storage) {
-            case SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT -> !opaque && format == GL11.GL_RGBA && type == GL30.GL_HALF_FLOAT;
-            case SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT -> format == GL11.GL_RGB && type == GL30.GL_UNSIGNED_INT_10F_11F_11F_REV;
-            case SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT -> !opaque && format == GL11.GL_RGBA && type == GL11.GL_FLOAT;
-            case SDL_GPU_TEXTUREFORMAT_R16G16_UNORM -> format == GL30.GL_RG && type == GL11.GL_UNSIGNED_SHORT;
-            default -> false;
-        };
-        if (sameComponents && !swapped && base == source.position() && bytes == source.remaining()
-            && stride == width * pixelBytes && (depth == 1 || imageHeight == height)) return source;
+        final boolean copy = !opaque && !swapped && PixelPack.layoutMatches(storage, format, type);
+        final int rowBytes = width * pixelBytes;
+        if (copy && base == source.position() && bytes == source.remaining()
+            && stride == rowBytes && (depth == 1 || imageHeight == height)) return source;
         final ByteBuffer input = source.duplicate().order(swapped ? SWAPPED : NATIVE);
         final ByteBuffer output = workspace == null ? MemoryUtilities.memAlloc(bytes) : workspace.apply(bytes).buffer();
         output.position(0).limit(bytes);

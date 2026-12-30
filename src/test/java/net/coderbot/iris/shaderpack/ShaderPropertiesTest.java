@@ -1,5 +1,6 @@
 package net.coderbot.iris.shaderpack;
 
+import com.google.common.collect.ImmutableList;
 import net.coderbot.iris.gl.texture.TextureDefinition;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.include.IncludeGraph;
@@ -14,6 +15,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.IOException;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -127,6 +129,50 @@ class ShaderPropertiesTest {
     }
 
     @Test
+    void preservesFeatureNamesThatMatchShaderOptions() throws IOException {
+        try (var zip = FileSystems.newFileSystem(tempDir.resolve("pack.zip"), Map.of("create", "true"))) {
+            Path shaders = Files.createDirectory(zip.getPath("/shaders"));
+            Files.writeString(shaders.resolve("final.fsh"), """
+                #version 430 core
+                #ifndef SSBO
+                #define SSBO
+                #endif
+                void main() {}
+                """);
+            Path propertiesFile = shaders.resolve("shaders.properties");
+            Files.writeString(propertiesFile, """
+                iris.features.required=UNUSED_FEATURE
+                #if SSBO
+                iris.features.required=CUSTOM_IMAGES \\
+                    SSBO COMPUTE_SHADERS
+                iris.features.optional: SSBO
+                flip.composite.colortex2=SSBO
+                #endif
+                """);
+            IncludeGraph graph = new IncludeGraph(shaders, ImmutableList.of(AbsolutePackPath.fromAbsolutePath("/final.fsh")));
+            ShaderPackOptions options = new ShaderPackOptions(graph, Map.of());
+            ShaderProperties properties = new ShaderProperties(Files.readString(propertiesFile), options, List.of(), () -> true);
+
+            assertEquals(List.of("CUSTOM_IMAGES", "SSBO", "COMPUTE_SHADERS"), properties.getRequiredFeatureFlags());
+            assertEquals(List.of("SSBO"), properties.getOptionalFeatureFlags());
+            assertTrue(properties.getExplicitFlips().get("composite").getBoolean("colortex2"));
+        }
+    }
+
+    @Test
+    void expandsFeatureAliases() throws IOException {
+        ShaderProperties properties = parse("""
+            #define PACK_STORAGE SSBO
+            #define PACK_TESSELLATION TESSELLATION_SHADERS
+            iris.features.required=PACK_STORAGE PACK_TESSELLATION
+            iris.features.optional=PACK_STORAGE
+            """);
+
+        assertEquals(List.of("SSBO", "TESSELLATION_SHADERS"), properties.getRequiredFeatureFlags());
+        assertEquals(List.of("SSBO"), properties.getOptionalFeatureFlags());
+    }
+
+    @Test
     void parsesNumericBooleans() throws IOException {
         ShaderProperties properties = parse("""
             oldLighting=1
@@ -189,7 +235,7 @@ class ShaderPropertiesTest {
         Files.writeString(entry, "void main() {}\n");
         IncludeGraph graph = new IncludeGraph(
             tempDir,
-            com.google.common.collect.ImmutableList.of(AbsolutePackPath.fromAbsolutePath("/entry.glsl"))
+            ImmutableList.of(AbsolutePackPath.fromAbsolutePath("/entry.glsl"))
         );
         ShaderPackOptions options = new ShaderPackOptions(graph, Map.of());
         return new ShaderProperties(source, options, environmentDefines, () -> true);

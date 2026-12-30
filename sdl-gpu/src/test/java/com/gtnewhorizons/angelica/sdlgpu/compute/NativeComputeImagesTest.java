@@ -145,7 +145,7 @@ class NativeComputeImagesTest {
             """);
         assertTrue(p.linked, p.infoLog);
         texture(31, 2f);
-        state.boundTextures[0] = 31;
+        state.bindTexture(0, GL11.GL_TEXTURE_2D, 31);
         bind(0, 31, 0);
         compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
         compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
@@ -205,7 +205,7 @@ class NativeComputeImagesTest {
         params.maxLevel = 0;
         sampledViews.parametersChanged(51);
         state.computeBatchRequested = true;
-        state.boundTextures[0] = 51;
+        state.bindTexture(0, GL11.GL_TEXTURE_2D, 51);
         bind(0, 51, 0);
         state.boundStorageTextureAccess[0] = GL15.GL_WRITE_ONLY;
         compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
@@ -240,12 +240,13 @@ class NativeComputeImagesTest {
         texture(72, 0f);
         texture(73, 2f);
         texture(74, 10f);
-        state.boundTextures[0] = 72;
-        state.boundTextures[19] = 71;
+        state.bindTexture(0, GL11.GL_TEXTURE_2D, 72);
+        state.bindTexture(19, GL11.GL_TEXTURE_2D, 71);
+        state.bindTexture(19, GL30.GL_TEXTURE_2D_ARRAY, resources.genTexture());
         bind(2, 73, 0);
         bind(3, 71, 0);
         p.samplerTextureUnits.put("history", 4);
-        state.boundTextures[4] = 74;
+        state.bindTexture(4, GL11.GL_TEXTURE_2D, 74);
         compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
         p.samplerTextureUnits.removeInt("history");
         compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
@@ -272,7 +273,7 @@ class NativeComputeImagesTest {
         params.minFilter = GL11.GL_LINEAR;
         params.magFilter = GL11.GL_LINEAR;
         sampledViews.parametersChanged(51);
-        state.boundTextures[0] = 51;
+        state.bindTexture(0, GL11.GL_TEXTURE_2D, 51);
         bind(0, 51, 0);
         compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
         expect(51, 0, 5f, 6f);
@@ -299,7 +300,7 @@ class NativeComputeImagesTest {
         params.minFilter = GL11.GL_LINEAR;
         params.magFilter = GL11.GL_LINEAR;
         sampledViews.parametersChanged(51);
-        state.boundTextures[0] = 51;
+        state.bindTexture(0, GL11.GL_TEXTURE_2D, 51);
         bind(0, 51, 0);
         compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
         expect(51, 0, 6f, 10f);
@@ -327,7 +328,7 @@ class NativeComputeImagesTest {
         params.minFilter = GL11.GL_LINEAR;
         params.magFilter = GL11.GL_LINEAR;
         sampledViews.parametersChanged(51);
-        state.boundTextures[0] = 51;
+        state.bindTexture(0, GL11.GL_TEXTURE_2D, 51);
         bind(0, 51, 0);
         compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
         expect(51, 0, 2f, 4f);
@@ -355,7 +356,7 @@ class NativeComputeImagesTest {
         assertTrue(p.linked, p.infoLog);
         texture(52, 3f);
         texture(58, 17f);
-        state.boundTextures[0] = 52;
+        state.bindTexture(0, GL11.GL_TEXTURE_2D, 52);
         bind(0, 52, 0);
         bind(1, 58, 0);
         compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
@@ -384,7 +385,7 @@ class NativeComputeImagesTest {
         }
         resources.getOrCreateTexSamplerState(53).baseLevel = 1;
         sampledViews.parametersChanged(53);
-        state.boundTextures[0] = 53;
+        state.bindTexture(0, GL11.GL_TEXTURE_2D, 53);
         bind(0, 53, 1);
         compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
         expect(53, 1, 13f);
@@ -409,7 +410,7 @@ class NativeComputeImagesTest {
         try (var stack = MemoryStack.stackPush()) {
             TextureTransfers.upload(device, frames, resources, 54, 1, 0, 0, 0, 1, 1, 1, stack.malloc(4).putFloat(7f).flip());
         }
-        state.boundTextures[0] = 54;
+        state.bindTexture(0, GL11.GL_TEXTURE_2D, 54);
         bind(0, 54, 0);
         compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
         expect(54, 0, 1f, 3f);
@@ -439,7 +440,7 @@ class NativeComputeImagesTest {
         var params = resources.getOrCreateTexSamplerState(56);
         params.minFilter = GL11.GL_LINEAR;
         params.magFilter = GL11.GL_LINEAR;
-        state.boundTextures[0] = 56;
+        state.bindTexture(0, GL11.GL_TEXTURE_2D, 56);
         bind(0, 56, 1);
         compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
         expect(56, 1, 5f);
@@ -467,7 +468,7 @@ class NativeComputeImagesTest {
                 stack.malloc(8).putFloat(6f).putFloat(6f).flip());
         }
         resources.getOrCreateTexSamplerState(57).minFilter = GL11.GL_LINEAR_MIPMAP_LINEAR;
-        state.boundTextures[0] = 57;
+        state.bindTexture(0, GL11.GL_TEXTURE_2D, 57);
         bind(0, 57, 2);
         compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
         expect(57, 2, 4f);
@@ -487,8 +488,9 @@ class NativeComputeImagesTest {
         texture(1, 1f);
         texture(2, 2f);
         assertNotEquals(0L, resources.createTexture(3, GL11.GL_TEXTURE_2D, GL30.GL_R32F, 1, 1, 1, 1));
-        state.boundTextures[0] = 1;
-        state.boundTextures[4] = 2;
+        state.bindTexture(0, GL11.GL_TEXTURE_2D, 1);
+        state.bindTexture(4, GL11.GL_TEXTURE_2D, 2);
+        state.bindTexture(4, GL30.GL_TEXTURE_2D_ARRAY, resources.genTexture());
         p.samplerTextureUnits.put("src", 4);
         bind(1, 3, 0);
         FBOClearTracker.recordPendingColorClear(state, resources.getTextureHandle(1), 5f, 0f, 0f, 0f);
@@ -513,12 +515,12 @@ class NativeComputeImagesTest {
         long handle = resources.createBuffer(result, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, Float.BYTES);
         state.boundSsboByIndex[0] = result;
         state.computeBatchRequested = true;
-        state.boundTextures[0] = 1;
+        state.bindTexture(0, GL11.GL_TEXTURE_2D, 1);
         FBOClearTracker.recordPendingColorClear(state, resources.getTextureHandle(2), 7f, 0f, 0f, 0f);
         try {
             compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
             assertTrue(state.pendingColorTextures.contains(resources.getTextureHandle(2)));
-            state.boundTextures[0] = 2;
+            state.bindTexture(0, GL11.GL_TEXTURE_2D, 2);
             compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
         } finally {
             compute.endBatchPassIfOpen(state);
@@ -541,7 +543,8 @@ class NativeComputeImagesTest {
         assertTrue(p.linked, p.infoLog);
         texture(55, 1f);
         FBOClearTracker.recordPendingColorClear(state, resources.getTextureHandle(55), 7f, 0f, 0f, 0f);
-        state.boundTextures[0] = 55;
+        state.bindTexture(0, GL11.GL_TEXTURE_2D, 55);
+        state.bindTexture(0, GL30.GL_TEXTURE_2D_ARRAY, resources.genTexture());
         bind(0, 55, 0);
         compute.executeComputeDispatch(state, 1, 1, 1, 0, false);
         expect(55, 0, 9f, 7f);
@@ -579,7 +582,7 @@ class NativeComputeImagesTest {
             """);
         assertTrue(p.linked, p.infoLog);
         texture(42, -3f);
-        state.boundTextures[0] = 42;
+        state.bindTexture(0, GL11.GL_TEXTURE_2D, 42);
         bind(0, 42, 0);
         compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
         expect(42, 0, 11f, 11f);
@@ -611,8 +614,8 @@ class NativeComputeImagesTest {
         texture(12, 4f);
         p.samplerTextureUnits.put("samplerA", 4);
         p.samplerTextureUnits.put("samplerB", 5);
-        state.boundTextures[4] = 11;
-        state.boundTextures[5] = 12;
+        state.bindTexture(4, GL11.GL_TEXTURE_2D, 11);
+        state.bindTexture(5, GL11.GL_TEXTURE_2D, 12);
         bind(2, 11, 0);
         bind(3, 12, 0);
         compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
@@ -645,8 +648,8 @@ class NativeComputeImagesTest {
         texture(13, 20f);
         p.samplerTextureUnits.put("history", 4);
         p.samplerTextureUnits.put("extra", 5);
-        state.boundTextures[4] = 11;
-        state.boundTextures[5] = 12;
+        state.bindTexture(4, GL11.GL_TEXTURE_2D, 11);
+        state.bindTexture(5, GL11.GL_TEXTURE_2D, 12);
         bind(2, 11, 0);
         compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
         expect(11, 0, 16f, 18f);
@@ -739,7 +742,7 @@ class NativeComputeImagesTest {
                 TextureTransfers.upload(device, frames, resources, input, 0, 0, 0, 0, 2, 1, 1, bytes.flip());
             }
             shaders.changeCurrentProgram(state, program);
-            state.boundTextures[0] = input;
+            state.bindTexture(0, GL11.GL_TEXTURE_2D, input);
             compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
             expect(84, 0, expected[iteration], expected[iteration]);
         }

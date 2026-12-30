@@ -1,8 +1,10 @@
 package com.gtnewhorizons.angelica.sdlgpu;
 
 import com.gtnewhorizons.angelica.glsm.CompatUniformManager;
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import org.junit.jupiter.api.Test;
@@ -24,6 +26,43 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NativeShaderLifecycleTest extends MipSamplingFixture {
+    @Test
+    void computeWorkGroupSizeReturnsAllDimensionsAtTheBufferPosition() {
+        int program = backend.createProgram();
+        attach(program, GL43.GL_COMPUTE_SHADER, """
+            #version 430 core
+            layout(local_size_x=8, local_size_y=4, local_size_z=2) in;
+            void main() {}
+            """);
+        use(program);
+        IntBuffer size = BufferUtils.createIntBuffer(4);
+        size.put(-1);
+        backend.getProgramiv(program, GL43.GL_COMPUTE_WORK_GROUP_SIZE, size);
+        assertEquals(1, size.position());
+        assertEquals(-1, size.get(0));
+        assertEquals(IntBuffer.wrap(new int[]{8, 4, 2}), size);
+    }
+
+    @Test
+    void rejectedGlsmProgramBindKeepsExecutableAndFirstError() {
+        GLStateManager.markSplashComplete("NativeShaderLifecycleTest");
+        colorTarget();
+        final int program = sampledProgram(Stage.FRAGMENT, "", "vec4(0,1,0,1)");
+        final int unlinked = GLSMPrograms.glCreateProgram();
+        try {
+            GLSMPrograms.glUseProgram(program);
+            GLSMPrograms.glUseProgram(unlinked);
+            GLSMAttribStack.glPopAttrib();
+            assertEquals(GL11.GL_INVALID_OPERATION, GLSMQueries.glGetError());
+            assertEquals(GL11.GL_NO_ERROR, GLSMQueries.glGetError());
+            assertEquals(program, GLSMPrograms.getActiveProgram());
+            assertSample(Stage.FRAGMENT, 0, 1, 0, 1);
+        } finally {
+            GLSMPrograms.glUseProgram(0);
+            GLSMPrograms.glDeleteProgram(unlinked);
+        }
+    }
+
     @ParameterizedTest
     @EnumSource(Stage.class)
     void detachedAndDeletedShadersLeaveTheExecutableUsable(Stage stage) {

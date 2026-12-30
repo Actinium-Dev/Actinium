@@ -90,7 +90,6 @@ public final class GLSMMatrices {
         final RecordMode mode = DisplayListManager.getRecordMode();
         if (mode != RecordMode.NONE) {
             final Matrix4f matrix = new Matrix4f().set(m);
-            m.rewind();
             DisplayListManager.recordLoadMatrix(matrix);
             DisplayListManager.resetRelativeTransform();
             if (mode == RecordMode.COMPILE) {
@@ -111,7 +110,6 @@ public final class GLSMMatrices {
         final RecordMode mode = DisplayListManager.getRecordMode();
         if (mode != RecordMode.NONE) {
             conversionMatrix4d.set(m);
-            m.rewind();
             final Matrix4f floatMatrix = new Matrix4f();
             floatMatrix.set(conversionMatrix4d);
             DisplayListManager.recordLoadMatrix(floatMatrix);

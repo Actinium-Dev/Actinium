@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.PerFrameUniformBlock;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
 import com.gtnewhorizons.angelica.spirv.link.BindingPolicy;
 import com.gtnewhorizons.angelica.spirv.patch.SpirvPatcher;
@@ -15,8 +16,6 @@ import com.gtnewhorizons.angelica.spirv.transform.ShaderTransform;
 import com.gtnewhorizons.angelica.spirv.transform.TransformOptions;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import org.lwjgl.opengl.GL20;
-import org.lwjgl.opengl.GL32;
-import org.lwjgl.opengl.GL43;
 import org.taumc.glsl.grammar.GLSLParser;
 
 import java.nio.ByteBuffer;
@@ -79,12 +78,14 @@ public final class PrewarmCache<M> {
 
     public void prewarm(String source, GLSLParser.Translation_unitContext bodyTree, int headerLen, int glShaderType,
                         boolean positionChain) {
-        final boolean graphics = ShaderTransform.isGraphics(glShaderType);
-        if (!graphics && glShaderType != GL43.GL_COMPUTE_SHADER && glShaderType != GL32.GL_GEOMETRY_SHADER) return;
+        final ShaderType shaderType = ShaderTransform.shaderTypeFor(glShaderType);
+        if (!options.prewarmedStages().contains(shaderType)) return;
+        final boolean reflected = options.reflectedStages().contains(shaderType);
 
         final PerFrameUniformBlock perFrame = GLSMHooks.perFrameUniformBlock;
         final PerFrameUniformBlock perPass = GLSMHooks.perPassUniformBlock;
-        final SourceKey key = new SourceKey(source, glShaderType, perFrame, perPass, positionChain);
+        final SourceKey key = new SourceKey(source, glShaderType, perFrame, perPass,
+            shaderType == options.clipZStage() && options.clipZRemap() && BackendOptions.precisePosition(), positionChain);
         synchronized (cache) {
             if (cache.containsKey(key)) return;
         }
@@ -94,7 +95,7 @@ public final class PrewarmCache<M> {
         if (diskKey != null) {
             final Stage<M> cached = store.load(diskKey, glShaderType);
             if (cached != null) {
-                final Stage<M> stage = graphics ? cached : new Stage<>(cached.spirv(), StageReflection.EMPTY, policy.emptyMap(),
+                final Stage<M> stage = reflected ? cached : new Stage<>(cached.spirv(), StageReflection.EMPTY, policy.emptyMap(),
                     cached.boolUniforms(), cached.uniformDefaults(), cached.source());
                 ShaderCacheIO.lruPut(cache, key, stage, PREWARM_CACHE_MAX);
                 return;
@@ -110,14 +111,14 @@ public final class PrewarmCache<M> {
         if (spirv == null) return;
 
         try {
-            final M bindingMap = graphics ? SpirvPatcher.remap(spirv, policy, glShaderType) : policy.emptyMap();
-            final StageReflection reflection = graphics
-                ? SpirvReflector.reflect(spirv, glShaderType == GL20.GL_VERTEX_SHADER, defaultUboBinding, transformed.explicitVsInputs())
+            final M bindingMap = reflected ? SpirvPatcher.remap(spirv, policy, glShaderType) : policy.emptyMap();
+            final StageReflection reflection = reflected
+                ? SpirvReflector.reflectStage(spirv, shaderType, defaultUboBinding, transformed.explicitVsInputs())
                 : StageReflection.EMPTY;
             final Stage<M> stage = new Stage<>(ShaderCacheIO.toHeap(spirv), reflection, bindingMap,
                 transformed.boolUniforms(), transformed.uniformDefaults(), transformed.source());
             ShaderCacheIO.lruPut(cache, key, stage, PREWARM_CACHE_MAX);
-            if (diskKey != null && (!graphics || reflection != StageReflection.EMPTY)) store.save(diskKey, stage);
+            if (diskKey != null && (!reflected || reflection != StageReflection.EMPTY)) store.save(diskKey, stage);
         } finally {
             memFree(spirv);
         }

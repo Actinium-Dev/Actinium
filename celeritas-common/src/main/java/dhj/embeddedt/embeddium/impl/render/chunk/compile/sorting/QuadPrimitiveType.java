@@ -13,17 +13,24 @@ public final class QuadPrimitiveType implements ChunkPrimitiveType {
      * Generates index buffers that decompose quads into two triangles (suitable for core profile rendering).
      */
     public static final QuadPrimitiveType TRIANGULATED = new QuadPrimitiveType(true);
+    public static final QuadPrimitiveType TRIANGULATED_FIRST_VERTEX = new QuadPrimitiveType(true, true);
     /**
      * Generates index buffers suited for working with quad(-like) primitives directly.
      */
     public static final QuadPrimitiveType DIRECT = new QuadPrimitiveType(false);
 
     private final boolean triangulating;
+    private final boolean firstProvokingVertex;
 
     private static final int VERTICES_PER_PRIMITIVE = 4;
 
     public QuadPrimitiveType(boolean triangulating) {
+        this(triangulating, false);
+    }
+
+    private QuadPrimitiveType(boolean triangulating, boolean firstProvokingVertex) {
         this.triangulating = triangulating;
+        this.firstProvokingVertex = firstProvokingVertex;
     }
 
     @Override
@@ -54,14 +61,15 @@ public final class QuadPrimitiveType implements ChunkPrimitiveType {
         int indexOffset = primitiveIndex * this.getIndexBufferElementsPerPrimitive();
         int vertexOffset = quad * VERTICES_PER_PRIMITIVE;
 
-        LWJGL.memPutInt(ptr + (indexOffset + 0) * 4, vertexOffset + 0);
-        LWJGL.memPutInt(ptr + (indexOffset + 1) * 4, vertexOffset + 1);
-        LWJGL.memPutInt(ptr + (indexOffset + 2) * 4, vertexOffset + 2);
+        // A cyclic rotation preserves winding and moves each original last vertex to the front.
+        LWJGL.memPutInt(ptr + indexOffset * 4, vertexOffset + (firstProvokingVertex ? 2 : 0));
+        LWJGL.memPutInt(ptr + (indexOffset + 1) * 4, vertexOffset + (firstProvokingVertex ? 0 : 1));
+        LWJGL.memPutInt(ptr + (indexOffset + 2) * 4, vertexOffset + (firstProvokingVertex ? 1 : 2));
 
         if (this.triangulating) {
-            LWJGL.memPutInt(ptr + (indexOffset + 3) * 4, vertexOffset + 2);
-            LWJGL.memPutInt(ptr + (indexOffset + 4) * 4, vertexOffset + 3);
-            LWJGL.memPutInt(ptr + (indexOffset + 5) * 4, vertexOffset + 0);
+            LWJGL.memPutInt(ptr + (indexOffset + 3) * 4, vertexOffset + (firstProvokingVertex ? 0 : 2));
+            LWJGL.memPutInt(ptr + (indexOffset + 4) * 4, vertexOffset + (firstProvokingVertex ? 2 : 3));
+            LWJGL.memPutInt(ptr + (indexOffset + 5) * 4, vertexOffset + (firstProvokingVertex ? 3 : 0));
         } else {
             LWJGL.memPutInt(ptr + (indexOffset + 3) * 4, vertexOffset + 3);
         }

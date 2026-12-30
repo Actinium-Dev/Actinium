@@ -3,6 +3,7 @@ package com.gtnewhorizons.angelica.rendering.tesr;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizons.angelica.api.tesr.TesrMaterial;
 import com.gtnewhorizons.angelica.glsm.DepthPeel;
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
@@ -352,6 +353,45 @@ class RetainedTesrGroupsGLTest extends GLStateManagerIntegrationFixture {
         first.next.start = nextStart;
         first.next.end = nextEnd;
         return first;
+    }
+
+    @Test
+    void opaqueModelAndTesrBatchesRestoreCallerStateBeforeTranslucency() {
+        final ModelPartBatcher models = ModelPartBatcher.INSTANCE;
+        final TemplateBuffer quad = quadTemplate(0.18f);
+        models.begin(ModelPartBatcher.Mode.BLOCK_ENTITIES);
+        BatchStateGuard.suspend();
+        GLSMAttribStack.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
+        try {
+            models.queuedModelGroups().queue(RetainedTesrTestSupport.SCOPE, quad,
+                RetainedTesrTestSupport.capturedLayer(OPAQUE_BLUE), OPAQUE_BLUE,
+                new Matrix4f().translation(-0.5f, 0, 0), 0, 0xFFFF0000, 0, 0L, 1, null);
+            queue(quad, OPAQUE_BLUE, 0.5f, 0);
+            queue(quad, RED, 0, 0);
+            GLSMLighting.enableLighting();
+            GLSMRasterizer.enableCull();
+            GLSMBlend.enableBlend();
+            GLSMBlend.glBlendFunc(GL11.GL_ONE, GL11.GL_ONE);
+            GLSMDepthStencilAlpha.glDepthMask(false);
+            final int callerDepth = GLSMAttribStack.getAttribDepth();
+
+            models.drawOpaque();
+            batcher.drawOpaque();
+
+            assertEquals(callerDepth, GLSMAttribStack.getAttribDepth());
+            assertTrue(GLSMLighting.getLightingState().isEnabled());
+            assertTrue(GLSMRasterizer.getCullState().isEnabled());
+            assertTrue(GLSMBlend.isEffectiveBlendEnabled());
+            assertEquals(GL11.GL_ONE, GLSMBlend.getBlendState().getDstRgb());
+            assertFalse(GLSMDepthStencilAlpha.isEffectiveDepthMaskEnabled());
+            assertPixel(SIZE / 4, CENTER, 0, 0, 255, "opaque model");
+            assertPixel(3 * SIZE / 4, CENTER, 0, 0, 255, "opaque TESR");
+            assertTrue(batcher.hasQueuedGeometry(), "the translucent TESR remains queued");
+        } finally {
+            models.clear();
+            GLSMAttribStack.glPopAttrib();
+            BatchStateGuard.resume();
+        }
     }
 
     @Test

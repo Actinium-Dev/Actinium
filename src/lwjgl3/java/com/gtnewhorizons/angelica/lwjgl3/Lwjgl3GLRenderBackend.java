@@ -46,6 +46,7 @@ import org.lwjgl.opengl.GL45C;
 import org.lwjgl.opengl.GL46C;
 import org.lwjgl.opengl.GLCapabilities;
 import org.lwjgl.opengl.GLDebugMessageCallback;
+import org.lwjgl.opengl.ARBBaseInstance;
 import org.lwjgl.system.JNI;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.Pointer;
@@ -91,6 +92,11 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     @Override
     public long getInteger64Indexed(int pname, int index) {
         return GL32C.glGetInteger64i(pname, index);
+    }
+
+    @Override
+    public long getInteger64(int pname) {
+        return GL32C.glGetInteger64(pname);
     }
     @Override
     public boolean isEnabledIndexed(int cap, int index) {
@@ -1942,8 +1948,28 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     }
 
     @Override
+    public void namedFramebufferDrawBuffer(int framebuffer, int mode) {
+        GL45C.glNamedFramebufferDrawBuffer(framebuffer, mode);
+    }
+
+    @Override
     public void namedFramebufferDrawBuffers(int framebuffer, IntBuffer bufs) {
         GL45C.glNamedFramebufferDrawBuffers(framebuffer, bufs);
+    }
+
+    @Override
+    public void framebufferReadBufferEXT(int framebuffer, int mode) {
+        EXTDirectStateAccess.glFramebufferReadBufferEXT(framebuffer, mode);
+    }
+
+    @Override
+    public void framebufferDrawBufferEXT(int framebuffer, int mode) {
+        EXTDirectStateAccess.glFramebufferDrawBufferEXT(framebuffer, mode);
+    }
+
+    @Override
+    public void framebufferDrawBuffersEXT(int framebuffer, IntBuffer bufs) {
+        EXTDirectStateAccess.glFramebufferDrawBuffersEXT(framebuffer, bufs);
     }
 
     @Override
@@ -2384,4 +2410,145 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
         GL43C.glDebugMessageInsert(source, type, id, severity, message);
     }
 
+    @Override
+    public boolean supportsSeparateVertexFormat() {
+        if (gles != null) return true;
+        final GLCapabilities current = GL.getCapabilities();
+        return current.OpenGL43 || current.GL_ARB_vertex_attrib_binding;
+    }
+
+    @Override
+    public void blendEquationSeparatei(int buf, int modeRGB, int modeAlpha) {
+        if (gles != null) JNI.callV(buf, modeRGB, modeAlpha, gles.blendEquationSeparatei);
+        else GL40C.glBlendEquationSeparatei(buf, modeRGB, modeAlpha);
+    }
+
+    @Override
+    public void colorMaski(int buf, boolean r, boolean g, boolean b, boolean a) {
+        if (gles != null) JNI.callV(buf, r, g, b, a, gles.colorMaski);
+        else GL30C.glColorMaski(buf, r, g, b, a);
+    }
+
+    @Override
+    public void viewportIndexed(int index, float x, float y, float w, float h) {
+        if (RenderSystem.isGLES()) throw new UnsupportedOperationException("glViewportIndexedf is not available on GLES");
+        GL41C.glViewportIndexedf(index, x, y, w, h);
+    }
+
+    @Override
+    public void scissorIndexed(int index, int x, int y, int w, int h) {
+        if (RenderSystem.isGLES()) throw new UnsupportedOperationException("glScissorIndexed is not available on GLES");
+        GL41C.glScissorIndexed(index, x, y, w, h);
+    }
+
+    @Override
+    public void depthRangeIndexed(int index, double near, double far) {
+        if (RenderSystem.isGLES()) throw new UnsupportedOperationException("glDepthRangeIndexed is not available on GLES");
+        GL41C.glDepthRangeIndexed(index, near, far);
+    }
+
+    @Override
+    public void clipControl(int origin, int depth) {
+        if (RenderSystem.isGLES()) throw new UnsupportedOperationException("glClipControl is not available on GLES");
+        GL45C.glClipControl(origin, depth);
+    }
+
+    @Override
+    public void sampleMaski(int maskNumber, int mask) {
+        if (gles != null) JNI.callV(maskNumber, mask, gles.sampleMaski);
+        else GL32C.glSampleMaski(maskNumber, mask);
+    }
+
+    @Override
+    public void minSampleShading(float value) {
+        if (gles != null) JNI.callV(value, gles.minSampleShading);
+        else GL40C.glMinSampleShading(value);
+    }
+
+    @Override
+    public void patchParameteri(int pname, int value) {
+        if (gles != null) JNI.callV(pname, value, gles.patchParameteri);
+        else GL40C.glPatchParameteri(pname, value);
+    }
+
+    @Override
+    public void patchParameterfv(int pname, FloatBuffer values) {
+        if (RenderSystem.isGLES()) throw new UnsupportedOperationException("glPatchParameterfv is not available on GLES");
+        GL40C.glPatchParameterfv(pname, values);
+    }
+
+    @Override
+    public void clampColor(int target, int clamp) {
+        if (RenderSystem.isGLES()) throw new UnsupportedOperationException("glClampColor is not available on GLES");
+        GL30C.glClampColor(target, clamp);
+    }
+
+    @Override
+    public void vertexAttribI4i(int index, int v0, int v1, int v2, int v3) {
+        GL30C.glVertexAttribI4i(index, v0, v1, v2, v3);
+    }
+
+    @Override
+    public void vertexAttribI4ui(int index, int v0, int v1, int v2, int v3) {
+        GL30C.glVertexAttribI4ui(index, v0, v1, v2, v3);
+    }
+
+    @Override
+    public float getFloatIndexed(int pname, int index) {
+        if (RenderSystem.isGLES()) throw new UnsupportedOperationException("glGetFloati_v is not available on GLES");
+        return GL41C.glGetFloati(pname, index);
+    }
+
+    @Override
+    public double getDoubleIndexed(int pname, int index) {
+        if (RenderSystem.isGLES()) throw new UnsupportedOperationException("glGetDoublei_v is not available on GLES");
+        return GL41C.glGetDoublei(pname, index);
+    }
+
+    @Override
+    public void vertexBindingDivisor(int bindingindex, int divisor) {
+        if (gles != null) JNI.callV(bindingindex, divisor, gles.vertexBindingDivisor);
+        else GL43C.glVertexBindingDivisor(bindingindex, divisor);
+    }
+
+    @Override
+    public void getVertexAttribfv(int index, int pname, FloatBuffer params) {
+        GL20C.glGetVertexAttribfv(index, pname, params);
+    }
+
+    @Override
+    public void getVertexAttribdv(int index, int pname, DoubleBuffer params) {
+        GL20C.glGetVertexAttribdv(index, pname, params);
+    }
+
+    @Override
+    public void getVertexAttribIiv(int index, int pname, IntBuffer params) {
+        GL30C.glGetVertexAttribIiv(index, pname, params);
+    }
+
+    @Override
+    public void getVertexAttribIuiv(int index, int pname, IntBuffer params) {
+        GL30C.glGetVertexAttribIuiv(index, pname, params);
+    }
+
+    @Override
+    public long getVertexAttribPointer(int index, int pname) {
+        return GL20C.glGetVertexAttribPointer(index, pname);
+    }
+
+    @Override
+    public boolean supportsDebugGroups() {
+        return supportsDebugOutput();
+    }
+
+    @Override
+    public void drawElementsInstancedBaseVertexBaseInstance(int mode, int count, int type, long indices, int primcount, int basevertex, int baseinstance) {
+        if (gles == null && (caps.OpenGL42 || caps.GL_ARB_base_instance)) {
+            submitOpenGLDraw(() -> ARBBaseInstance.glDrawElementsInstancedBaseVertexBaseInstance(mode, count, type, indices, primcount, basevertex, baseinstance));
+        } else if (baseinstance == 0) {
+            submitOpenGLDraw(() -> GL32C.glDrawElementsInstancedBaseVertex(mode, count, type, indices, primcount, basevertex));
+        } else {
+            throw new UnsupportedOperationException("A nonzero base instance needs GL 4.2 or ARB_base_instance");
+        }
+    }
 }

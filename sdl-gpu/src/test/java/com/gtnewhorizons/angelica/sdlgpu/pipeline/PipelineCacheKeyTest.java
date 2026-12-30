@@ -46,7 +46,9 @@ class PipelineCacheKeyTest {
             change("cull enable", NONE, b -> b.cullEnabled = true),
             change("primitive type", NONE, b -> b.primitiveType = SDL_GPU_PRIMITIVETYPE_LINELIST),
             change("blend factors", NONE, b -> b.setBlendFactors(SDL_GPU_BLENDFACTOR_SRC_ALPHA, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ZERO)),
-            change("color write mask", NONE, b -> b.colorWriteMask = SDL_GPU_COLORCOMPONENT_R | SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B),
+            change("color write mask", NONE, b -> b.setColorWriteMask(SDL_GPU_COLORCOMPONENT_R | SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B)),
+            change("second draw buffer color write mask", PipelineCacheKeyTest::useTwoTargets, b -> b.setColorWriteMask(1, SDL_GPU_COLORCOMPONENT_R)),
+            change("second draw buffer blend equation", PipelineCacheKeyTest::useTwoTargets, b -> b.setBlendOps(1, SDL_GPU_BLENDOP_REVERSE_SUBTRACT, SDL_GPU_BLENDOP_ADD)),
             change("shaders", NONE, b -> {
                 b.vertexShader = 12345L;
                 b.fragmentShader = 67890L;
@@ -189,6 +191,11 @@ class PipelineCacheKeyTest {
         b.depthBiasClamp = 0.5f;
 
         assertEquals(computeKey(a), computeKey(b), "glPolygonOffset with the offset disabled must not build a new pipeline");
+    }
+
+    private static void useTwoTargets(PipelineCache cache) {
+        final int format = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
+        cache.setColorTargetFormats(new int[] {format, format});
     }
 
     private static long computeKey(PipelineCache cache) {

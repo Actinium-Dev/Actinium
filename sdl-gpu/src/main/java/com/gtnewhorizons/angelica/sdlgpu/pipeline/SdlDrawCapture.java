@@ -8,6 +8,7 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UniformStaging;
+import org.lwjgl.opengl.GL11;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -87,8 +88,8 @@ public final class SdlDrawCapture {
         values.put("blend", Map.of("enabled", pipeline.blendEnabledPerDrawBuffer[0],
             "srcColor", pipeline.srcColorFactors[0], "dstColor", pipeline.dstColorFactors[0],
             "srcAlpha", pipeline.srcAlphaFactors[0], "dstAlpha", pipeline.dstAlphaFactors[0],
-            "colorOp", pipeline.colorBlendOp, "alphaOp", pipeline.alphaBlendOp));
-        values.put("colorMask", pipeline.colorWriteMask);
+            "colorOp", pipeline.colorBlendOps[0], "alphaOp", pipeline.alphaBlendOps[0]));
+        values.put("colorMask", pipeline.colorWriteMasks[0]);
         values.put("primitiveType", pipeline.primitiveType);
         values.put("textures", List.of(texture(state, 0), texture(state, 1)));
         List<Map<String, ?>> attributes = new ArrayList<>();
@@ -111,7 +112,7 @@ public final class SdlDrawCapture {
     }
 
     private Map<String, Object> texture(ContextState state, int unit) {
-        int id = state.boundTextures[unit];
+        int id = state.boundTexture(unit, GL11.GL_TEXTURE_2D);
         Map<String, Object> values = new LinkedHashMap<>();
         values.put("unit", unit);
         values.put("texture", id);

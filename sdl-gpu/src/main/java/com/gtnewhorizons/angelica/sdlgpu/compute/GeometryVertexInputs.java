@@ -80,16 +80,14 @@ final class GeometryVertexInputs {
         }
     }
 
-    private static void constant(Metadata metadata, float[] defaults, int type, int loc) {
-        int c = loc * 4;
+    private static void constant(Metadata metadata, int[] defaults, int type, int loc) {
+        int c = loc * ContextState.ATTRIB_DEFAULT_WORDS;
         if (type == Spvc.SPVC_BASETYPE_FP64) {
-            metadata.constantDouble(loc, defaults[c], defaults[c+1], defaults[c+2], defaults[c+3]);
-        } else if (type == Spvc.SPVC_BASETYPE_INT32 || type == Spvc.SPVC_BASETYPE_UINT32) {
-            metadata.constant(loc, (int) (long) defaults[c], (int) (long) defaults[c+1],
-                (int) (long) defaults[c+2], (int) (long) defaults[c+3]);
+            metadata.constantDouble(loc, Float.intBitsToFloat(defaults[c]), Float.intBitsToFloat(defaults[c + 1]),
+                Float.intBitsToFloat(defaults[c + 2]), Float.intBitsToFloat(defaults[c + 3]));
         } else {
-            metadata.constant(loc, Float.floatToRawIntBits(defaults[c]), Float.floatToRawIntBits(defaults[c+1]),
-                Float.floatToRawIntBits(defaults[c+2]), Float.floatToRawIntBits(defaults[c+3]));
+            if (type == Spvc.SPVC_BASETYPE_INT32 || type == Spvc.SPVC_BASETYPE_UINT32) c += ContextState.ATTRIB_DEFAULT_COMPONENTS;
+            metadata.constant(loc, defaults[c], defaults[c + 1], defaults[c + 2], defaults[c + 3]);
         }
     }
 
