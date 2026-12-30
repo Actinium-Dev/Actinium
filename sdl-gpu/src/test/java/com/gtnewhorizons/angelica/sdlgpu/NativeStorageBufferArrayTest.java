@@ -87,6 +87,85 @@ class NativeStorageBufferArrayTest extends MipSamplingFixture {
         assertEquals(GL11.GL_NO_ERROR, backend.getError());
     }
 
+    @Test
+    void writesToTheDefaultSlotReachAliasedComputeAndGraphicsReaders() {
+        colorTarget();
+        bind(0, 5, 7, 9);
+        bind(1, 11, 13, 17);
+        String blocks = """
+            layout(std430) coherent readonly buffer Reader { int values[]; } src;
+            layout(std430) coherent buffer Writer { int value; int rest[]; } dst;
+            """;
+        int program = backend.createProgram();
+        attach(program, GL43.GL_COMPUTE_SHADER, "#version 460 core\n" + blocks + """
+            layout(local_size_x=1) in;
+            void main() {
+                dst.value = src.values[1] + 10;
+                memoryBarrierBuffer();
+                dst.rest[0] = src.values[0] + src.values.length();
+            }
+            """);
+        use(program);
+        backend.dispatchCompute(1, 1, 1);
+        backend.memoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+        for (Stage stage : new Stage[]{Stage.VERTEX, Stage.FRAGMENT}) {
+            sampledProgram(stage, blocks, "vec4(src.values[0], dst.rest[0], src.values.length(), dst.rest.length())");
+            assertSample(stage, 17, 20, 3, 2);
+        }
+        assertBuffer(0, 17, 20, 9);
+        assertBuffer(1, 11, 13, 17);
+        assertEquals(GL11.GL_NO_ERROR, backend.getError());
+    }
+
+    @Test
+    void arrayElementAndTwoWritersShareOneSlotAcrossRangeChanges() {
+        bind(2, 5, 7, 9);
+        bind(3, 11, 13, 17, 19, 23);
+        bind(7, 0, 0, 0, 0);
+        int program = backend.createProgram();
+        attach(program, GL43.GL_COMPUTE_SHADER, """
+            #version 460 core
+            layout(local_size_x=1) in;
+            layout(std430, binding=2) coherent readonly buffer Reader { int values[]; } src[2];
+            layout(std430, binding=3) coherent buffer Counter { int value; int rest[]; } dst;
+            layout(std430, binding=3) coherent writeonly buffer Mirror { int values[]; } mirror;
+            layout(std430, binding=7) buffer Output { ivec4 result; };
+            uniform int slot;
+            void main() {
+                int count = src[slot].values.length();
+                result = ivec4(0, 0, count, src[1-slot].values.length());
+                if (count < 2) return;
+                result.x = atomicAdd(dst.value, src[1-slot].values[0]);
+                memoryBarrierBuffer();
+                result.y = src[slot].values[0];
+                mirror.values[1] = result.y + dst.rest.length();
+            }
+            """);
+        use(program);
+        backend.uniform1i(backend.getUniformLocation(program, "slot"), 1);
+        dispatchAndRead(11, 16, 5, 3);
+        assertBuffer(3, 16, 20, 17, 19, 23);
+
+        backend.bindBufferRange(GL_SHADER_STORAGE_BUFFER, 2, buffers[3], 0, 3 * Integer.BYTES);
+        backend.bindBufferRange(GL_SHADER_STORAGE_BUFFER, 3, buffers[3], 2 * Integer.BYTES, 3 * Integer.BYTES);
+        dispatchAndRead(17, 33, 3, 3);
+        assertBuffer(3, 16, 20, 33, 35, 23);
+
+        backend.bindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, buffers[2]);
+        backend.bindBufferRange(GL_SHADER_STORAGE_BUFFER, 3, buffers[3], 0, 1);
+        dispatchAndRead(0, 0, 0, 3);
+        backend.bindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, buffers[3]);
+        dispatchAndRead(16, 21, 5, 3);
+        assertBuffer(3, 21, 25, 33, 35, 23);
+        assertEquals(GL11.GL_NO_ERROR, backend.getError());
+    }
+
+    private void dispatchAndRead(int... expected) {
+        backend.dispatchCompute(1, 1, 1);
+        backend.memoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+        assertBuffer(7, expected);
+    }
+
     @ParameterizedTest
     @EnumSource(Stage.class)
     void readsNestedInstancesAndTheirOwnRuntimeLengths(Stage stage) {
@@ -192,21 +271,25 @@ class NativeStorageBufferArrayTest extends MipSamplingFixture {
                 layout(local_size_x=1) in;
                 uniform sampler2D history;
                 layout(binding=0, r32f) coherent uniform image2D dst;
-                layout(std430, binding=2) readonly buffer Input { int value; } data[2];
+                layout(std430, binding=2) coherent readonly buffer Input { int value; } data[2];
+                layout(std430, binding=3) coherent buffer Shared { int value; } counter;
                 void main() {
                     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
                     imageStore(dst, p, vec4(4));
+                    if (p.x == 1) counter.value += 2;
+                    memoryBarrierBuffer();
                     memoryBarrierImage();
                     imageStore(dst, p, texelFetch(history, p, 0) + vec4(data[p.x].value));
                 }
                 """);
             use(program);
             backend.dispatchCompute(2, 1, 1);
-            backend.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+            backend.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
             var pixels = BufferUtils.createByteBuffer(8 * 8 * Float.BYTES);
             backend.getTextureImage(image, 0, GL11.GL_RED, GL11.GL_FLOAT, pixels);
             assertEquals(7, pixels.getFloat(0));
-            assertEquals(11, pixels.getFloat(Float.BYTES));
+            assertEquals(13, pixels.getFloat(Float.BYTES));
+            assertBuffer(3, 9);
         } finally {
             backend.bindImageTexture(0, 0, 0, false, 0, GL15.GL_READ_WRITE, GL30.GL_R32F);
         }
@@ -272,17 +355,20 @@ class NativeStorageBufferArrayTest extends MipSamplingFixture {
             #version 460 core
             layout(triangles) in;
             layout(triangle_strip, max_vertices=3) out;
-            layout(std430, binding=%d) readonly buffer Input { int v[]; } data[2];
+            layout(std430, binding=%d) coherent readonly buffer Input { int v[]; } data[2];
+            layout(std430, binding=%d) coherent buffer Output { int v[]; } dst;
             flat out vec4 result;
             void main() {
                 int last = gl_PrimitiveIDIn + 1;
+                dst.v[1] += 1;
+                memoryBarrierBuffer();
                 for (int i = 0; i < 3; ++i) {
                     gl_Position = gl_in[i].gl_Position;
                     result = vec4(data[0].v[1], data[last].v[0], data[last].v.length(), data[1].v[2]);
                     EmitVertex();
                 }
             }
-            """.formatted(base);
+            """.formatted(base, base);
         ShaderManager.prewarmSpirv(source, GL32.GL_GEOMETRY_SHADER);
         attach(program, GL32.GL_GEOMETRY_SHADER, source);
         attach(program, GL20.GL_FRAGMENT_SHADER, """
@@ -292,7 +378,8 @@ class NativeStorageBufferArrayTest extends MipSamplingFixture {
             void main() { color = result; }
             """);
         use(program);
-        assertSample(Stage.FRAGMENT, 13, 17, 3, 23);
+        assertSample(Stage.FRAGMENT, 14, 17, 3, 23);
+        assertBuffer(base, 11, 14);
         assertEquals(GL11.GL_NO_ERROR, backend.getError());
     }
 }

@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.config.SystemProperties;
 import com.gtnewhorizons.angelica.glsm.debug.capture.ShaderCapture;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.backend.BackendOptions;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.PerFrameUniformBlock;
@@ -449,6 +450,34 @@ public final class ShaderManager {
         return SpirvPatcher.remap(spirv, COMPUTE_POLICY, GL43.GL_COMPUTE_SHADER);
     }
 
+    private record ComputeModule(ByteBuffer spirv, ComputeBindingMap bindings) {}
+
+    /** Consumes a private module. Aliases of one GL slot share a writable descriptor for every dispatch. */
+    private static ComputeModule linkComputeModule(int program, ByteBuffer module) {
+        try {
+            var map = remapSpirvForComputeSDLGPU(module);
+            var shared = ComputeStorageAliases.sharedSlots(map);
+            if (shared != null) {
+                if (GLSMDebug.isEnabled()) {
+                    LOG.info("[IrisStorage] program={} sharedSlots={} blocks={} descriptors={}", program,
+                        shared.ranges.stream().map(ComputeStorageAliases.Range::slot).toList(),
+                        map.roSsboGlSlots().length + map.rwSsboGlSlots().length, shared.readers.length + shared.writers.length);
+                }
+                map = new ComputeBindingMap(map.samplerGlSlots(), map.roStorageTextureGlSlots(), map.rwStorageTextureGlSlots(),
+                    shared.readers, shared.writers, map.ubos(), map.samplerNames(), map.roStorageTextureNames(),
+                    map.rwStorageTextureNames(), map.roStorageTextureFormats(), map.rwStorageTextureFormats(),
+                    map.roStorageTextureTargets(), map.rwStorageTextureTargets());
+                ByteBuffer merged = shared.specialize(module);
+                memFree(module);
+                module = merged;
+            }
+            return new ComputeModule(module, map);
+        } catch (RuntimeException | Error failure) {
+            memFree(module);
+            throw failure;
+        }
+    }
+
     private static final class ComputeBindingPolicy implements BindingPolicy<ComputeBindingMap> {
         @Override
         public void prepareModule(ByteBuffer spirv) {
@@ -637,8 +666,9 @@ public final class ShaderManager {
             return;
         }
 
-        prog.computeSpirv = prog.compute.spirv = copyBuffer(cs.spirv);
-        prog.computeBindingMap = remapSpirvForComputeSDLGPU(prog.computeSpirv);
+        var linked = linkComputeModule(program, copyBuffer(cs.spirv));
+        prog.computeSpirv = prog.compute.spirv = linked.spirv();
+        prog.computeBindingMap = linked.bindings();
         prog.computeSamplerTargets = SamplerLookup.samplerTargets(prog.computeSpirv);
         final ComputeBindingMap bindings = prog.computeBindingMap;
         prog.emulateWorkgroupCount = "direct3d12".equals(device.getDriverName()) && DxbcCrossCompile.usesWorkgroupCount(prog.computeSpirv);
@@ -728,16 +758,17 @@ public final class ShaderManager {
             warnComputeAlias(program, prog, first, "the rewritten shader failed to compile: " + r.error());
             return;
         }
+        var linked = linkComputeModule(program, r.spirv());
         try {
-            final ComputeBindingMap map = aliasBindingMap(base, remapSpirvForComputeSDLGPU(r.spirv()), v.imageBySampler);
+            final ComputeBindingMap map = aliasBindingMap(base, linked.bindings(), v.imageBySampler);
             if (map == null) {
                 warnComputeAlias(program, prog, first, "the rewritten shader binds resources other than the original minus its aliased samplers");
                 return;
             }
-            v.computeIntegerSamplers = IntegerSampledImages.bindings(r.spirv());
-            v.computeSamplerTargets = SamplerLookup.samplerTargets(r.spirv());
-            if (v.computeIntegerSamplers != 0) v.computeSignedIntegerSamplers = IntegerSampledImages.signedBindings(r.spirv());
-            final long pipeline = createComputePipeline(r.spirv(), map, prog.emulateWorkgroupCount);
+            v.computeIntegerSamplers = IntegerSampledImages.bindings(linked.spirv());
+            v.computeSamplerTargets = SamplerLookup.samplerTargets(linked.spirv());
+            if (v.computeIntegerSamplers != 0) v.computeSignedIntegerSamplers = IntegerSampledImages.signedBindings(linked.spirv());
+            final long pipeline = createComputePipeline(linked.spirv(), map, prog.emulateWorkgroupCount);
             if (pipeline == 0) {
                 warnComputeAlias(program, prog, first, "its pipeline creation failed: " + SDLError.SDL_GetError());
                 return;
@@ -746,7 +777,7 @@ public final class ShaderManager {
             v.bindingMap = map;
             LOG.debug("Compute program {} reads {} through the read-write images bound to the same textures", program, aliases);
         } finally {
-            memFree(r.spirv());
+            memFree(linked.spirv());
         }
     }
 
