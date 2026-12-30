@@ -5,8 +5,6 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.antlr.v4.runtime.ParserRuleContext;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 import org.jetbrains.annotations.Nullable;
 import org.taumc.glsl.grammar.GLSLParser;
 
@@ -24,11 +22,10 @@ import static com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.ungrou
 
 /** One GLSL image parameter can receive a sampled texture and a writable storage image in different calls. */
 final class ReadOnlyImageOverloads {
-    private static final Logger LOGGER = LogManager.getLogger(ReadOnlyImageOverloads.class);
     private static final Set<String> MEMORY_QUALIFIERS = Set.of("readonly", "coherent", "restrict", "volatile");
     private static final Map<String, String> READS = Map.of("imageLoad", "texelFetch", "imageSize", "textureSize");
 
-    private record Texture(String type, boolean array) {}
+    private record Texture(String type, int rank) {}
 
     private record Function(GLSLParser.External_declarationContext source, GLSLParser.Function_prototypeContext prototype,
                             List<GLSLParser.Parameter_declarationContext> parameters, List<Texture> textures) {}
@@ -46,7 +43,6 @@ final class ReadOnlyImageOverloads {
     }
 
     private final ShaderIndex index;
-    private final ConstantInts constants;
     private final Map<String, List<Function>> functions = new Object2ObjectLinkedOpenHashMap<>();
     private final Map<Variant, String> names = new Object2ObjectLinkedOpenHashMap<>();
     private final ArrayDeque<Variant> pending = new ArrayDeque<>();
@@ -54,7 +50,6 @@ final class ReadOnlyImageOverloads {
 
     private ReadOnlyImageOverloads(ShaderIndex index) {
         this.index = index;
-        this.constants = new ConstantInts(index);
         functions.put("imageLoad", new ObjectArrayList<>());
         functions.put("imageSize", new ObjectArrayList<>());
         for (var external : index.root().external_declaration()) {
@@ -98,19 +93,18 @@ final class ReadOnlyImageOverloads {
         return new ShaderIndex.Variable(typeOf(parameter), declarator == null ? null : declarator.array_specifier(), false);
     }
 
-    private @Nullable Texture textureType(GLSLParser.Parameter_declarationContext parameter) {
+    private static @Nullable Texture textureType(GLSLParser.Parameter_declarationContext parameter) {
         if (!ShaderIndex.hasStorageQualifier(parameter.type_qualifier(), "readonly")) return null;
         final var variable = parameterType(parameter);
-        if (variable.array() && !variable.singleElement(constants)) return null;
         final String texture = separateTextureTypeForImage(variable.type().type_specifier_nonarray().getText());
-        return texture == null ? null : new Texture(texture, variable.array());
+        return texture == null ? null : new Texture(texture, variable.rank());
     }
 
     // A pack may overload imageLoad for another coordinate type or replace its built-in signature.
     private void includeBuiltinOverload(Variant variant, List<Function> candidates, List<Edit> edits) {
         if (!"imageLoad".equals(variant.function()) || variant.textures().size() != 2) return;
         final Texture first = variant.textures().get(0);
-        if (first == null || first.array() || variant.textures().get(1) != null) return;
+        if (first == null || first.rank() != 0 || variant.textures().get(1) != null) return;
         final String texture = first.type();
         final char dimension = texture.charAt(texture.length() - 2);
         final String coordinate = dimension == '1' ? "int" : "ivec" + dimension;
@@ -154,13 +148,6 @@ final class ReadOnlyImageOverloads {
         final var candidates = functions.get(variant.function());
         if (candidates.stream().noneMatch(f -> startIdx(f.source()) < startIdx(callee) && variant.accepts(f))) return false;
         edits.add(new Edit(startIdx(callee), stopIdx(callee), names.computeIfAbsent(variant, this::reserveName)));
-        for (int i = 0; i < args.size(); i++) {
-            final Texture texture = textures.get(i);
-            if (texture == null || !texture.array()) continue;
-            final var arg = args.get(i);
-            final var variable = ShaderIndex.variableAt(arg, imageIdentifier(arg));
-            if (variable.global()) edits.add(new Edit(stopIdx(arg) + 1, stopIdx(arg), "[0]"));
-        }
         return true;
     }
 
@@ -171,13 +158,12 @@ final class ReadOnlyImageOverloads {
         if (variable == null || !converted.contains(variable.type()) && !isReadOnlyUniform(variable)) return null;
         final String texture = separateTextureTypeForImage(variable.type().type_specifier_nonarray().getText());
         if (texture == null) return null;
-        final var operand = ungroup(arg);
-        final boolean array = variable.array() && operand.getStart() == operand.getStop();
-        if (array && !variable.singleElement(constants)) {
-            LOGGER.warn("Passing the whole read-only image array '{}' requires a one-dimensional array of length one", name);
-            return null;
+        int rank = variable.rank();
+        for (var operand = ungroup(arg); operand instanceof GLSLParser.Postfix_expressionContext p && p.LEFT_BRACKET() != null;
+             operand = ungroup(p.postfix_expression())) {
+            rank--;
         }
-        return new Texture(texture, array);
+        return new Texture(texture, rank);
     }
 
     private static boolean isReadOnlyUniform(ShaderIndex.Variable variable) {
@@ -203,7 +189,6 @@ final class ReadOnlyImageOverloads {
         final var name = function.prototype().IDENTIFIER().getSymbol();
         edits.add(new Edit(name.getStartIndex(), name.getStopIndex(), names.get(variant)));
         final Set<GLSLParser.Type_specifierContext> converted = new ObjectOpenHashSet<>();
-        boolean array = false;
         for (int i = 0; i < function.parameters().size(); i++) {
             final Texture texture = variant.textures().get(i);
             if (texture == null) continue;
@@ -212,11 +197,6 @@ final class ReadOnlyImageOverloads {
             converted.add(type);
             final var base = type.type_specifier_nonarray();
             edits.add(new Edit(startIdx(base), stopIdx(base), texture.type()));
-            if (texture.array()) {
-                array = true;
-                final var suffix = type.array_specifier() != null ? type.array_specifier() : parameter.parameter_declarator().array_specifier();
-                edits.add(new Edit(startIdx(suffix), stopIdx(suffix), ""));
-            }
             for (var qualifier : parameter.type_qualifier().single_type_qualifier()) {
                 if (MEMORY_QUALIFIERS.contains(qualifier.getText())) edits.add(new Edit(startIdx(qualifier), stopIdx(qualifier), ""));
             }
@@ -227,61 +207,7 @@ final class ReadOnlyImageOverloads {
         for (var edit : original) {
             if (edit.startIdx() >= start && edit.startIdx() <= end && edit.stopIdx() >= start && edit.stopIdx() <= end) edits.add(edit);
         }
-        if (array) lowerArrayAccess(function.source(), converted, edits);
-        return edited(function.source(), edits);
-    }
-
-    // Under relaxed Vulkan rules glslang emits an unbound global for a subscript on an opaque parameter.
-    private void lowerArrayAccess(ParserRuleContext node, Set<GLSLParser.Type_specifierContext> converted, List<Edit> edits) {
-        for (int i = 0; i < node.getChildCount(); i++) {
-            if (node.getChild(i) instanceof ParserRuleContext child) lowerArrayAccess(child, converted, edits);
-        }
-        // The GLSL grammar parses a standalone "img[i++];" as a type-only declaration.
-        if (node instanceof GLSLParser.Type_specifierContext type && type.array_specifier() != null) {
-            final var variable = ShaderIndex.variableAt(type, type.type_specifier_nonarray().getText());
-            if (variable != null && variable.array() && converted.contains(variable.type())) {
-                final var subscript = type.array_specifier().dimension(0).constant_expression();
-                edits.add(new Edit(startIdx(type), stopIdx(type), edited(subscript, edits)));
-            }
-            return;
-        }
-        if (!(node instanceof GLSLParser.Postfix_expressionContext access)) return;
-        final var receiver = access.postfix_expression();
-        if (receiver == null) return;
-        final boolean length = access.LEFT_PAREN() != null && receiver.DOT() != null && "length".equals(receiver.getStop().getText());
-        if (!length && access.LEFT_BRACKET() == null) return;
-        final var operand = length ? receiver.postfix_expression() : receiver;
-        final var variable = ShaderIndex.variableAt(operand, imageIdentifier(operand));
-        if (variable == null || !variable.array() || !converted.contains(variable.type())) return;
-        if (length) {
-            edits.add(new Edit(startIdx(access), stopIdx(access), "1"));
-            return;
-        }
-        final var subscript = access.integer_expression();
-        if (constants.value(subscript) == null) {
-            // Preserve side effects on the enclosing call. Comma expressions returning textures also become unbound globals.
-            ParserRuleContext parent = access.getParent();
-            while (parent != null && !(parent instanceof GLSLParser.Function_call_parametersContext)) parent = parent.getParent();
-            if (parent == null) {
-                edits.add(new Edit(startIdx(access), stopIdx(access), edited(subscript, edits)));
-                return;
-            }
-            final var call = parent.getParent();
-            edits.add(new Edit(startIdx(call), startIdx(call) - 1, "((" + edited(subscript, edits) + "), "));
-            edits.add(new Edit(stopIdx(call) + 1, stopIdx(call), ")"));
-        }
-        edits.add(new Edit(access.LEFT_BRACKET().getSymbol().getStartIndex(), stopIdx(access), ""));
-    }
-
-    private String edited(ParserRuleContext range, List<Edit> edits) {
-        final int start = startIdx(range);
-        final int end = stopIdx(range);
-        final List<Edit> local = new ObjectArrayList<>();
-        for (var edit : edits) {
-            if (edit.startIdx() >= start && edit.stopIdx() <= end) {
-                local.add(new Edit(edit.startIdx() - start, edit.stopIdx() - start, edit.replacement()));
-            }
-        }
-        return GlslVulkanPreprocess.applyEdits(index.source().substring(start, end + 1), local);
+        edits.replaceAll(edit -> new Edit(edit.startIdx() - start, edit.stopIdx() - start, edit.replacement()));
+        return GlslVulkanPreprocess.applyEdits(index.source().substring(start, end + 1), edits);
     }
 }

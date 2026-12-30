@@ -102,8 +102,9 @@ public final class ShaderIndex {
             return dimensions;
         }
 
-        boolean singleElement(ConstantInts constants) {
-            return List.of(1).equals(dimensions(constants));
+        int rank() {
+            final var typeArray = type.array_specifier();
+            return (typeArray == null ? 0 : typeArray.dimension().size()) + (declaratorArray == null ? 0 : declaratorArray.dimension().size());
         }
     }
 

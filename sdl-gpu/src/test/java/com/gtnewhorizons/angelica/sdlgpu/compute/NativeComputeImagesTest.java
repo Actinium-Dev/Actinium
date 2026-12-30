@@ -19,6 +19,8 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30;
@@ -195,33 +197,37 @@ class NativeComputeImagesTest {
         expect(23, 0, 11f, 17f);
     }
 
-    @Test
-    void wholeImageArrayArgumentsKeepTheirLengthAndEvaluateTheIndexOnce() {
+    @ParameterizedTest
+    @CsvSource({"1, 5, 7", "2, 6, 17"})
+    void wholeImageArrayArgumentsKeepTheirLengthAndEvaluateTheIndexOnce(int slots, float left, float right) {
         var p = program("""
             #extension GL_EXT_shader_image_load_formatted : require
-            layout(binding=0) readonly uniform image2D source[1];
+            const int n = %d;
+            layout(binding=0) readonly uniform image2D source[n];
             layout(binding=2, r32f) writeonly uniform image2D result;
             vec4 readValue(readonly image2D img, int x) {
                 return imageLoad(img, ivec2(x, 0));
             }
-            vec4 readValue(readonly image2D img[1], int x) {
-                int i = 0;
+            vec4 readValue(readonly image2D img[n], int x) {
+                int i = x %% n;
                 vec4 value = readValue((img)[i++], x);
                 return value + vec4(i + (img).length());
             }
-            vec4 forwardArray(readonly image2D[1] src, int x) { return readValue(src, x); }
+            vec4 forwardArray(readonly image2D[n] src, int x) { return readValue(src, x); }
             void main() {
-                int x = int(gl_GlobalInvocationID.x);
+                int x = int(gl_WorkGroupID.x);
                 imageStore(result, ivec2(x, 0), forwardArray((source), x));
             }
-            """);
+            """.formatted(slots));
         assertTrue(p.linked, p.infoLog);
         texture(21, 3f);
+        texture(22, 11f);
         texture(23, 0f);
         bind(0, 21, 0);
+        bind(1, 22, 0);
         bind(2, 23, 0);
         compute.executeComputeDispatch(state, 2, 1, 1, 0, false);
-        expect(23, 0, 5f, 7f);
+        expect(23, 0, left, right);
     }
 
     @Test
