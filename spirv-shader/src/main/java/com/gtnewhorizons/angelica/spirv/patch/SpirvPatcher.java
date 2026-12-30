@@ -211,29 +211,45 @@ public final class SpirvPatcher {
         return new IllegalArgumentException("Cannot place active vertex inputs " + active + " (" + required + " slots required, " + limit + " available)");
     }
 
-    // shaderc keeps unused declarations in the entry point, where they can alias a linked input.
+    // Inactive names can claim a live varying's location. SPIRV-Cross also emits HLSL inputs
+    // for declarations outside OpEntryPoint, shifting TEXCOORD and SV_Position registers.
     private static void removeInactiveInputs(ByteBuffer spirv, int executionModel, IntOpenHashSet inactive) {
         final IntBuffer words = spirv.asIntBuffer();
-        for (int offset = SpirvWords.HEADER_WORDS; offset < words.limit(); ) {
-            final int instruction = words.get(offset);
-            final int end = offset + (instruction >>> 16);
-            if ((instruction & 0xffff) == Spv.SpvOpEntryPoint && words.get(offset + 1) == executionModel) {
-                int nameEnd = offset + 3;
-                while ((words.get(nameEnd) & 0xff000000) != 0) nameEnd++;
-                final int firstId = nameEnd + 1;
-                int dest = firstId;
-                for (int i = firstId; i < end; i++) {
-                    final int id = words.get(i);
-                    if (!inactive.contains(id)) words.put(dest++, id);
-                }
-                words.put(offset, ((dest - offset) << 16) | Spv.SpvOpEntryPoint);
-                words.position(dest).put(words.slice(end, words.limit() - end));
-                spirv.limit(words.position() * Integer.BYTES);
-                return;
+        int offset = SpirvWords.HEADER_WORDS;
+        while (offset < words.limit()) {
+            if (SpirvWords.opcode(words, offset) == Spv.SpvOpEntryPoint && words.get(offset + 1) == executionModel) break;
+            offset = SpirvWords.next(words, offset);
+        }
+        if (offset == words.limit()) throw new IllegalArgumentException("Missing SPIR-V entry point for execution model " + executionModel);
+
+        int end = SpirvWords.next(words, offset);
+        int nameEnd = offset + 3;
+        while ((words.get(nameEnd) & 0xff000000) != 0) nameEnd++;
+        int dest = nameEnd + 1;
+        for (int i = dest; i < end; i++) {
+            final int id = words.get(i);
+            if (!inactive.contains(id)) words.put(dest++, id);
+        }
+        words.put(offset, ((dest - offset) << 16) | Spv.SpvOpEntryPoint);
+
+        offset = end;
+        while (offset < words.limit()) {
+            int op = SpirvWords.opcode(words, offset);
+            if (op == Spv.SpvOpFunction) break;
+            end = SpirvWords.next(words, offset);
+            boolean remove = switch (op) {
+                case Spv.SpvOpName, Spv.SpvOpDecorate, Spv.SpvOpDecorateId, Spv.SpvOpDecorateString ->
+                    inactive.contains(words.get(offset + 1));
+                case Spv.SpvOpVariable -> inactive.contains(words.get(offset + 2));
+                default -> false;
+            };
+            if (!remove) {
+                for (int i = offset; i < end; i++) words.put(dest++, words.get(i));
             }
             offset = end;
         }
-        throw new IllegalArgumentException("Missing SPIR-V entry point for execution model " + executionModel);
+        words.position(dest).put(words.slice(offset, words.limit() - offset));
+        spirv.limit(spirv.position() + words.position() * Integer.BYTES);
     }
 
 

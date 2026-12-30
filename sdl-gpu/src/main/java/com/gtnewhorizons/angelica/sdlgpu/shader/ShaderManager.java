@@ -169,7 +169,8 @@ public final class ShaderManager {
     }
 
     static ShaderDiskCache.Key stageKey(String source, int glShaderType, boolean positionChain, Set<String> explicitInputs) {
-        final ShaderDiskCache.Key key = ShaderDiskCache.key("sdl-stage-v4").str(SpirvCompiler.toolchainId()).str(CrossCompileUtil.spvcId())
+        final String namespace = glShaderType == GL20.GL_FRAGMENT_SHADER ? "sdl-stage-v5" : "sdl-stage-v4";
+        final ShaderDiskCache.Key key = ShaderDiskCache.key(namespace).str(SpirvCompiler.toolchainId()).str(CrossCompileUtil.spvcId())
             .str(source).i(glShaderType);
         if (glShaderType == GL20.GL_VERTEX_SHADER) {
             key.b(positionChain).i(explicitInputs.size());
@@ -186,7 +187,8 @@ public final class ShaderManager {
 
     static ShaderDiskCache.Key prewarmKey(SourceKey inputs) {
         final String namespace = switch (inputs.glShaderType()) {
-            case GL20.GL_VERTEX_SHADER, GL20.GL_FRAGMENT_SHADER -> "sdl-prewarm-v3";
+            case GL20.GL_VERTEX_SHADER -> "sdl-prewarm-v3";
+            case GL20.GL_FRAGMENT_SHADER -> "sdl-prewarm-v4";
             default -> "sdl-prewarm-v2";
         };
         final ShaderDiskCache.Key key = ShaderDiskCache.key(namespace).str(SpirvCompiler.toolchainId()).str(CrossCompileUtil.spvcId());

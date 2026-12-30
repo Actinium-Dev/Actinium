@@ -1,6 +1,8 @@
 package com.gtnewhorizons.angelica.sdlgpu;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
@@ -14,6 +16,49 @@ import java.nio.IntBuffer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class NativeVertexInputTest extends MipSamplingFixture {
+    @ParameterizedTest
+    @ValueSource(strings = {"vec2(0.25, 0.75)", "tint + coords", "vec2(fog, tint.y * 2.0)"})
+    void inactiveFragmentInputsKeepTheLinkedVaryingsAndClipDistances(String expression) {
+        colorTarget();
+        int program = backend.createProgram();
+        boolean clip = SDLGPUGate.device().hasClipDistance();
+        attach(program, GL20.GL_VERTEX_SHADER, """
+            #version 430 core
+            layout(location=0) in vec2 position;
+            layout(location=5) out vec2 uv;
+            out vec2 tint;
+            out float fog;
+            uniform float distanceToPlane;
+            void main() {
+                gl_Position = vec4(position, 0, 1);
+                uv = vec2(0.125, 0.375);
+                tint = uv;
+                fog = 0.25;
+                %s
+            }
+            """.formatted(clip ? "gl_ClipDistance[0] = distanceToPlane;" : ""));
+        attach(program, GL20.GL_FRAGMENT_SHADER, """
+            #version 430 core
+            in float fog;
+            in vec2 tint;
+            layout(location=5) in vec2 coords;
+            flat in ivec2 unused[2];
+            in Extra { vec4 data; } extra;
+            layout(location=0) out vec4 color;
+            void main() { color = vec4(%s, gl_FragCoord.xy); }
+            """.formatted(expression));
+        use(program);
+        int plane = backend.getUniformLocation(program, "distanceToPlane");
+        backend.clearColor(0, 0, 0, 0);
+        backend.clear(GL11.GL_COLOR_BUFFER_BIT);
+        if (clip) {
+            backend.uniform1f(plane, -1);
+            assertSample(Stage.FRAGMENT, 0, 0, 0, 0);
+            backend.uniform1f(plane, 1);
+        }
+        assertSample(Stage.FRAGMENT, 0.25f, 0.75f, 0.5f, 0.5f);
+    }
+
     @Test
     void retypedVertexInputsKeepFragmentCoordinatesAcrossUnusedOutputs() {
         colorTarget();

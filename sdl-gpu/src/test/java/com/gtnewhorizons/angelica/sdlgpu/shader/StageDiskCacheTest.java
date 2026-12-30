@@ -151,6 +151,36 @@ class StageDiskCacheTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
+    void unusedNameDoesNotDisplaceAnActiveInputBoundByLocation(boolean prewarm) {
+        String vertex = """
+            #version 460 core
+            layout(location = 3) out vec4 tint;
+            out float weight;
+            void main() { tint = vec4(0.25); weight = 0.5; gl_Position = vec4(0, 0, 0, 1); }
+            """;
+        String fragment = """
+            #version 460 core
+            in vec4 tint;
+            layout(location = 3) in vec4 mapped;
+            in float weight;
+            layout(location = 0) out vec4 color;
+            void main() { color = mapped * weight; }
+            """;
+        for (int pass = 0; pass < 2; pass++) {
+            ShaderManager.clearPrewarmCache();
+            if (prewarm) ShaderManager.prewarmSpirv(fragment, GL20.GL_FRAGMENT_SHADER);
+            var linked = link(vertex, fragment);
+            var inputs = ShaderManager.reflectStage(linked.fragmentSpirv, false).inputs();
+            for (var output : linked.vertexReflection.outputs()) {
+                String name = output.name().equals("tint") ? "mapped" : output.name();
+                var input = inputs.stream().filter(v -> v.name().equals(name)).findFirst().orElseThrow();
+                assertEquals(output.location(), input.location(), name);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void storageBlockBindingsSurviveStageAndPrewarmCacheReloads(boolean prewarm) {
         String vertex = """
             #version 460 core
