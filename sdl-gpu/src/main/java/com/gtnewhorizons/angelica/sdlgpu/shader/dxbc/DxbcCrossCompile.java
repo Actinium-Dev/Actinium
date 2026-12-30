@@ -36,9 +36,9 @@ public final class DxbcCrossCompile {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
     private static final String BACKEND = "DXBC";
 
-    private static final CrossCompileCache CACHE = new CrossCompileCache("dxbc-v3", () -> CrossCompileUtil.spvcId() + '|' + D3DCompiler.LIBRARY_ID, DxbcCrossCompile::crossCompileUncached);
+    private static final CrossCompileCache CACHE = new CrossCompileCache("dxbc-v4", () -> CrossCompileUtil.spvcId() + '|' + D3DCompiler.LIBRARY_ID, DxbcCrossCompile::crossCompileUncached);
 
-    private static final CrossCompileCache DXIL = new CrossCompileCache("dxil-texture-v3", () ->
+    private static final CrossCompileCache DXIL = new CrossCompileCache("dxil-texture-v4", () ->
         CrossCompileUtil.spvcId() + '|' + DxilCompiler.LIBRARY_ID, DxbcCrossCompile::compileDxilUncached);
 
     private DxbcCrossCompile() {}
@@ -150,7 +150,9 @@ public final class DxbcCrossCompile {
 
                 if (glShaderType != GL43.GL_COMPUTE_SHADER) markReadOnlyGraphicsBuffers(compiler, resources, spirvWords, stack);
                 int commandSlot = groups == 0 ? 0 : bindGroupCount(compiler, resources, groups, stack);
-                addStageBindings(compiler, resources, layoutFor(glShaderType), stack);
+                var layout = layoutFor(glShaderType);
+                addStageBindings(compiler, resources, layout, stack);
+                var uniforms = new HlslUniformBlocks(compiler, resources, layout.uboSpace(), stack);
 
                 if (glShaderType == GL43.GL_COMPUTE_SHADER) WriteOnlyImageHelpers.nameFunctions(compiler, spirvWords);
                 final PointerBuffer pSrc = stack.pointers(0);
@@ -158,6 +160,7 @@ public final class DxbcCrossCompile {
                     throw CrossCompileUtil.spvcError(ctx, BACKEND, "compile");
                 }
                 String source = mergeStorageAliases(memUTF8(memByteBufferNT1(pSrc.get(0))));
+                source = uniforms.restore(compiler, source);
                 if (source.contains("mulExtended(")) source = addExtendedProducts(compiler, spirvWords, source);
                 if (groups != 0) source = selectGroupCount(source, groups, commandSlot);
                 if (glShaderType == GL43.GL_COMPUTE_SHADER && source.contains("writeonly RWTexture"))
