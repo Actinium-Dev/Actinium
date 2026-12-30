@@ -22,6 +22,28 @@ class NativeUniformStructureTest extends MipSamplingFixture {
 
     @ParameterizedTest
     @EnumSource(Stage.class)
+    void aggregateDefaultsSurvivePartialWritesAndRelinking(Stage stage) {
+        if (stage != Stage.COMPUTE) colorTarget();
+        int program = sampledProgram(stage, """
+            struct Paint { float scale; bvec2 bitand; };
+            const Paint warm = Paint(3, bvec2(true, false));
+            uniform Paint paints[] = Paint[2](warm, Paint(5, bvec2(false, true)));
+            uniform float weights[2][2] = float[2][2](float[2](1, 2), float[2](3, 4));
+            """, """
+            vec4(paints[0].scale, paints[1].scale, paints[0].bitand)
+                + vec4(weights[0][0], weights[0][1], weights[1][0], weights[1][1])
+            """);
+        assertSample(stage, 4, 7, 4, 4);
+        backend.uniform1f(slot(program, "weights[0][1]"), 9);
+        backend.uniform1f(slot(program, "paints[0].scale"), 8);
+        assertSample(stage, 9, 14, 4, 4);
+        backend.linkProgram(program);
+        assertEquals(GL11.GL_TRUE, backend.getProgrami(program, GL20.GL_LINK_STATUS));
+        assertSample(stage, 4, 7, 4, 4);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Stage.class)
     void nestedArraysExposeOnlyAddressableLeaves(Stage stage) {
         if (stage != Stage.COMPUTE) colorTarget();
         int program = sampledProgram(stage, """
@@ -91,7 +113,7 @@ class NativeUniformStructureTest extends MipSamplingFixture {
             layout(location=0) in vec2 position;
             uniform vec4 offset;
             struct Frame { bvec2 options; float gain; };
-            uniform Frame frames[2];
+            uniform Frame frames[2] = Frame[](Frame(bvec2(false), 3), Frame(bvec2(false,true), 4));
             flat out vec2 flags;
             void main() {
                 gl_Position = vec4(position, 0, 1) + offset;
@@ -118,12 +140,13 @@ class NativeUniformStructureTest extends MipSamplingFixture {
             attach(program, GL20.GL_VERTEX_SHADER, vertex);
             attach(program, GL20.GL_FRAGMENT_SHADER, fragment);
             use(program);
+            assertSample(Stage.FRAGMENT, 0, 1, 0, 3);
             backend.uniform2f(slot(program, "frames[1].options"), -.5f, -0f);
             backend.uniform1f(slot(program, "frames[0].gain"), 2);
             assertSample(Stage.FRAGMENT, 1, 0, 2, 0);
             backend.linkProgram(program);
             assertEquals(GL11.GL_TRUE, backend.getProgrami(program, GL20.GL_LINK_STATUS), () -> backend.getProgramInfoLog(program, 4096));
-            assertSample(Stage.FRAGMENT, 0, 0, 0, 0);
+            assertSample(Stage.FRAGMENT, 0, 1, 0, 3);
         } finally {
             ShaderManager.clearPrewarmCache();
             ShaderDiskCache.resetForTesting();

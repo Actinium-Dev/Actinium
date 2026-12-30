@@ -229,12 +229,11 @@ public final class GlslVulkanPreprocess {
                     constants = new ConstantValues(index);
                     defaults = new Object2ObjectOpenHashMap<>();
                 }
-                final ConstantValues.Value value = constants.initialValue(fst.type_specifier(), td);
-                defaults.put(key, value == null ? new int[0] : value.words());
-                if (value != null && value.type().length() > 0) {
+                int length = constants.collect(fst.type_specifier(), td, defaults, renameIdentifiers);
+                if (length > 0) {
                     final var array = td.array_specifier() != null ? td.array_specifier() : fst.type_specifier().array_specifier();
                     if (td.array_specifier() != null || declarators.size() == 1) {
-                        sizeUnsizedArray(array, value.type().length(), edits);
+                        sizeUnsizedArray(array, length, edits);
                     }
                 }
                 edits.add(new Edit(td.EQUAL().getSymbol().getStartIndex(), stopIdx(td.initializer()), ""));
