@@ -1,13 +1,96 @@
 package com.gtnewhorizons.angelica.glsm;
 
+import com.gtnewhorizons.angelica.glsm.dsa.DSAUnsupported;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
 import org.junit.jupiter.api.Test;
+import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL45;
+
+import java.nio.IntBuffer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class DefaultFramebufferIntegrationTest extends GLStateManagerIntegrationFixture {
+    @Test
+    void nativeNamedBufferEditsUpdateDriverAndUnboundFramebufferCache() {
+        assumeTrue(GL.getCapabilities().OpenGL45);
+        GLStateManager.bindDisplayContext(new Object(), context);
+        final int first = GL45.glCreateFramebuffers();
+        final int second = GL45.glCreateFramebuffers();
+        try {
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, first);
+            GLSMFramebuffer.glNamedFramebufferDrawBuffers(second, new int[]{GL30.GL_COLOR_ATTACHMENT1, GL30.GL_COLOR_ATTACHMENT2});
+            GLSMFramebuffer.glNamedFramebufferReadBuffer(second, GL11.GL_NONE);
+            assertEquals(first, GLSMFramebuffer.getDrawFramebuffer());
+            assertEquals(first, GLSMFramebuffer.getReadFramebuffer());
+            assertEquals(GL30.GL_COLOR_ATTACHMENT0, GLSMQueries.glGetInteger(GL20.GL_DRAW_BUFFER0));
+
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, second);
+            assertEquals(GL11.GL_NONE, GLSMQueries.glGetInteger(GL11.GL_READ_BUFFER));
+            assertEquals(GL11.GL_NONE, GL11.glGetInteger(GL11.GL_READ_BUFFER));
+            assertEquals(GL30.GL_COLOR_ATTACHMENT2, GLSMQueries.glGetInteger(GL20.GL_DRAW_BUFFER1));
+            assertEquals(GL30.GL_COLOR_ATTACHMENT2, GL11.glGetInteger(GL20.GL_DRAW_BUFFER1));
+
+            GLSMFramebuffer.glNamedFramebufferDrawBuffer(second, GL30.GL_COLOR_ATTACHMENT0);
+            assertEquals(GL11.GL_NONE, GLSMQueries.glGetInteger(GL20.GL_DRAW_BUFFER1));
+            assertEquals(GL11.GL_NONE, GL11.glGetInteger(GL20.GL_DRAW_BUFFER1));
+            GLSMFramebuffer.glNamedFramebufferDrawBuffers(second, GL30.GL_COLOR_ATTACHMENT2);
+            assertEquals(GL30.GL_COLOR_ATTACHMENT2, GLSMQueries.glGetInteger(GL20.GL_DRAW_BUFFER0));
+            assertEquals(GL30.GL_COLOR_ATTACHMENT2, GL11.glGetInteger(GL20.GL_DRAW_BUFFER0));
+            GLSMFramebuffer.nglNamedFramebufferDrawBuffers(second, 0, 0L);
+            assertEquals(GL11.GL_NONE, GLSMQueries.glGetInteger(GL20.GL_DRAW_BUFFER0));
+            assertEquals(GL11.GL_NONE, GL11.glGetInteger(GL20.GL_DRAW_BUFFER0));
+            assertEquals(GL11.GL_NO_ERROR, GLSMQueries.glGetError());
+        } finally {
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+            GLSMFramebuffer.glDeleteFramebuffers(second);
+            GLSMFramebuffer.glDeleteFramebuffers(first);
+        }
+    }
+
+    @Test
+    void namedBufferEditsAndAttributePopsPreservePerFramebufferSelection() {
+        GLStateManager.bindDisplayContext(new Object(), context);
+        final int first = GLSMFramebuffer.glGenFramebuffers();
+        final int second = GLSMFramebuffer.glGenFramebuffers();
+        try {
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, first);
+            GLSMFramebuffer.glDrawBuffers(new int[]{GL30.GL_COLOR_ATTACHMENT0, GL30.GL_COLOR_ATTACHMENT1});
+
+            final DSAUnsupported dsa = new DSAUnsupported();
+            final IntBuffer selection = BufferUtils.createIntBuffer(1);
+            selection.put(0, GL30.GL_COLOR_ATTACHMENT2);
+            dsa.drawBuffers(second, selection);
+            dsa.readBuffer(second, GL11.GL_NONE);
+            assertEquals(first, GLSMFramebuffer.getDrawFramebuffer());
+            assertEquals(first, GLSMFramebuffer.getReadFramebuffer());
+            assertEquals(GL30.GL_COLOR_ATTACHMENT1, GLSMQueries.glGetInteger(GL20.GL_DRAW_BUFFER1));
+
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, second);
+            assertEquals(GL30.GL_COLOR_ATTACHMENT2, GLSMQueries.glGetInteger(GL20.GL_DRAW_BUFFER0));
+            assertEquals(GL11.GL_NONE, GLSMQueries.glGetInteger(GL11.GL_READ_BUFFER));
+
+            GLSMAttribStack.glPushAttrib(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_PIXEL_MODE_BIT);
+            try {
+                GLSMFramebuffer.glDrawBuffer(GL11.GL_NONE);
+                GLSMFramebuffer.glReadBuffer(GL30.GL_COLOR_ATTACHMENT0);
+            } finally {
+                GLSMAttribStack.glPopAttrib();
+            }
+            assertEquals(GL30.GL_COLOR_ATTACHMENT2, GL11.glGetInteger(GL20.GL_DRAW_BUFFER0));
+            assertEquals(GL11.GL_NONE, GL11.glGetInteger(GL11.GL_READ_BUFFER));
+        } finally {
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+            GLSMFramebuffer.glDeleteFramebuffers(second);
+            GLSMFramebuffer.glDeleteFramebuffers(first);
+        }
+    }
+
     @Test
     void restoresTheDisplaySelectionsAfterOffscreenRendering() {
         checkDisplayBuffers(false, false);

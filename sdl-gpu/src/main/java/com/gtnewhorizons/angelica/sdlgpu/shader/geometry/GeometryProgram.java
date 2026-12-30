@@ -45,7 +45,7 @@ public final class GeometryProgram implements AutoCloseable {
         this.vertexSource = vertexSource;
         this.bindings = bindings;
         this.vertexBindings = vertexBindings;
-        plan = GeometryShaderCompiler.compile(vertexSource, geometrySource, bindings);
+        plan = GeometryShaderCompiler.compile(vertexSource, geometrySource, fragmentSource, bindings);
         String computeVertex = GeometryVertexCompiler.compile(vertexSource, plan.inputRecord(), owner.resolvedAttribLocations, vertexBindings);
         String rasterVertex = plan.vertexSource();
         String varying = plan.primitiveIdVarying();

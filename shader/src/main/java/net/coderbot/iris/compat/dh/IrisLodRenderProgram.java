@@ -13,11 +13,11 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.gl.blending.AlphaTestOverride;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
 import net.coderbot.iris.gl.blending.BufferBlendOverride;
-import net.coderbot.iris.gl.program.ProgramBuilder;
 import net.coderbot.iris.gl.program.ProgramImages;
 import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.program.ProgramUniforms;
 import net.coderbot.iris.gl.state.FogMode;
+import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
 import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
 import net.coderbot.iris.pipeline.PatchedShaderPrinter;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
@@ -64,22 +64,16 @@ public class IrisLodRenderProgram implements IDhApiShaderProgram {
     private final Matrix3f tempMat3 = new Matrix3f();
     private final Vector3f viewerToCamera = new Vector3f();
 
-    private IrisLodRenderProgram(String name, boolean isShadowPass, boolean translucent, AlphaTestOverride alphaTestOverride, BlendModeOverride override, BufferBlendOverride[] bufferBlendOverrides, String vertex, String tessControl, String tessEval, String geometry, String fragment, CustomUniforms customUniforms, DeferredWorldRenderingPipeline pipeline, ProgramSource source) {
-        id = ProgramBuilder.compileGraphics(source.getName(), null, vertex, geometry, tessControl, tessEval, fragment,
-            GLSMPrograms::glShaderSource, program -> {
-                GLSMPrograms.glBindAttribLocation(program, 0, "vPosition");
-                GLSMPrograms.glBindAttribLocation(program, 1, "iris_color");
-                GLSMPrograms.glBindAttribLocation(program, 2, "irisExtra");
-                GLSMPrograms.glBindAttribLocation(program, 3, "irisOffsetData");
-                GLSMPrograms.glBindAttribLocation(program, 4, "irisUvNormal");
-            });
+    private IrisLodRenderProgram(int id, ProgramUniforms.Builder uniformBuilder, boolean isShadowPass, boolean translucent,
+                                 AlphaTestOverride alphaTestOverride, BlendModeOverride override,
+                                 BufferBlendOverride[] bufferBlendOverrides, CustomUniforms customUniforms,
+                                 DeferredWorldRenderingPipeline pipeline, ProgramSource source) {
+        this.id = id;
         this.bufferBlendOverrides = bufferBlendOverrides;
         this.alphaTestOverride = alphaTestOverride;
-        GLSMPrograms.glUseProgram(id);
-        GLSMPrograms.glUniform1i(tryGetUniformLocation2("iris_DhHasOffsetData"), DhRenderer.HAS_RENDER_DEFINITIONS ? 1 : 0);
 
         blend = override;
-        ProgramUniforms.Builder uniformBuilder = ProgramUniforms.builder(name, id);
+        uniformBuilder.uniform1b(UniformUpdateFrequency.ONCE, "iris_DhHasOffsetData", () -> DhRenderer.HAS_RENDER_DEFINITIONS);
         ProgramSamplers.Builder samplerBuilder = ProgramSamplers.builder(id, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
         CommonUniforms.addNonDynamicUniforms(uniformBuilder, source.getParent().getPack().getIdMap(), source.getParent().getPackDirectives(), pipeline.getFrameUpdateNotifier());
         CommonUniforms.addDynamicUniforms(uniformBuilder, FogMode.PER_VERTEX);
@@ -91,7 +85,6 @@ public class IrisLodRenderProgram implements IDhApiShaderProgram {
             isShadowPass, false, true, false);
         int whitePixel = pipeline.getWhitePixelTextureId();
         samplerBuilder.addDynamicSampler(() -> DhRenderer.blockAtlas(whitePixel), "dhBlockAtlas");
-        customUniforms.mapholderToPass(uniformBuilder, this);
         this.uniforms = uniformBuilder.buildUniforms();
         this.customUniforms = customUniforms;
         samplers = samplerBuilder.build();
@@ -128,11 +121,12 @@ public class IrisLodRenderProgram implements IDhApiShaderProgram {
             }
         });
 
-        return new IrisLodRenderProgram(name, isShadowPass, translucent,
-            source.getDirectives().getAlphaTestOverride().orElse(AlphaTestOverride.OFF),
-            source.getDirectives().getBlendModeOverride().orElse(null),
-            bufferOverrides.toArray(BufferBlendOverride[]::new),
-            vertex, tessControl, tessEval, geometry, fragment, uniforms, pipeline, source);
+        return DhProgramResources.createProgram(source.getName(), name, transformed, uniforms,
+            (id, builder) -> new IrisLodRenderProgram(id, builder, isShadowPass, translucent,
+                source.getDirectives().getAlphaTestOverride().orElse(AlphaTestOverride.OFF),
+                source.getDirectives().getBlendModeOverride().orElse(null),
+                bufferOverrides.toArray(BufferBlendOverride[]::new), uniforms, pipeline, source),
+            "vPosition", "iris_color", "irisExtra", "irisOffsetData", "irisUvNormal");
     }
 
 
@@ -200,6 +194,7 @@ public class IrisLodRenderProgram implements IDhApiShaderProgram {
 
     @Override
     public void free() {
+        customUniforms.removePass(this);
         vertices.free();
         GLSMPrograms.glDeleteProgram(id);
     }

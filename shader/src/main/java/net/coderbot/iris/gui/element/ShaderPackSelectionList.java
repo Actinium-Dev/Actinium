@@ -13,6 +13,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.resources.I18n;
 import net.minecraft.util.text.TextFormatting;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Collection;
 
@@ -39,12 +40,16 @@ public class ShaderPackSelectionList extends IrisGuiSlot {
         this.topButtonRow = new TopButtonRowEntry(this, Iris.getIrisConfig().areShadersEnabled());
 
         refresh();
+        if (selected != null) {
+            int rowCenter = entries.indexOf(selected) * slotHeight + slotHeight / 2;
+            scrollBy(rowCenter - (bottom - top) / 2);
+        }
     }
 
     public void refresh() {
+        final String pendingName = selected == null ? null : selected.getPackName();
+        scrolling = false;
         this.entries.clear();
-        // Drop stale selection state; addPackEntry re-establishes both from the
-        // config so a pack that vanished from the folder cannot stay "applied".
         this.selected = null;
         this.applied = null;
 
@@ -55,9 +60,6 @@ public class ShaderPackSelectionList extends IrisGuiSlot {
         } catch (Exception e) {
             Iris.logger.error("Error reading files while constructing selection UI", e);
 
-            // Not translating this since it's going to be seen very rarely,
-            // We're just trying to get more information on a seemingly untraceable bug:
-            // - https://github.com/IrisShaders/Iris/issues/785
             this.addLabelEntries(
                 "",
                 "There was an error reading your shaderpacks directory",
@@ -75,28 +77,23 @@ public class ShaderPackSelectionList extends IrisGuiSlot {
 
         topButtonRow.setShaderPacksAvailable(!names.isEmpty());
 
-        int index = 0;
-
+        final String configuredName = Iris.getIrisConfig().getShaderPackName().orElse(null);
+        final String selectedName = selectionAfterRefresh(names, pendingName, configuredName);
         for (String name : names) {
-            index++;
-            addPackEntry(index, name);
+            final ShaderPackEntry entry = new ShaderPackEntry(this, name);
+            entries.add(entry);
+            if (name.equals(configuredName)) applied = entry;
+            if (name.equals(selectedName)) selected = entry;
         }
 
-        // Cleanroom always runs on the LWJGL3 backend, so drag & drop is always available (issue #122)
         addLabelEntries(TextFormatting.GRAY.toString() + TextFormatting.ITALIC + I18n.format("pack.iris.list.label"));
+        bindAmountScrolled();
     }
 
-    public void addPackEntry(int index, String name) {
-        final ShaderPackEntry entry = new ShaderPackEntry(this, name);
-
-        Iris.getIrisConfig().getShaderPackName().ifPresent(currentPackName -> {
-            if (name.equals(currentPackName)) {
-                setSelected(entry);
-                setApplied(entry);
-            }
-        });
-
-        this.entries.add(entry);
+    @Nullable
+    static String selectionAfterRefresh(Collection<String> names, @Nullable String pending, @Nullable String configured) {
+        if (pending != null && names.contains(pending)) return pending;
+        return configured != null && names.contains(configured) ? configured : null;
     }
 
     public void addLabelEntries(String ... lines) {

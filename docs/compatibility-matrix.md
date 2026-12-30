@@ -9,6 +9,24 @@
 本轮验证环境：Actinium `30c7ffb`、Java 25.0.3、Cleanroom 0.5.12-alpha、Distant Horizons 3.1.2-b、
 Windows 10、NVIDIA GeForce RTX 5070 Laptop GPU（驱动 610.74）。
 
+> 2026-12-27，Actinium 基于 `1bfb6f61`（分支 `fix/minatexel-texture-clip-distance`），Minecraft 1.12.2、
+> Outlands 0.13.2（LWJGL3 后端）、Windows 10、Azul Zulu Java 25.0.5.1、Intel Arc A310（驱动 32.0.101.9261，
+> OpenGL 4.6.0）。修复 Minatexel 1.3 天空自定义云显示缺失纹理与 Intel 下 `gbuffers_water` 链接报错（
+> GTNewHorizons/Angelica#2463）。
+>
+> - 根因与触发机制：`shaders.properties` 声明 `customTexture.cloudTex = minecraft:textures/environment/clouds.png`
+>   并设置 `clouds = off`，原版云关闭后 `TextureManager` 未预载该纹理。`CustomTextureManager` 处理 `ResourceData`
+>   只查 `getTexture`，返回 `null` 时使用 `MISSING_TEXTURE`。另 `gbuffers_water` 定义 `FACE_GS` 带几何着色器，
+>   `CommonTransformer.injectClipDistances` 原生注入未排除 `hasGeometry`/`hasTesselation`，顶点阶段写入
+>   `gl_ClipDistance` 而几何阶段未声明，Intel 驱动报类型不匹配与 `Out of resource error.`。
+> - 修复：`ResourceData` 在 `getTexture` 为 `null` 时通过 `loadTexture` 加载 `SimpleTexture`；原生裁剪注入条件增加
+>   `!hasGeometry && !hasTesselation`，带 GS/Tess 程序使用模拟裁剪分支。
+> - 用户实机确认（2026-12-27）：主世界两次加载 Minatexel 1.3 成功，夜晚（时间 13000）自定义云纹理正常，
+>   `gbuffers_water` 编译链接正常，日志无 `gl_ClipDistance` 相关报错。详见 [Minatexel 兼容记录](compat/minatexel.md)。
+> - 自动化验证：`IrisInstancingGLTest`（33 项）与 `CustomTextureManagerGLTest`（2 项）在 Intel 核显上全部通过；
+>   纯英文路径下 `check` 排除基线同样失败的 2 个 `GlFlight*` 测试类后，其余 3,612 项单元测试（5 项跳过）及
+>   `testLegacyGson`、发行包与模块边界校验全部通过。
+
 > 2026-12-27，Actinium `ea22fbcf`，神秘进阶 2.1.13、Photon v1.3b、Minecraft 1.12.2、
 > Cleanroom 0.6.13-alpha、Java 25.0.3、Windows 11、RTX 5090、驱动 616.92。
 > 发行包在 1280 × 720 的 WGL Pbuffer 中复验，视距 12 区块。
@@ -492,6 +510,15 @@ Windows 10、NVIDIA GeForce RTX 5070 Laptop GPU（驱动 610.74）。
 | Solas Shader                      | V3.7b         | 部分    | Immersive Engineering 0.12-98 Garden Cloche（泥土 + 种子）玻璃半透明，issue #197，用户确认（2026-09-30） | 其他渲染路径未验证 | `fix/ie-cloche-transparency` (`c318ed54` 基线) |
 | Derivative Main                  | d24.4.14      | 部分    | 开启、景深（DoF）开关与重复 Apply、维度切换、重载；手持动态光照；普通草、单格花、双格高草与 Farmer's Future Delight 1.5.1 蓝色矢车菊摆动（2026-11-07 用户实机确认）。原版 ZIP 在 SDL GPU/Vulkan 下开启「初始化片元颜色输出」后天空绿线消失（2026-11-27 用户实机确认），见 [Derivative 兼容记录](compat/derivative.md) | 地形/实体/水/天空等完整场景清单与 Distant Horizons 组合未验证 | `fix/derivative-plant-materials`、`fix/sdl-fragment-output-init`（基于 `ce77eed97`） |
 | SEUS PTGI HRR                      | Test 2.1      | 无法启用 | -                                                              | 光影包不能成功开启 | `f261611`   |
+| Minatexel | 1.3 | 部分 | 开启、主世界渲染、天空自定义云纹理（`cloudTex`）、`gbuffers_water` 编译链接（2026-12-27 用户实机确认，见 [Minatexel 兼容记录](compat/minatexel.md)） | 地形、实体、方块实体、维度切换、Distant Horizons 等完整场景清单未逐项验证 | `fix/minatexel-texture-clip-distance`（基于 `1bfb6f61`） |
+
+### Rethinking Voxels r0.1-beta9 的功能声明
+
+该包的 `shaders.properties` 要求 `CUSTOM_IMAGES`、`SSBO` 和 `COMPUTE_SHADERS`，GLSL 同时用 `SSBO` 作为包含保护宏。
+属性预处理曾把功能列表中的 `SSBO` 展开成 `1`。早期版本在遇到未知功能时重入重载，关闭仍在读取的 ZIP，随后读取 `block.properties` 时抛出 `ClosedFileSystemException`。
+
+修复后，`iris.features.required` 和 `iris.features.optional` 中直接写出的功能名不会被同名宏替换，宏别名、`#if` 分支和多行声明后的 `__LINE__` 仍按原规则处理。
+Windows、Java 25，基线 `30c06d0b`。原版 ZIP 的条目完整性和属性解析已通过校验，解析结果包含三项必需功能、六个自定义图像和一个 SSBO。回归测试覆盖同名宏、宏别名、条件分支、重复声明和续行行号。游戏内画面待复测。
 
 ### 光影包 SSBO 清零
 

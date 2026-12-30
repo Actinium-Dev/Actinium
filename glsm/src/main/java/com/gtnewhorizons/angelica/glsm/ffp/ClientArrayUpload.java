@@ -48,7 +48,7 @@ final class ClientArrayUpload {
             final int i = Integer.numberOfTrailingZeros(mask);
             final Attrib a = attribs[i];
             final ByteBuffer data = a.clientPointer;
-            if (a.stride != stride || a.divisor != 0 || !data.isDirect()
+            if (!a.isPointerShaped() || a.stride != stride || a.divisor != 0 || !data.isDirect()
                 || MemoryUtilities.memAddress(data) + data.remaining() != end) return false;
             if (data.remaining() > attribs[base].clientPointer.remaining()) base = i;
         }

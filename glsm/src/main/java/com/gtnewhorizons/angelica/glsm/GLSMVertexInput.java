@@ -11,14 +11,18 @@ import java.nio.DoubleBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.nio.ShortBuffer;
+import org.lwjgl.PointerBuffer;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL43;
+import org.lwjgl.opengl.GL44;
 
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.clientStateToVertexFlag;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ctx;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.rejectExitCapture;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.shouldBypassCache;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ffpClientArrayPointer;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.isLegalVertexAttrib;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.recordError;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.texCoordConventional;
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
@@ -163,7 +167,7 @@ public final class GLSMVertexInput {
 
     public static void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, long offset) {
         rejectExitCapture();
-        if (!isLegalVertexAttrib(index, size, type, stride, false)) return;
+        if (!isLegalVertexAttrib(index, size, type, normalized, stride, false)) return;
         if (ctx().vaos.setAttribute(index, size, type, normalized, stride, offset, ctx().boundVBO)) {
             RENDER_BACKEND.vertexAttribPointer(index, size, type, normalized, stride, offset);
         }
@@ -191,18 +195,26 @@ public final class GLSMVertexInput {
 
     public static void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, ByteBuffer pointer) {
         rejectExitCapture();
-        if (!isLegalVertexAttrib(index, size, type, stride, false)) return;
+        if (!isLegalVertexAttrib(index, size, type, normalized, stride, false)) return;
         ctx().vaos.setAttribute(index, size, type, normalized, stride, pointer, 0);
     }
 
     public static void glEnableVertexAttribArray(int index) {
         rejectExitCapture();
+        if (!isValidAttrib(index)) {
+            recordError(GL11.GL_INVALID_VALUE);
+            return;
+        }
         if (ctx().vaos.enableAttribute(index)) ctx().vaos.repointAttrib(index);
         RENDER_BACKEND.enableVertexAttribArray(index);
     }
 
     public static void glDisableVertexAttribArray(int index) {
         rejectExitCapture();
+        if (!isValidAttrib(index)) {
+            recordError(GL11.GL_INVALID_VALUE);
+            return;
+        }
         if (ctx().vaos.disableAttribute(index)) ctx().vaos.repointAttrib(index);
         if (!ctx().vaos.isAttribEnabled(index)) RENDER_BACKEND.disableVertexAttribArray(index);
     }
@@ -339,7 +351,7 @@ public final class GLSMVertexInput {
 
     public static void glVertexAttribIPointer(int index, int size, int type, int stride, long offset) {
         rejectExitCapture();
-            if (!isLegalVertexAttrib(index, size, type, stride, true)) return;
+            if (!isLegalVertexAttrib(index, size, type, false, stride, true)) return;
             if (ctx().vaos.setIntegerAttribute(index, size, type, stride, offset, ctx().boundVBO)) {
                 RENDER_BACKEND.vertexAttribIPointer(index, size, type, stride, offset);
             }
@@ -347,7 +359,7 @@ public final class GLSMVertexInput {
 
     public static void glVertexAttribIPointer(int index, int size, int type, int stride, ByteBuffer pointer) {
         rejectExitCapture();
-            if (!isLegalVertexAttrib(index, size, type, stride, true)) return;
+            if (!isLegalVertexAttrib(index, size, type, false, stride, true)) return;
             ctx().vaos.setIntegerAttribute(index, size, type, stride, pointer, 0);
         }
 
@@ -361,8 +373,12 @@ public final class GLSMVertexInput {
 
     public static void glVertexAttribDivisor(int index, int divisor) {
         rejectExitCapture();
-            if (ctx().vaos.setDivisor(index, divisor)) RENDER_BACKEND.vertexAttribDivisor(index, divisor);
+        if (!isValidAttrib(index)) {
+            recordError(GL11.GL_INVALID_VALUE);
+            return;
         }
+        if (ctx().vaos.setDivisor(index, divisor)) RENDER_BACKEND.vertexAttribDivisor(index, divisor);
+    }
 
     public static void glInterleavedArrays(int format, int stride, long pointer) {
             if (!ShaderManager.getInstance().isActive()) {
@@ -487,13 +503,150 @@ public final class GLSMVertexInput {
             return ctx().boundVAO;
         }
 
-    public static void glBindVertexBuffer(int bindingindex, int buffer, long offset, int stride) { rejectExitCapture(); RENDER_BACKEND.bindVertexBuffer(bindingindex, buffer, offset, stride); }
+    public static void glVertexAttribDivisorARB(int index, int divisor) {
+        glVertexAttribDivisor(index, divisor);
+    }
 
-    public static void glVertexAttribBinding(int attribindex, int bindingindex) { rejectExitCapture(); RENDER_BACKEND.vertexAttribBinding(attribindex, bindingindex); }
+    private static boolean isLegalVertexAttrib(int index, int size, int type, boolean normalized, int stride, boolean integer) {
+        final int error = !isValidAttrib(index) || !isLegalStride(stride) ? GL11.GL_INVALID_VALUE : VAOManager.genericFormatError(size, type, normalized, integer);
+        if (error == GL11.GL_NO_ERROR) return true;
+        recordError(error);
+        return false;
+    }
 
-    public static void glVertexAttribDivisorARB(int index, int divisor) { glVertexAttribDivisor(index, divisor); }
+    private static final int MIN_MAX_VERTEX_ATTRIB_STRIDE = 2048;
+    private static final int MIN_MAX_VERTEX_ATTRIB_RELATIVE_OFFSET = 2047;
 
-    public static void glVertexAttribFormat(int attribindex, int size, int type, boolean normalized, int relativeoffset) { rejectExitCapture(); RENDER_BACKEND.vertexAttribFormat(attribindex, size, type, normalized, relativeoffset); }
+    static int maxVertexAttribs = VAOManager.MAX_ATTRIBS;
+    static int maxVertexAttribBindings = VAOManager.MAX_BINDINGS;
+    private static boolean checksVertexAttribStride;
+    static int maxVertexAttribStride = MIN_MAX_VERTEX_ATTRIB_STRIDE;
+    static int maxVertexAttribRelativeOffset = MIN_MAX_VERTEX_ATTRIB_RELATIVE_OFFSET;
 
-    public static void glVertexAttribIFormat(int attribindex, int size, int type, int relativeoffset) { rejectExitCapture(); RENDER_BACKEND.vertexAttribIFormat(attribindex, size, type, relativeoffset); }
+    static void probeVertexInputLimits() {
+        maxVertexAttribs = Math.min(RENDER_BACKEND.getInteger(GL20.GL_MAX_VERTEX_ATTRIBS), VAOManager.MAX_ATTRIBS);
+        final boolean separateFormat = RENDER_BACKEND.supportsSeparateVertexFormat();
+        maxVertexAttribBindings = separateFormat ? Math.min(RENDER_BACKEND.getInteger(GL43.GL_MAX_VERTEX_ATTRIB_BINDINGS), VAOManager.MAX_BINDINGS) : VAOManager.MAX_BINDINGS;
+        maxVertexAttribRelativeOffset = separateFormat ? RENDER_BACKEND.getInteger(GL43.GL_MAX_VERTEX_ATTRIB_RELATIVE_OFFSET) : MIN_MAX_VERTEX_ATTRIB_RELATIVE_OFFSET;
+        checksVertexAttribStride = GLStateManager.capabilities.OpenGL44 || separateFormat && (RenderSystem.isGLES() || !RENDER_BACKEND.isOpenGL());
+        maxVertexAttribStride = checksVertexAttribStride ? RENDER_BACKEND.getInteger(GL44.GL_MAX_VERTEX_ATTRIB_STRIDE) : MIN_MAX_VERTEX_ATTRIB_STRIDE;
+    }
+
+    static boolean isValidAttrib(int index) {
+        return index >= 0 && index < maxVertexAttribs;
+    }
+
+    static boolean isValidBinding(int binding) {
+        return binding >= 0 && binding < maxVertexAttribBindings;
+    }
+
+    private static boolean isLegalStride(int stride) {
+        return stride >= 0 && (!checksVertexAttribStride || stride <= maxVertexAttribStride);
+    }
+
+    private static boolean isLegalRelativeOffset(int relativeOffset) {
+        return Integer.compareUnsigned(relativeOffset, maxVertexAttribRelativeOffset) <= 0;
+    }
+
+    private static boolean isLegalAttribFormat(int index, int size, int type, boolean normalized, boolean integer, int relativeOffset) {
+        int error = !isValidAttrib(index) ? GL11.GL_INVALID_VALUE : VAOManager.genericFormatError(size, type, normalized, integer);
+        if (error == GL11.GL_NO_ERROR && !isLegalRelativeOffset(relativeOffset)) error = GL11.GL_INVALID_VALUE;
+        if (error == GL11.GL_NO_ERROR) return true;
+        recordError(error);
+        return false;
+    }
+
+    private static void bindVertexBufferChecked(GLContextState glCtx, int bindingindex, int buffer, long offset, int stride) {
+        if (offset < 0 || !isLegalStride(stride)) {
+            recordError(GL11.GL_INVALID_VALUE);
+            return;
+        }
+        if (!glCtx.vaos.isInitialized() || glCtx.vaos.bindVertexBuffer(bindingindex, buffer, offset, stride)) {
+            RENDER_BACKEND.bindVertexBuffer(bindingindex, buffer, offset, stride);
+        }
+    }
+
+    public static void glBindVertexBuffer(int bindingindex, int buffer, long offset, int stride) {
+        rejectExitCapture();
+        if (!isValidBinding(bindingindex)) {
+            recordError(GL11.GL_INVALID_VALUE);
+            return;
+        }
+        bindVertexBufferChecked(ctx(), bindingindex, buffer, offset, stride);
+    }
+
+    public static void glVertexAttribFormat(int attribindex, int size, int type, boolean normalized, int relativeoffset) {
+        rejectExitCapture();
+        if (!isLegalAttribFormat(attribindex, size, type, normalized, false, relativeoffset)) return;
+        final VAOManager vaos = ctx().vaos;
+        if (!vaos.isInitialized() || vaos.setAttribFormat(attribindex, size, type, normalized, false, relativeoffset)) {
+            RENDER_BACKEND.vertexAttribFormat(attribindex, size, type, normalized, relativeoffset);
+        }
+    }
+
+    public static void glVertexAttribIFormat(int attribindex, int size, int type, int relativeoffset) {
+        rejectExitCapture();
+        if (!isLegalAttribFormat(attribindex, size, type, false, true, relativeoffset)) return;
+        final VAOManager vaos = ctx().vaos;
+        if (!vaos.isInitialized() || vaos.setAttribFormat(attribindex, size, type, false, true, relativeoffset)) {
+            RENDER_BACKEND.vertexAttribIFormat(attribindex, size, type, relativeoffset);
+        }
+    }
+
+    public static void glVertexAttribBinding(int attribindex, int bindingindex) {
+        rejectExitCapture();
+        if (!isValidAttrib(attribindex) || !isValidBinding(bindingindex)) {
+            recordError(GL11.GL_INVALID_VALUE);
+            return;
+        }
+        final VAOManager vaos = ctx().vaos;
+        if (!vaos.isInitialized() || vaos.setAttribBinding(attribindex, bindingindex)) {
+            RENDER_BACKEND.vertexAttribBinding(attribindex, bindingindex);
+        }
+    }
+
+    public static void glVertexBindingDivisor(int bindingindex, int divisor) {
+        rejectExitCapture();
+        if (!isValidBinding(bindingindex)) {
+            recordError(GL11.GL_INVALID_VALUE);
+            return;
+        }
+        final VAOManager vaos = ctx().vaos;
+        if (!vaos.isInitialized() || vaos.setBindingDivisor(bindingindex, divisor)) {
+            RENDER_BACKEND.vertexBindingDivisor(bindingindex, divisor);
+        }
+    }
+
+    public static void glBindVertexBuffers(int first, int count, IntBuffer buffers, PointerBuffer offsets, IntBuffer strides) {
+        rejectExitCapture();
+        if (count < 0) {
+            recordError(GL11.GL_INVALID_VALUE);
+            return;
+        }
+        if (first < 0 || first > maxVertexAttribBindings || count > maxVertexAttribBindings - first) {
+            recordError(GL11.GL_INVALID_OPERATION);
+            return;
+        }
+        if (buffers != null && (count > buffers.remaining() || count > offsets.remaining() || count > strides.remaining())) {
+            throw new IllegalArgumentException("Vertex buffer binding inputs must have at least count elements");
+        }
+        final GLContextState glCtx = ctx();
+        for (int i = 0; i < count; i++) {
+            if (buffers == null) {
+                bindVertexBufferChecked(glCtx, first + i, 0, 0L, VAOManager.DEFAULT_BINDING_STRIDE);
+            } else {
+                bindVertexBufferChecked(glCtx, first + i, buffers.get(buffers.position() + i), offsets.get(offsets.position() + i), strides.get(strides.position() + i));
+            }
+        }
+    }
+
+    public static void glBindVertexBuffers(int first, IntBuffer buffers, PointerBuffer offsets, IntBuffer strides) {
+        glBindVertexBuffers(first, buffers == null ? 0 : buffers.remaining(), buffers, offsets, strides);
+    }
+
+    public static void glBindVertexBuffers(int first, int[] buffers, PointerBuffer offsets, int[] strides) {
+        if (buffers == null) return;
+        glBindVertexBuffers(first, buffers.length, IntBuffer.wrap(buffers), offsets, strides == null ? null : IntBuffer.wrap(strides));
+    }
+
 }

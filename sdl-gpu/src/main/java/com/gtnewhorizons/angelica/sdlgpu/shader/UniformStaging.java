@@ -58,8 +58,8 @@ public final class UniformStaging {
         } else {
             uniformValueHashBySlot[slot] = Hashing.uniformValue(data);
         }
-        final var vs = prog.vsInfoBySlot[slot];
-        final var fs = prog.fsInfoBySlot[slot];
+        final var vs = prog.vertex.infoBySlot[slot];
+        final var fs = prog.secondUniformStage().infoBySlot[slot];
         if (vs != null) Std140Writer.write(vsUniformFb, vs, data, vs.arrayLen());
         if (fs != null) Std140Writer.write(fsUniformFb, fs, data, fs.arrayLen());
     }

@@ -3,8 +3,11 @@ package com.gtnewhorizons.angelica.glsm.ffp;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFlags;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement.Usage;
+import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
+import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.backend.VertexFetchFormat;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
@@ -24,8 +27,6 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
-import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
-import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 
 /**
  * Tracks the vertex array object bound to the current context and the vertex array pointers stored in it.
@@ -44,6 +45,8 @@ public final class VAOManager {
     private static final Logger LOGGER = LogManager.getLogger("GLSM");
 
     public static final int MAX_ATTRIBS = 16;
+    public static final int MAX_BINDINGS = MAX_ATTRIBS;
+    public static final int DEFAULT_BINDING_STRIDE = 16;
 
     private static final boolean FULL_CLIENT_ARRAY_UPLOAD = Boolean.getBoolean("actinium.glsmFullClientArrayUpload");
 
@@ -129,22 +132,38 @@ public final class VAOManager {
         };
     }
 
-    private static boolean isLegal(int types, int minSize, int maxSize, boolean bgra, int size, int type) {
+    private static int formatError(int types, int minSize, int maxSize, boolean bgra, boolean normalized, int size, int type) {
         final int bit = typeBit(type);
-        if ((types & bit) == 0) return false;
-        if (size == GL12.GL_BGRA) return bgra && (bit & (T_UBYTE | T_PACKED)) != 0;
-        return size >= minSize && size <= maxSize;
+        if ((types & bit) == 0) return GL11.GL_INVALID_ENUM;
+        final int components;
+        if (bgra && size == GL12.GL_BGRA) {
+            if ((bit & (T_UBYTE | T_PACKED)) == 0 || !normalized) return GL11.GL_INVALID_OPERATION;
+            components = 4;
+        } else if (size < minSize || size > maxSize) {
+            return GL11.GL_INVALID_VALUE;
+        } else {
+            components = size;
+        }
+        if (bit == T_PACKED && components != 4) return GL11.GL_INVALID_OPERATION;
+        if (bit == T_PACKED_FLOAT && components != 3) return GL11.GL_INVALID_OPERATION;
+        return GL11.GL_NO_ERROR;
     }
 
-    /** Whether a conventional array accepts this component count and component type. */
     public static boolean isLegalConventional(int conv, int size, int type) {
-        if (conv < 0 || conv >= CONV_COUNT) return false;
-        return isLegal(LEGAL_TYPES[conv], MIN_SIZE[conv], MAX_SIZE[conv], conv == CONV_COLOR || conv == CONV_SECONDARY_COLOR, size, type);
+        return conventionalFormatError(conv, size, type) == GL11.GL_NO_ERROR;
     }
 
-    /** Whether a generic vertex attribute accepts this component count and component type. */
+    public static int conventionalFormatError(int conv, int size, int type) {
+        if (conv < 0 || conv >= CONV_COUNT) return GL11.GL_INVALID_ENUM;
+        return formatError(LEGAL_TYPES[conv], MIN_SIZE[conv], MAX_SIZE[conv], conv == CONV_COLOR || conv == CONV_SECONDARY_COLOR, true, size, type);
+    }
+
     public static boolean isLegalGeneric(int index, int size, int type, boolean integer) {
-        return index >= 0 && index < MAX_ATTRIBS && isLegal(integer ? T_INTEGER : T_GENERIC, 1, 4, !integer, size, type);
+        return index >= 0 && index < MAX_ATTRIBS && genericFormatError(size, type, true, integer) == GL11.GL_NO_ERROR;
+    }
+
+    public static int genericFormatError(int size, int type, boolean normalized, boolean integer) {
+        return formatError(integer ? T_INTEGER : T_GENERIC, 1, 4, !integer, normalized, size, type);
     }
 
     public final Int2ObjectOpenHashMap<VAOData> vaoMap = new Int2ObjectOpenHashMap<>();
@@ -170,6 +189,7 @@ public final class VAOManager {
     private int bufferEpoch;
     private final Int2IntOpenHashMap bufferDeletedAt = new Int2IntOpenHashMap();
     private final int pruneThreshold;
+    private int vertexInputGeneration;
     private final ClientArrays[] savedClientArrays = new ClientArrays[CLIENT_ARRAY_STACK_DEPTH];
     private final Attrib[] restoreBefore = new Attrib[MAX_ATTRIBS];
 
@@ -186,6 +206,14 @@ public final class VAOManager {
         this.pruneThreshold = pruneThreshold;
     }
 
+    public int vertexInputGeneration() {
+        return vertexInputGeneration;
+    }
+
+    private void bumpGeneration() {
+        vertexInputGeneration++;
+    }
+
     private void touch() {
         arrayVersion = ++versionClock;
     }
@@ -200,6 +228,7 @@ public final class VAOManager {
     }
 
     public void init(int defaultVAO) {
+        bumpGeneration();
         vaoMap.clear();
         eboOwners.clear();
         bufferDeletedAt.clear();
@@ -230,10 +259,12 @@ public final class VAOManager {
     }
 
     public void onBindEBO(int ebo) {
+        if (boundEBO != ebo) bumpGeneration();
         boundEBO = ebo;
     }
 
     public void onBindVertexArrayPre(int vaoId) {
+        bumpGeneration();
         if (current != null) {
             current.vertexFlags = currentVertexFlags;
             current.genericEnabled = genericEnabled;
@@ -289,7 +320,10 @@ public final class VAOManager {
         if (currentAttribs != null) {
             boolean detached = detach(currentGeneric != null ? currentGeneric : currentAttribs, buffer);
             if (currentConventional != null) detached |= detach(currentConventional, buffer);
-            if (detached) touch();
+            if (detached) {
+                touch();
+                bumpGeneration();
+            }
         }
         if (bufferEpoch >= pruneThreshold) pruneDeletedNames();
         VAOData owner = eboOwners.remove(buffer);
@@ -299,7 +333,10 @@ public final class VAOManager {
             owner.ebo = 0;
             owner = next;
         }
-        if (boundEBO == buffer) boundEBO = 0;
+        if (boundEBO == buffer) {
+            boundEBO = 0;
+            bumpGeneration();
+        }
         if (current != null && current.ebo == buffer) current.ebo = 0;
     }
 
@@ -457,27 +494,37 @@ public final class VAOManager {
     private boolean setGeneric(int index, int size, int type, boolean normalized, boolean integer, int stride, long offset, int vboId, @Nullable ByteBuffer pointer) {
         if (index < 0 || index >= MAX_ATTRIBS) return false;
         final Attrib g = genericSlot(index);
-        store(g, size, type, normalized, integer, stride, offset, vboId, pointer);
-        if (currentAttribs[index] == g) return true;
-        if (!isGenericEnabled(index) && isLocationConventionalEnabled(index)) return false;
-        apply(index, g);
-        return true;
+        final boolean changed = store(g, size, type, normalized, integer, stride, offset, vboId, pointer);
+        if (currentAttribs[index] != g && (isGenericEnabled(index) || !isLocationConventionalEnabled(index))) {
+            apply(index, g);
+            bumpGeneration();
+            return true;
+        }
+        if (changed) bumpGeneration();
+        return currentAttribs[index] == g;
     }
 
     private boolean setConventional(int conv, int size, int type, boolean normalized, int stride, long offset, int vboId, @Nullable ByteBuffer pointer) {
         if (conv < 0 || conv >= CONV_COUNT) return false;
         final Attrib c = conventionalSlot(conv);
-        store(c, size, type, normalized, false, stride, offset, vboId, pointer);
+        final boolean changed = store(c, size, type, normalized, false, stride, offset, vboId, pointer);
         final int index = CONV_LOCATION[conv];
-        if (index < 0) return false;
-        if (currentAttribs[index] == c) return true;
-        if (isGenericEnabled(index)) return false;
-        apply(index, c);
-        return true;
+        if (index >= 0 && currentAttribs[index] != c && !isGenericEnabled(index)) {
+            apply(index, c);
+            bumpGeneration();
+            return true;
+        }
+        if (changed) bumpGeneration();
+        return index >= 0 && currentAttribs[index] == c;
     }
 
-    private void store(Attrib a, int size, int type, boolean normalized, boolean integer, int stride, long offset, int vboId, @Nullable ByteBuffer clientPointer) {
+    private boolean store(Attrib a, int size, int type, boolean normalized, boolean integer, int stride, long offset, int vboId, @Nullable ByteBuffer pointer) {
         final boolean wasClient = a.isClientSide();
+        final int bindingStride = stride != 0 ? stride : Attrib.DERIVED_STRIDE;
+        final boolean changed = a.size != size || a.type != type || a.normalized != normalized || a.integer != integer || a.stride != stride
+            || a.offset != offset || a.vboId != vboId || a.clientPointer != pointer || a.binding != Attrib.IDENTITY_BINDING
+            || a.relativeOffset != 0 || a.bindingStride != bindingStride;
+        a.pointer = pointer != null ? MemoryUtilities.memAddress(pointer) : offset;
         a.size = size;
         a.type = type;
         a.normalized = normalized;
@@ -486,9 +533,17 @@ public final class VAOManager {
         a.offset = offset;
         a.vboId = vboId;
         a.epoch = bufferEpoch;
-        a.clientPointer = clientPointer;
-        if (wasClient != a.isClientSide()) clientSideEnabledCount += wasClient ? -1 : 1;
+        a.clientPointer = pointer;
+        a.binding = Attrib.IDENTITY_BINDING;
+        a.relativeOffset = 0;
+        a.bindingStride = bindingStride;
+        recountClientSide(a, wasClient);
         touch();
+        return changed;
+    }
+
+    private void recountClientSide(Attrib a, boolean wasClient) {
+        if (wasClient != a.isClientSide()) clientSideEnabledCount += wasClient ? -1 : 1;
     }
 
     private void apply(int index, Attrib source) {
@@ -502,7 +557,7 @@ public final class VAOManager {
         currentAttribs[index] = source;
     }
 
-    private boolean isGenericEnabled(int index) {
+    public boolean isGenericEnabled(int index) {
         return (genericEnabled >> index & 1) != 0;
     }
 
@@ -511,8 +566,9 @@ public final class VAOManager {
         return conv >= 0 && isConventionalEnabled(conv);
     }
 
-    private @Nullable Attrib generic(int index) {
-        return (currentGeneric != null ? currentGeneric : currentAttribs)[index];
+    public @Nullable Attrib generic(int index) {
+        final Attrib[] slots = currentGeneric != null ? currentGeneric : currentAttribs;
+        return slots == null ? null : slots[index];
     }
 
     private Attrib genericSlot(int index) {
@@ -555,8 +611,11 @@ public final class VAOManager {
             e = genericSlot(index);
         }
         if (e.enabled != enabled) {
-            if (e.clientPointer != null) clientSideEnabledCount += enabled ? 1 : -1;
+            if (e.hasClientPointer()) clientSideEnabledCount += enabled ? 1 : -1;
             e.enabled = enabled;
+            bumpGeneration();
+        } else if (repoint) {
+            bumpGeneration();
         }
         return repoint;
     }
@@ -612,11 +671,110 @@ public final class VAOManager {
 
     /** Tracks the instancing divisor of a generic attribute; returns whether the generic slot is effective. */
     public boolean setDivisor(int index, int divisor) {
-        if (index < 0 || index >= MAX_ATTRIBS) return true;
+        if (index < 0 || index >= MAX_ATTRIBS) return false;
         final Attrib g = genericSlot(index);
+        final boolean wasClient = g.isClientSide();
+        final boolean changed = g.divisor != divisor || g.binding != Attrib.IDENTITY_BINDING;
+        g.divisor = divisor;
+        g.binding = Attrib.IDENTITY_BINDING;
+        recountClientSide(g, wasClient);
+        touch();
+        if (changed) bumpGeneration();
+        return currentAttribs[index] == g;
+    }
+
+    public boolean bindVertexBuffer(int binding, int buffer, long offset, int stride) {
+        if (binding < 0 || binding >= MAX_BINDINGS) return false;
+        final Attrib g = genericSlot(binding);
+        final boolean wasClient = g.isClientSide();
+        final boolean changed = g.vboId != buffer || g.offset != offset || g.bindingStride != stride || g.clientPointer != null;
+        g.vboId = buffer;
+        g.offset = offset;
+        g.bindingStride = stride;
+        g.clientPointer = null;
+        g.epoch = bufferEpoch;
+        recountClientSide(g, wasClient);
+        touch();
+        if (changed) bumpGeneration();
+        return currentAttribs[binding] == g;
+    }
+
+    public boolean setAttribFormat(int index, int size, int type, boolean normalized, boolean integer, int relativeOffset) {
+        if (index < 0 || index >= MAX_ATTRIBS) return false;
+        final Attrib g = genericSlot(index);
+        final boolean changed = g.size != size || g.type != type || g.normalized != normalized || g.integer != integer || g.relativeOffset != relativeOffset;
+        if (changed && g.bindingStride == Attrib.DERIVED_STRIDE) g.bindingStride = g.bindingStride();
+        g.size = size;
+        g.type = type;
+        g.normalized = normalized;
+        g.integer = integer;
+        g.relativeOffset = relativeOffset;
+        touch();
+        if (changed) bumpGeneration();
+        return currentAttribs[index] == g;
+    }
+
+    public boolean setAttribBinding(int index, int binding) {
+        if (index < 0 || index >= MAX_ATTRIBS || binding < 0 || binding >= MAX_BINDINGS) return false;
+        final Attrib g = genericSlot(index);
+        final int stored = binding == index ? Attrib.IDENTITY_BINDING : binding;
+        final boolean wasClient = g.isClientSide();
+        final boolean changed = g.binding != stored;
+        g.binding = stored;
+        recountClientSide(g, wasClient);
+        touch();
+        if (changed) bumpGeneration();
+        return currentAttribs[index] == g;
+    }
+
+    public boolean setBindingDivisor(int binding, int divisor) {
+        if (binding < 0 || binding >= MAX_BINDINGS) return false;
+        final Attrib g = genericSlot(binding);
+        final boolean changed = g.divisor != divisor;
         g.divisor = divisor;
         touch();
-        return currentAttribs[index] == g;
+        if (changed) bumpGeneration();
+        return currentAttribs[binding] == g;
+    }
+
+    public int attribBinding(int index) {
+        final Attrib g = generic(index);
+        return g == null || g.binding == Attrib.IDENTITY_BINDING ? index : g.binding;
+    }
+
+    public long attribPointer(int index) {
+        final Attrib g = generic(index);
+        return g == null ? 0L : g.pointer;
+    }
+
+    public int attribRelativeOffset(int index) {
+        final Attrib g = generic(index);
+        return g == null ? 0 : g.relativeOffset;
+    }
+
+    public int bindingBuffer(int binding) {
+        final Attrib g = generic(binding);
+        return g == null ? 0 : g.vboId;
+    }
+
+    public long bindingOffset(int binding) {
+        final Attrib g = generic(binding);
+        if (g == null) return 0L;
+        return g.clientPointer != null ? g.pointer : g.offset;
+    }
+
+    public int bindingStride(int binding) {
+        final Attrib g = generic(binding);
+        return g == null ? DEFAULT_BINDING_STRIDE : g.bindingStride();
+    }
+
+    public int bindingDivisor(int binding) {
+        final Attrib g = generic(binding);
+        return g == null ? 0 : g.divisor;
+    }
+
+    private @Nullable Attrib source(Attrib a) {
+        return a.binding == Attrib.IDENTITY_BINDING ? a : generic(a.binding);
     }
 
     public @Nullable Attrib conventional(int conv) {
@@ -628,6 +786,10 @@ public final class VAOManager {
         if (index < 0 || index >= MAX_ATTRIBS || currentAttribs == null) return;
         final Attrib a = currentAttribs[index];
         if (a == null) return;
+        if ((!a.isPointerShaped() || a.size == 0 || a.vboId == 0) && !a.hasClientPointer() && RENDER_BACKEND.supportsSeparateVertexFormat()) {
+            repointSeparateFormat(index, a);
+            return;
+        }
         RENDER_BACKEND.vertexAttribDivisor(index, a.divisor);
         if (a.size == 0 || a.vboId == 0 || !isBufferLive(a)) return;
         final int savedVBO = GLStateManager.getBoundVBO();
@@ -638,6 +800,20 @@ public final class VAOManager {
             RENDER_BACKEND.vertexAttribPointer(index, a.size, a.type, a.normalized, a.stride, a.offset);
         }
         if (GLStateManager.getBoundVBO() != savedVBO) GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, savedVBO);
+    }
+
+    private void repointSeparateFormat(int index, Attrib attrib) {
+        final int buffer = isBufferLive(attrib) ? attrib.vboId : 0;
+        RENDER_BACKEND.bindVertexBuffer(index, buffer, attrib.offset, attrib.bindingStride());
+        RENDER_BACKEND.vertexBindingDivisor(index, attrib.divisor);
+        if (attrib.integer) {
+            RENDER_BACKEND.vertexAttribIFormat(index, attrib.size, attrib.type, attrib.relativeOffset);
+        } else {
+            final int size = attrib.size == 0 ? 4 : attrib.size;
+            final int type = attrib.size == 0 ? GL11.GL_FLOAT : attrib.type;
+            RENDER_BACKEND.vertexAttribFormat(index, size, type, attrib.normalized, attrib.relativeOffset);
+        }
+        RENDER_BACKEND.vertexAttribBinding(index, attrib.binding == Attrib.IDENTITY_BINDING ? index : attrib.binding);
     }
 
     /** Drives the vertex attribute array enable of a location from its tracked state. */
@@ -848,6 +1024,7 @@ public final class VAOManager {
             before.clientPointer = null;
         }
         arrayVersion = in.arrayVersion;
+        if (changed != 0) bumpGeneration();
         return changed;
     }
 
@@ -861,16 +1038,42 @@ public final class VAOManager {
         return currentAttribs[index];
     }
 
+    public int attribEffectiveStride(int index) {
+        final Attrib attrib = currentAttribs[index];
+        if (attrib == null) return 0;
+        final Attrib source = source(attrib);
+        return source != null ? source.bindingStride() : DEFAULT_BINDING_STRIDE;
+    }
+
     public boolean hasVBOBoundAttrib() {
         if (currentAttribs == null) return false;
-        for (Attrib attrib : currentAttribs) {
-            if (attrib != null && attrib.enabled && attrib.vboId != 0) return true;
+        for (int i = 0; i < MAX_ATTRIBS; i++) {
+            if (isAttribEnabled(i) && attribVBO(i) != 0) return true;
         }
         return false;
     }
 
+    public long attribOffset(int index) {
+        final Attrib attrib = currentAttribs[index];
+        if (attrib == null) return 0;
+        final Attrib source = source(attrib);
+        return (source != null ? source.offset : 0L) + attrib.relativeOffset;
+    }
+
     public boolean hasAnyClientSideEnabledAttrib() {
         return clientSideEnabledCount > 0;
+    }
+
+    public int attribVBO(int index) {
+        final Attrib attrib = currentAttribs[index];
+        if (attrib == null) return 0;
+        final Attrib source = source(attrib);
+        return source != null ? source.vboId : 0;
+    }
+
+    public @Nullable ByteBuffer attribClientPointer(int index) {
+        final Attrib attrib = currentAttribs[index];
+        return attrib != null && attrib.hasClientPointer() ? attrib.clientPointer : null;
     }
 
     public int currentClientArrayVertexFlags() {
@@ -884,6 +1087,18 @@ public final class VAOManager {
         if (attribs[Usage.PRIMARY_UV.getAttributeLocation()].enabled) flags |= VertexFlags.TEXTURE_BIT;
         if (attribs[Usage.SECONDARY_UV.getAttributeLocation()].enabled) flags |= VertexFlags.BRIGHTNESS_BIT;
         return flags;
+    }
+
+    public int effectiveBuffer(int index) {
+        final Attrib a = currentAttribs[index];
+        if (a == null) return 0;
+        return a.hasClientPointer() ? a.uploadedBuffer : attribVBO(index);
+    }
+
+    public long effectiveOffset(int index) {
+        final Attrib a = currentAttribs[index];
+        if (a == null) return 0L;
+        return a.hasClientPointer() ? a.uploadedOffset : attribOffset(index);
     }
 
     public void uploadClientArraysToVBO(int first, int count) {
@@ -920,10 +1135,17 @@ public final class VAOManager {
                         slice.limit(slice.position() + clientUpload.lengths[i]);
                         RENDER_BACKEND.bufferSubData(GL15.GL_ARRAY_BUFFER, offset, slice);
                     }
+                    final long vertexOffset = (long) offset + a.relativeOffset;
+                    if (a.uploadedBuffer != clientArraysVBO || a.uploadedOffset != vertexOffset) {
+                        a.uploadedBuffer = clientArraysVBO;
+                        a.uploadedOffset = vertexOffset;
+                        bumpGeneration();
+                    }
+                    final int stride = a.bindingStride();
                     if (a.integer) {
-                        RENDER_BACKEND.vertexAttribIPointer(i, a.size, a.type, a.stride, offset);
+                        RENDER_BACKEND.vertexAttribIPointer(i, a.size, a.type, stride, vertexOffset);
                     } else {
-                        RENDER_BACKEND.vertexAttribPointer(i, a.size, a.type, a.normalized, a.stride, offset);
+                        RENDER_BACKEND.vertexAttribPointer(i, a.size, a.type, a.normalized, stride, vertexOffset);
                     }
                 }
                 clientArraysVBOWriteOffset += requiredBytes;
@@ -945,8 +1167,8 @@ public final class VAOManager {
         final int remaining = a.clientPointer.remaining();
         if (count <= 0) return 0;
         if (a.stride < 0) return remaining;
-        final int stride = a.stride > 0 ? a.stride : a.size * a.typeSizeBytes();
-        final long lastByteExclusive = ((long) first + count - 1) * stride + (long) a.size * a.typeSizeBytes();
+        final int stride = a.bindingStride();
+        final long lastByteExclusive = ((long) first + count - 1) * stride + a.relativeOffset + (long) a.elementBytes();
         return (int) Math.min(remaining, lastByteExclusive);
     }
 
@@ -1054,12 +1276,34 @@ public final class VAOManager {
         public long offset;
         public int vboId;
         public int divisor;
+        public int relativeOffset;
+        public int binding = IDENTITY_BINDING;
+        public int bindingStride = DERIVED_STRIDE;
+        public long pointer;
         int epoch;
         public ByteBuffer clientPointer;
         public boolean genericPointer;
+        int uploadedBuffer;
+        long uploadedOffset;
+
+        public static final int IDENTITY_BINDING = -1;
+        static final int DERIVED_STRIDE = -1;
+
+        public boolean hasClientPointer() {
+            return binding == IDENTITY_BINDING && clientPointer != null;
+        }
 
         public boolean isClientSide() {
-            return enabled && clientPointer != null;
+            return enabled && hasClientPointer();
+        }
+
+        public boolean isPointerShaped() {
+            return binding == IDENTITY_BINDING && relativeOffset == 0 && bindingStride == (stride != 0 ? stride : DERIVED_STRIDE);
+        }
+
+        public int bindingStride() {
+            if (bindingStride != DERIVED_STRIDE) return bindingStride;
+            return size != 0 ? effectiveStride() : DEFAULT_BINDING_STRIDE;
         }
 
         void copyPointer(Attrib source) {
@@ -1071,6 +1315,10 @@ public final class VAOManager {
             offset = source.offset;
             vboId = source.vboId;
             divisor = source.divisor;
+            relativeOffset = source.relativeOffset;
+            binding = source.binding;
+            bindingStride = source.bindingStride;
+            pointer = source.pointer;
             epoch = source.epoch;
             clientPointer = source.clientPointer;
         }
@@ -1078,7 +1326,8 @@ public final class VAOManager {
         boolean samePointer(Attrib other) {
             return size == other.size && type == other.type && normalized == other.normalized && integer == other.integer
                 && stride == other.stride && offset == other.offset && vboId == other.vboId && divisor == other.divisor
-                && clientPointer == other.clientPointer;
+                && relativeOffset == other.relativeOffset && binding == other.binding && bindingStride == other.bindingStride
+                && pointer == other.pointer && clientPointer == other.clientPointer;
         }
 
         void clearPointer() {
@@ -1090,11 +1339,19 @@ public final class VAOManager {
             offset = 0;
             vboId = 0;
             divisor = 0;
+            relativeOffset = 0;
+            binding = IDENTITY_BINDING;
+            bindingStride = DERIVED_STRIDE;
+            pointer = 0;
             clientPointer = null;
         }
 
         public int effectiveStride() {
-            return stride != 0 ? stride : size * typeSizeBytes();
+            return stride != 0 ? stride : elementBytes();
+        }
+
+        public int elementBytes() {
+            return size == 0 ? 0 : VertexFetchFormat.elementBytes(type, size);
         }
 
         public int typeSizeBytes() {
@@ -1105,7 +1362,7 @@ public final class VAOManager {
             return switch (glType) {
                 case GL11.GL_FLOAT, GL11.GL_INT, GL11.GL_UNSIGNED_INT -> 4;
                 case GL11.GL_DOUBLE -> 8;
-                case GL11.GL_SHORT, GL11.GL_UNSIGNED_SHORT -> 2;
+                case GL11.GL_SHORT, GL11.GL_UNSIGNED_SHORT, GL30.GL_HALF_FLOAT -> 2;
                 case GL11.GL_BYTE, GL11.GL_UNSIGNED_BYTE -> 1;
                 default -> 4;
             };
