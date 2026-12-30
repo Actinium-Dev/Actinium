@@ -309,23 +309,27 @@ public class GlslTransformUtils {
     }
 
     public static ShaderParser.ParsedShader parseShader(String source) {
-        if (!source.contains(NULL_INITIALIZER)) return ShaderParser.parseShader(source);
+        if (!needsParserTokens(source)) return ShaderParser.parseShader(source);
         final var lexer = new GLSLLexer(CharStreams.fromString(source));
         final var directives = new GLSLPreParser(new BufferedTokenStream(lexer));
         final var pre = directives.translation_unit();
         lexer.reset();
-        final var parser = new GLSLParser(initializerTokens(lexer));
+        final var parser = new GLSLParser(parserTokens(lexer));
         return new ShaderParser.ParsedShader(directives, parser, pre, parser.translation_unit());
     }
 
     public static GLSLParser.Translation_unitContext parseFullQuiet(String source) {
         final var lexer = quietLexer(source);
-        final var tokens = source.contains(NULL_INITIALIZER) ? initializerTokens(lexer) : new CommonTokenStream(lexer);
+        final var tokens = needsParserTokens(source) ? parserTokens(lexer) : new CommonTokenStream(lexer);
         return parseQuiet(new GLSLParser(tokens), GLSLParser::translation_unit);
     }
 
-    // The grammar requires nonempty initializer lists. Preserve {} as one expression token with its original source range.
-    private static CommonTokenStream initializerTokens(GLSLLexer lexer) {
+    private static boolean needsParserTokens(String source) {
+        return source.contains(NULL_INITIALIZER) || source.contains("itexture") || source.contains("utexture")
+            || source.contains("texture1D");
+    }
+
+    private static CommonTokenStream parserTokens(GLSLLexer lexer) {
         var tokens = new CommonTokenStream(lexer);
         tokens.fill();
         String extension = null;
@@ -340,7 +344,15 @@ public class GlslTransformUtils {
                 if (NULL_INITIALIZER.equals(extension)) enabled = !disabled;
                 else if ("all".equals(extension) && disabled) enabled = false;
             }
-            if (!enabled || token.getChannel() != Token.DEFAULT_CHANNEL) continue;
+            if (token.getChannel() != Token.DEFAULT_CHANNEL) continue;
+            // The lexer reserves these names, but only IDENTIFIER parses both a Vulkan type and an OpenGL variable.
+            switch (token.getType()) {
+                case GLSLLexer.TEXTURE1D, GLSLLexer.ITEXTURE1D, GLSLLexer.UTEXTURE1D,
+                     GLSLLexer.ITEXTURE2D, GLSLLexer.UTEXTURE2D, GLSLLexer.ITEXTURE3D, GLSLLexer.UTEXTURE3D ->
+                    ((CommonToken) token).setType(GLSLLexer.IDENTIFIER);
+            }
+            if (!enabled) continue;
+            // The grammar requires a nonempty initializer. Preserve {} as one token with its original source range.
             if (token.getType() == GLSLLexer.LEFT_BRACE
                 && (aggregateDepth > 0 || previous != null && previous.getType() == GLSLLexer.EQUAL)) {
                 aggregateDepth++;

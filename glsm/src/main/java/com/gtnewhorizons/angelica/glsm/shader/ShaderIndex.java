@@ -87,11 +87,23 @@ public final class ShaderIndex {
             return declaratorArray != null || type.array_specifier() != null;
         }
 
+        /** GLSL indexes the declarator dimensions before those on the type. Null denotes an unresolved size. */
+        public @Nullable List<Integer> dimensions(ConstantInts constants) {
+            if (!array()) return List.of();
+            final List<Integer> dimensions = new ObjectArrayList<>();
+            for (var suffix : new GLSLParser.Array_specifierContext[]{declaratorArray, type.array_specifier()}) {
+                if (suffix == null) continue;
+                for (var dimension : suffix.dimension()) {
+                    final Integer size = constants.value(dimension.constant_expression());
+                    if (size == null) return null;
+                    dimensions.add(size);
+                }
+            }
+            return dimensions;
+        }
+
         boolean singleElement(ConstantInts constants) {
-            if (declaratorArray != null && type.array_specifier() != null) return false;
-            final var array = declaratorArray != null ? declaratorArray : type.array_specifier();
-            return array != null && array.dimension().size() == 1
-                && Integer.valueOf(1).equals(constants.value(array.dimension(0).constant_expression()));
+            return List.of(1).equals(dimensions(constants));
         }
     }
 

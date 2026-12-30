@@ -439,7 +439,8 @@ public final class GlslVulkanPreprocess {
         return image.getStart() == image.getStop() ? image.getStart().getText() : "";
     }
 
-    static ParserRuleContext ungroup(ParserRuleContext image) {
+    /** Skip grouping parentheses while preserving calls, subscripts and operators. */
+    public static ParserRuleContext ungroup(ParserRuleContext image) {
         while (image.getStart() != image.getStop()) {
             if (image instanceof GLSLParser.Primary_expressionContext group && group.expression() != null) {
                 image = group.expression();
