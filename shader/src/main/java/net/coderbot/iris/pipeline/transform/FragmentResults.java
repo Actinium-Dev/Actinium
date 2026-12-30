@@ -75,13 +75,12 @@ final class FragmentResults {
             var type = list == null ? null : list.single_declaration().fully_specified_type();
             var q = type == null ? declaration.type_qualifier() : type.type_qualifier();
             if (q == null) continue;
+            if (CompositeInterface.usesBinding(declaration, constants, VG_FRAGMENT_SSBO_BINDING)) {
+                throw new IllegalArgumentException("Composite output replay reserves SSBO binding " + VG_FRAGMENT_SSBO_BINDING);
+            }
             for (var id : GlslAstHelpers.collectAll(q, GLSLParser.Layout_qualifier_idContext.class)) {
                 switch (id.getStart().getText()) {
                     case "early_fragment_tests", "origin_upper_left", "pixel_center_integer" -> throw unavailable(id.getText());
-                    case "binding" -> {
-                        if (hasStorageQualifier(q, "buffer") && Integer.valueOf(VG_FRAGMENT_SSBO_BINDING).equals(constants.value(id.constant_expression())))
-                            throw new IllegalArgumentException("Composite output replay reserves SSBO binding " + VG_FRAGMENT_SSBO_BINDING);
-                    }
                 }
             }
             if (type == null || !hasStorageQualifier(q, "out")) continue;

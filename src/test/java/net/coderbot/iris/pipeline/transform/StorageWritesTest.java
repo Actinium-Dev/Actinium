@@ -142,6 +142,32 @@ class StorageWritesTest {
     }
 
     @Test
+    void onlyOverlappingLiveStorageBindingsRequireVertexCapture() {
+        String vertex = """
+            #version 460 core
+            const int base = 2;
+            layout(std430, binding=base) readonly buffer View { vec4 origin; } camera[2];
+            layout(std430, binding=4) readonly buffer Unused { int ignored; };
+            void main() {
+                int ignored = 1;
+                gl_Position = camera[gl_VertexID & ignored].origin;
+            }
+            """;
+        String fragment = """
+            #version 460 core
+            layout(std430, binding=%d) buffer Output { uint visits; };
+            layout(location=0) out vec4 color;
+            void main() { atomicAdd(visits, 1u); color = vec4(1.0); }
+            """;
+        var separate = RwImageStoreExtractor.tryExtractCompositeFragment(fragment.formatted(4), vertex, "composite");
+        assertNull(separate.rasterVertex());
+        SdlShaderTransformsTest.assertCompiles(separate.computeSource(), GL43.GL_COMPUTE_SHADER);
+        var aliased = RwImageStoreExtractor.tryExtractCompositeFragment(fragment.formatted(3), vertex, "composite");
+        assertTrue(RwImageStoreExtractor.parseVertexWords(aliased.computeSource()) > 0);
+        SdlShaderTransformsTest.assertCompiles(aliased.rasterVertex(), GL20.GL_VERTEX_SHADER);
+    }
+
+    @Test
     void compositeCapturesVertexStorageBeforeUsingAtomicResultsForColor() {
         var stages = new EnumMap<PatchShaderType, String>(PatchShaderType.class);
         stages.put(PatchShaderType.VERTEX, """

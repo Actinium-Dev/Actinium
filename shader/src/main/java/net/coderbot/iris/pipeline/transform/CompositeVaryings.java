@@ -28,10 +28,10 @@ final class CompositeVaryings {
     private boolean flat;
     private final boolean captured;
 
-    static CompositeVaryings link(GLSLParser.Translation_unitContext root, String fragment, ShaderIndex vs, ImageArguments images, boolean capture) {
-        var fs = new CompositeInterface(new ShaderIndex(root, fragment), false);
+    static CompositeVaryings link(ShaderIndex fragment, ShaderIndex vs, ImageArguments images, boolean capture) {
+        var fs = new CompositeInterface(fragment, false);
         String prefix = "_vg_quad_";
-        while (vs.source().contains(prefix) || fragment.contains(prefix)) prefix += "_";
+        while (vs.source().contains(prefix) || fragment.source().contains(prefix)) prefix += "_";
         return new CompositeVaryings(vs, fs, images, prefix, capture);
     }
 
@@ -66,8 +66,7 @@ final class CompositeVaryings {
             if (d.struct_declaration_list() != null) {
                 String block = d.IDENTIFIER(0).getText();
                 if (!outputs.blocks.containsKey(block)) continue;
-                if (capture && hasStorageQualifier(d.type_qualifier(), "buffer")
-                    && outputs.layout(d.type_qualifier(), "binding", -1) == VG_FRAGMENT_SSBO_BINDING) {
+                if (capture && outputs.usesBinding(d, VG_FRAGMENT_SSBO_BINDING)) {
                     throw new IllegalArgumentException("Composite output replay reserves SSBO binding " + VG_FRAGMENT_SSBO_BINDING);
                 }
                 var shared = fs.blocks.get(block);
@@ -101,7 +100,11 @@ final class CompositeVaryings {
 
     // Struct fields and vector swizzles do not share the namespace of global variables.
     private static void rename(ParseTree node, Map<String, String> names, CompositeInterface outputs) {
-        if (node instanceof GLSLParser.Field_selectionContext || node instanceof GLSLParser.Layout_qualifierContext) return;
+        if (node instanceof GLSLParser.Field_selectionContext) return;
+        if (node instanceof GLSLParser.Layout_qualifier_idContext layout) {
+            if (layout.constant_expression() != null) rename(layout.constant_expression(), names, outputs);
+            return;
+        }
         if (node instanceof TerminalNode terminal && terminal.getSymbol() instanceof CommonToken token
             && token.getType() == GLSLLexer.IDENTIFIER) {
             String name = token.getText();

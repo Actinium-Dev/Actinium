@@ -193,20 +193,17 @@ public final class RwImageStoreExtractor {
             return null;
         }
         boolean dependent = compositeFragment && (storage.dependent() || FragmentResults.requiresImageResults(images, exprs));
-        boolean afterDraw = !dependent && vertexReplay != null && writtenBuffers.stream().noneMatch(vertex::contains)
-            && writtenImages.stream().noneMatch(vertex::contains);
-        if (afterDraw) vertex = vertexReplay.strippedSource();
-        var vs = vertex == null ? null : new ShaderIndex(GlslTransformUtils.parseShader(vertex).full(), vertex);
-        boolean capture = vs != null && !afterDraw && (vs.globalDeclarations().stream()
-            .anyMatch(d -> ShaderIndex.hasStorageQualifier(d.type_qualifier(), "buffer"))
-            || !vs.callsTo("imageLoad").isEmpty() || !vs.callsTo("imageAtomicLoad").isEmpty()
-            || RW_CALLS.stream().anyMatch(name -> !vs.callsTo(name).isEmpty()));
+        boolean strippedVertex = !dependent && vertexReplay != null;
+        var vs = vertex == null ? null : vertexIndex(strippedVertex ? vertexReplay.strippedSource() : vertex);
+        var fs = vs != null || dependent ? new ShaderIndex(root, source) : null;
+        boolean capture = vs != null && needsVertexCapture(vs, fs, writtenBuffers, writtenImages);
         if (capture) {
+            if (strippedVertex) vs = vertexIndex(vertex);
             writtenBuffers = new ObjectLinkedOpenHashSet<>(writtenBuffers);
             writtenBuffers.addAll(StorageWrites.analyzeComposite(vs.root()).writtenBlocks());
             mergeVertexImages(vs, images, declared);
         }
-        final var fragment = dependent || capture ? new FragmentResults(new ShaderIndex(root, source), writtenBuffers) : null;
+        final var fragment = dependent || capture ? new FragmentResults(fs, writtenBuffers) : null;
         final String stripped = fragment == null
             ? buildRasterOutputViaSourceSlicing(source, root, images, declared, storage, writtenBuffers, functions)
             : null;
@@ -223,7 +220,7 @@ public final class RwImageStoreExtractor {
             for (VertexInput input : inputs) inputNames.add(input.name());
         }
 
-        final var quad = vs == null ? null : CompositeVaryings.link(root, source, vs, images, capture);
+        final var quad = vs == null ? null : CompositeVaryings.link(fs, vs, images, capture);
         String rasterVertex = capture ? quad.captureOnce(fragment) : null;
         if (quad != null) applyComputeMutations(quad.vertex(), Set.of(), RwExtractMode.COMPOSITE_VSH, images, declared, null);
         final Transformer tc = computeTransformer(root, images, readImages);
@@ -235,6 +232,18 @@ public final class RwImageStoreExtractor {
         }
         final String compute = buildComputeOutput(parsed, mode, writtenImages, images.nonWriteonly, declared, inputs, quadInputs, replay, quad, fragment);
         return new Result(fragment == null ? stripped : fragment.raster(), compute, writtenImages, mode, atomicImages, writtenBuffers, rasterVertex);
+    }
+
+    private static ShaderIndex vertexIndex(String source) {
+        return new ShaderIndex(GlslTransformUtils.parseShader(source).full(), source);
+    }
+
+    private static boolean needsVertexCapture(ShaderIndex vs, ShaderIndex fs, Set<String> buffers, Set<String> images) {
+        if (RW_CALLS.stream().anyMatch(name -> !vs.callsTo(name).isEmpty())) return true;
+        boolean usesBuffers = vs.globalDeclarations().stream().anyMatch(d -> ShaderIndex.hasStorageQualifier(d.type_qualifier(), "buffer"));
+        if (usesBuffers && !StorageWrites.analyzeComposite(vs.root()).isEmpty()) return true;
+        if (!usesBuffers && vs.callsTo("imageLoad").isEmpty() && vs.callsTo("imageAtomicLoad").isEmpty()) return false;
+        return CompositeInterface.readsFragmentWrites(vs, fs, buffers, images);
     }
 
     private static void mergeVertexImages(ShaderIndex vs, ImageArguments images, Map<String, ImageDecl> declared) {

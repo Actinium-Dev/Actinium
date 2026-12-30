@@ -172,7 +172,11 @@ final class CompositeInterface {
         return suffixes;
     }
 
-    int layout(GLSLParser.Type_qualifierContext qualifier, String key, int defaultValue) {
+    private int layout(GLSLParser.Type_qualifierContext qualifier, String key, int defaultValue) {
+        return layout(qualifier, key, defaultValue, constants);
+    }
+
+    private static int layout(GLSLParser.Type_qualifierContext qualifier, String key, int defaultValue, ConstantInts constants) {
         if (qualifier != null) for (var part : qualifier.single_type_qualifier()) {
             if (part.layout_qualifier() == null) continue;
             for (var id : part.layout_qualifier().layout_qualifier_id_list().layout_qualifier_id()) {
@@ -183,6 +187,62 @@ final class CompositeInterface {
             }
         }
         return defaultValue;
+    }
+
+    private record Bindings(int first, int end) {
+        boolean overlaps(Bindings other) {
+            return first < other.end && other.first < end;
+        }
+    }
+
+    private static Bindings bindings(GLSLParser.DeclarationContext d, ConstantInts constants) {
+        int first = layout(d.type_qualifier(), "binding", 0, constants);
+        int count = 1;
+        if (d.array_specifier() != null) for (var dimension : d.array_specifier().dimension()) {
+            Integer size = constants.value(dimension.constant_expression());
+            if (size == null || size <= 0) throw new IllegalArgumentException("Invalid composite storage block size " + dimension.getText());
+            count = Math.multiplyExact(count, size);
+        }
+        return new Bindings(first, Math.addExact(first, count));
+    }
+
+    boolean usesBinding(GLSLParser.DeclarationContext d, int slot) {
+        return usesBinding(d, constants, slot);
+    }
+
+    static boolean usesBinding(GLSLParser.DeclarationContext d, ConstantInts constants, int slot) {
+        return d.struct_declaration_list() != null && hasStorageQualifier(d.type_qualifier(), "buffer")
+            && bindings(d, constants).overlaps(new Bindings(slot, slot + 1));
+    }
+
+    /** Blocks with different names can refer to the same range of indexed bindings. */
+    static boolean readsFragmentWrites(ShaderIndex vertex, ShaderIndex fragment, Set<String> buffers, Set<String> images) {
+        var reads = new ObjectOpenHashSet<String>();
+        for (var use : GlslAstHelpers.collectAll(vertex.root(), GLSLParser.Variable_identifierContext.class)) {
+            if (use.getParent() instanceof GLSLParser.Field_selectionContext) continue;
+            String name = use.getText();
+            var variable = ShaderIndex.variableAt(use, name);
+            if (variable == null) reads.add(name);
+            else if (variable.global() && images.contains(name)
+                && RwImageStoreExtractor.isImageToken(variable.type().getStart().getType())) return true;
+        }
+        if (buffers.isEmpty() || reads.isEmpty()) return false;
+        var written = new ObjectArrayList<Bindings>();
+        var fs = new ConstantInts(fragment);
+        for (var d : fragment.globalDeclarations()) {
+            if (d.struct_declaration_list() != null && hasStorageQualifier(d.type_qualifier(), "buffer") && buffers.contains(d.IDENTIFIER(0).getText())) {
+                written.add(bindings(d, fs));
+            }
+        }
+        var vs = new ConstantInts(vertex);
+        for (var d : vertex.globalDeclarations()) {
+            if (d.struct_declaration_list() == null || !hasStorageQualifier(d.type_qualifier(), "buffer")) continue;
+            boolean used = d.IDENTIFIER().size() > 1 ? reads.contains(d.IDENTIFIER(1).getText())
+                : d.struct_declaration_list().struct_declaration().stream().flatMap(group ->
+                    group.struct_declarator_list().struct_declarator().stream()).anyMatch(field -> reads.contains(field.IDENTIFIER().getText()));
+            if (used && written.stream().anyMatch(bindings(d, vs)::overlaps)) return true;
+        }
+        return false;
     }
 
     private static String interpolation(GLSLParser.Type_qualifierContext q, String mode) {
