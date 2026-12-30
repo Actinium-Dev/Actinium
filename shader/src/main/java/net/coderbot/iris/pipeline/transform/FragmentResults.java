@@ -23,6 +23,8 @@ final class FragmentResults {
     private final StringBuilder declarations = new StringBuilder();
     private final StringBuilder stores = new StringBuilder();
     private final StringBuilder loads = new StringBuilder();
+    private final StringBuilder vertices = new StringBuilder();
+    private int vertexWords;
     private final Map<String, String> builtins = new Object2ObjectOpenHashMap<>();
     private final ConstantInts constants;
     private int words = 1;
@@ -167,7 +169,7 @@ final class FragmentResults {
         int count = base.equals(type) ? 1 : type.charAt(type.length() - 1) - '0';
         for (int i = 0; i < count; i++) {
             String suffix = count == 1 ? "" : "." + "xyzw".charAt(i);
-            String slot = prefix + "pixels.data[" + prefix + "offset + " + words++ + "u]";
+            String slot = prefix + "pixels_data[" + prefix + "offset + " + words++ + "u]";
             stores.append(slot).append(" = ").append(base.equals("float") ? "floatBitsToUint(" : "uint(").append(source).append(suffix).append(");\n");
             loads.append(destination).append(suffix).append(" = ").append(base.equals("float") ? "uintBitsToFloat" : base).append('(').append(slot).append(");\n");
         }
@@ -188,18 +190,33 @@ final class FragmentResults {
         return words;
     }
 
-    String buffer(String access) {
-        return "layout(std430, binding=" + VG_FRAGMENT_SSBO_BINDING + ") " + access + " buffer " + prefix
-            + "Buffer { uint x; uint y; uint width; uint data[]; } " + prefix + "pixels;\n";
+    void vertexArray(String type, String name) {
+        vertices.append(type).append(' ').append(name).append("[4];\n");
+        // std430 arrays use a column's base alignment as its stride, including vec3 padding.
+        int matrix = type.indexOf("mat");
+        int columns = matrix < 0 ? 1 : type.charAt(matrix + 3) - '0';
+        int rows = matrix < 0 && !type.contains("vec") ? 1 : type.charAt(type.length() - 1) - '0';
+        int stride = (rows == 3 ? 4 : rows) * (type.startsWith("d") ? 2 : 1);
+        vertexWords = (vertexWords + stride - 1) / stride * stride + 4 * columns * stride;
+    }
+
+    int vertexWords() {
+        return vertexWords;
+    }
+
+    String buffer(boolean raster) {
+        String access = raster ? "readonly " : vertexWords == 0 ? "writeonly " : "";
+        return "layout(std430, binding=" + VG_FRAGMENT_SSBO_BINDING + ") " + access + "buffer " + prefix
+            + "Buffer {\n" + vertices + "uint @pixels_x, @pixels_y, @pixels_width;\nuint @pixels_data[];\n};\n".replace("@", prefix);
     }
 
     String raster() {
-        return "#version 460 core\n" + declarations + buffer("readonly") + """
+        return "#version 460 core\n" + declarations + buffer(true) + """
             void main() {
-                uvec2 @pos = uvec2(gl_FragCoord.xy) - uvec2(@pixels.x, @pixels.y);
-                if (@pos.x >= @pixels.width) discard;
-                uint @offset = (@pos.y * @pixels.width + @pos.x) * %du;
-                if (@offset >= uint(@pixels.data.length()) || @pixels.data[@offset] == 0u) discard;
+                uvec2 @pos = uvec2(gl_FragCoord.xy) - uvec2(@pixels_x, @pixels_y);
+                if (@pos.x >= @pixels_width) discard;
+                uint @offset = (@pos.y * @pixels_width + @pos.x) * %du;
+                if (@offset >= uint(@pixels_data.length()) || @pixels_data[@offset] == 0u) discard;
             """.formatted(words).replace("@", prefix) + loads + "}\n";
     }
 
@@ -208,9 +225,9 @@ final class FragmentResults {
             uvec2 @start = uvec2(max(_vg_viewport_origin, ivec2(0)));
             uint @width = uint(_vg_viewport_end.x) - @start.x;
             if (all(equal(gl_GlobalInvocationID.xy, uvec2(0)))) {
-                @pixels.x = @start.x;
-                @pixels.y = @start.y;
-                @pixels.width = @width;
+                @pixels_x = @start.x;
+                @pixels_y = @start.y;
+                @pixels_width = @width;
             }
             """.replace("@", prefix));
     }
@@ -218,12 +235,12 @@ final class FragmentResults {
     void beginPixel(StringBuilder out) {
         out.append("""
             uint @offset = (gl_GlobalInvocationID.y * @width + gl_GlobalInvocationID.x) * %du;
-            @pixels.data[@offset] = 0u;
+            @pixels_data[@offset] = 0u;
             """.formatted(words).replace("@", prefix));
     }
 
     void store(StringBuilder out) {
         if (discarded != null) out.append("if (").append(discarded).append(") return;\n");
-        out.append(stores).append("@pixels.data[@offset] = 1u;\n".replace("@", prefix));
+        out.append(stores).append("@pixels_data[@offset] = 1u;\n".replace("@", prefix));
     }
 }

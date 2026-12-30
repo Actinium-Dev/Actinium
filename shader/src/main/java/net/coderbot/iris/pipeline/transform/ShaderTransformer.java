@@ -483,12 +483,13 @@ public class ShaderTransformer {
         var vsh = vertexMode == null || expanded ? null
             : RwImageStoreExtractor.tryExtract(vertex, PatchShaderType.VERTEX, patchType.name(), vertexMode);
         var fsh = patchType == Patch.COMPOSITE
-            ? RwImageStoreExtractor.tryExtractCompositeFragment(fragment, vsh == null ? vertex : vsh.strippedSource(), patchType.name())
+            ? RwImageStoreExtractor.tryExtractCompositeFragment(fragment, vertex, patchType.name(), vsh)
             : RwImageStoreExtractor.tryExtract(fragment, PatchShaderType.FRAGMENT, patchType.name());
         if (fsh != null) {
             if (patchType == Patch.COMPOSITE) {
-                // SDL executes any original vertex writes before rasterizing this fragment replay.
+                if (expanded) throw new IllegalArgumentException("Composite storage replay requires the original four-vertex strip");
                 installReplay(result, patchType, PatchShaderType.FRAGMENT, fsh, imageAtomics);
+                if (fsh.rasterVertex() != null) result.put(PatchShaderType.VERTEX, fsh.rasterVertex());
                 return;
             }
             if (!fsh.writtenBuffers().isEmpty()) {

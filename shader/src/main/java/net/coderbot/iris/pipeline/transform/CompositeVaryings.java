@@ -14,7 +14,10 @@ import org.taumc.glsl.grammar.GLSLParser;
 import java.util.List;
 import java.util.Map;
 
-/** Replays the four strip vertices once per workgroup and interpolates their outputs at each covered pixel. */
+import static com.gtnewhorizons.angelica.glsm.shader.ShaderIndex.hasStorageQualifier;
+import static net.coderbot.iris.pipeline.transform.RwImageStoreExtractor.VG_FRAGMENT_SSBO_BINDING;
+
+/** Interpolates the strip at covered pixels. Stateful vertices must execute once before any fragment. */
 final class CompositeVaryings {
     private record Link(String name, CompositeInterface.Slot input, String output) {}
 
@@ -23,20 +26,18 @@ final class CompositeVaryings {
     private final List<Link> links = new ObjectArrayList<>();
     private final StringBuilder inputs = new StringBuilder();
     private boolean flat;
+    private final boolean captured;
 
-    static CompositeVaryings link(GLSLParser.Translation_unitContext root, String fragment, String vertex, ImageArguments images) {
+    static CompositeVaryings link(GLSLParser.Translation_unitContext root, String fragment, ShaderIndex vs, ImageArguments images, boolean capture) {
         var fs = new CompositeInterface(new ShaderIndex(root, fragment), false);
-        var vs = new ShaderIndex(GlslTransformUtils.parseShader(vertex).full(), vertex);
-        if (!StorageWrites.analyze(vs.root()).isEmpty() || RwImageStoreExtractor.RW_CALLS.stream().anyMatch(name -> !vs.callsTo(name).isEmpty())) {
-            throw new IllegalArgumentException("Composite fragment replay requires a vertex shader with storage writes already extracted");
-        }
         String prefix = "_vg_quad_";
-        while (vertex.contains(prefix) || fragment.contains(prefix)) prefix += "_";
-        return new CompositeVaryings(vs, fs, images, prefix);
+        while (vs.source().contains(prefix) || fragment.contains(prefix)) prefix += "_";
+        return new CompositeVaryings(vs, fs, images, prefix, capture);
     }
 
-    private CompositeVaryings(ShaderIndex vs, CompositeInterface fs, ImageArguments images, String prefix) {
+    private CompositeVaryings(ShaderIndex vs, CompositeInterface fs, ImageArguments images, String prefix, boolean capture) {
         this.prefix = prefix;
+        captured = capture;
         var outputs = new CompositeInterface(vs, true);
         for (var input : fs.slots) {
             var output = outputs.producer(input);
@@ -64,20 +65,32 @@ final class CompositeVaryings {
             if (d == null) continue;
             if (d.struct_declaration_list() != null) {
                 String block = d.IDENTIFIER(0).getText();
-                if (!outputs.blocks.containsKey(block) || !fs.blocks.containsKey(block)) continue;
-                String instance = outputs.blocks.get(block);
-                if (!instance.isEmpty()) names.put(instance, fs.blocks.get(block));
+                if (!outputs.blocks.containsKey(block)) continue;
+                if (capture && hasStorageQualifier(d.type_qualifier(), "buffer")
+                    && outputs.layout(d.type_qualifier(), "binding", -1) == VG_FRAGMENT_SSBO_BINDING) {
+                    throw new IllegalArgumentException("Composite output replay reserves SSBO binding " + VG_FRAGMENT_SSBO_BINDING);
+                }
+                var shared = fs.blocks.get(block);
+                if (shared == null) continue;
+                if (d.IDENTIFIER().size() != shared.IDENTIFIER().size()) {
+                    throw new IllegalArgumentException("Composite interface block instances disagree for " + block);
+                }
+                if (d.IDENTIFIER().size() > 1) names.put(d.IDENTIFIER(1).getText(), shared.IDENTIFIER(1).getText());
+                // A buffer read in one stage may be written in the other.
+                shared.type_qualifier().children.removeIf(q -> ("readonly".equals(q.getText()) || "writeonly".equals(q.getText()))
+                    && !hasStorageQualifier(d.type_qualifier(), q.getText()));
                 external.children.clear();
             } else if (d.init_declarator_list() != null) {
                 var list = d.init_declarator_list();
                 for (var variable : ShaderIndex.declarators(list)) {
                     if (variable.IDENTIFIER() == null) continue;
                     String name = variable.IDENTIFIER().getText();
-                    if (!outputs.uniforms.containsKey(name) || !fs.uniforms.containsKey(name) || images.unused.contains(name)) continue;
-                    if (!outputs.uniforms.get(name).equals(fs.uniforms.get(name))) {
+                    if (!outputs.uniforms.containsKey(name)) continue;
+                    if (!images.written.contains(name) && (!fs.uniforms.containsKey(name) || images.unused.contains(name))) continue;
+                    if (fs.uniforms.containsKey(name) && !outputs.uniforms.get(name).equals(fs.uniforms.get(name))) {
                         throw new IllegalArgumentException("Incompatible composite uniform " + name);
                     }
-                    if (images.written.contains(name) && vs.occurrences(name).size() > 1) images.nonWriteonly.add(name);
+                    if (!capture && images.written.contains(name) && vs.occurrences(name).size() > 1) images.nonWriteonly.add(name);
                     GlslAstHelpers.removeGlobalDeclarator(external, list, variable);
                 }
             }
@@ -104,15 +117,26 @@ final class CompositeVaryings {
         return vertex;
     }
 
+    String captureOnce(FragmentResults fragment) {
+        fragment.vertexArray("vec4", prefix + "positions");
+        for (var link : links) fragment.vertexArray(link.input.type(), link.name);
+        return "#version 460 core\n" + fragment.buffer(true)
+            + "void main() { gl_Position = " + prefix + "positions[gl_VertexID]; }\n";
+    }
+
     void emit(StringBuilder out) {
         if (flat) out.append("uniform int _vg_first_provoking;\n");
         out.append("""
             int @id;
             vec4 @corner, @position;
             float @pointSize, @clip[8];
-            shared vec4 @positions[4];
             """.replace("@", prefix));
-        for (var link : links) out.append("shared ").append(link.input.type()).append(' ').append(link.name).append("[4];\n");
+        if (captured) {
+            out.append("uniform int _vg_capture_vertices;\n");
+        } else {
+            out.append("shared vec4 ").append(prefix).append("positions[4];\n");
+            for (var link : links) out.append("shared ").append(link.input.type()).append(' ').append(link.name).append("[4];\n");
+        }
         vertex.mutateTree(tree -> {
             for (var external : tree.external_declaration()) {
                 var function = external.function_definition();
@@ -142,6 +166,7 @@ final class CompositeVaryings {
     }
 
     void capture(StringBuilder out) {
+        if (captured) out.append("if (_vg_capture_vertices != 0) {\n");
         out.append("""
             @id = int(gl_LocalInvocationIndex);
             if (@id < 4) {
@@ -151,7 +176,7 @@ final class CompositeVaryings {
         out.append("@positions[@id] = @position;\n".replace("@", prefix));
         for (var link : links) out.append(link.name).append('[').append(prefix).append("id] = ").append(link.output).append(";\n");
         // Edge workgroups must rendezvous before any invocation returns for viewport clipping.
-        out.append("}\nbarrier();\n");
+        out.append(captured ? "}\nreturn;\n}\n" : "}\nbarrier();\n");
     }
 
     void interpolate(StringBuilder out) {

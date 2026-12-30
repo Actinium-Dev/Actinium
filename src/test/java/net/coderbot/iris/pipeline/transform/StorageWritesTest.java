@@ -142,6 +142,36 @@ class StorageWritesTest {
     }
 
     @Test
+    void compositeCapturesVertexStorageBeforeUsingAtomicResultsForColor() {
+        var stages = new EnumMap<PatchShaderType, String>(PatchShaderType.class);
+        stages.put(PatchShaderType.VERTEX, """
+            #version 460 core
+            layout(std430, binding=0) buffer Vertices { int count; };
+            layout(r32ui) uniform uimage2D marks;
+            out vec3 uv;
+            void main() {
+                atomicAdd(count, 1);
+                imageStore(marks, ivec2(gl_VertexID, 0), uvec4(1u));
+                uv = vec3(gl_VertexID);
+                gl_Position = vec4(uv, 1);
+            }
+            """);
+        stages.put(PatchShaderType.FRAGMENT, """
+            #version 460 core
+            layout(std430, binding=0) buffer Vertices { int count; };
+            in vec3 uv;
+            layout(location=0) out vec4 color;
+            void main() { color = vec4(uv, float(atomicAdd(count, 1))); }
+            """);
+        ShaderTransformer.extractRwImageStores(stages, Patch.COMPOSITE, image -> true);
+        var vertex = stages.get(PatchShaderType.VERTEX);
+        assertTrue(StorageWrites.analyze(GlslTransformUtils.parseShader(vertex).full()).isEmpty());
+        SdlShaderTransformsTest.assertCompiles(vertex, GL20.GL_VERTEX_SHADER);
+        SdlShaderTransformsTest.assertCompiles(stages.get(PatchShaderType.FRAGMENT), GL20.GL_FRAGMENT_SHADER);
+        SdlShaderTransformsTest.assertCompiles(stages.get(PatchShaderType.COMPUTE), GL43.GL_COMPUTE_SHADER);
+    }
+
+    @Test
     void compositeExecutesVertexWritesOnceWhenItsFragmentAlsoWrites() {
         var stages = new EnumMap<PatchShaderType, String>(PatchShaderType.class);
         String vertex = """

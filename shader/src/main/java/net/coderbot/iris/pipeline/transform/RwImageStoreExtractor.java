@@ -50,7 +50,7 @@ public final class RwImageStoreExtractor {
     public record VertexInput(String name, String glslType, int location) {}
 
     public record Result(String strippedSource, String computeSource, Set<String> writtenImages, RwExtractMode mode,
-                         Set<String> atomicImages, Set<String> writtenBuffers) {}
+                         Set<String> atomicImages, Set<String> writtenBuffers, String rasterVertex) {}
 
     public record ImageDecl(String name, String glslType, String layoutFormat) {
         private String declaration() {
@@ -119,15 +119,19 @@ public final class RwImageStoreExtractor {
     }
 
     public static Result tryExtract(String source, PatchShaderType stage, String programName, RwExtractMode vertexMode) {
-        return tryExtract(source, stage, programName, vertexMode, null, false);
+        return tryExtract(source, stage, programName, vertexMode, null, false, null);
     }
 
     public static Result tryExtractCompositeFragment(String source, String vertex, String programName) {
-        return tryExtract(source, PatchShaderType.FRAGMENT, programName, null, vertex, true);
+        return tryExtractCompositeFragment(source, vertex, programName, null);
+    }
+
+    static Result tryExtractCompositeFragment(String source, String vertex, String programName, Result vertexReplay) {
+        return tryExtract(source, PatchShaderType.FRAGMENT, programName, null, vertex, true, vertexReplay);
     }
 
     private static Result tryExtract(String source, PatchShaderType stage, String programName, RwExtractMode vertexMode,
-                                     String vertex, boolean compositeFragment) {
+                                     String vertex, boolean compositeFragment, Result vertexReplay) {
         if (source == null) return null;
         final boolean hasImages = source.contains("imageStore") || source.contains("imageAtomic");
         final boolean hasBuffers = source.contains("buffer") && BUFFER_KEYWORD.matcher(source).find();
@@ -173,7 +177,7 @@ public final class RwImageStoreExtractor {
         if (!activeCustomImages.isEmpty()) {
             declared.replaceAll((name, image) -> images.requiresDeclaredFormat(name) ? image : image.withStorageFormat());
         }
-        final Set<String> writtenBuffers = storage.writtenBlocks();
+        Set<String> writtenBuffers = storage.writtenBlocks();
 
         List<VertexInput> inputs = stage == PatchShaderType.VERTEX && vertexMode != RwExtractMode.COMPOSITE_VSH
             ? collectVertexInputs(decls) : List.of();
@@ -188,11 +192,24 @@ public final class RwImageStoreExtractor {
             Iris.logger.info("[RwImageStoreExtractor] Preserving {} vertex inputs for compute execution", programName);
             return null;
         }
-        final var fragment = compositeFragment && (storage.dependent() || FragmentResults.requiresImageResults(images, exprs))
-            ? new FragmentResults(new ShaderIndex(root, source), writtenBuffers) : null;
+        boolean dependent = compositeFragment && (storage.dependent() || FragmentResults.requiresImageResults(images, exprs));
+        boolean afterDraw = !dependent && vertexReplay != null && writtenBuffers.stream().noneMatch(vertex::contains)
+            && writtenImages.stream().noneMatch(vertex::contains);
+        if (afterDraw) vertex = vertexReplay.strippedSource();
+        var vs = vertex == null ? null : new ShaderIndex(GlslTransformUtils.parseShader(vertex).full(), vertex);
+        boolean capture = vs != null && !afterDraw && (vs.globalDeclarations().stream()
+            .anyMatch(d -> ShaderIndex.hasStorageQualifier(d.type_qualifier(), "buffer"))
+            || !vs.callsTo("imageLoad").isEmpty() || !vs.callsTo("imageAtomicLoad").isEmpty()
+            || RW_CALLS.stream().anyMatch(name -> !vs.callsTo(name).isEmpty()));
+        if (capture) {
+            writtenBuffers = new ObjectLinkedOpenHashSet<>(writtenBuffers);
+            writtenBuffers.addAll(StorageWrites.analyzeComposite(vs.root()).writtenBlocks());
+            mergeVertexImages(vs, images, declared);
+        }
+        final var fragment = dependent || capture ? new FragmentResults(new ShaderIndex(root, source), writtenBuffers) : null;
         final String stripped = fragment == null
             ? buildRasterOutputViaSourceSlicing(source, root, images, declared, storage, writtenBuffers, functions)
-            : fragment.raster();
+            : null;
         final Set<String> quadInputs = mode == RwExtractMode.COMPOSITE_VSH ? declaredQuadInputs(decls) : Set.of();
         final boolean injectTransform = mode == RwExtractMode.COMPOSITE_VSH && !functions.contains("iris_ftransform");
         ReplayLayout replay = null;
@@ -206,7 +223,8 @@ public final class RwImageStoreExtractor {
             for (VertexInput input : inputs) inputNames.add(input.name());
         }
 
-        final var quad = vertex == null ? null : CompositeVaryings.link(root, source, vertex, images);
+        final var quad = vs == null ? null : CompositeVaryings.link(root, source, vs, images, capture);
+        String rasterVertex = capture ? quad.captureOnce(fragment) : null;
         if (quad != null) applyComputeMutations(quad.vertex(), Set.of(), RwExtractMode.COMPOSITE_VSH, images, declared, null);
         final Transformer tc = computeTransformer(root, images, readImages);
         applyComputeMutations(tc, inputNames, mode, images, declared, fragment);
@@ -216,7 +234,22 @@ public final class RwImageStoreExtractor {
             tc.injectFunction("vec4 iris_ftransform() { return iris_ProjectionMatrix * iris_ModelViewMatrix * gl_Vertex; }");
         }
         final String compute = buildComputeOutput(parsed, mode, writtenImages, images.nonWriteonly, declared, inputs, quadInputs, replay, quad, fragment);
-        return new Result(stripped, compute, writtenImages, mode, atomicImages, writtenBuffers);
+        return new Result(fragment == null ? stripped : fragment.raster(), compute, writtenImages, mode, atomicImages, writtenBuffers, rasterVertex);
+    }
+
+    private static void mergeVertexImages(ShaderIndex vs, ImageArguments images, Map<String, ImageDecl> declared) {
+        var uniforms = collectImageDecls(vs.root(), vs.source(), PatchShaderType.VERTEX);
+        if (uniforms == null) throw new IllegalArgumentException("Composite vertex capture requires individually bound images");
+        if (uniforms.isEmpty()) return;
+        var inputs = new ImageArguments(vs.root(), vs.source(), uniforms.keySet(),
+            GlslAstHelpers.collectAll(vs.root(), GLSLParser.Postfix_expressionContext.class));
+        images.atomics.addAll(inputs.atomics);
+        images.nonWriteonly.addAll(inputs.nonWriteonly);
+        images.written.addAll(inputs.written);
+        for (var name : inputs.written) {
+            var image = uniforms.get(name);
+            declared.putIfAbsent(name, inputs.requiresDeclaredFormat(name) ? image : image.withStorageFormat());
+        }
     }
 
     public static Result tryExtractVertexReplay(String source) {
@@ -234,6 +267,11 @@ public final class RwImageStoreExtractor {
     public static int parseFragmentWords(String computeSource) {
         var words = headerTokens(computeSource, FRAGMENT_WORDS_HEADER);
         return words.isEmpty() ? 0 : Integer.parseInt(words.get(0));
+    }
+
+    public static int parseVertexWords(String computeSource) {
+        var words = headerTokens(computeSource, FRAGMENT_WORDS_HEADER);
+        return words.size() < 2 ? 0 : Integer.parseInt(words.get(1));
     }
 
     private static StringBuilder inputHeader(List<VertexInput> inputs) {
@@ -877,7 +915,7 @@ public final class RwImageStoreExtractor {
         out.append("// _vg_mode: ").append(modeTag(mode)).append('\n');
         if (mode == RwExtractMode.CHUNK) out.append(inputHeader(chunkInputs)).append('\n');
         if (replay != null) out.append(replay.header());
-        if (fragment != null) out.append(FRAGMENT_WORDS_HEADER).append(' ').append(fragment.words()).append('\n');
+        if (fragment != null) out.append(FRAGMENT_WORDS_HEADER).append(' ').append(fragment.words()).append(' ').append(fragment.vertexWords()).append('\n');
         out.append("#version 460 core\n");
         for (var directive : parsed.pre().compiler_directive()) {
             var extension = directive.extension_directive();
@@ -895,7 +933,7 @@ public final class RwImageStoreExtractor {
             case VERTEX_REPLAY -> emitVertexReplayPrelude(out, writtenImages, nonWriteonlyImages, declared, replay);
         }
         out.append('\n');
-        if (fragment != null) out.append(fragment.buffer("writeonly"));
+        if (fragment != null) out.append(fragment.buffer(false));
         out.append(GlslTransformUtils.getFormattedShader(parsed.full(), ""));
         out.append('\n');
         if (quad != null) quad.emit(out);

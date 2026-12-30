@@ -41,7 +41,8 @@ public final class PassPrograms {
     public FullscreenReplay replay(ComputeProgram program, String source) {
         int words = RwImageStoreExtractor.parseFragmentWords(source);
         if (words > 0 && outputs == null) outputs = new FragmentOutputBuffer();
-        return new FullscreenReplay(program, RwImageStoreExtractor.parseSentinel(source), words, words > 0 ? outputs : null);
+        return new FullscreenReplay(program, RwImageStoreExtractor.parseSentinel(source), words,
+            RwImageStoreExtractor.parseVertexWords(source), words > 0 ? outputs : null);
     }
 
     public void release(@Nullable Throwable failure) {

@@ -25,7 +25,7 @@ final class CompositeInterface {
     final List<Slot> slots = new ObjectArrayList<>();
     final Map<String, String> attributes = new Object2ObjectOpenHashMap<>();
     final Map<String, String> uniforms = new Object2ObjectOpenHashMap<>();
-    final Map<String, String> blocks = new Object2ObjectOpenHashMap<>();
+    final Map<String, GLSLParser.DeclarationContext> blocks = new Object2ObjectOpenHashMap<>();
     final Set<String> privateNames = new ObjectOpenHashSet<>();
     final Set<GLSLParser.Struct_declaratorContext> anonymousMembers = new ObjectOpenHashSet<>();
     private final Map<String, GLSLParser.Struct_declaration_listContext> structures = new Object2ObjectOpenHashMap<>();
@@ -104,7 +104,7 @@ final class CompositeInterface {
         String instance = d.IDENTIFIER().size() > 1 ? d.IDENTIFIER(1).getText() : "";
         var q = d.type_qualifier();
         if (hasStorageQualifier(q, "buffer") || hasStorageQualifier(q, "uniform")) {
-            blocks.put(block, instance);
+            blocks.put(block, d);
             return;
         }
         privateNames.add(block);
@@ -172,7 +172,7 @@ final class CompositeInterface {
         return suffixes;
     }
 
-    private int layout(GLSLParser.Type_qualifierContext qualifier, String key, int defaultValue) {
+    int layout(GLSLParser.Type_qualifierContext qualifier, String key, int defaultValue) {
         if (qualifier != null) for (var part : qualifier.single_type_qualifier()) {
             if (part.layout_qualifier() == null) continue;
             for (var id : part.layout_qualifier().layout_qualifier_id_list().layout_qualifier_id()) {

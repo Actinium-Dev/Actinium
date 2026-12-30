@@ -73,6 +73,53 @@ class FullscreenReplayGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void vertexAtomicsAndTheirVaryingsPrecedeAllFragmentWorkgroups() {
+        assumeTrue(GL11.glGetInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS) > RwImageStoreExtractor.VG_FRAGMENT_SSBO_BINDING);
+        var stages = RwImageStoreExtractor.tryExtractCompositeFragment("""
+            #version 460 core
+            layout(std430, binding=0) buffer State { int bits[]; } state;
+            flat in int old;
+            layout(location=0) out int result;
+            void main() { result = old + atomicAdd(state.bits[int(gl_FragCoord.x)], 3); }
+            """, """
+            #version 460 core
+            layout(std430, binding=0) buffer State { int bits[]; } vs;
+            flat out int old;
+            void main() {
+                old = atomicAdd(vs.bits[gl_VertexID], 1);
+                vec2 p = vec2(1 - (gl_VertexID & 1), 1 - (gl_VertexID >> 1));
+                gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+            }
+            """, "composite");
+        var uniforms = new CustomUniforms.Builder().build();
+        var programs = new PassPrograms(uniforms);
+        int target = GL43.GL_SHADER_STORAGE_BUFFER;
+        int buffer = GLSMBuffers.glGenBuffers();
+        try (var builder = ProgramBuilder.beginCompute("composite", stages.computeSource(), IntSets.EMPTY_SET)) {
+            var program = programs.own(builder.buildCompute());
+            GLSMBuffers.glBindBufferBase(target, 0, buffer);
+            GLSMBuffers.glBufferData(target, new int[]{5, 5, 5, 5, 0, 0, 0, 0, 0}, GL15.GL_DYNAMIC_READ);
+            try (var replay = programs.replay(program, stages.computeSource())) {
+                replay.beforeDraw(uniforms, 0, 0, 9, 1, 9, 1);
+                int[] pixels = new int[18];
+                GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+                GLSMBuffers.glGetBufferSubData(target, (3L + RwImageStoreExtractor.parseVertexWords(stages.computeSource())) * Integer.BYTES, pixels);
+                assertArrayEquals(new int[]{1, 11, 1, 11, 1, 11, 1, 11, 1, 5, 1, 5, 1, 5, 1, 5, 1, 5}, pixels);
+            }
+            assertArrayEquals(new int[]{9, 9, 9, 9, 3, 3, 3, 3}, read());
+            try (var clipped = programs.replay(program, stages.computeSource())) {
+                clipped.beforeDraw(uniforms, 10, 0, 9, 1, 9, 1);
+            }
+            assertArrayEquals(new int[]{10, 10, 10, 10, 3, 3, 3, 3}, read());
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        } finally {
+            programs.release(null);
+            GLSMBuffers.glBindBufferBase(target, 0, 0);
+            GLSMBuffers.glDeleteBuffers(buffer);
+        }
+    }
+
+    @Test
     void atomicResultIsComputedOnceAndTheQuadRestoresThePreviousRange() {
         int slot = RwImageStoreExtractor.VG_FRAGMENT_SSBO_BINDING;
         assumeTrue(GL11.glGetInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS) > slot);

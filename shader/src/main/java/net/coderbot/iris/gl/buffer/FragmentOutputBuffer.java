@@ -22,10 +22,10 @@ public final class FragmentOutputBuffer {
     private long size;
     private boolean bound;
 
-    public void bind(int width, int height, int words) {
+    public void bind(int width, int height, int words, int vertexWords) {
         long pixels = (long) width * height;
         // The three header words address the clipped viewport in framebuffer coordinates.
-        long bytes = Math.multiplyExact(Math.addExact(3, Math.multiplyExact(pixels, words)), Integer.BYTES);
+        long bytes = Math.multiplyExact(Math.addExact(3L + vertexWords, Math.multiplyExact(pixels, words)), Integer.BYTES);
         var state = GLStateManager.ctx();
         boolean bypass = GLStateManager.shouldBypassCache();
         int slot = VG_FRAGMENT_SSBO_BINDING;
@@ -44,8 +44,8 @@ public final class FragmentOutputBuffer {
             long actual = RENDER_BACKEND.getBoundBufferSize(GL_SHADER_STORAGE_BUFFER);
             if (actual != bytes) throw new IllegalStateException("Fullscreen fragment output allocated " + actual + " of " + bytes + " bytes");
             if (GLSMDebug.isEnabled()) {
-                Iris.logger.info("[IrisFragmentResults] viewport={}x{} wordsPerPixel={} previousBytes={} bytes={}",
-                    width, height, words, capacity, bytes);
+                Iris.logger.info("[IrisFragmentResults] viewport={}x{} wordsPerPixel={} vertexWords={} previousBytes={} bytes={}",
+                    width, height, words, vertexWords, capacity, bytes);
             }
             capacity = bytes;
         }
