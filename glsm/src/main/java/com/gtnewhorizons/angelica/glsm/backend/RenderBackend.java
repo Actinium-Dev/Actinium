@@ -993,12 +993,14 @@ public abstract class RenderBackend {
         return getUniformBlockIndex(program, shaderName(name));
     }
 
-    protected static String shaderName(ByteBuffer name) {
+    /** Decode a shader symbol through its first NUL or the buffer limit, preserving the caller's position. */
+    public static String shaderName(ByteBuffer name) {
         if (name.isDirect()) return MemoryUtilities.memUTF8(name, MemoryUtilities.memLengthNT1(name));
         int end = name.position();
         while (end < name.limit() && name.get(end) != 0) end++;
         return StandardCharsets.UTF_8.decode(name.slice(name.position(), end - name.position())).toString();
     }
+
     public abstract void uniformBlockBinding(int program, int blockIndex, int binding);
     public abstract int getIndexedBufferBinding(int target, int index);
     public abstract void bufferData(int target, long size, int usage);

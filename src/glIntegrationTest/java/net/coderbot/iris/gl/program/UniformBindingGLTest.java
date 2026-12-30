@@ -24,6 +24,7 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL41;
 import org.lwjgl.opengl.GL43;
 
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Set;
@@ -42,6 +43,38 @@ class UniformBindingGLTest extends GLStateManagerIntegrationFixture {
         #version 330 core
         void main() { gl_Position = vec4(1.0); }
         """;
+
+    @ParameterizedTest
+    @ValueSource(strings = {"weights", "sample"})
+    void heapNameSlicesRespectTheTerminatorAndLimit(String uniform) {
+        installDefaultGlsmConfig();
+        GLStateManager.bindDisplayContext(new Object(), context);
+        try (var builder = ProgramBuilder.begin("heap", VERTEX, null, """
+            #version 330 core
+            out vec4 color;
+            uniform float %1$s[2];
+            uniform sampler2D gtexture;
+            void main() { color = texture(gtexture, vec2(%1$s[0], %1$s[1])); }
+            """.formatted(uniform), IntSets.EMPTY_SET)) {
+            int id = builder.getProgramId();
+            for (String name : new String[]{uniform + "[1]", "texture", uniform + "[2]", "missing"}) {
+                int location = GLSMPrograms.glGetUniformLocation(id, name);
+                if (name.equals("texture") || name.equals(uniform + "[1]")) assertTrue(location >= 0);
+                else assertEquals(-1, location);
+                var bytes = ("abc" + name + "\0trailing").getBytes(StandardCharsets.UTF_8);
+                var slice = ByteBuffer.wrap(bytes).position(2).slice().position(1).asReadOnlyBuffer();
+                int limit = slice.limit();
+                assertEquals(location, GLSMPrograms.glGetUniformLocation(id, slice));
+                assertEquals(1, slice.position());
+                assertEquals(limit, slice.limit());
+                slice.limit(1 + name.length());
+                assertEquals(location, GLSMPrograms.glGetUniformLocation(id, slice));
+                assertEquals(1, slice.position());
+                assertEquals(1 + name.length(), slice.limit());
+            }
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        }
+    }
 
     @Test
     void legacyNamesBindRenamedUniformsAndSamplersAfterShaderUpload() {

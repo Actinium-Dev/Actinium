@@ -1,8 +1,8 @@
 package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryStack;
-import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager.RecordMode;
+import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureChanges;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResources;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
@@ -384,8 +384,8 @@ public final class GLSMPrograms {
 
     public static int glGetUniformLocation(int program, ByteBuffer name) {
         rejectExitCapture();
-        if (CompatUniformManager.uniformAliases(program) != 0) {
-            return glGetUniformLocation(program, MemoryUtilities.memUTF8(name, MemoryUtilities.memLengthNT1(name)));
+        if (!name.isDirect() || CompatUniformManager.uniformAliases(program) != 0) {
+            return glGetUniformLocation(program, RenderBackend.shaderName(name));
         }
         int loc = RENDER_BACKEND.getUniformLocation(program, name);
         if (loc == -1 && isTextureBuffer(name)) {
