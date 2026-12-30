@@ -2,6 +2,8 @@ package net.coderbot.iris.pipeline.transform;
 
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import com.gtnewhorizons.angelica.glsm.shader.ConstantInts;
+import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import com.gtnewhorizons.angelica.glsm.texture.StorageImageReads;
 import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
@@ -46,6 +48,10 @@ public final class RwImageStoreExtractor {
     public record Result(String strippedSource, String computeSource, Set<String> writtenImages, RwExtractMode mode, Set<String> atomicImages) {}
 
     public record ImageDecl(String name, String glslType, String layoutFormat) {
+        private String declaration() {
+            return glslType + " " + name;
+        }
+
         private String storageFormat() {
             final ImageInformation info = activeCustomImages.get(name);
             final InternalTextureFormat format = info == null ? null : info.internalTextureFormat();
@@ -124,7 +130,7 @@ public final class RwImageStoreExtractor {
             new List[] { decls, exprs },
             new Class<?>[] { GLSLParser.Single_declarationContext.class, GLSLParser.Postfix_expressionContext.class });
 
-        final Map<String, ImageDecl> declared = collectImageDecls(decls);
+        final Map<String, ImageDecl> declared = collectImageDecls(root, source);
         final Set<String> writtenImages = new ObjectLinkedOpenHashSet<>();
         final Set<String> nonWriteonlyImages = new ObjectLinkedOpenHashSet<>();
         classifyImageCalls(exprs, declared, writtenImages, nonWriteonlyImages);
@@ -142,9 +148,9 @@ public final class RwImageStoreExtractor {
         final Set<String> quadInputs = (mode == RwExtractMode.COMPOSITE_VSH) ? declaredQuadInputs(decls) : Set.of();
         final boolean definesFtransform = definesFunction(root, "iris_ftransform");
 
-        final String stripped = buildRasterOutputViaSourceSlicing(source, decls, exprs, writtenImages, declared, mode);
+        final String stripped = buildRasterOutputViaSourceSlicing(source, root, exprs, writtenImages, declared);
 
-        final Transformer tc = new Transformer(root);
+        final Transformer tc = computeTransformer(root, writtenImages, List.of());
         applyComputeMutations(tc, writtenImages, declared, quadInputs, mode, nonWriteonlyImages);
         if (mode == RwExtractMode.COMPOSITE_VSH && !definesFtransform) {
             ShaderTransformer.addIfNotExists(tc, "iris_ModelViewMatrix", "uniform mat4 iris_ModelViewMatrix;");
@@ -172,22 +178,21 @@ public final class RwImageStoreExtractor {
             new List[] { decls, exprs },
             new Class<?>[] { GLSLParser.Single_declarationContext.class, GLSLParser.Postfix_expressionContext.class });
 
-        final Map<String, ImageDecl> declared = collectImageDecls(decls);
+        final Map<String, ImageDecl> declared = collectImageDecls(root, source);
         final Set<String> writtenImages = new ObjectLinkedOpenHashSet<>();
         final Set<String> nonWriteonlyImages = new ObjectLinkedOpenHashSet<>();
         classifyImageCalls(exprs, declared, writtenImages, nonWriteonlyImages);
         if (writtenImages.isEmpty()) return null;
 
-        final String stripped = buildRasterOutputViaSourceSlicing(source, decls, exprs, writtenImages, declared, RwExtractMode.VERTEX_REPLAY);
+        final String stripped = buildRasterOutputViaSourceSlicing(source, root, exprs, writtenImages, declared);
         final List<VertexInput> inputs = collectVertexInputs(decls);
         if (inputs == null) return new Result(stripped, null, writtenImages, RwExtractMode.VERTEX_REPLAY, Set.of());
 
         final List<String> readImages = readOnlyImages(exprs, declared, writtenImages);
         final Set<String> inputNames = new ObjectLinkedOpenHashSet<>();
         for (VertexInput input : inputs) inputNames.add(input.name());
-        final Transformer tc = new Transformer(root);
+        final Transformer tc = computeTransformer(root, writtenImages, readImages);
         applyComputeMutations(tc, writtenImages, declared, inputNames, RwExtractMode.VERTEX_REPLAY, nonWriteonlyImages);
-        for (String name : readImages) tc.removeVariable(name);
         final ReplayLayout layout = new ReplayLayout(inputs, readImages, replayHeader(inputs, writtenImages, readImages, collectSamplerNames(decls)));
         final String compute = buildComputeOutput(parsed, RwExtractMode.VERTEX_REPLAY, writtenImages, nonWriteonlyImages, declared, List.of(), Set.of(), layout);
 
@@ -226,7 +231,7 @@ public final class RwImageStoreExtractor {
         for (int exprIndex = 0; exprIndex < exprsSize; exprIndex++) {
             GLSLParser.Postfix_expressionContext expr = (GLSLParser.Postfix_expressionContext) exprsArray[exprIndex];
             if (GlslAstHelpers.extractCallName(expr) == null) continue;
-            final String firstArg = GlslAstHelpers.firstArgIdentifier(expr);
+            final String firstArg = GlslAstHelpers.firstImageIdentifier(expr);
             if (declared.containsKey(firstArg) && !writtenImages.contains(firstArg)) read.add(firstArg);
         }
         final ObjectArrayList<String> sorted = new ObjectArrayList<>(read);
@@ -343,26 +348,37 @@ public final class RwImageStoreExtractor {
         return out;
     }
 
-    private static Map<String, ImageDecl> collectImageDecls(ObjectArrayList<GLSLParser.Single_declarationContext> decls) {
+    private static GLSLParser.Init_declarator_listContext imageUniforms(GLSLParser.External_declarationContext external) {
+        if (external.declaration() == null) return null;
+        final var list = external.declaration().init_declarator_list();
+        if (list == null || list.single_declaration().typeless_declaration() == null) return null;
+        final var type = list.single_declaration().fully_specified_type();
+        return isImageToken(type.type_specifier().getStart().getType())
+            && ShaderIndex.hasStorageQualifier(type.type_qualifier(), "uniform") ? list : null;
+    }
+
+    private static Map<String, ImageDecl> collectImageDecls(GLSLParser.Translation_unitContext root, String source) {
         final Object2ObjectMap<String, ImageDecl> out = new Object2ObjectLinkedOpenHashMap<>();
-        final var declsSize = decls.size();
-        final Object[] declsArray = decls.elements();
-        for (int declIndex = 0; declIndex < declsSize; declIndex++) {
-            GLSLParser.Single_declarationContext decl = (GLSLParser.Single_declarationContext) declsArray[declIndex];
-            final var ts = decl.fully_specified_type();
-            if (ts == null || ts.type_specifier() == null || ts.type_specifier().type_specifier_nonarray() == null) continue;
-            final var nonArray = ts.type_specifier().type_specifier_nonarray();
-            if (nonArray.getChildCount() == 0) continue;
-            final var first = nonArray.getChild(0);
-            if (!(first instanceof TerminalNode tn)) continue;
-            final int tokenType = tn.getSymbol().getType();
-            if (!isImageToken(tokenType)) continue;
-            final var typeless = decl.typeless_declaration();
-            if (typeless == null || typeless.IDENTIFIER() == null) continue;
-            final String name = typeless.IDENTIFIER().getText();
-            final String glslType = tn.getText();
-            final String layoutFormat = extractLayoutFormat(ts);
-            out.putIfAbsent(name, new ImageDecl(name, glslType, layoutFormat));
+        ConstantInts constants = null;
+        for (var external : root.external_declaration()) {
+            final var list = imageUniforms(external);
+            if (list == null) continue;
+            final var type = list.single_declaration().fully_specified_type();
+            final var typeArray = type.type_specifier().array_specifier();
+            final String glslType = type.type_specifier().type_specifier_nonarray().getText();
+            final String format = extractLayoutFormat(type);
+            for (var variable : ShaderIndex.declarators(list)) {
+                if (typeArray != null && variable.array_specifier() != null) continue;
+                final var array = typeArray != null ? typeArray : variable.array_specifier();
+                if (array != null) {
+                    // Each replay binding supplies one texture. The prelude precedes the pack's constants.
+                    if (array.dimension().size() != 1) continue;
+                    if (constants == null) constants = new ConstantInts(new ShaderIndex(root, source));
+                    if (!Integer.valueOf(1).equals(constants.value(array.dimension(0).constant_expression()))) continue;
+                }
+                final String name = variable.IDENTIFIER().getText();
+                out.putIfAbsent(name, new ImageDecl(name, array == null ? glslType : glslType + "[1]", format));
+            }
         }
         return out;
     }
@@ -373,7 +389,7 @@ public final class RwImageStoreExtractor {
 
     static String readableQualifiers(GLSLParser.Type_qualifierContext qualifiers, String format, boolean written) {
         final StringBuilder result = new StringBuilder();
-        boolean needsFormat = StorageImageReads.formatQualifier(qualifiers) == null;
+        boolean needsFormat = format != null && StorageImageReads.formatQualifier(qualifiers) == null;
         for (var qualifier : qualifiers.single_type_qualifier()) {
             if (needsFormat && qualifier.layout_qualifier() != null) {
                 final var layout = qualifier.layout_qualifier().layout_qualifier_id_list();
@@ -405,77 +421,62 @@ public final class RwImageStoreExtractor {
             GLSLParser.Postfix_expressionContext expr = (GLSLParser.Postfix_expressionContext) exprsArray[exprIndex];
             final String fname = GlslAstHelpers.extractCallName(expr);
             if (fname == null) continue;
-            final String firstArg = GlslAstHelpers.firstArgIdentifier(expr);
+            final boolean writes = RW_CALLS.contains(fname);
+            if (!writes && !"imageLoad".equals(fname)) continue;
+            final String firstArg = GlslAstHelpers.firstImageIdentifier(expr);
             if (firstArg.isEmpty() || !declared.containsKey(firstArg)) continue;
-            if (RW_CALLS.contains(fname)) {
-                writtenImages.add(firstArg);
-                if (!"imageStore".equals(fname)) {
-                    nonWriteonlyImages.add(firstArg);
-                }
-            } else if ("imageLoad".equals(fname)) {
-                nonWriteonlyImages.add(firstArg);
-            }
+            if (writes) writtenImages.add(firstArg);
+            if (!"imageStore".equals(fname)) nonWriteonlyImages.add(firstArg);
         }
     }
 
     private record SourceEdit(int start, int stop, String replacement) {}
 
-    private static String buildRasterOutputViaSourceSlicing(String source, ObjectArrayList<GLSLParser.Single_declarationContext> decls, ObjectArrayList<GLSLParser.Postfix_expressionContext> exprs, Set<String> writtenImages, Map<String, ImageDecl> declared, RwExtractMode mode) {
+    private static String buildRasterOutputViaSourceSlicing(String source, GLSLParser.Translation_unitContext root,
+            ObjectArrayList<GLSLParser.Postfix_expressionContext> exprs, Set<String> writtenImages, Map<String, ImageDecl> declared) {
         final ObjectArrayList<SourceEdit> edits = new ObjectArrayList<>();
         final Set<String> readImages = new ObjectLinkedOpenHashSet<>();
         for (var expr : exprs) {
             final String call = GlslAstHelpers.extractCallName(expr);
-            if ("imageLoad".equals(call) || "imageSize".equals(call)) readImages.add(GlslAstHelpers.firstArgIdentifier(expr));
+            if ("imageLoad".equals(call) || "imageSize".equals(call)) readImages.add(GlslAstHelpers.firstImageIdentifier(expr));
         }
-        final var declsSize = decls.size();
-        final Object[] declsArray = decls.elements();
-        for (int declIndex = 0; declIndex < declsSize; declIndex++) {
-            GLSLParser.Single_declarationContext decl = (GLSLParser.Single_declarationContext) declsArray[declIndex];
-            if (decl.typeless_declaration() == null || decl.typeless_declaration().IDENTIFIER() == null) continue;
-            final String name = decl.typeless_declaration().IDENTIFIER().getText();
-            if (!writtenImages.contains(name)) continue;
-            final var ext = GlslAstHelpers.enclosingOfType(decl, GLSLParser.External_declarationContext.class);
-            if (ext == null) continue;
-            final ImageDecl image = declared.get(name);
-            final String format = image.storageFormat();
-            if (readImages.contains(name) && format != null && decl.typeless_declaration().array_specifier() == null
-                && decl.fully_specified_type().type_specifier().array_specifier() == null
-                && decl.getParent() instanceof GLSLParser.Init_declarator_listContext list && list.typeless_declaration().isEmpty()) {
-                final String qualifiers = readableQualifiers(decl.fully_specified_type().type_qualifier(), format, false);
-                edits.add(replaceOf(ext, qualifiers + image.glslType() + " " + name + ";"));
-            } else {
-                readImages.remove(name);
-                edits.add(rangeOf(ext));
+        for (var external : root.external_declaration()) {
+            final var list = imageUniforms(external);
+            if (list == null) continue;
+            final var variables = ShaderIndex.declarators(list);
+            if (variables.stream().noneMatch(v -> writtenImages.contains(v.IDENTIFIER().getText()))) continue;
+            final var type = list.single_declaration().fully_specified_type();
+            final StringBuilder replacement = new StringBuilder();
+            for (var variable : variables) {
+                final String name = variable.IDENTIFIER().getText();
+                final ImageDecl image = declared.get(name);
+                if (image != null && readImages.contains(name)) {
+                    replacement.append(readableQualifiers(type.type_qualifier(), image.storageFormat(), false))
+                        .append(image.declaration()).append(';');
+                } else if (!writtenImages.contains(name)) {
+                    replacement.append(source, type.getStart().getStartIndex(), type.getStop().getStopIndex() + 1)
+                        .append(' ').append(source, variable.getStart().getStartIndex(), variable.getStop().getStopIndex() + 1).append(';');
+                }
             }
+            edits.add(replaceOf(external, replacement.toString()));
         }
         final var exprsSize = exprs.size();
         final Object[] exprsArray = exprs.elements();
         for (int exprIndex = 0; exprIndex < exprsSize; exprIndex++) {
             GLSLParser.Postfix_expressionContext expr = (GLSLParser.Postfix_expressionContext) exprsArray[exprIndex];
             final String fname = GlslAstHelpers.extractCallName(expr);
-            if (fname == null) continue;
-            final String firstArg = GlslAstHelpers.firstArgIdentifier(expr);
+            if (fname == null || !RW_CALLS.contains(fname)) continue;
+            final String firstArg = GlslAstHelpers.firstImageIdentifier(expr);
             if (!writtenImages.contains(firstArg)) continue;
-            if (RW_CALLS.contains(fname)) {
-                final ImageDecl d = declared.get(firstArg);
-                if (d != null && !isCallTopLevelStatement(expr)) {
-                    edits.add(replaceOf(expr, scalarZeroFor(d.glslType())));
-                    continue;
-                }
-                final var stmt = GlslAstHelpers.enclosingOfType(expr, GLSLParser.StatementContext.class);
-                if (stmt != null) edits.add(replaceOf(stmt, ";"));
-            } else if ("imageLoad".equals(fname) && !readImages.contains(firstArg)) {
-                final ImageDecl d = declared.get(firstArg);
-                if (d == null) continue;
-                edits.add(replaceOf(expr, GlslAstHelpers.zeroLiteralFor(d.glslType())));
+            if (!isCallTopLevelStatement(expr)) {
+                edits.add(replaceOf(expr, scalarZeroFor(declared.get(firstArg).glslType())));
+                continue;
             }
+            final var stmt = GlslAstHelpers.enclosingOfType(expr, GLSLParser.StatementContext.class);
+            if (stmt != null) edits.add(replaceOf(stmt, ";"));
         }
 
         return applyEdits(source, edits);
-    }
-
-    private static SourceEdit rangeOf(ParserRuleContext ctx) {
-        return new SourceEdit(ctx.getStart().getStartIndex(), ctx.getStop().getStopIndex() + 1, "");
     }
 
     private static SourceEdit replaceOf(ParserRuleContext ctx, String text) {
@@ -500,12 +501,26 @@ public final class RwImageStoreExtractor {
         return out.toString();
     }
 
+    private static Transformer computeTransformer(GLSLParser.Translation_unitContext root, Set<String> written, List<String> read) {
+        // Remove entire declarators so a sibling never inherits another image's array suffix.
+        for (var external : root.external_declaration()) {
+            final var list = imageUniforms(external);
+            if (list == null) continue;
+            for (var variable : ShaderIndex.declarators(list)) {
+                final String name = variable.IDENTIFIER().getText();
+                if (written.contains(name) || read.contains(name)) {
+                    GlslAstHelpers.removeGlobalDeclarator(external, list, variable);
+                }
+            }
+        }
+        return new Transformer(root);
+    }
+
     private static void applyComputeMutations(Transformer tc, Set<String> writtenImages, Map<String, ImageDecl> declared, Set<String> chunkAttrsUsed, RwExtractMode mode, Set<String> nonWriteonlyImages) {
         String initializers = takeNonConstGlobalInitializers(tc, Set.of());
         if (!initializers.isEmpty()) tc.prependMain("{\n" + initializers + "}\n");
         prepareComputeBody(tc, mode);
         if (mode != RwExtractMode.VERTEX_REPLAY) rewriteImageAtomicsToNonAtomic(tc, declared, writtenImages, nonWriteonlyImages);
-        for (String name : writtenImages) tc.removeVariable(name);
         if (mode == RwExtractMode.CHUNK || mode == RwExtractMode.VERTEX_REPLAY) {
             if (mode == RwExtractMode.VERTEX_REPLAY) {
                 for (String name : chunkAttrsUsed) tc.removeVariable(name);
@@ -545,12 +560,12 @@ public final class RwImageStoreExtractor {
                 GLSLParser.Postfix_expressionContext expr = (GLSLParser.Postfix_expressionContext) exprNodes3Array[exprIndex];
                 final String fname = GlslAstHelpers.extractCallName(expr);
                 if (fname == null || !ATOMIC_CALLS.contains(fname)) continue;
-                final String imgName = GlslAstHelpers.firstArgIdentifier(expr);
+                final String imgName = GlslAstHelpers.firstImageIdentifier(expr);
                 if (!writtenImages.contains(imgName)) continue;
                 final ImageDecl decl = declared.get(imgName);
                 if (decl == null) continue;
                 if (!isCallTopLevelStatement(expr)) continue;
-                final String inlined = buildInlineAtomicEmulation(fname, imgName, GlslAstHelpers.argsOf(expr), decl);
+                final String inlined = buildInlineAtomicEmulation(fname, GlslAstHelpers.argsOf(expr), decl);
                 if (inlined == null) continue;
                 final var replacement = ShaderParser.parseSnippet(inlined, GLSLParser::statement);
                 if (replacement == null) continue;
@@ -570,7 +585,7 @@ public final class RwImageStoreExtractor {
             GLSLParser.Postfix_expressionContext expr = (GLSLParser.Postfix_expressionContext) exprNodes4Array[exprIndex];
             final String fname = GlslAstHelpers.extractCallName(expr);
             if (fname == null || !ATOMIC_CALLS.contains(fname)) continue;
-            final String image = GlslAstHelpers.firstArgIdentifier(expr);
+            final String image = GlslAstHelpers.firstImageIdentifier(expr);
             if (writtenImages.contains(image)) out.add(image);
         }
         return out;
@@ -593,8 +608,9 @@ public final class RwImageStoreExtractor {
         return true;
     }
 
-    private static String buildInlineAtomicEmulation(String op, String imgName, List<GLSLParser.Assignment_expressionContext> args, ImageDecl decl) {
+    private static String buildInlineAtomicEmulation(String op, List<GLSLParser.Assignment_expressionContext> args, ImageDecl decl) {
         if (args.size() < 2) return null;
+        final String imageExpression = GlslTransformUtils.getFormattedShader(args.get(0), "").trim();
         final String idx = args.get(1).getText();
         final String glslType = decl.glslType();
         final String scalar = scalarFor(glslType);
@@ -638,8 +654,8 @@ public final class RwImageStoreExtractor {
                 return null;
             }
         }
-        return "{ " + scalar + " _vg_prev = imageLoad(" + imgName + ", " + idx + ").x; "
-            + "imageStore(" + imgName + ", " + idx + ", " + vec + "(" + compute + vecArgs + ")); }";
+        return "{ " + scalar + " _vg_prev = imageLoad(" + imageExpression + ", " + idx + ").x; "
+            + "imageStore(" + imageExpression + ", " + idx + ", " + vec + "(" + compute + vecArgs + ")); }";
     }
 
     private static String scalarFor(String glslType) {
@@ -995,7 +1011,7 @@ public final class RwImageStoreExtractor {
             final String format = d.storageFormat();
             final String layoutInner = (format != null) ? "binding = " + i + ", " + format : "binding = " + i;
             final String qualifier = nonWriteonlyImages.contains(name) ? "" : "writeonly ";
-            out.append("layout(").append(layoutInner).append(") ").append(qualifier).append("uniform ").append(d.glslType()).append(' ').append(name).append(";\n");
+            out.append("layout(").append(layoutInner).append(") ").append(qualifier).append("uniform ").append(d.declaration()).append(";\n");
         }
     }
 
@@ -1051,7 +1067,7 @@ public final class RwImageStoreExtractor {
             final ImageDecl d = declared.get(replay.readImages().get(i));
             final String format = d.storageFormat();
             out.append("layout(binding = ").append(writtenImages.size() + i).append(format != null ? ", " + format : "").append(") readonly uniform ")
-                .append(d.glslType()).append(' ').append(d.name()).append(";\n");
+                .append(d.declaration()).append(";\n");
         }
         out.append('\n');
         for (int i = 0; i < VG_REPLAY_VERTEX_BUFFER_COUNT; i++) {

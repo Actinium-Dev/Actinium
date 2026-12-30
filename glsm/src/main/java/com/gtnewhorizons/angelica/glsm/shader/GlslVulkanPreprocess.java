@@ -441,7 +441,7 @@ public final class GlslVulkanPreprocess {
             if (call.RIGHT_PAREN() == null) continue;
             final GLSLParser.Function_call_parametersContext params = call.function_call_parameters();
             if (params == null || params.assignment_expression().isEmpty()) continue;
-            if (!isReadOnlyImage(params.assignment_expression(0), readOnlyImages)) continue;
+            if (!readOnlyImages.contains(imageIdentifier(params.assignment_expression(0)))) continue;
 
             final ParserRuleContext callee = (ParserRuleContext) call.getChild(0);
             edits.add(new Edit(startIdx(callee), stopIdx(callee), replacement));
@@ -450,8 +450,8 @@ public final class GlslVulkanPreprocess {
         }
     }
 
-    private static boolean isReadOnlyImage(ParserRuleContext image, Set<String> readOnlyImages) {
-        // Resolve the declaration through parentheses and subscripts without changing the index expression.
+    /** Resolves an image declaration through grouping and subscripts without rewriting the index expression. */
+    public static String imageIdentifier(ParserRuleContext image) {
         while (image.getStart() != image.getStop()) {
             if (image instanceof GLSLParser.Postfix_expressionContext subscript && subscript.LEFT_BRACKET() != null) {
                 image = subscript.postfix_expression();
@@ -460,10 +460,10 @@ public final class GlslVulkanPreprocess {
             } else if (image.getChildCount() == 1 && image.getChild(0) instanceof ParserRuleContext nested) {
                 image = nested;
             } else {
-                return false;
+                return "";
             }
         }
-        return readOnlyImages.contains(image.getStart().getText());
+        return image.getStart().getText();
     }
 
     public static void clearCache() {

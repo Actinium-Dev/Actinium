@@ -1,5 +1,6 @@
 package net.coderbot.iris.pipeline.transform;
 
+import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.antlr.v4.runtime.ParserRuleContext;
 import org.antlr.v4.runtime.tree.ParseTree;
@@ -83,6 +84,12 @@ final class GlslAstHelpers {
         return args.get(0).getText();
     }
 
+    static String firstImageIdentifier(GLSLParser.Postfix_expressionContext expr) {
+        final var params = expr.function_call_parameters();
+        final var image = params == null ? null : params.assignment_expression(0);
+        return image == null ? "" : GlslVulkanPreprocess.imageIdentifier(image);
+    }
+
     static String secondArgText(GLSLParser.Postfix_expressionContext expr) {
         final List<GLSLParser.Assignment_expressionContext> args = argsOf(expr);
         if (args.size() < 2) return null;
@@ -116,14 +123,6 @@ final class GlslAstHelpers {
         empty.parent = parent;
         parent.children.set(idx, empty);
         return true;
-    }
-
-    static String zeroLiteralFor(String imageGlslType) {
-        return switch (componentTypeFor(imageGlslType)) {
-            case "ivec4" -> "ivec4(0)";
-            case "uvec4" -> "uvec4(0u)";
-            default -> "vec4(0.0)";
-        };
     }
 
     static String componentTypeFor(String imageGlslType) {

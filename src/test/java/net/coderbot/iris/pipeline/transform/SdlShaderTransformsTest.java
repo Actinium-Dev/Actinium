@@ -448,6 +448,46 @@ class SdlShaderTransformsTest {
     }
 
     @Test
+    void unformattedImageSizeRemainsAvailableDuringRasterization() {
+        var replay = RwImageStoreExtractor.tryExtractVertexReplay("""
+            #version 460 core
+            writeonly uniform image2D result[1];
+            void main() {
+                ivec2 size = imageSize((result)[0]);
+                imageStore(result[0], size - 1, vec4(1));
+                gl_Position = vec4(size, 0, 1);
+            }
+            """);
+        assertNotNull(replay);
+        assertEquals(List.of("imageSize"), calls(replay.strippedSource()).stream().filter(name -> name.startsWith("image")).toList());
+        assertCompiles(replay.strippedSource(), GL20.GL_VERTEX_SHADER);
+        assertCompiles(replay.computeSource(), GL43.GL_COMPUTE_SHADER);
+    }
+
+    @Test
+    void compositeKeepsImageSubscriptsWhenEmulatingAnAtomicUpdate() {
+        String source = """
+            #version 460 core
+            layout(r32ui) uniform uimage2D history[1];
+            layout(location = 0) out vec4 color;
+            void main() {
+                ivec2 pixel = imageSize((history)[0]) - 1;
+                imageAtomicAdd((history[0]), pixel, 1u);
+                color = vec4(imageLoad((history[0]), pixel));
+            }
+            """;
+        var result = RwImageStoreExtractor.tryExtract(source, PatchShaderType.FRAGMENT, "composite");
+        assertNotNull(result);
+        assertEquals(Set.of("history"), result.writtenImages());
+        assertTrue(result.atomicImages().isEmpty());
+        assertEquals(List.of("imageSize", "imageLoad"), calls(result.strippedSource()).stream().filter(name -> name.startsWith("image")).toList());
+        assertEquals(List.of("imageSize", "imageLoad", "imageStore", "imageLoad"), calls(result.computeSource()).stream()
+            .filter(name -> name.startsWith("image")).toList());
+        assertCompiles(result.strippedSource(), GL20.GL_FRAGMENT_SHADER);
+        assertCompiles(result.computeSource(), GL43.GL_COMPUTE_SHADER);
+    }
+
+    @Test
     void compositeReadsTheSignedImageUpdatedByItsComputePass() {
         var stages = new EnumMap<PatchShaderType, String>(PatchShaderType.class);
         stages.put(PatchShaderType.FRAGMENT, """
