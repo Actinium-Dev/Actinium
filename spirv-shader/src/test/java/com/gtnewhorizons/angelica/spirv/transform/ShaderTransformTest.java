@@ -199,7 +199,7 @@ class ShaderTransformTest {
     }
 
     private static ByteBuffer compileTransformed(Transformed source, int kind, TransformOptions options) {
-        final var result = OpaqueArrays.compile(source.source(), kind, "test_shader", options.compileOptions(), false);
+        final var result = OpaqueArrays.compile(source.source(), kind, "test_shader", options, false);
         assertNotNull(result.spirv(), result::error);
         return result.spirv();
     }

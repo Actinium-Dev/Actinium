@@ -13,6 +13,7 @@ import org.antlr.v4.runtime.ParserRuleContext;
 import org.antlr.v4.runtime.Token;
 import org.antlr.v4.runtime.tree.ParseTree;
 import org.jetbrains.annotations.Nullable;
+import org.lwjgl.util.shaderc.Shaderc;
 import org.lwjgl.util.spvc.Spv;
 import org.taumc.glsl.grammar.GLSLParser;
 
@@ -56,7 +57,8 @@ public final class OpaqueArrays {
                 if (op == Spv.SpvOpFunction) break;
                 if (op != Spv.SpvOpName) continue;
                 String name = MemoryUtilities.memUTF8(MemoryUtilities.memAddress(words, i + 2));
-                String element = uniforms.get(name);
+                String element = uniforms.get(SamplerOverflow.originalName(name));
+                if (element != null && SamplerOverflow.isMoved(name)) element = SamplerOverflow.PREFIX + element;
                 // GLSL identifiers and their indexed GL names have identical byte lengths.
                 if (element != null) module.put((i + 2) * Integer.BYTES, element.getBytes(StandardCharsets.UTF_8));
             }
@@ -64,20 +66,20 @@ public final class OpaqueArrays {
         }
     }
 
-    public static SpirvCompiler.Result compile(String source, int shaderKind, String label, SpirvCompiler.Options options,
+    public static SpirvCompiler.Result compile(String source, int shaderKind, String label, TransformOptions options,
                                                 boolean diskCache) {
-        if (!mayHaveArrays(source)) return SpirvCompiler.compile(source, shaderKind, label, options, diskCache);
+        if (!mayHaveArrays(source)) return SpirvCompiler.compile(source, shaderKind, label, options.compileOptions(), diskCache);
         final Expansion expansion;
         try {
-            expansion = new OpaqueArrays(source).expand();
+            expansion = new OpaqueArrays(source).expand(label, shaderKind == Shaderc.shaderc_compute_shader, options);
         } catch (IllegalArgumentException error) {
             return new SpirvCompiler.Result(null, "Opaque array: " + error.getMessage(), null);
         }
-        return expansion.restore(SpirvCompiler.compile(expansion.source(), shaderKind, label, options, diskCache));
+        return expansion.restore(SpirvCompiler.compile(expansion.source(), shaderKind, label, options.compileOptions(), diskCache));
     }
 
-    public static Expansion expand(String source) {
-        return mayHaveArrays(source) ? new OpaqueArrays(source).expand() : new Expansion(source, Map.of());
+    public static Expansion expandCompute(String source, String label, TransformOptions options) {
+        return mayHaveArrays(source) ? new OpaqueArrays(source).expand(label, true, options) : new Expansion(source, Map.of());
     }
 
     private static boolean mayHaveArrays(String source) {
@@ -110,6 +112,7 @@ public final class OpaqueArrays {
     private final List<Token> nonUniform;
     private final NavigableMap<Integer, Edit> edits = new TreeMap<>();
     private int nextName;
+    private int samplerCount;
 
     private OpaqueArrays(String source) {
         this.source = source;
@@ -118,8 +121,9 @@ public final class OpaqueArrays {
         nonUniform = index.occurrences("nonuniformEXT");
     }
 
-    private Expansion expand() {
+    private Expansion expand(String label, boolean compute, TransformOptions options) {
         for (var declaration : TextureDeclarations.collect(index)) {
+            if (declaration.sampler()) samplerCount += declaration.names().size();
             if (TYPE.matcher(declaration.type().getText()).matches()
                 && (declaration.array() || declaration.declarators().stream().anyMatch(d -> d.array_specifier() != null)))
                 uniform(declaration);
@@ -136,7 +140,19 @@ public final class OpaqueArrays {
             int start = startIdx(index.root().external_declaration(0));
             changes.add(new Edit(start, start - 1, declarations.toString()));
         }
-        return new Expansion(GlslVulkanPreprocess.applyEdits(source, changes), uniforms);
+        String expanded = GlslVulkanPreprocess.applyEdits(source, changes);
+        if (samplerCount > options.samplerSlots()) {
+            // Each element now has independent uses. Only move those that never require a filtering sampler.
+            var split = new ShaderIndex(GlslTransformUtils.parseFullQuiet(expanded), expanded);
+            changes.clear();
+            if (SamplerOverflow.collectEdits(split, TextureDeclarations.collect(split), Set.of(), compute, label,
+                options.samplerSlots(), options.textureSlots(), changes)) {
+                if (!expanded.contains(GlslVulkanPreprocess.SAMPLERLESS_EXTENSION))
+                    GlslVulkanPreprocess.addSamplerlessExtension(split, changes);
+                expanded = GlslVulkanPreprocess.applyEdits(expanded, changes);
+            }
+        }
+        return new Expansion(expanded, uniforms);
     }
 
     private void uniform(TextureDeclarations.Declaration declaration) {
@@ -159,6 +175,7 @@ public final class OpaqueArrays {
                 continue;
             }
             String[] elements = field == null ? new String[]{name} : field.elements();
+            if (declaration.sampler()) samplerCount += elements.length - 1;
             for (int i = 0; i < elements.length; i++) {
                 int start = declaration.start();
                 if (i > 0) for (var offset : offsets) {

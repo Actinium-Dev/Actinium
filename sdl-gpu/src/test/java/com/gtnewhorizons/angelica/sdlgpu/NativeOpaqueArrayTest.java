@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.sdlgpu;
 
 import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
+import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -22,6 +23,98 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NativeOpaqueArrayTest extends MipSamplingFixture {
+    @ParameterizedTest
+    @EnumSource(Stage.class)
+    void movedElementsKeepTheirUnitsAcrossUpdatesAndRelinks(Stage stage) {
+        int count = ContextState.MAX_SAMPLERS + 1;
+        overflowTextures(count + 1);
+        int program = sampledProgram(stage, """
+            layout(binding=1) uniform sampler2D src[%d];
+            uniform int selected;
+            """.formatted(count), """
+            vec4(texelFetch(src[selected], ivec2(0), 0).r, textureLod(src[0], vec2(.5), 0.).r,
+                texelFetch(src[src.length() - 1], ivec2(0), 0).r, 1)
+            """);
+        assertArray(program, "src[0]", count, GL20.GL_SAMPLER_2D);
+        checkUnit(program, "src[1]", 2);
+        backend.uniform1i(slot(program, "selected"), 1);
+        assertSample(stage, 3, 2, count + 1, 1);
+        backend.uniform1iv(slot(program, "src"), BufferUtils.createIntBuffer(2).put(new int[]{3, 4}).flip());
+        assertSample(stage, 5, 4, count + 1, 1);
+        backend.linkProgram(program);
+        assertEquals(GL11.GL_TRUE, backend.getProgrami(program, GL20.GL_LINK_STATUS));
+        backend.uniform1i(slot(program, "selected"), 1);
+        assertSample(stage, 3, 2, count + 1, 1);
+    }
+
+    @Test
+    void aliasedComputeReadsUseTheLatestWriteOnBothBindingTypes() {
+        int count = ContextState.MAX_SAMPLERS + 1;
+        int[] textures = overflowTextures(count);
+        int program = backend.createProgram();
+        attach(program, GL43.GL_COMPUTE_SHADER, """
+            #version 460 core
+            layout(local_size_x=1) in;
+            layout(binding=0) uniform sampler2D history[%d];
+            layout(binding=1, r32f) coherent uniform image2D dst;
+            uniform int selected;
+            void main() {
+                imageStore(dst, ivec2(0), vec4(7));
+                memoryBarrierImage();
+                imageStore(dst, ivec2(0), texelFetch(history[selected], ivec2(0), 0) + vec4(3));
+            }
+            """.formatted(count));
+        use(program);
+        var pixel = BufferUtils.createByteBuffer(Float.BYTES);
+        try {
+            for (int i = 0; i < 2; i++) {
+                backend.bindImageTexture(1, textures[i], 0, false, 0, GL15.GL_READ_WRITE, GL30.GL_R32F);
+                backend.uniform1i(slot(program, "selected"), i);
+                backend.dispatchCompute(1, 1, 1);
+                backend.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+                backend.getTextureImage(textures[i], 0, GL11.GL_RED, GL11.GL_FLOAT, pixel.clear());
+                assertEquals(10, pixel.getFloat(0));
+            }
+        } finally {
+            backend.bindImageTexture(1, 0, 0, false, 0, GL15.GL_READ_WRITE, GL30.GL_R32F);
+        }
+    }
+
+    @Test
+    void excessFilteredSamplersFailAtLink() {
+        int program = backend.createProgram();
+        try {
+            attach(program, GL43.GL_COMPUTE_SHADER, """
+                #version 460 core
+                layout(local_size_x=1) in;
+                uniform sampler2D src[%d];
+                uniform int selected;
+                layout(std430, binding=0) buffer Result { vec4 result; };
+                void main() { result = textureLod(src[selected], vec2(.5), 0.); }
+                """.formatted(ContextState.MAX_SAMPLERS + 1));
+            backend.linkProgram(program);
+            assertEquals(GL11.GL_FALSE, backend.getProgrami(program, GL20.GL_LINK_STATUS));
+            String reason = backend.getProgramInfoLog(program, 4096);
+            assertTrue(reason.contains("samplers") && reason.contains("limit"), reason);
+        } finally {
+            backend.deleteProgram(program);
+        }
+    }
+
+    private int[] overflowTextures(int count) {
+        colorTarget();
+        int[] textures = new int[count];
+        for (int i = 0; i < count; i++) {
+            backend.activeTexture(GL13.GL_TEXTURE0 + i);
+            textures[i] = texture(TARGET);
+            backend.texParameteri(TARGET, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+            backend.texImage2D(TARGET, 0, GL30.GL_R32F, 1, 1, 0, GL11.GL_RED, GL11.GL_FLOAT,
+                BufferUtils.createByteBuffer(Float.BYTES).putFloat(i + 1).flip());
+        }
+        backend.activeTexture(GL13.GL_TEXTURE0);
+        return textures;
+    }
+
     @ParameterizedTest
     @EnumSource(Stage.class)
     void samplerUnitsSurviveSparseUseBulkUploadsAndRelinking(Stage stage) {

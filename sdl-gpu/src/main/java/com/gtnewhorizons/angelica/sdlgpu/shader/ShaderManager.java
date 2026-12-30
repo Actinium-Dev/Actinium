@@ -404,7 +404,7 @@ public final class ShaderManager {
     }
 
     static SpirvCompiler.Result compileModule(String source, int type, String label, boolean spirvDiskCache, boolean positionChain) {
-        var result = OpaqueArrays.compile(source, ShaderTransform.shaderKindFor(type), label, TRANSFORM_OPTIONS.compileOptions(), spirvDiskCache);
+        var result = OpaqueArrays.compile(source, ShaderTransform.shaderKindFor(type), label, TRANSFORM_OPTIONS, spirvDiskCache);
         return StorageBufferArrays.lower(PrecisePositionChain.apply(result, positionChain));
     }
 
@@ -760,7 +760,7 @@ public final class ShaderManager {
             warnComputeAlias(program, prog, first, "the compute source failed to preprocess");
             return;
         }
-        var expansion = OpaqueArrays.expand(preprocessed);
+        var expansion = OpaqueArrays.expandCompute(preprocessed, "alias" + program, TRANSFORM_OPTIONS);
         if (!expansion.uniforms().isEmpty()) {
             aliases.replaceAll(alias -> new ComputeSamplerAliasRewrite.Alias(expansion.identifier(alias.sampler()),
                 expansion.identifier(alias.image()), alias.format()));
@@ -1629,7 +1629,7 @@ public final class ShaderManager {
         if (explicit.isEmpty()) return null;
         for (int i = 0; i < names.size(); i++) {
             String resource = names.get(i);
-            if (!explicit.contains(opaqueUniform(resource)) || !stage.activeOpaque(resource)) continue;
+            if (!explicitBinding(explicit, resource) || !stage.activeOpaque(resource)) continue;
             boolean sampler = samplers || SamplerOverflow.isMoved(resource);
             String name = SamplerOverflow.originalName(resource);
             String kind = sampler ? "Sampler" : "Image";
@@ -1650,8 +1650,13 @@ public final class ShaderManager {
         return start < 0 || name.indexOf('.') >= 0 ? name : name.substring(0, start);
     }
 
+    private static boolean explicitBinding(Set<String> explicit, String resource) {
+        String name = opaqueUniform(resource);
+        return explicit.contains(name) || SamplerOverflow.isMoved(name) && explicit.contains(SamplerOverflow.originalName(name));
+    }
+
     private static void resetImplicitUnits(int[] slots, String[] names, Set<String> explicit) {
-        for (int i = 0; i < slots.length; i++) if (!explicit.contains(opaqueUniform(names[i]))) slots[i] = 0;
+        for (int i = 0; i < slots.length; i++) if (!explicitBinding(explicit, names[i])) slots[i] = 0;
     }
 
     private static String computeBindingError(ComputeBindingMap map, boolean workgroupCount) {

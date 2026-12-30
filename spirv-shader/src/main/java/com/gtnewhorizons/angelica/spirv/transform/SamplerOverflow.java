@@ -62,7 +62,7 @@ public final class SamplerOverflow {
                 if (td.IDENTIFIER() == null) continue;
                 final String name = td.IDENTIFIER().getText();
                 if (strippedSamplers.contains(name)) continue;
-                if (compute && integerSampler) textureSlotsTaken++;
+                if (integerSampler) textureSlotsTaken++;
                 samplers.add(new SamplerDecl(name, type, movable && td.array_specifier() == null));
             }
         }
