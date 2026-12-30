@@ -22,6 +22,7 @@ import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.shader.ConstantInts;
 import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
+import com.gtnewhorizons.angelica.glsm.shader.OpaqueUniformTypes;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import com.gtnewhorizons.angelica.glsm.texture.ProxyTexture;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
@@ -3627,22 +3628,24 @@ public class SDLGPURenderBackend extends RenderBackend {
         final ShaderManager.ProgramObject prog = shaderManager.getProgram(program);
         if (prog == null || !prog.linked) return null;
         if (prog.uniformEntries != null) return prog.uniformEntries;
+        int[] opaqueTypes = null;
+        for (var stage : prog.stages) {
+            for (var declaration : stage.reflection.declarations()) {
+                if (declaration.structure()) continue;
+                int location = prog.nameToLocation.getInt(declaration.name());
+                if (location < 0) continue;
+                if (opaqueTypes == null) opaqueTypes = new int[prog.uniformSlotCount];
+                opaqueTypes[location] = OpaqueUniformTypes.glType(declaration.type());
+            }
+        }
         final ObjectArrayList<UniformEntry> result = new ObjectArrayList<>(prog.nameToLocation.size());
         for (var iterator = FastutilIterators.fastIterator(prog.nameToLocation); iterator.hasNext(); ) {
             var e = iterator.next();
             final String name = e.getKey();
             final int loc = e.getIntValue();
-            int glType;
+            int glType = opaqueTypes == null ? GL11.GL_NONE : opaqueTypes[loc];
             int arrayLen = 1;
-            if (prog.allSamplerNames.contains(name)) {
-                glType = GL20.GL_SAMPLER_2D;
-                for (var stage : prog.stages) {
-                    if (stage.reflection.comparisonSamplers2D().contains(name)) {
-                        glType = GL20.GL_SAMPLER_2D_SHADOW;
-                        break;
-                    }
-                }
-            } else {
+            if (glType == GL11.GL_NONE) {
                 UniformMemberInfo umi = prog.anyBlockMemberInfo(loc);
                 if (umi == null) umi = prog.locationToMemberInfo.get(loc);
                 if (umi != null) {

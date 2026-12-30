@@ -182,10 +182,9 @@ public final class SpirvReflector {
         final var activeImages = resourceIds(active, stack, Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE,
             Spvc.SPVC_RESOURCE_TYPE_SEPARATE_IMAGE, Spvc.SPVC_RESOURCE_TYPE_STORAGE_IMAGE);
         final List<String> unused = new ObjectArrayList<>();
-        final List<String> comparisonSamplers2D = new ObjectArrayList<>();
-        final List<String> samplerNames = sortedResourceNames(resources, compiler, stack, comparisonSamplers2D,
-            declarations, activeImages, unused, Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE);
-        final List<String> storageImageNames = sortedResourceNames(resources, compiler, stack, null, declarations,
+        final List<String> samplerNames = sortedResourceNames(resources, compiler, stack, declarations,
+            activeImages, unused, Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE);
+        final List<String> storageImageNames = sortedResourceNames(resources, compiler, stack, declarations,
             activeImages, unused, Spvc.SPVC_RESOURCE_TYPE_SEPARATE_IMAGE, Spvc.SPVC_RESOURCE_TYPE_STORAGE_IMAGE);
         final List<String> extraNames = new ObjectArrayList<>();
         forEachResource(resources, Spvc.SPVC_RESOURCE_TYPE_SEPARATE_SAMPLERS, stack, (i, resource) -> {
@@ -265,7 +264,6 @@ public final class SpirvReflector {
         return new StageReflection(
             new ResourceCounts(samplerNames.size(), numUBOs, numStorageBuffers, numStorageTextures),
             samplerNames,
-            comparisonSamplers2D,
             unused,
             extraNames,
             storageImageNames,
@@ -466,7 +464,7 @@ public final class SpirvReflector {
     }
 
     private static List<String> sortedResourceNames(long resources, long compiler, MemoryStack stack,
-                                                     List<String> comparisonSamplers2D, List<UniformDeclaration> declarations,
+                                                     List<UniformDeclaration> declarations,
                                                      IntOpenHashSet active, List<String> unused, int... types) {
         final IntArrayList bindings = new IntArrayList();
         final List<String> names = new ObjectArrayList<>();
@@ -479,10 +477,6 @@ public final class SpirvReflector {
                     long image = Spvc.spvc_compiler_get_type_handle(compiler, resource.base_type_id());
                     boolean sampler = type == Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE || SamplerOverflow.isMoved(name);
                     declarations.add(new UniformDeclaration(SamplerOverflow.originalName(name), imageType(compiler, image, sampler), false));
-                    if (comparisonSamplers2D != null && Spvc.spvc_type_get_image_is_depth(image) && Spvc.spvc_type_get_image_dimension(image) == Spv.SpvDim2D
-                        && !Spvc.spvc_type_get_image_arrayed(image)) {
-                        comparisonSamplers2D.add(name);
-                    }
                 } else {
                     unused.add(name);
                 }

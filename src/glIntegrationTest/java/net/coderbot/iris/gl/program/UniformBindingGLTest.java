@@ -238,6 +238,45 @@ class UniformBindingGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void samplerUnitsAcceptIntegerProvidersWhileOnlyOrdinary2dSamplersUseTheWorldTexture() {
+        installDefaultGlsmConfig();
+        GLStateManager.bindDisplayContext(new Object(), context);
+        try (var builder = ProgramBuilder.begin("opaque", VERTEX, null, """
+            #version 330 core
+            struct Material { sampler2D tint; samplerCube sky; };
+            uniform Material paint;
+            uniform isampler2D indices;
+            uniform sampler2DArray layers;
+            uniform sampler2DShadow shadow;
+            out vec4 color;
+            void main() {
+                color = texture(paint.tint, vec2(0)) + texture(paint.sky, vec3(1))
+                    + vec4(texelFetch(indices, ivec2(0), 0)) + texture(layers, vec3(0)) + texture(shadow, vec3(0));
+            }
+            """, IntSets.EMPTY_SET)) {
+            int id = builder.getProgramId();
+            String[] names = {"paint.tint", "paint.sky", "indices", "layers", "shadow"};
+            assertEquals(Set.of("paint.tint"), Set.copyOf(builder.getLinkedUniforms().sampler2DNames()));
+            for (int i = 0; i < names.length; i++) {
+                int unit = i + 1;
+                builder.uniform1i(PER_FRAME, names[i], () -> unit);
+            }
+            var program = builder.build();
+            try {
+                program.use();
+                for (int i = 0; i < names.length; i++) {
+                    int location = RenderSystem.getUniformLocation(id, names[i]);
+                    assertEquals(i + 1, GL20.glGetUniformi(id, location), names[i]);
+                }
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            } finally {
+                Program.unbind();
+                program.discard();
+            }
+        }
+    }
+
+    @Test
     void activeUniformOverloadsReturnDeclaredNamesAtTheRequestedOffset() {
         installDefaultGlsmConfig();
         GLStateManager.bindDisplayContext(new Object(), context);

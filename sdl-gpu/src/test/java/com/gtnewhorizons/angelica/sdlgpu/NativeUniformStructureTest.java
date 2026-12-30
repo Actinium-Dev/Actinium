@@ -9,6 +9,9 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL32;
+import org.lwjgl.opengl.GL42;
 
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -19,6 +22,75 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NativeUniformStructureTest extends MipSamplingFixture {
     private record Uniform(int size, int type) {}
+
+    @ParameterizedTest
+    @EnumSource(Stage.class)
+    void opaqueTypesSurviveIntegerSamplerSplittingAndImageLowering(Stage stage) {
+        if (stage != Stage.COMPUTE) colorTarget();
+        int program = sampledProgram(stage, """
+            struct Material { sampler2D color; samplerCube reflection; vec4 tint; };
+            uniform Material paint;
+            uniform isampler2D indices;
+            uniform usampler3D voxels;
+            uniform sampler2DShadow shadow;
+            layout(r32i) readonly uniform iimage2D data;
+            layout(r32ui) readonly uniform uimage2D bits;
+            layout(r32f) readonly uniform image2D heights;
+            """, """
+            paint.tint * textureLod(paint.color, vec2(0), 0) + textureLod(paint.reflection, vec3(1), 0)
+                + vec4(texelFetch(indices, ivec2(0), 0)) + vec4(texelFetch(voxels, ivec3(0), 0))
+                + textureLod(shadow, vec3(0), 0) + vec4(imageLoad(data, ivec2(0)))
+                + vec4(imageLoad(bits, ivec2(0))) + imageLoad(heights, ivec2(0))
+            """);
+        assertEquals(Map.of("paint.color", new Uniform(1, GL20.GL_SAMPLER_2D),
+            "paint.reflection", new Uniform(1, GL20.GL_SAMPLER_CUBE), "paint.tint", new Uniform(1, GL20.GL_FLOAT_VEC4),
+            "indices", new Uniform(1, GL30.GL_INT_SAMPLER_2D), "voxels", new Uniform(1, GL30.GL_UNSIGNED_INT_SAMPLER_3D),
+            "shadow", new Uniform(1, GL20.GL_SAMPLER_2D_SHADOW), "data", new Uniform(1, GL42.GL_INT_IMAGE_2D),
+            "bits", new Uniform(1, GL42.GL_UNSIGNED_INT_IMAGE_2D), "heights", new Uniform(1, GL42.GL_IMAGE_2D)),
+            activeUniforms(program));
+    }
+
+    @Test
+    void prewarmedGeometryProgramExposesEveryStageWithItsGlType(@TempDir Path directory) {
+        String vertex = """
+            #version 430 core
+            uniform sampler2DArray layers;
+            void main() { gl_Position = textureLod(layers, vec3(0), 0); }
+            """;
+        String geometry = """
+            #version 430 core
+            layout(points) in;
+            layout(points, max_vertices=1) out;
+            uniform samplerCube sky;
+            void main() { gl_Position = gl_in[0].gl_Position + textureLod(sky, vec3(1), 0); EmitVertex(); }
+            """;
+        String fragment = """
+            #version 430 core
+            layout(r32ui) readonly uniform uimage2D pixels;
+            out vec4 color;
+            void main() { color = vec4(imageLoad(pixels, ivec2(0))); }
+            """;
+        ShaderManager.clearPrewarmCache();
+        try {
+            ShaderDiskCache.configure(directory, "geometry-opaque-types");
+            for (int pass = 0; pass < 2; pass++) {
+                ShaderManager.clearPrewarmCache();
+                ShaderManager.prewarmSpirv(vertex, GL20.GL_VERTEX_SHADER);
+                ShaderManager.prewarmSpirv(fragment, GL20.GL_FRAGMENT_SHADER);
+            }
+            int program = backend.createProgram();
+            attach(program, GL20.GL_VERTEX_SHADER, vertex);
+            attach(program, GL32.GL_GEOMETRY_SHADER, geometry);
+            attach(program, GL20.GL_FRAGMENT_SHADER, fragment);
+            use(program);
+            assertEquals(Map.of("layers", new Uniform(1, GL30.GL_SAMPLER_2D_ARRAY),
+                "sky", new Uniform(1, GL20.GL_SAMPLER_CUBE), "pixels", new Uniform(1, GL42.GL_UNSIGNED_INT_IMAGE_2D)),
+                activeUniforms(program));
+        } finally {
+            ShaderManager.clearPrewarmCache();
+            ShaderDiskCache.resetForTesting();
+        }
+    }
 
     @ParameterizedTest
     @EnumSource(Stage.class)

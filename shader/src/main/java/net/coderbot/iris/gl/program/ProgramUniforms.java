@@ -2,6 +2,7 @@ package net.coderbot.iris.gl.program;
 
 import com.google.common.collect.ImmutableList;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.shader.OpaqueUniformTypes;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
@@ -20,10 +21,8 @@ import net.coderbot.iris.gl.uniform.UniformType;
 import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
 import net.coderbot.iris.uniforms.SystemTimeUniforms;
 import net.coderbot.iris.uniforms.WorldTimeUniforms;
-import org.lwjgl.opengl.ARBShaderImageLoadStore;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
-import org.lwjgl.opengl.GL30;
 
 import java.util.Objects;
 import java.util.OptionalInt;
@@ -227,7 +226,7 @@ public class ProgramUniforms {
 
 		private void validate(String name, int size, int type) {
 			if (!IrisDebugOptions.enableHardcodedCustomUniforms() || name.isEmpty() || name.startsWith("gl_")
-					|| isSampler(type) || isImage(type)) return;
+					|| OpaqueUniformTypes.name(type) != null) return;
 			String key = arrayBase(name);
 			if (checkedNames.contains(key)) return;
 			var external = externalUniformNames.get(key);
@@ -281,16 +280,7 @@ public class ProgramUniforms {
             case GL20.GL_INT_VEC2 -> "ivec2";
             case GL20.GL_INT_VEC3 -> "ivec3";
             case GL20.GL_INT_VEC4 -> "ivec4";
-            case GL20.GL_SAMPLER_3D -> "sampler3D";
-            case GL20.GL_SAMPLER_2D -> "sampler2D";
-            case GL30.GL_UNSIGNED_INT_SAMPLER_2D -> "usampler2D";
-            case GL30.GL_UNSIGNED_INT_SAMPLER_3D -> "usampler3D";
-            case GL20.GL_SAMPLER_1D -> "sampler1D";
-            case GL20.GL_SAMPLER_2D_SHADOW -> "sampler2DShadow";
-            case GL20.GL_SAMPLER_1D_SHADOW -> "sampler1DShadow";
-            case ARBShaderImageLoadStore.GL_IMAGE_2D -> "image2D";
-            case ARBShaderImageLoadStore.GL_IMAGE_3D -> "image3D";
-            default -> "(unknown:" + type + ")";
+            default -> Objects.requireNonNullElse(OpaqueUniformTypes.name(type), "(unknown:" + type + ")");
         };
 	}
 
@@ -311,31 +301,7 @@ public class ProgramUniforms {
             case GL20.GL_INT_VEC3 -> provided == UniformType.VEC3I;
             case GL20.GL_FLOAT_VEC2 -> provided == UniformType.VEC2;
             case GL20.GL_INT_VEC2 -> provided == UniformType.VEC2I;
-            default -> provided == UniformType.INT && isSampler(type);
+            default -> provided == UniformType.INT && OpaqueUniformTypes.isSampler(type);
         };
-	}
-
-	private static boolean isSampler(int type) {
-		return type == GL20.GL_SAMPLER_1D
-				|| type == GL20.GL_SAMPLER_2D
-				|| type == GL30.GL_UNSIGNED_INT_SAMPLER_2D
-				|| type == GL30.GL_UNSIGNED_INT_SAMPLER_3D
-				|| type == GL20.GL_SAMPLER_3D
-				|| type == GL20.GL_SAMPLER_1D_SHADOW
-				|| type == GL20.GL_SAMPLER_2D_SHADOW;
-	}
-
-	private static boolean isImage(int type) {
-		return type == ARBShaderImageLoadStore.GL_IMAGE_1D
-			|| type == ARBShaderImageLoadStore.GL_IMAGE_2D
-			|| type == ARBShaderImageLoadStore.GL_UNSIGNED_INT_IMAGE_1D
-			|| type == ARBShaderImageLoadStore.GL_UNSIGNED_INT_IMAGE_2D
-			|| type == ARBShaderImageLoadStore.GL_UNSIGNED_INT_IMAGE_3D
-			|| type == ARBShaderImageLoadStore.GL_INT_IMAGE_1D
-			|| type == ARBShaderImageLoadStore.GL_INT_IMAGE_2D
-			|| type == ARBShaderImageLoadStore.GL_INT_IMAGE_3D
-			|| type == ARBShaderImageLoadStore.GL_IMAGE_3D
-			|| type == ARBShaderImageLoadStore.GL_IMAGE_1D_ARRAY
-			|| type == ARBShaderImageLoadStore.GL_IMAGE_2D_ARRAY;
 	}
 }

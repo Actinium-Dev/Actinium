@@ -37,7 +37,7 @@ import static com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO.writeStr;
 
 final class ShaderStageSerializer {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
-    private static final int STAGE_VERSION = 13;
+    private static final int STAGE_VERSION = 14;
     private static final int TRANSFORM_VERSION = 9;
 
     record Stage(byte[] spirv, StageReflection reflection, GraphicsBindingMap bindingMap, Set<String> boolUniforms,
@@ -136,7 +136,6 @@ final class ShaderStageSerializer {
         out.writeInt(r.counts().numStorageBuffers());
         out.writeInt(r.counts().numStorageTextures());
         writeStrList(out, r.samplerNames());
-        writeStrList(out, r.comparisonSamplers2D());
         writeStrList(out, r.unusedOpaqueNames());
         writeStrList(out, r.extraUniformNames());
         writeStrList(out, r.storageImageNames());
@@ -167,7 +166,6 @@ final class ShaderStageSerializer {
     private static StageReflection readReflection(ByteBuffer in) {
         final ResourceCounts counts = new ResourceCounts(in.getInt(), in.getInt(), in.getInt(), in.getInt());
         final List<String> samplerNames = readStrList(in);
-        final List<String> comparisonSamplers2D = readStrList(in);
         final List<String> unusedOpaqueNames = readStrList(in);
         final List<String> extraNames = readStrList(in);
         final List<String> storageImageNames = readStrList(in);
@@ -187,7 +185,7 @@ final class ShaderStageSerializer {
         for (int b = 0; b < blockCount; b++) {
             blocks[b] = new BlockReflection(in.getInt(), in.getInt(), readList(in, ShaderStageSerializer::readMember), in.get() != 0);
         }
-        return new StageReflection(counts, samplerNames, comparisonSamplers2D, unusedOpaqueNames, extraNames, storageImageNames, uboSize, uboMembers, inputs, outputs,
+        return new StageReflection(counts, samplerNames, unusedOpaqueNames, extraNames, storageImageNames, uboSize, uboMembers, inputs, outputs,
             maxOutputLocation, roBuf, rwBuf, roTex, rwTex, blocks, hasFlatInputs, declarations);
     }
 

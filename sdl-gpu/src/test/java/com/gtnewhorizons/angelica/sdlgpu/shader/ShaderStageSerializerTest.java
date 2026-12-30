@@ -5,12 +5,12 @@ import com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO;
 import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
 import com.gtnewhorizons.angelica.spirv.link.ProgramLinker;
 import com.gtnewhorizons.angelica.spirv.reflect.SpirvReflector;
+import com.gtnewhorizons.angelica.spirv.reflect.StageReflection.UniformDeclaration;
 import com.gtnewhorizons.angelica.spirv.transform.PerFrameBlockInjector;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.util.shaderc.Shaderc;
 
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -42,7 +42,8 @@ class ShaderStageSerializerTest {
             var cached = ShaderStageSerializer.decode(ShaderStageSerializer.encode(stage));
             assertNotNull(cached);
             assertEquals(Set.of("rawDepth", "filteredDepth"), Set.copyOf(cached.reflection().samplerNames()));
-            assertEquals(List.of("filteredDepth"), cached.reflection().comparisonSamplers2D());
+            assertEquals(Set.of(new UniformDeclaration("rawDepth", "sampler2D", false),
+                new UniformDeclaration("filteredDepth", "sampler2DShadow", false)), Set.copyOf(cached.reflection().declarations()));
         } finally {
             memFree(spirv);
         }
