@@ -24,7 +24,6 @@ public class ParsedString {
 			return false;
 		}
 
-		// TODO: We do a double sided trim
 		text = text.trim();
 
 		return true;
@@ -35,10 +34,8 @@ public class ParsedString {
 			return false;
 		}
 
-		// Remove the initial two comment slashes
 		text = text.substring(2);
 
-		// Remove any additional comment slashes
 		while (text.startsWith("/")) {
 			text = text.substring(1);
 		}
@@ -62,7 +59,6 @@ public class ParsedString {
 		String result = text.substring(0, numChars);
 		text = text.substring(numChars);
 
-		// TODO: Audit substring calls...
 		return result;
 	}
 
@@ -93,56 +89,28 @@ public class ParsedString {
 
 	@Nullable
 	public String takeNumber() {
-		if (isEnd()) {
-			return null;
+		if (isEnd()) return null;
+		int start = text.charAt(0) == '+' || text.charAt(0) == '-' ? 1 : 0;
+		int end = skipDigits(start);
+		if (start != 0 && start == end) return null;
+		if (followedByDigit(end) && text.charAt(end) == '.') end = skipDigits(end + 1);
+		if (end == 0) return null;
+		if (followedByDigit(end) && (text.charAt(end) == 'e' || text.charAt(end) == 'E')) {
+			end = skipDigits(end + 1);
 		}
+		// Iris treats a non-numeric token with characters between digits, such as 0x41, as one word.
+		if (followedByDigit(end)) return null;
+		if (end + 1 < text.length() && (text.charAt(end) == 'f' || text.charAt(end) == 'F')) end++;
+		return takeCharacters(end);
+	}
 
-		int position = 0;
-		int digitsBefore = 0;
+	private boolean followedByDigit(int position) {
+		return position + 1 < text.length() && Character.isDigit(text.charAt(position + 1));
+	}
 
-		if (text.charAt(0) == '-') {
-			position += 1;
-		}
-
-		while (position < text.length() && Character.isDigit(text.charAt(position))) {
-			position += 1;
-			digitsBefore += 1;
-		}
-
-		if (digitsBefore == 0) {
-			return null;
-		}
-
-		if (position < text.length()) {
-			char next = text.charAt(position);
-
-			if (next == '.') {
-				position += 1;
-
-				int digitsAfter = 0;
-
-				while (position < text.length() && Character.isDigit(text.charAt(position))) {
-					position += 1;
-					digitsAfter += 1;
-				}
-
-				if (digitsAfter == 0) {
-					return null;
-				}
-
-				if (position < text.length()) {
-					next = text.charAt(position);
-
-					if (next == 'f' || next == 'F') {
-						position += 1;
-					}
-				}
-			} else if (next == 'f' || next == 'F') {
-				position += 1;
-			}
-		}
-
-		return takeCharacters(position);
+	private int skipDigits(int position) {
+		while (position < text.length() && Character.isDigit(text.charAt(position))) position++;
+		return position;
 	}
 
 	@Nullable

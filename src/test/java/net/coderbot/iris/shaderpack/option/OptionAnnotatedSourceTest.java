@@ -4,8 +4,10 @@ import com.google.common.collect.ImmutableList;
 import net.coderbot.iris.shaderpack.ConstDirectiveParser;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.option.values.MutableOptionValues;
+import net.coderbot.iris.shaderpack.preprocessor.JcppProcessor;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -30,6 +32,30 @@ class OptionAnnotatedSourceTest {
         assertEquals("64.0", directives.get(0).getValue());
         assertEquals("true", directives.get(1).getValue());
         assertEquals("false", directives.get(2).getValue());
+    }
+
+    @Test
+    void changesSignedFractionalAndScientificOptionsWithoutRewritingNearbyExpressions() {
+        var source = new OptionAnnotatedSource("""
+            #define HAZE .7 // [.7 .9]
+            const float sunPathRotation = +0.138f; // [+0.138f -0.25f]
+            const float shadowDistance = 1.5e5; // [1.5e5 2e4]
+            const float hazeValue = HAZE;
+            #define KEY_A 0x41 // [0x41 0x42]
+            #define CURVE 1.5e // [1.5e 2]
+            #define FORMULA 3+2 // [3+2 4]
+            """);
+        var path = AbsolutePackPath.fromAbsolutePath("/composite.fsh");
+        var options = source.getOptionSet(path, Set.of());
+        assertEquals(Set.of("HAZE", "sunPathRotation", "shadowDistance", "KEY_A"), options.getStringOptions().keySet());
+        assertEquals("0x41", options.getStringOptions().get("KEY_A").getOption().getDefaultValue());
+        var values = new MutableOptionValues(options, Map.of("HAZE", ".9", "sunPathRotation", "-0.25f",
+            "shadowDistance", "2e4"));
+        var edited = JcppProcessor.glslPreprocessSource(source.apply(values), List.of());
+        var declarations = ConstDirectiveParser.findDirectives(edited);
+        assertEquals("-0.25f", declarations.get(0).getValue());
+        assertEquals("2e4", declarations.get(1).getValue());
+        assertEquals(".9", declarations.get(2).getValue());
     }
 
     @Test
