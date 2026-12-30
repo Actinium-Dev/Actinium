@@ -59,6 +59,7 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.CopyRectClip;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FBOClearTracker;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FboState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FormatMap;
+import com.gtnewhorizons.angelica.sdlgpu.resource.TextureBuffer;
 import com.gtnewhorizons.angelica.sdlgpu.resource.Image3DClear;
 import com.gtnewhorizons.angelica.sdlgpu.resource.MappedRange;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PackState;
@@ -2086,6 +2087,12 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     @Override
+    public void texBuffer(int target, int internalFormat, int buffer) {
+        if (target != GL31.GL_TEXTURE_BUFFER) throw new IllegalArgumentException("Invalid glTexBuffer target " + target);
+        resourceManager.attachTextureBuffer(boundTextureFor(s(), target), internalFormat, buffer);
+    }
+
+    @Override
     public void activeTexture(int texture) {
         final ContextState st = s();
         st.activeTextureUnit = texture - GL13.GL_TEXTURE0;
@@ -3713,6 +3720,10 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void uniform1iv(int location, IntBuffer value) {
+        if (value.remaining() == 1) {
+            uniform1i(location, value.get(value.position()));
+            return;
+        }
         storeIntUniform(location, value);
     }
 
@@ -3842,6 +3853,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (buffer != 0) {
             freePlainMappingFor(buffer, false);
             unbindDeletedBuffer(s(), buffer);
+            resourceManager.detachTextureBuffers(buffer);
         }
         readbackShadows.release(buffer);
         resourceManager.deleteBuffer(buffer);
@@ -3869,6 +3881,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (st.boundCopyWriteBuffer == buffer) st.boundCopyWriteBuffer = 0;
         if (st.boundUniformBuffer == buffer) st.boundUniformBuffer = 0;
         if (st.boundSSBO == buffer) st.boundSSBO = 0;
+        if (st.boundTextureBuffer == buffer) st.boundTextureBuffer = 0;
         if (st.boundPixelPackBuffer == buffer) st.boundPixelPackBuffer = 0;
         if (st.boundPixelUnpackBuffer == buffer) st.boundPixelUnpackBuffer = 0;
         boolean uboChanged = false;
@@ -3903,6 +3916,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                 }
             }
             case GL31.GL_UNIFORM_BUFFER -> st.boundUniformBuffer = buffer;
+            case GL31.GL_TEXTURE_BUFFER -> st.boundTextureBuffer = buffer;
             case GL30.GL_PIXEL_UNPACK_BUFFER -> st.boundPixelUnpackBuffer = buffer;
             case GL30.GL_PIXEL_PACK_BUFFER -> st.boundPixelPackBuffer = buffer;
             case GL40.GL_DRAW_INDIRECT_BUFFER -> st.boundIndirectBuffer = buffer;
@@ -5406,6 +5420,15 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public int getTextureLevelParameteri(int texture, int level, int pname) {
+        TextureBuffer view = resourceManager.textureBuffer(texture);
+        if (view != null && level == 0) {
+            return switch (pname) {
+                case GL11.GL_TEXTURE_WIDTH -> view.width(resourceManager.getBufferSize(view.buffer()));
+                case GL11.GL_TEXTURE_INTERNAL_FORMAT -> view.format();
+                case GL31.GL_TEXTURE_BUFFER_DATA_STORE_BINDING -> view.buffer();
+                default -> 0;
+            };
+        }
         final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(texture);
         if (meta == null || level < 0 || level >= meta.levels()) return 0;
         final TextureSamplerState params = resourceManager.getTexSamplerState(texture);
@@ -5452,6 +5475,8 @@ public class SDLGPURenderBackend extends RenderBackend {
             case GL30.GL_MAX_COLOR_ATTACHMENTS -> 8;
             case GL15.GL_ARRAY_BUFFER_BINDING -> cs.boundArrayBuffer;
             case GL31.GL_UNIFORM_BUFFER_BINDING -> cs.boundUniformBuffer;
+            case GL31.GL_TEXTURE_BUFFER -> cs.boundTextureBuffer;
+            case GL31.GL_MAX_TEXTURE_BUFFER_SIZE -> 1 << 23;
             case GL43.GL_SHADER_STORAGE_BUFFER_BINDING -> cs.boundSSBO;
             case GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING -> cs.currentVao.elementBuffer;
             case GL20.GL_CURRENT_PROGRAM -> cs.boundProgram;

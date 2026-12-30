@@ -15,6 +15,8 @@ import com.gtnewhorizons.angelica.spirv.transform.SamplerOverflow;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
+import com.gtnewhorizons.angelica.sdlgpu.shader.BufferSampler;
+import com.gtnewhorizons.angelica.spirv.transform.BufferSamplers;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UniformStaging;
 import com.gtnewhorizons.angelica.spirv.util.MemoryAccess;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
@@ -385,7 +387,8 @@ public final class ComputeBinder implements ComputeDispatchSink {
     }
 
     private long resolveStorageBufHandle(ContextState st, int slot) {
-        final int glId = st.boundSsboByIndex[slot];
+        final int glId = slot >= BufferSamplers.FIRST_BINDING
+            ? BufferSampler.resolve(st, resourceManager, false, slot) : st.boundSsboByIndex[slot];
         return glId != 0 ? resourceManager.getBufferHandle(glId) : 0;
     }
 

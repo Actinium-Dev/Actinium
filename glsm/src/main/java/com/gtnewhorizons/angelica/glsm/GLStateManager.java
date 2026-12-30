@@ -1393,6 +1393,10 @@ public class GLStateManager {
 
     public static void glBindTexture(int target, int texture) { GLSMTextures.glBindTexture(target, texture); }
 
+    public static void glTexBuffer(int target, int internalFormat, int buffer) {
+        GLSMTextures.glTexBuffer(target, internalFormat, buffer);
+    }
+
     static int changeFormatIfDeprecated(int internalFormat, int type) {
         return RenderSystem.isGLES() ? GLESFormatRemap.storage(internalFormat, type)
             : GLESFormatRemap.promoteAlphaFormat(internalFormat);

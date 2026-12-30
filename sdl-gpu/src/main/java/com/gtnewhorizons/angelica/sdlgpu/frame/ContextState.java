@@ -315,6 +315,7 @@ public final class ContextState extends ThreadRegistry.Owned {
     public int boundCopyReadBuffer;
     public int boundCopyWriteBuffer;
     public int boundSSBO;
+    public int boundTextureBuffer;
     public int boundPixelUnpackBuffer;
     public int boundPixelPackBuffer;
 
@@ -330,6 +331,7 @@ public final class ContextState extends ThreadRegistry.Owned {
             case GL31.GL_COPY_READ_BUFFER -> boundCopyReadBuffer;
             case GL31.GL_COPY_WRITE_BUFFER -> boundCopyWriteBuffer;
             case GL43.GL_SHADER_STORAGE_BUFFER -> boundSSBO;
+            case GL31.GL_TEXTURE_BUFFER -> boundTextureBuffer;
             default -> 0;
         };
     }

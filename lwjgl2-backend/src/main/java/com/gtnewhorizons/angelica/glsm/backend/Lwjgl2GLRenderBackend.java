@@ -14,11 +14,13 @@ import org.lwjgl.opengl.ARBDebugOutput;
 import org.lwjgl.opengl.ARBDebugOutputCallback;
 import org.lwjgl.opengl.ARBDirectStateAccess;
 import org.lwjgl.opengl.ARBTimerQuery;
+import org.lwjgl.opengl.ARBTextureBufferObject;
 import org.lwjgl.opengl.ARBTextureStorage;
 import org.lwjgl.opengl.ContextCapabilities;
 import org.lwjgl.opengl.DisplayMode;
 import org.lwjgl.opengl.EXTDirectStateAccess;
 import org.lwjgl.opengl.EXTShaderImageLoadStore;
+import org.lwjgl.opengl.EXTTextureBufferObject;
 import org.lwjgl.opengl.GLContext;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -456,6 +458,19 @@ public final class Lwjgl2GLRenderBackend extends RenderBackend {
     @Override
     public void bindTexture(int target, int texture) {
         GL11.glBindTexture(target, texture);
+    }
+
+    @Override
+    public void texBuffer(int target, int internalFormat, int buffer) {
+        if (caps.OpenGL31) {
+            GL31.glTexBuffer(target, internalFormat, buffer);
+        } else if (caps.GL_ARB_texture_buffer_object) {
+            ARBTextureBufferObject.glTexBufferARB(target, internalFormat, buffer);
+        } else if (caps.GL_EXT_texture_buffer_object) {
+            EXTTextureBufferObject.glTexBufferEXT(target, internalFormat, buffer);
+        } else {
+            super.texBuffer(target, internalFormat, buffer);
+        }
     }
 
     @Override

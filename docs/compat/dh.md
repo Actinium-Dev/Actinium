@@ -1,7 +1,19 @@
 # Distant Horizons 兼容性说明
 
 兼容状态：**部分兼容**（版本敏感，必须按指定版本验证）
-最后更新：2026-12-16
+最后更新：2026-12-30
+
+## SDL GPU 下的模型表扩容
+
+使用 `maven.modrinth:uCdwusMi:LUdAElGz` 时，DH 在进入世界后通过 `GlModelQuadTable.tryCreateOrResize` 扩容模型表。
+GLSM 曾遗漏 `GL31C.glTexBuffer` 的重定向，LWJGL 因此跳转到 SDL GPU 的模拟函数地址
+`0xDEAD000000000001`，触发 `EXCEPTION_ACCESS_VIOLATION`。
+
+GLSM 现在将核心、ARB 和 EXT 入口转给渲染后端。SDL GPU 将纹理单元 5 上的 `GL_RGBA32UI` 模型表
+绑定为只读存储缓冲区，按纹理格式和当前缓冲区长度执行 `texelFetch` 和 `textureSize`。
+
+`check` 通过。Vulkan 设备测试 `NativeTextureBufferTest` 的 6 个用例全部通过，覆盖顶点、片元和计算着色器的
+局部写入、存储替换及同一纹理单元上的 2D 纹理和缓冲纹理采样。原存档中的 LOD 加载和远景画面待实测。
 
 ## DH 3.4.1 光影回归记录
 

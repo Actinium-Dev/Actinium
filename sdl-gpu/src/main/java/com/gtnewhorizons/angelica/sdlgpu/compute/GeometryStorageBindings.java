@@ -8,6 +8,7 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeStorageAliases;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeStorageAliases.Range;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.ComputeBindingMap;
+import com.gtnewhorizons.angelica.spirv.transform.BufferSamplers;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.sdl.SDL_GPUBufferLocation;
 import org.lwjgl.system.MemoryStack;
@@ -132,6 +133,7 @@ final class GeometryStorageBindings implements AutoCloseable {
 
     private void collect(List<Request> requests, int[] slots, int usage) {
         for (int slot : slots) {
+            if (slot >= BufferSamplers.FIRST_BINDING) continue;
             if ((privateSlots & (1 << slot)) != 0) continue;
             int source = st.boundSsboByIndex[slot];
             if (source == 0) continue;

@@ -171,6 +171,7 @@ public final class ResourceManager {
     private final Int2LongOpenHashMap textureHandles = new Int2LongOpenHashMap();
     private final Int2ObjectOpenHashMap<TextureMeta> textureMetas = new Int2ObjectOpenHashMap<>();
     private final Int2IntOpenHashMap textureTargets = new Int2IntOpenHashMap();
+    private final Int2ObjectOpenHashMap<TextureBuffer> textureBuffers = new Int2ObjectOpenHashMap<>();
     private final IntOpenHashSet fboAttachedGlIds = new IntOpenHashSet();
     private final Int2LongOpenHashMap bufferHandles = new Int2LongOpenHashMap();
     private final Int2LongOpenHashMap bufferSizes = new Int2LongOpenHashMap();
@@ -307,6 +308,32 @@ public final class ResourceManager {
 
     public int genTexture() {
         return nextTextureId.getAndIncrement();
+    }
+
+    public void attachTextureBuffer(int texture, int format, int buffer) {
+        if (texture == 0) throw new IllegalStateException("glTexBuffer requires a bound buffer texture");
+        wLock.lock();
+        try {
+            if (buffer == 0) textureBuffers.remove(texture);
+            else textureBuffers.put(texture, new TextureBuffer(buffer, format));
+        } finally {
+            wLock.unlock();
+        }
+    }
+
+    public TextureBuffer textureBuffer(int texture) {
+        if (fastRead()) return textureBuffers.get(texture);
+        rLock.lock();
+        try { return textureBuffers.get(texture); } finally { rLock.unlock(); }
+    }
+
+    public void detachTextureBuffers(int buffer) {
+        wLock.lock();
+        try {
+            if (!textureBuffers.isEmpty()) textureBuffers.values().removeIf(view -> view.buffer() == buffer);
+        } finally {
+            wLock.unlock();
+        }
     }
 
     public void recordTextureTarget(int texture, int target) {
@@ -466,6 +493,7 @@ public final class ResourceManager {
             handle = textureHandles.remove(glId);
             textureMetas.remove(glId);
             textureTargets.remove(glId);
+            textureBuffers.remove(glId);
             fboAttachedGlIds.remove(glId);
             for (FboState fbo : fboStates.values()) {
                 for (int i = 0; i < ContextState.MAX_COLOR_ATTACHMENTS; i++) {
@@ -3261,6 +3289,7 @@ public final class ResourceManager {
         bufferSizes.clear();
         exactStorageBuffers.clear();
         bufferUsages.clear();
+        textureBuffers.clear();
         bufferGlUsages.clear();
         bufferStorageFlags.clear();
         undefinedContentBuffers.clear();
