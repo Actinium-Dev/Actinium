@@ -350,10 +350,7 @@ public class IrisExclusiveUniforms {
 			});
 			uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "logicalHeightLimit",
 				() -> client.world == null ? 256 : client.world.getActualHeight());
-			uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "hasCeiling", () -> {
-				WorldProvider provider = provider(client);
-				return provider != null && !provider.hasSkyLight();
-			});
+			uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "hasCeiling", () -> hasCeiling(provider(client)));
 			uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "hasSkylight", () -> {
 				WorldProvider provider = provider(client);
 				return provider == null || provider.hasSkyLight();
@@ -362,6 +359,11 @@ public class IrisExclusiveUniforms {
 				WorldProvider provider = provider(client);
 				return provider == null ? 0f : provider.getLightBrightnessTable()[0];
 			});
+		}
+
+		// The End has no skylight. Only Nether-style providers signal a roof in 1.12.
+		static boolean hasCeiling(@Nullable WorldProvider provider) {
+			return provider != null && provider.isNether();
 		}
 
 		@Nullable

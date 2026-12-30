@@ -6,6 +6,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.launchwrapper.Launch;
+import net.minecraft.world.WorldProviderEnd;
+import net.minecraft.world.WorldProviderHell;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockMakers;
@@ -13,6 +15,8 @@ import org.mockito.MockMakers;
 import java.util.HashMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
@@ -23,6 +27,16 @@ class WorldInfoUniformsTest {
         Launch.blackboard = new HashMap<>();
         Launch.blackboard.put("fml.deobfuscatedEnvironment", false);
         Bootstrap.register();
+    }
+
+    @Test
+    void dimensionsWithoutSkylightCanHaveDifferentCeilings() {
+        var nether = new WorldProviderHell();
+        nether.init();
+        var end = new WorldProviderEnd();
+        assertEquals(end.hasSkyLight(), nether.hasSkyLight());
+        assertFalse(IrisExclusiveUniforms.WorldInfoUniforms.hasCeiling(end));
+        assertTrue(IrisExclusiveUniforms.WorldInfoUniforms.hasCeiling(nether));
     }
 
     @Test
