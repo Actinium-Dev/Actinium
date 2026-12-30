@@ -99,7 +99,8 @@ final class ComputeImageBindings {
             for (int j = 0; j < writers.length; j++) {
                 if (prog.computeImageAccess.supportsLiveImageRead()
                     && readers[i].equals(writers[j]) && (prog.computeImageAccess.access(j) & ComputeImageAccess.WRITE) != 0)
-                    aliases.add(new Alias(map.samplerNames().length + i, j, 0));
+                    aliases.add(prog.computeImageAccess.alias(map.samplerNames().length + i, j, 0,
+                        resources.getTextureMeta(writers[j].texture).glFormat()));
             }
         }
         for (var entry : usage.int2IntEntrySet()) {
@@ -215,7 +216,7 @@ final class ComputeImageBindings {
             if (writer.target != meta.glTarget())
                 throw new IllegalArgumentException("Live sampler and writable image have different dimensions on texture " + texture);
             if (!access.supportsLiveImageRead()) continue;
-            aliases.add(new Alias(binding, j, relativeMip));
+            aliases.add(access.alias(binding, j, relativeMip, meta.glFormat()));
         }
     }
 

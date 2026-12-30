@@ -1,7 +1,9 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
+import com.gtnewhorizons.angelica.spirv.reflect.SpvImageFormatMap;
 import com.gtnewhorizons.angelica.spirv.util.SpirvWords;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import org.lwjgl.opengl.GL33;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.util.shaderc.SPV;
@@ -16,6 +18,56 @@ final class StorageImageFormats {
     private static final int GLSL_STD_450_U_MIN = 38;
 
     private StorageImageFormats() {}
+
+    record AliasType(int pointer, int components, int zero, int one) {
+        int next() {
+            return components == 4 ? pointer + 1 : one + 1;
+        }
+
+        // SPIRV-Cross replicates the final channel of a narrow HLSL RWTexture. GL supplies zero RGB and unit alpha.
+        int read(IntArrayList out, IntBuffer words, int fetch, int image) {
+            int type = words.get(fetch + 1);
+            int result = words.get(fetch + 2);
+            int next = image + 1;
+            int value = components == 4 ? result : next++;
+            out.addElements(out.size(), new int[]{5 << 16 | Spv.SpvOpImageRead, type, value, image, words.get(fetch + 4)});
+            for (int c = components; c < 4; c++) {
+                int id = c == 3 ? result : next++;
+                out.addElements(out.size(), new int[]{6 << 16 | Spv.SpvOpCompositeInsert, type, id, c == 3 ? one : zero, value, c});
+                value = id;
+            }
+            return next;
+        }
+    }
+
+    /** Multiple storage variables can share one Unknown type while using different bound formats. */
+    static AliasType declareAlias(IntBuffer words, IntArrayList out, int type, int format, int id) {
+        int start = out.size();
+        int end = SpirvWords.next(words, type);
+        for (int i = type; i < end; i++) out.add(words.get(i));
+        out.set(start + 1, id);
+        out.set(start + 8, format);
+        out.add(4 << 16 | Spv.SpvOpTypePointer);
+        out.add(id + 1);
+        out.add(Spv.SpvStorageClassUniformConstant);
+        out.add(id);
+        int components = SpvImageFormatMap.components(format);
+        if (components == 4) return new AliasType(id + 1, components, 0, 0);
+        int scalar = words.get(type + 2);
+        int one = format < Spv.SpvImageFormatRgba32i ? Float.floatToIntBits(1f) : 1;
+        out.addElements(out.size(), new int[]{3 << 16 | Spv.SpvOpConstantNull, scalar, id + 2,
+            4 << 16 | Spv.SpvOpConstant, scalar, id + 3, one});
+        return new AliasType(id + 1, components, id + 2, id + 3);
+    }
+
+    static ByteBuffer resolveAliases(IntBuffer words, int[] formats) {
+        boolean packed = false;
+        for (int format : formats) packed |= format == Spv.SpvImageFormatRgb10a2ui;
+        return IntegerSampledImages.transform(words, false,
+            packed ? StorageImageFormats::rewritePacked : StorageImageFormats::validatedCopy,
+            "--merge-return", "--inline-entry-points-exhaustive", "--eliminate-dead-functions",
+            "--fix-storage-class", "--remove-duplicates");
+    }
 
     static ByteBuffer lower(ByteBuffer module, int[] formats) {
         if (formats.length == 0) return module;
