@@ -53,6 +53,7 @@ import com.gtnewhorizons.angelica.spirv.reflect.StageReflection;
 import com.gtnewhorizons.angelica.spirv.reflect.StageVariable;
 import com.gtnewhorizons.angelica.spirv.reflect.UboMember;
 import com.gtnewhorizons.angelica.spirv.transform.PrecisePositionChain;
+import com.gtnewhorizons.angelica.spirv.transform.SamplerOverflow;
 import com.gtnewhorizons.angelica.spirv.transform.ShaderTransform;
 import com.gtnewhorizons.angelica.spirv.transform.ShaderTransform.Transformed;
 import com.gtnewhorizons.angelica.spirv.transform.TransformOptions;
@@ -677,7 +678,7 @@ public final class ShaderManager {
         prog.computeIntegerSamplers = IntegerSampledImages.bindings(prog.computeSpirv);
         prog.computeSignedIntegerSamplers = prog.computeIntegerSamplers == 0
             ? 0 : IntegerSampledImages.signedBindings(prog.computeSpirv);
-        applyComputeBindings(prog, cs.compiledSource.source(), bindings);
+        final Set<String> explicit = applyComputeBindings(prog, cs.compiledSource.source(), bindings);
         String bindingError = bindings.roStorageTextureNames().length + Integer.bitCount(prog.computeIntegerSamplers) > ContextState.MAX_IMAGE_UNITS
             ? "Compute integer samplers and readonly images exceed SDL texture slots " + ContextState.MAX_IMAGE_UNITS
             : computeBindingError(bindings, prog.emulateWorkgroupCount);
@@ -689,6 +690,13 @@ public final class ShaderManager {
         }
 
         final StageReflection refl = SpirvReflector.reflectStage(prog.compute.spirv, ShaderType.COMPUTE, bindings.ubos().defaultSlot());
+        bindingError = initialSamplerUnits(prog, refl, explicit, bindings.samplerGlSlots(),
+            Arrays.asList(bindings.roStorageTextureNames()), bindings.roStorageTextureGlSlots());
+        if (bindingError != null) {
+            prog.infoLog = bindingError;
+            LOG.error("Compute program {}: {}", program, bindingError);
+            return;
+        }
         prog.computeResources = refl.counts();
 
         prog.samplerUnitsDirty = true;
@@ -1413,12 +1421,14 @@ public final class ShaderManager {
 
             final Int2IntOpenHashMap idToNewSet = new Int2IntOpenHashMap();
             final Int2IntOpenHashMap idToNewBinding = new Int2IntOpenHashMap();
+            final IntArrayList samplerGlSlots = new IntArrayList();
             final IntArrayList roStorageTextureGlSlots = new IntArrayList();
             final IntArrayList rwStorageTextureGlSlots = new IntArrayList();
             final IntArrayList roSsboGlSlots = new IntArrayList();
 
             int n = 0;
-            n = collectResourceIds(resources, Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE, idToNewSet, idToNewBinding, resourceSet, n, stack);
+            n = collectComputeBindings(resources, compiler, Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE,
+                idToNewSet, idToNewBinding, samplerGlSlots, resourceSet, n, stack);
             n = collectGraphicsStorageImages(resources, compiler, idToNewSet, idToNewBinding, resourceSet, n, roStorageTextureGlSlots, rwStorageTextureGlSlots, stack);
             n = collectComputeBindings(resources, compiler, Spvc.SPVC_RESOURCE_TYPE_STORAGE_BUFFER, idToNewSet, idToNewBinding, roSsboGlSlots, resourceSet, n, stack);
             final Block[] blocks = collectUbos(resources, compiler, idToNewSet, idToNewBinding, uboSet, stack);
@@ -1427,7 +1437,8 @@ public final class ShaderManager {
             if (idToNewSet.isEmpty()) return new BindingAssignment<>(idToNewSet, idToNewBinding, GraphicsBindingMap.EMPTY);
             LOG.debug("Remapped {} SPIR-V resources for {} shader (resourceSet={}, uboSet={})", idToNewSet.size(), isVertex ? "vertex" : "fragment", resourceSet, uboSet);
             return new BindingAssignment<>(idToNewSet, idToNewBinding,
-                new GraphicsBindingMap(roStorageTextureGlSlots.toIntArray(), rwStorageTextureGlSlots.toIntArray(), roSsboGlSlots.toIntArray(), blocks));
+                new GraphicsBindingMap(samplerGlSlots.toIntArray(), roStorageTextureGlSlots.toIntArray(),
+                    rwStorageTextureGlSlots.toIntArray(), roSsboGlSlots.toIntArray(), blocks));
         }
 
         @Override
@@ -1538,13 +1549,14 @@ public final class ShaderManager {
         return next[0];
     }
 
-    private static void applyComputeBindings(ProgramObject prog, String source, ComputeBindingMap map) {
+    private static Set<String> applyComputeBindings(ProgramObject prog, String source, ComputeBindingMap map) {
         if (map.samplerNames().length + map.roStorageTextureNames().length + map.rwStorageTextureNames().length == 0
-            && !map.ubos().hasNamedBlocks()) return;
+            && !map.ubos().hasNamedBlocks()) return Set.of();
         final Set<String> explicit = explicitBindings(source, prog.uniformBlocks, map.ubos());
         resetImplicitUnits(map.samplerGlSlots(), map.samplerNames(), explicit);
         resetImplicitUnits(map.roStorageTextureGlSlots(), map.roStorageTextureNames(), explicit);
         resetImplicitUnits(map.rwStorageTextureGlSlots(), map.rwStorageTextureNames(), explicit);
+        return explicit;
     }
 
     private static Set<String> explicitBindings(String source, UniformBlockBindings blocks, Stage stage) {
@@ -1590,14 +1602,45 @@ public final class ShaderManager {
         return explicit;
     }
 
-    private static void applyGraphicsBindings(ProgramObject prog, String source, List<String> names, int[] bindings, Stage blocks) {
-        if (names.isEmpty() && !blocks.hasNamedBlocks()) return;
-        // Shaderc assigns descriptor slots even to images and blocks that start on GL unit zero.
+    private static @Nullable String applyGraphicsBindings(ProgramObject prog, String source, StageReflection stage,
+                                                         GraphicsBindingMap map, Stage blocks) {
+        final List<String> names = stage.storageImageNames();
+        if (!blocks.hasNamedBlocks() && ((names.isEmpty() && stage.samplerNames().isEmpty()) || !source.contains("binding"))) return null;
         final Set<String> explicit = explicitBindings(source, prog.uniformBlocks, blocks);
         for (int i = 0; i < names.size(); i++) {
             final String name = names.get(i);
-            if (explicit.contains(name) && prog.allImageNames.contains(name)) prog.imageTextureUnits.put(name, bindings[i]);
+            if (explicit.contains(name) && prog.allImageNames.contains(name)) prog.imageTextureUnits.put(name, map.roStorageTextureGlSlots()[i]);
         }
+        return initialSamplerUnits(prog, stage, explicit, map.samplerGlSlots(), names, map.roStorageTextureGlSlots());
+    }
+
+    // Shaderc assigns descriptor slots even to uniforms that default to unit zero in GL.
+    private static @Nullable String initialSamplerUnits(ProgramObject prog, StageReflection stage, Set<String> explicit,
+                                                       int[] samplers, List<String> images, int[] storage) {
+        if (explicit.isEmpty()) return null;
+        for (int i = 0; i < samplers.length; i++) {
+            String name = stage.samplerNames().get(i);
+            if (!explicit.contains(name) || stage.unusedOpaqueNames().contains(name)) continue;
+            String error = setSamplerUnit(prog, name, samplers[i]);
+            if (error != null) return error;
+        }
+        for (int i = 0; i < images.size(); i++) {
+            String name = images.get(i);
+            if (!SamplerOverflow.isMoved(name) || !explicit.contains(name) || stage.unusedOpaqueNames().contains(name)) continue;
+            String error = setSamplerUnit(prog, SamplerOverflow.originalName(name), storage[i]);
+            if (error != null) return error;
+        }
+        return null;
+    }
+
+    private static @Nullable String setSamplerUnit(ProgramObject prog, String name, int unit) {
+        if (unit < 0 || unit >= ContextState.MAX_TEXTURE_UNITS)
+            return "Sampler '" + GlslVulkanPreprocess.sourceName(name) + "' binding out of range: " + unit;
+        int previous = prog.samplerTextureUnits.getInt(name);
+        if (previous >= 0 && previous != unit)
+            return "Sampler '" + GlslVulkanPreprocess.sourceName(name) + "' has conflicting bindings " + previous + " and " + unit;
+        prog.samplerTextureUnits.put(name, unit);
+        return null;
     }
 
     private static void resetImplicitUnits(int[] slots, String[] names, Set<String> explicit) {
@@ -1664,16 +1707,6 @@ public final class ShaderManager {
         return split;
     }
 
-    private static int collectResourceIds(long resources, int resourceType, Int2IntOpenHashMap idToNewSet,
-                                          Int2IntOpenHashMap idToNewBinding, int targetSet, int nextBinding, MemoryStack stack) {
-        final int[] next = { nextBinding };
-        SpirvReflector.forEachResource(resources, resourceType, stack, (index, resource) -> {
-            idToNewSet.put(resource.id(), targetSet);
-            idToNewBinding.put(resource.id(), next[0]++);
-        });
-        return next[0];
-    }
-
     private static ByteBuffer copyBuffer(ByteBuffer src) {
         final ByteBuffer copy = memAlloc(src.remaining());
         copy.put(src.duplicate());
@@ -1729,8 +1762,9 @@ public final class ShaderManager {
             new int[0], new int[0], new int[0], new int[0]);
     }
 
-    public record GraphicsBindingMap(int[] roStorageTextureGlSlots, int[] rwStorageTextureGlSlots, int[] roSsboGlSlots, Block[] blocks) {
-        public static final GraphicsBindingMap EMPTY = new GraphicsBindingMap(new int[0], new int[0], new int[0], Block.EMPTY);
+    public record GraphicsBindingMap(int[] samplerGlSlots, int[] roStorageTextureGlSlots, int[] rwStorageTextureGlSlots,
+                                     int[] roSsboGlSlots, Block[] blocks) {
+        public static final GraphicsBindingMap EMPTY = new GraphicsBindingMap(new int[0], new int[0], new int[0], new int[0], Block.EMPTY);
     }
 
     public static StageReflection reflectStage(ByteBuffer spirv, boolean isVertex) {
@@ -1884,18 +1918,20 @@ public final class ShaderManager {
             prog.infoLog = "graphics-stage RW storage image present";
             return;
         }
-        applyGraphicsBindings(prog, prog.vertexSource, prog.vertexImageNames, prog.vertexGraphicsBindingMap.roStorageTextureGlSlots(), prog.vertexBlocks);
-        applyGraphicsBindings(prog, prog.fragmentSource, prog.fragmentImageNames, prog.fragmentGraphicsBindingMap.roStorageTextureGlSlots(), prog.fragmentBlocks);
-        String overBudget = slotBudgetError("vertex", prog.vertexResources, prog.vertexImageIsMovedSampler, prog.vertexIntegerSamplers);
-        if (overBudget == null)
-            overBudget = slotBudgetError("fragment", prog.fragmentResources, prog.fragmentImageIsMovedSampler, prog.fragmentIntegerSamplers);
-        if (overBudget == null) overBudget = prog.vertexBlocks.sizeError();
-        if (overBudget == null) overBudget = prog.fragmentBlocks.sizeError();
-        if (overBudget == null) overBudget = prog.uniformBlocks.resolve(prog);
-        if (overBudget == null) overBudget = linkUniformDeclarations(prog, vs, fs);
-        if (overBudget != null) {
-            LOG.error("Program {}: {}. Rejecting link.", program, overBudget);
-            prog.infoLog = overBudget;
+        String linkError = applyGraphicsBindings(prog, prog.vertexSource, vs.reflection, prog.vertexGraphicsBindingMap, prog.vertexBlocks);
+        if (linkError == null)
+            linkError = applyGraphicsBindings(prog, prog.fragmentSource, fs.reflection, prog.fragmentGraphicsBindingMap, prog.fragmentBlocks);
+        if (linkError == null)
+            linkError = slotBudgetError("vertex", prog.vertexResources, prog.vertexImageIsMovedSampler, prog.vertexIntegerSamplers);
+        if (linkError == null)
+            linkError = slotBudgetError("fragment", prog.fragmentResources, prog.fragmentImageIsMovedSampler, prog.fragmentIntegerSamplers);
+        if (linkError == null) linkError = prog.vertexBlocks.sizeError();
+        if (linkError == null) linkError = prog.fragmentBlocks.sizeError();
+        if (linkError == null) linkError = prog.uniformBlocks.resolve(prog);
+        if (linkError == null) linkError = linkUniformDeclarations(prog, vs, fs);
+        if (linkError != null) {
+            LOG.error("Program {}: {}. Rejecting link.", program, linkError);
+            prog.infoLog = linkError;
             return;
         }
 

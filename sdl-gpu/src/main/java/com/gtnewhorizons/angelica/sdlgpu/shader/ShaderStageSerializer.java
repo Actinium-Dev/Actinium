@@ -37,7 +37,7 @@ import static com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO.writeStr;
 
 final class ShaderStageSerializer {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
-    private static final int STAGE_VERSION = 16;
+    private static final int STAGE_VERSION = 17;
     private static final int TRANSFORM_VERSION = 11;
 
     record Stage(byte[] spirv, StageReflection reflection, GraphicsBindingMap bindingMap, Set<String> boolUniforms,
@@ -61,6 +61,7 @@ final class ShaderStageSerializer {
             writeBytes(out, stage.spirv());
             writeReflection(out, stage.reflection());
             final GraphicsBindingMap bindingMap = stage.bindingMap();
+            writeInts(out, bindingMap.samplerGlSlots());
             writeInts(out, bindingMap.roStorageTextureGlSlots());
             writeInts(out, bindingMap.rwStorageTextureGlSlots());
             writeInts(out, bindingMap.roSsboGlSlots());
@@ -86,7 +87,7 @@ final class ShaderStageSerializer {
             if (in.getInt() != STAGE_VERSION) return null;
             final byte[] spirv = readBytes(in);
             final StageReflection reflection = readReflection(in);
-            final GraphicsBindingMap bindingMap = new GraphicsBindingMap(readInts(in), readInts(in), readInts(in), readBlocks(in));
+            final GraphicsBindingMap bindingMap = new GraphicsBindingMap(readInts(in), readInts(in), readInts(in), readInts(in), readBlocks(in));
             final Set<String> bools = readStrSet(in);
             return new Stage(spirv, reflection, bindingMap, bools, readIntsByName(in), readStr(in));
         } catch (RuntimeException e) {
