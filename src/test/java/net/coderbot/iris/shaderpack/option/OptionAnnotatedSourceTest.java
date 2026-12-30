@@ -59,6 +59,20 @@ class OptionAnnotatedSourceTest {
     }
 
     @Test
+    void keepsIndentedDisabledOptionsAndTheirReferences() {
+        var source = new OptionAnnotatedSource(ImmutableList.of(
+            "\t///  #define\tVOLUME_FOG\t////  体积雾  ",
+            "  #ifndef\tVOLUME_FOG  ",
+            "#endif",
+            "/* #define VOLUME_FOG */"));
+        var fog = source.getBooleanOptions().get(0);
+        assertFalse(fog.getDefaultValue());
+        assertEquals("体积雾", fog.getComment().orElseThrow());
+        assertEquals(List.of(1), source.getBooleanDefineReferences().get(fog.getName()));
+        assertEquals(Set.of(3), source.getDiagnostics().keySet());
+    }
+
+    @Test
     void annotationsKeepSourceLineIndexesAndRejectEntryMutation() {
         OptionAnnotatedSource source = new OptionAnnotatedSource(ImmutableList.of(
             "#define FIRST", "#define QUALITY 1 // [0 1]", "#define SECOND",
