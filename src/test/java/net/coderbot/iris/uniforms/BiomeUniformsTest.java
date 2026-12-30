@@ -14,6 +14,7 @@ import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.registry.RegistryNamespaced;
 import net.minecraft.world.biome.Biome;
+import net.minecraftforge.common.BiomeDictionary;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockMakers;
@@ -23,6 +24,7 @@ import java.io.StringReader;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -31,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
@@ -87,6 +90,25 @@ class BiomeUniformsTest {
             .setRainfall(0.9F));
 
         assertEquals(BiomeCategories.SWAMP.ordinal(), BiomeUniforms.getBiomeCategory(biome));
+    }
+
+    @Test
+    void backportedBiomeTypesOverrideConflictingDisplayNames() {
+        var registry = new RegistryNamespaced<ResourceLocation, Biome>();
+        var meadow = register(registry, 53, "cavesnotcliffs:meadow", "Meadow");
+        var slopes = register(registry, 54, "cavesnotcliffs:snowy_slopes", "Snowy Slopes");
+        var crimson = register(registry, 55, "nb:crimson_forest", "Crimson Forest");
+        try (var dictionary = mockStatic(BiomeDictionary.class)) {
+            for (var biome : List.of(meadow, slopes, crimson)) {
+                dictionary.when(() -> BiomeDictionary.hasAnyType(biome)).thenReturn(true);
+            }
+            dictionary.when(() -> BiomeDictionary.getTypes(meadow)).thenReturn(Set.of(BiomeDictionary.Type.MOUNTAIN));
+            dictionary.when(() -> BiomeDictionary.getTypes(slopes)).thenReturn(Set.of(BiomeDictionary.Type.MOUNTAIN, BiomeDictionary.Type.SNOWY));
+            dictionary.when(() -> BiomeDictionary.getTypes(crimson)).thenReturn(Set.of(BiomeDictionary.Type.NETHER, BiomeDictionary.Type.FOREST));
+            assertEquals(BiomeCategories.MOUNTAIN.ordinal(), BiomeUniforms.getBiomeCategory(meadow));
+            assertEquals(BiomeCategories.MOUNTAIN.ordinal(), BiomeUniforms.getBiomeCategory(slopes));
+            assertEquals(BiomeCategories.NETHER.ordinal(), BiomeUniforms.getBiomeCategory(crimson));
+        }
     }
 
     @Test

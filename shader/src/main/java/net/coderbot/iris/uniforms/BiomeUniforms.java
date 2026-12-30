@@ -131,22 +131,16 @@ public class BiomeUniforms {
     }
 
     private static int determineBiomeCategory(Biome biome) {
-        BiomeCategories category = null;
-
+        BiomeCategories category;
         if (isVanillaBiome(biome)) {
             category = getVanillaBiomeCategory(Biome.getIdForBiome(biome));
-
-            if (category != null) {
-                return category.ordinal();
-            }
-
-            if (BiomeDictionary.hasAnyType(biome)) {
-                category = detectBiomeByBiomeDictionary(biome);
-            }
+            if (category != null) return category.ordinal();
         }
 
-        if (category != null) {
-            return category.ordinal();
+        // getTypes synthesizes guesses for untagged biomes. Only consult it after a mod supplied types.
+        if (biome.getRegistryName() != null && BiomeDictionary.hasAnyType(biome)) {
+            category = detectBiomeByBiomeDictionary(biome);
+            if (category != null) return category.ordinal();
         }
 
         category = detectVanillaBiomeByClass(biome);
@@ -338,34 +332,22 @@ public class BiomeUniforms {
     }
 
     private static BiomeCategories detectBiomeByBiomeDictionary(Biome biome) {
-        if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.SAVANNA)) {
-            return BiomeCategories.SAVANNA;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.JUNGLE)) {
-            return BiomeCategories.JUNGLE;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.NETHER)) {
-            return BiomeCategories.NETHER;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.END)) {
-            return BiomeCategories.THE_END;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.MUSHROOM)) {
-            return BiomeCategories.MUSHROOM;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.OCEAN)) {
-            return BiomeCategories.OCEAN;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.RIVER)) {
-            return BiomeCategories.RIVER;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.MESA)) {
-            return BiomeCategories.MESA;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.FOREST)) {
-            return BiomeCategories.FOREST;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.PLAINS)) {
-            return BiomeCategories.PLAINS;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.MOUNTAIN)) {
-            return BiomeCategories.MOUNTAIN;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.SWAMP)) {
-            return BiomeCategories.SWAMP;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.SANDY)) {
-            return BiomeCategories.DESERT;
-        }
-
+        var types = BiomeDictionary.getTypes(biome);
+        if (types.contains(BiomeDictionary.Type.NETHER)) return BiomeCategories.NETHER;
+        if (types.contains(BiomeDictionary.Type.END)) return BiomeCategories.THE_END;
+        if (types.contains(BiomeDictionary.Type.VOID)) return BiomeCategories.NONE;
+        if (types.contains(BiomeDictionary.Type.SAVANNA)) return BiomeCategories.SAVANNA;
+        if (types.contains(BiomeDictionary.Type.JUNGLE)) return BiomeCategories.JUNGLE;
+        if (types.contains(BiomeDictionary.Type.MUSHROOM)) return BiomeCategories.MUSHROOM;
+        if (types.contains(BiomeDictionary.Type.OCEAN)) return BiomeCategories.OCEAN;
+        if (types.contains(BiomeDictionary.Type.RIVER)) return BiomeCategories.RIVER;
+        if (types.contains(BiomeDictionary.Type.BEACH)) return BiomeCategories.BEACH;
+        if (types.contains(BiomeDictionary.Type.MESA)) return BiomeCategories.MESA;
+        if (types.contains(BiomeDictionary.Type.SWAMP)) return BiomeCategories.SWAMP;
+        if (types.contains(BiomeDictionary.Type.FOREST)) return BiomeCategories.FOREST;
+        if (types.contains(BiomeDictionary.Type.MOUNTAIN)) return BiomeCategories.MOUNTAIN;
+        if (types.contains(BiomeDictionary.Type.PLAINS)) return BiomeCategories.PLAINS;
+        if (types.contains(BiomeDictionary.Type.SANDY)) return BiomeCategories.DESERT;
         return null;
     }
 
