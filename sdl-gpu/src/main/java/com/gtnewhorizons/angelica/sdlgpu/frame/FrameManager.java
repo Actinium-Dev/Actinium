@@ -224,6 +224,7 @@ public final class FrameManager {
         f.currentColorTarget = 0;
         f.currentDepthTarget = 0;
         f.frameNumber++;
+        // FBO 0 keeps the same color and depth attachments across submissions within this frame.
         f.clearedThisFrame = false;
         f.depthClearedThisFrame = false;
         f.fbo0UsedThisFrame = false;
@@ -751,10 +752,6 @@ public final class FrameManager {
         f.renderPass = 0;
         f.currentColorTarget = 0;
         f.currentDepthTarget = 0;
-
-        if (f.frameActive) {
-            f.clearedThisFrame = false;
-        }
     }
 
     private void flushPendingUploadCommandBuffer(FrameState f) {
