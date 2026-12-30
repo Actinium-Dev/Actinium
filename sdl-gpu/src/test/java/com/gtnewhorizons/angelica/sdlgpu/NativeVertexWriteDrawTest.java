@@ -2,9 +2,9 @@ package com.gtnewhorizons.angelica.sdlgpu;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.backend.VertexWriteReplaySetup;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
@@ -20,8 +20,9 @@ import java.util.function.IntSupplier;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 
 class NativeVertexWriteDrawTest extends MipSamplingFixture {
-    @Test
-    void replayUsesTheUniformBlockBindingOfEachOriginalDraw() {
+    @ParameterizedTest
+    @ValueSource(ints = {GL31.GL_UNIFORM_BUFFER, GL43.GL_SHADER_STORAGE_BUFFER})
+    void replayUsesTheUniformBlockBindingOfEachOriginalDraw(int store) {
         colorTarget();
         int image = texture(TARGET);
         var pixels = BufferUtils.createByteBuffer(8 * Float.BYTES);
@@ -50,10 +51,12 @@ class NativeVertexWriteDrawTest extends MipSamplingFixture {
         int second = backend.genBuffers();
         try {
             int target = GL31.GL_UNIFORM_BUFFER;
+            backend.bindBuffer(store, first);
+            backend.bufferData(store, new float[]{1, 2, 3, 4}, GL15.GL_STATIC_DRAW);
+            backend.bindBuffer(store, second);
+            backend.bufferData(store, new float[]{5, 6, 7, 8}, GL15.GL_STATIC_DRAW);
             backend.bindBufferBase(target, 3, first);
-            backend.bufferData(target, new float[]{1, 2, 3, 4}, GL15.GL_STATIC_DRAW);
             backend.bindBufferBase(target, 4, second);
-            backend.bufferData(target, new float[]{5, 6, 7, 8}, GL15.GL_STATIC_DRAW);
             int index = backend.getUniformBlockIndex(graphics, "Paint");
             int column = backend.getUniformLocation(graphics, "column");
             for (int i = 0; i < 2; i++) {

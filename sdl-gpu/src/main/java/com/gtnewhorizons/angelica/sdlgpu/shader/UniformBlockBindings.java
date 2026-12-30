@@ -149,6 +149,13 @@ public final class UniformBlockBindings {
         return true;
     }
 
+    public void prepareGpuBlocks(ContextState state, FrameManager frames) {
+        for (int i = 0; i < stages.size(); i++) {
+            Linked linked = stages.get(i);
+            frames.prepareUniformBlock(state, linked.stage().slots()[linked.slot()], linked.block().size());
+        }
+    }
+
     void add(Stage stage, Set<String> explicit, Map<String, Fields> declarations) {
         if (!stage.hasNamedBlocks()) return;
         for (int i = 0; i < stage.blocks().length; i++) {

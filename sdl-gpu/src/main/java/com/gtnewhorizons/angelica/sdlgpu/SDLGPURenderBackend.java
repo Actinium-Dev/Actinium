@@ -366,8 +366,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         samplerBinder.setSampledViews(sampledViews);
         textureOps.setSampledRangeChanged(sampledViews::parametersChanged);
         geometryDispatcher.setBufferWrittenListener(this::onBufferContentsWritten);
-        geometryDispatcher.setBufferReadback(this::downloadBufferBlocking);
-        computeBinder.setStorageReadback(this::downloadBufferBlocking);
+        frameManager.setBufferReadback(this::downloadBufferBlocking);
         textureOps.setMipmapGenerator(this::generateTextureMipmap);
         device.setLossDiagnostics(resourceManager::describeGpuState);
         frameManager.setBeforeEndCopyPassCallback(() -> resourceManager.flushBatchedUploads(frameManager.getCopyPass()));

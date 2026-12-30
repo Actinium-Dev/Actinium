@@ -11,6 +11,7 @@ import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfileGauge;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.device.Submits;
+import com.gtnewhorizons.angelica.sdlgpu.resource.BufferParams;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ByteRegionCopy;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FboState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PersistentMapping;
@@ -74,6 +75,25 @@ public final class FrameManager {
     private static final ProfilePoint Z_SDL_GPU_WAIT = new ProfilePoint("sdlGpuWait");
     private final Device device;
     private ResourceManager resourceManager;
+    private BufferReadback bufferReadback;
+
+    /** Reads GPU bytes after submitting preceding commands in the active context. */
+    @FunctionalInterface
+    public interface BufferReadback {
+        /** Writes size bytes at the destination position and advances that position. */
+        void read(long handle, int offset, int size, ByteBuffer destination);
+    }
+
+    public void setBufferReadback(BufferReadback reader) {
+        bufferReadback = reader;
+    }
+
+    public void readBuffer(long handle, int offset, int size, ByteBuffer destination) {
+        if (bufferReadback == null) throw new IllegalStateException("GPU buffer readback is unavailable");
+        int end = Math.addExact(destination.position(), size);
+        bufferReadback.read(handle, offset, size, destination);
+        if (destination.position() != end) throw new IllegalStateException("Incomplete GPU buffer readback");
+    }
 
     public static final int PASS_END_CLEAR = 0;
     public static final int PASS_END_COMPUTE = 1;
@@ -108,23 +128,61 @@ public final class FrameManager {
         return length > 0 ? Math.min(length, available) : available;
     }
 
+    /** A readback can submit the command buffer, so it must precede the render or compute pass. */
+    public boolean prepareUniformBlocks(ContextState st) {
+        st.gpuUniformSlots = 0;
+        if (st.boundProgramObj == null || st.boundProgramObj.uniformBlocks.count() == 0) return true;
+        var bindings = st.boundProgramObj.uniformBlocks;
+        if (!bindings.validRanges(st, this, null)) return false;
+        bindings.prepareGpuBlocks(st, this);
+        return true;
+    }
+
+    public void prepareUniformBlock(ContextState st, int binding, int size) {
+        int id = st.boundUboByIndex[binding];
+        long handle = resourceManager.getBufferHandle(id);
+        if (handle == 0) return;
+        long offset = st.uboRangeOffset[binding];
+        PersistentMapping writes = uniformWrites(id);
+        if (writes != null && writes.covers(offset, size)) return;
+        int bit = 1 << binding;
+        ByteBuffer bytes = st.gpuUniformBlocks[binding];
+        if ((st.gpuUniformSlots & bit) != 0 && bytes.limit() >= size) return;
+        if (bytes == null || bytes.capacity() < size) st.gpuUniformBlocks[binding] = bytes = ByteBuffer.allocateDirect(size);
+        boolean debug = GLSMDebug.isEnabled() && GLSMDebug.shouldLogDrawDiagnostics();
+        long start = debug ? System.nanoTime() : 0;
+        readBuffer(handle, BufferParams.sdlBytes(offset), size, bytes.clear().limit(size));
+        if (debug) LOG.info("[IrisUniformBlocks] program={} binding={} buffer={} offset={} readBytes={} readNs={}",
+            st.boundProgram, binding, id, offset, size, System.nanoTime() - start);
+        bytes.flip();
+        st.gpuUniformSlots |= bit;
+        st.uboRangeGen++;
+    }
+
+    private PersistentMapping uniformWrites(int id) {
+        PersistentMapping mapping = resourceManager.getPersistentMapping(id);
+        if (mapping == null || mapping.sharesUniformStore) return null;
+        int flags = mapping.accessFlags & (GL30.GL_MAP_WRITE_BIT | GL30.GL_MAP_FLUSH_EXPLICIT_BIT);
+        return flags == GL30.GL_MAP_WRITE_BIT ? mapping : null;
+    }
+
     public ByteBuffer uniformBlockView(ContextState st, int binding, int size) {
         if (uniformBlockBytes(st, binding) < size) return null;
         final int glId = st.boundUboByIndex[binding];
         final long startOffset = st.uboRangeOffset[binding];
-        final PersistentMapping mapping = resourceManager.getPersistentMapping(glId);
-        final ByteBuffer shadow = resourceManager.getUboShadow(glId);
-        if (mapping != null && (shadow == null || (!mapping.sharesUniformStore
-            && (mapping.accessFlags & GL30.GL_MAP_FLUSH_EXPLICIT_BIT) == 0)) && mapping.covers(startOffset, size)) {
+        final PersistentMapping mapping = uniformWrites(glId);
+        if (mapping != null && mapping.covers(startOffset, size)) {
             return getUboPushView(glId, mapping.staging, (int) mapping.stagingIndex(startOffset), size);
         }
-        if (shadow == null || size > shadow.capacity() - startOffset) return null;
-        final int offset = (int) startOffset;
-        if (mapping == null || mapping.sharesUniformStore || (mapping.accessFlags & GL30.GL_MAP_FLUSH_EXPLICIT_BIT) != 0)
-            return getUboPushView(glId, shadow, offset, size);
-        final long start = Math.max(offset, mapping.offset);
+        final boolean downloaded = (st.gpuUniformSlots & (1 << binding)) != 0;
+        final ByteBuffer shadow = downloaded ? st.gpuUniformBlocks[binding] : resourceManager.getUboShadow(glId);
+        final int offset = downloaded ? 0 : Math.toIntExact(startOffset);
+        if (shadow == null || size > shadow.capacity() - offset) return null;
+        final ByteBuffer source = downloaded ? shadow.clear().limit(size) : getUboPushView(glId, shadow, offset, size);
+        if (mapping == null) return source;
+        final long start = Math.max(startOffset, mapping.offset);
         final long end = Math.min(startOffset + size, mapping.offset + mapping.length);
-        if (end <= start) return getUboPushView(glId, shadow, offset, size);
+        if (end <= start) return source;
 
         // A block crossing the mapping boundary needs both sources in a contiguous SDL push.
         final FrameState f = frame();
@@ -132,7 +190,7 @@ public final class FrameManager {
         final ByteBuffer scratch = f.uboScratch.clear().limit(size);
         ByteRegionCopy.copyByteRegion(shadow, offset, scratch, 0, size);
         final int overlap = (int) (end - start);
-        ByteRegionCopy.copyByteRegion(mapping.staging, (int) mapping.stagingIndex(start), scratch, (int) (start - offset), overlap);
+        ByteRegionCopy.copyByteRegion(mapping.staging, (int) mapping.stagingIndex(start), scratch, (int) (start - startOffset), overlap);
         return scratch;
     }
 

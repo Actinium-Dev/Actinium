@@ -1,7 +1,5 @@
 package com.gtnewhorizons.angelica.sdlgpu.compute;
 
-import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
-import com.gtnewhorizons.angelica.sdlgpu.compute.GeometryDispatcher.BufferReadback;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.BufferParams;
@@ -36,38 +34,15 @@ public final class GeometryStorageBindings implements AutoCloseable {
     private final ContextState st;
     private final FrameManager frames;
     private final ResourceManager resources;
-    private final BufferReadback readback;
     private final List<Binding> saved = new ArrayList<>();
     private final List<View> views = new ArrayList<>();
     private int privateSlots;
-    ByteBuffer[] uniformBlocks;
     ComputeStorageAliases aliases;
 
-    GeometryStorageBindings(ContextState st, FrameManager frames, ResourceManager resources, BufferReadback readback) {
+    GeometryStorageBindings(ContextState st, FrameManager frames, ResourceManager resources) {
         this.st = st;
         this.frames = frames;
         this.resources = resources;
-        this.readback = readback;
-    }
-
-    private void prepareUniformBlocks(ComputeBindingMap map) {
-        int[] slots = map.ubos().slots();
-        for (int i = 0; i < slots.length; i++) {
-            if (i == map.ubos().defaultSlot()) continue;
-            int slot = slots[i];
-            int buffer = st.boundUboByIndex[slot];
-            long handle = resources.getBufferHandle(buffer);
-            if (handle == 0) continue;
-            long offset = st.uboRangeOffset[slot];
-            int declaredSize = map.ubos().blocks()[i].size();
-            // FrameManager reuses the view for other ranges. ComputeBinder consumes it immediately at push time.
-            if (frames.uniformBlockView(st, slot, declaredSize) != null) continue;
-            if (uniformBlocks == null) uniformBlocks = new ByteBuffer[slots.length];
-            var block = uniformBlocks[i] = MemoryUtilities.memAlloc(declaredSize);
-            readback.read(handle, BufferParams.sdlBytes(offset), declaredSize, block);
-            if (block.flip().remaining() != declaredSize)
-                throw new IllegalStateException("Incomplete geometry UBO read at binding " + slot);
-        }
     }
 
     void bind(int slot, int buffer) {
@@ -85,7 +60,6 @@ public final class GeometryStorageBindings implements AutoCloseable {
 
     void prepare(ComputeBindingMap map, boolean lengthQuery) {
         prepareStorage(map, map.roSsboGlSlots(), lengthQuery, false);
-        prepareUniformBlocks(map);
     }
 
     void prepareComputeRanges(ComputeBindingMap map, int[] readers) {
@@ -143,7 +117,7 @@ public final class GeometryStorageBindings implements AutoCloseable {
         if (!st.usesStorageRange(vertex) && !st.usesStorageRange(fragment)) return;
         frames.endRenderPassIfActive(FrameManager.PASS_END_COPY);
         frames.endCopyPassIfActive();
-        try (var views = new GeometryStorageBindings(st, frames, resources, null)) {
+        try (var views = new GeometryStorageBindings(st, frames, resources)) {
             views.prepareStageRanges(vertex);
             views.prepareStageRanges(fragment);
         } finally {
@@ -221,9 +195,7 @@ public final class GeometryStorageBindings implements AutoCloseable {
     }
 
     private void readStorage(long handle, int offset, ByteBuffer target) {
-        if (readback == null) throw new IllegalStateException("Missing SSBO readback for mapped storage");
-        readback.read(handle, offset, target.remaining(), target);
-        if (target.hasRemaining()) throw new IllegalStateException("Incomplete SSBO range readback");
+        frames.readBuffer(handle, offset, target.remaining(), target);
     }
 
     private void transfer(View view, boolean back) {
@@ -276,9 +248,6 @@ public final class GeometryStorageBindings implements AutoCloseable {
 
     @Override
     public void close() {
-        if (uniformBlocks != null) {
-            for (var block : uniformBlocks) if (block != null) MemoryUtilities.memFree(block);
-        }
         for (int i = saved.size() - 1; i >= 0; i--) {
             Binding b = saved.get(i);
             st.boundSsboByIndex[b.slot] = b.buffer;

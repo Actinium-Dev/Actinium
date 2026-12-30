@@ -341,6 +341,8 @@ public final class ContextState extends ThreadRegistry.Owned {
     public final int[] boundUboByIndex = new int[MAX_INDEXED_BUFFERS];
     public final long[] uboRangeOffset = new long[MAX_INDEXED_BUFFERS];
     public final long[] uboRangeSize = new long[MAX_INDEXED_BUFFERS];
+    final ByteBuffer[] gpuUniformBlocks = new ByteBuffer[MAX_INDEXED_BUFFERS];
+    int gpuUniformSlots;
     public final int[] boundSsboByIndex = new int[MAX_INDEXED_BUFFERS];
     public final long[] ssboRangeOffset = new long[MAX_INDEXED_BUFFERS];
     public final long[] ssboRangeSize = new long[MAX_INDEXED_BUFFERS];

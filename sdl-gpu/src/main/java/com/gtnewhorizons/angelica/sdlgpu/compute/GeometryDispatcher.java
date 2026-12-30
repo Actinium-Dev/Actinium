@@ -51,13 +51,6 @@ public final class GeometryDispatcher implements AutoCloseable {
         void draw(int count, long indexBuffer);
     }
 
-    /** Reads GPU bytes after submitting preceding commands in the draw's context. */
-    @FunctionalInterface
-    public interface BufferReadback {
-        /** Writes size bytes at the destination position and advances that position. */
-        void read(long handle, int offset, int size, ByteBuffer destination);
-    }
-
     private final int storageRange;
     private final FrameManager frames;
     private final ResourceManager resources;
@@ -68,7 +61,6 @@ public final class GeometryDispatcher implements AutoCloseable {
     private final Map<ContextState, Scratch> workspaces = new IdentityHashMap<>();
     private final Map<ProgramObject, Boolean> lengthQueries = new WeakHashMap<>();
     private IntConsumer bufferWritten;
-    private BufferReadback bufferReadback;
 
     public GeometryDispatcher(FrameManager frames, ResourceManager resources, ShaderManager shaders,
                               PipelineApplier uniforms, ComputeBinder compute) {
@@ -91,15 +83,6 @@ public final class GeometryDispatcher implements AutoCloseable {
 
     /** Invalidates host readback snapshots when a user SSBO is written by an emulated stage. */
     public void setBufferWrittenListener(IntConsumer listener) { bufferWritten = listener; }
-
-    public void setBufferReadback(BufferReadback reader) { bufferReadback = reader; }
-
-    private void read(long handle, int offset, int size, ByteBuffer destination) {
-        if (bufferReadback == null) throw new IllegalStateException("Geometry buffer readback is unavailable");
-        int end = Math.addExact(destination.position(), size);
-        bufferReadback.read(handle, offset, size, destination);
-        if (destination.position() != end) throw new IllegalStateException("Incomplete geometry buffer readback");
-    }
 
     private synchronized Scratch workspace(ContextState state) {
         return workspaces.computeIfAbsent(state, ignored -> new Scratch());
@@ -232,7 +215,7 @@ public final class GeometryDispatcher implements AutoCloseable {
             resources.uploadToBuffer(pass, descriptors, resources.getBufferHandle(metadataBuffer), 0, true);
             inputs.copy(st, pass, resources.getBufferHandle(fetch));
             frames.endCopyPassIfActive();
-            try (var bindings = new GeometryStorageBindings(st, frames, resources, this::read)) {
+            try (var bindings = new GeometryStorageBindings(st, frames, resources)) {
                 bindings.bind(geometry.vertexBindings().metadataBinding(), metadataBuffer);
                 bindings.bind(geometry.vertexBindings().vertexBinding(), fetch);
                 bindings.bind(geometry.vertexBindings().outputBinding(), records);
@@ -325,7 +308,7 @@ public final class GeometryDispatcher implements AutoCloseable {
             int control = scratch.control.reserve(Math.multiplyExact(count, plan.controlRecord().stride()));
             int levelBytes = Math.multiplyExact(count, TessellationBatch.LEVEL_BYTES);
             int factors = scratch.factors.reserve(levelBytes);
-            try (var bindings = new GeometryStorageBindings(st, frames, resources, this::read)) {
+            try (var bindings = new GeometryStorageBindings(st, frames, resources)) {
                 bindings.bind(slots.a(), records);
                 bindings.bind(slots.b(), indices);
                 bindings.bind(slots.c(), control);
@@ -339,7 +322,7 @@ public final class GeometryDispatcher implements AutoCloseable {
             // The domain depends on the actual TCS results, including texture and SSBO reads.
             levels = scratch.staging(levelBytes).clear().limit(levelBytes);
             long start = debug ? System.nanoTime() : 0;
-            read(resources.getBufferHandle(factors), 0, levelBytes, levels);
+            frames.readBuffer(resources.getBufferHandle(factors), 0, levelBytes, levels);
             if (debug) readNs = System.nanoTime() - start;
             levels.flip();
         }
@@ -371,7 +354,7 @@ public final class GeometryDispatcher implements AutoCloseable {
             resources.uploadToBuffer(copy, batch.coordinates(), resources.getBufferHandle(params), 0, true);
             resources.uploadToBuffer(copy, batch.indices(), resources.getBufferHandle(elements), 0, true);
             frames.endCopyPassIfActive();
-            try (var bindings = new GeometryStorageBindings(st, frames, resources, this::read)) {
+            try (var bindings = new GeometryStorageBindings(st, frames, resources)) {
                 bindings.bind(slots.a(), records);
                 bindings.bind(slots.b(), indices);
                 bindings.bind(slots.c(), params);
@@ -418,7 +401,7 @@ public final class GeometryDispatcher implements AutoCloseable {
         int slots = Math.multiplyExact(invocations, plan.slotsPerPrimitive());
         int output = scratch.output.reserve(Math.max(Integer.BYTES, Math.multiplyExact(slots, plan.outputRecord().stride())));
         ProgramObject gs = internalProgram(geometry.computeProgram());
-        try (var bindings = new GeometryStorageBindings(st, frames, resources, this::read)) {
+        try (var bindings = new GeometryStorageBindings(st, frames, resources)) {
             bindings.bind(geometry.bindings().inputBinding(), records);
             bindings.bind(geometry.bindings().indexBinding(), indices);
             bindings.bind(geometry.bindings().outputBinding(), output);
@@ -431,7 +414,7 @@ public final class GeometryDispatcher implements AutoCloseable {
 
     private void draw(ContextState st, GeometryProgram geometry, int output, int slots, long indexBuffer, RasterDraw raster) {
         if (slots != 0 && !st.rasterizerDiscard) {
-            try (var bindings = new GeometryStorageBindings(st, frames, resources, this::read)) {
+            try (var bindings = new GeometryStorageBindings(st, frames, resources)) {
                 bindings.bind(geometry.bindings().vertexBinding(), output);
                 ProgramObject rasterProgram = shaders.getProgram(geometry.rasterProgram());
                 bindings.prepareRaster(rasterProgram.fragmentGraphicsBindingMap.roSsboGlSlots(),
@@ -489,7 +472,7 @@ public final class GeometryDispatcher implements AutoCloseable {
     }
 
     private long beginPass(ContextState st, GeometryStorageBindings bindings) {
-        long pass = compute.beginComputePassWithUniformBlocks(st, bindings.uniformBlocks, bindings.aliases);
+        long pass = compute.beginGeometryPass(st, bindings.aliases);
         if (pass == 0) throw new IllegalStateException("Failed to bind geometry compute program " + st.boundProgram);
         return pass;
     }
@@ -511,7 +494,7 @@ public final class GeometryDispatcher implements AutoCloseable {
                 for (int x = 0; x < count;) {
                     int width = Math.min(count - x, limit);
                     integer(st, primitiveBase, x);
-                    compute.pushPendingComputeUniforms(st, bindings.uniformBlocks);
+                    compute.pushPendingComputeUniforms(st);
                     compute.dispatchInBatch(pass, width, height, plan.invocations());
                     x += width;
                 }

@@ -2,7 +2,6 @@ package com.gtnewhorizons.angelica.sdlgpu.compute;
 
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
-import com.gtnewhorizons.angelica.sdlgpu.compute.GeometryDispatcher.BufferReadback;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.Hashing;
@@ -51,7 +50,6 @@ public final class ComputeBinder implements ComputeDispatchSink {
     private long[][] samplerOverrides;
     private long[] rwBufferOverrides;
     private ByteBuffer[] uniformBlockOverrides;
-    private BufferReadback storageReadback;
 
     private void warnMissingBinding(ContextState st, String kind, int slotOrUnit, boolean dropped) {
         LOG.warn("[ComputeBinder] program " + st.boundProgram + " has nothing bound at " + kind + " " + slotOrUnit + (dropped ? "; skipping the dispatch" : "; substituting a zeroed stand-in"), new Throwable("binding site"));
@@ -76,15 +74,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
         uniformBlockOverrides = byIndex;
     }
 
-    public void setStorageReadback(BufferReadback readback) {
-        storageReadback = readback;
-    }
-
-    private long beginComputePass(ContextState st, boolean cycleRwBuffers, boolean bindRoBuffers, ByteBuffer[] blocks, boolean oneGroup) {
-        return beginComputePass(st, cycleRwBuffers, bindRoBuffers, blocks, oneGroup, null);
-    }
-
-    private long beginComputePass(ContextState st, boolean cycleRwBuffers, boolean bindRoBuffers, ByteBuffer[] blocks,
+    private long beginComputePass(ContextState st, boolean cycleRwBuffers, boolean bindRoBuffers,
                                   boolean oneGroup, ComputeStorageAliases storage) {
         final int programId = st.boundProgram;
         if (programId == 0) return 0;
@@ -149,7 +139,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
                 && bindRoStorageTextures(st, prog, pass, map, images, stack)
                 && (!bindRoBuffers || bindRoStorageBuffers(st, pass, roBufSlots, stack));
             if (!ok) return 0;
-            pushComputeUboData(st, cb, prog, uboSlots, blocks);
+            pushComputeUboData(st, cb, prog, uboSlots);
 
             if (storage == null) SDL_BindGPUComputePipeline(pass, pipeline);
             else shaderManager.bindStorageAliasPipeline(pass, prog, storage, images == null ? List.of() : images.aliases);
@@ -197,7 +187,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
     public void executeComputeDispatch(ContextState st, int gx, int gy, int gz, long indirectHandle, boolean indirect, int indirectOffset) {
         long sdlComputePassToken1 = RenderProfiling.beginCpu(Z_SDL_COMPUTE_PASS);
         try {
-            if (st.boundProgramObj != null && !st.boundProgramObj.uniformBlocks.validRanges(st, frameManager, null)) return;
+            if (!frameManager.prepareUniformBlocks(st)) return;
             if (st.rangedStorageSlots != 0 && st.boundProgramObj != null && st.boundProgramObj.sdlComputePipeline != 0) {
                 final var map = st.boundProgramObj.computeBindingMap;
                 if (st.usesStorageRange(map.roSsboGlSlots()) || st.usesStorageRange(map.rwSsboGlSlots())) {
@@ -209,7 +199,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
                 executeInBatchScope(st, gx, gy, gz, indirectHandle, indirect, indirectOffset);
                 return;
             }
-            final long pass = beginComputePass(st, false, true, uniformBlockOverrides, !indirect && gx == 1 && gy == 1 && gz == 1);
+            final long pass = beginComputePass(st, false, true, !indirect && gx == 1 && gy == 1 && gz == 1, null);
             if (pass == 0) return;
             dispatch(pass, gx, gy, gz, indirectHandle, indirect, indirectOffset);
             endBatchedComputeDispatch(pass);
@@ -222,7 +212,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
         endBatchPassIfOpen(st);
         frameManager.endRenderPassIfActive(FrameManager.PASS_END_COMPUTE);
         frameManager.endCopyPassIfActive();
-        return new GeometryStorageBindings(st, frameManager, resourceManager, storageReadback);
+        return new GeometryStorageBindings(st, frameManager, resourceManager);
     }
 
     private void executeWithRanges(ContextState st, int gx, int gy, int gz, long indirectHandle, boolean indirect, int indirectOffset) {
@@ -236,7 +226,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
                 return;
             }
             final boolean singleGroup = !indirect && gx == 1 && gy == 1 && gz == 1;
-            long pass = beginComputePass(st, false, true, uniformBlockOverrides, singleGroup, bindings.aliases);
+            long pass = beginComputePass(st, false, true, singleGroup, bindings.aliases);
             if (pass == 0) return;
             try {
                 dispatch(pass, gx, gy, gz, indirectHandle, indirect, indirectOffset);
@@ -260,13 +250,13 @@ public final class ComputeBinder implements ComputeDispatchSink {
                     && bindRoStorageBuffers(st, pass, map.roSsboGlSlots(), stack);
                 if (!ok) return;
             }
-            pushComputeUboData(st, cb, prog, map.ubos().slots(), uniformBlockOverrides);
+            pushComputeUboData(st, cb, prog, map.ubos().slots());
             dispatch(pass, gx, gy, gz, indirectHandle, indirect, indirectOffset);
             return;
         }
 
         endBatchPassIfOpen(st);
-        final long pass = beginComputePass(st, false, true, uniformBlockOverrides, !indirect && gx == 1 && gy == 1 && gz == 1);
+        final long pass = beginComputePass(st, false, true, !indirect && gx == 1 && gy == 1 && gz == 1, null);
         if (pass == 0) return;
         st.computeBatchPass = pass;
         frameManager.onComputeBatchInterrupt(() -> endBatchPassIfOpen(st));
@@ -325,16 +315,17 @@ public final class ComputeBinder implements ComputeDispatchSink {
 
     @Override
     public long beginBatchedComputeDispatch(ContextState st, boolean cycleRwBuffers) {
-        if (st.boundProgramObj != null && !st.boundProgramObj.uniformBlocks.validRanges(st, frameManager, null)) return 0;
-        return beginComputePass(st, cycleRwBuffers, true, uniformBlockOverrides, false);
+        if (!frameManager.prepareUniformBlocks(st)) return 0;
+        return beginComputePass(st, cycleRwBuffers, true, false, null);
     }
 
-    long beginComputePassWithUniformBlocks(ContextState st, ByteBuffer[] blocks, ComputeStorageAliases storage) {
-        return beginComputePass(st, false, true, blocks, false, storage);
+    long beginGeometryPass(ContextState st, ComputeStorageAliases storage) {
+        if (!frameManager.prepareUniformBlocks(st)) return 0;
+        return beginComputePass(st, false, true, false, storage);
     }
 
     long beginComputePassWithoutStorageBuffers(ContextState st, ComputeStorageAliases storage) {
-        return beginComputePass(st, false, false, uniformBlockOverrides, false, storage);
+        return beginComputePass(st, false, false, false, storage);
     }
 
     boolean bindRoStorageBufferHandles(long pass, ContextState st, long[] handlesByGlSlot, ComputeStorageAliases storage) {
@@ -411,10 +402,6 @@ public final class ComputeBinder implements ComputeDispatchSink {
 
     @Override
     public void pushPendingComputeUniforms(ContextState st) {
-        pushPendingComputeUniforms(st, uniformBlockOverrides);
-    }
-
-    void pushPendingComputeUniforms(ContextState st, ByteBuffer[] blocks) {
         final int programId = st.boundProgram;
         if (programId == 0) return;
         final ShaderManager.ProgramObject prog = st.boundProgramObj;
@@ -423,7 +410,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
         if (cb == 0) return;
         final int[] uboSlots = prog.computeBindingMap.ubos().slots();
         if (uboSlots.length == 0) return;
-        pushComputeUboData(st, cb, prog, uboSlots, blocks);
+        pushComputeUboData(st, cb, prog, uboSlots);
     }
 
     private long standInStorageTex(ContextState st, ShaderManager.ComputeBindingMap map, int i, int unit, boolean readWrite) {
@@ -541,7 +528,8 @@ public final class ComputeBinder implements ComputeDispatchSink {
         return true;
     }
 
-    private void pushComputeUboData(ContextState st, long cb, ShaderManager.ProgramObject prog, int[] uboSlots, ByteBuffer[] blocks) {
+    private void pushComputeUboData(ContextState st, long cb, ShaderManager.ProgramObject prog, int[] uboSlots) {
+        final ByteBuffer[] blocks = uniformBlockOverrides;
         if (prog.lastComputeUboHash == null || prog.lastComputeUboHash.length != uboSlots.length) {
             prog.lastComputeUboHash = new long[uboSlots.length];
             prog.lastComputeCb = 0;

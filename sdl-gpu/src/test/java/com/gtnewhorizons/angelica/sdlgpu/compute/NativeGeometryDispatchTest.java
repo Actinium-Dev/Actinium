@@ -58,7 +58,7 @@ class NativeGeometryDispatchTest {
         uniforms = new PipelineApplier(frames, resources, shaders, null, null, null, null, null, null, null);
         var compute = new ComputeBinder(frames, resources, shaders, new SamplerBinder(device, resources));
         dispatcher = new GeometryDispatcher(frames, resources, shaders, uniforms, compute);
-        dispatcher.setBufferReadback(this::readBuffer);
+        frames.setBufferReadback(this::readBuffer);
         frames.beginFrame();
         frames.frame().swapchainUnavailable = true;
     }
@@ -488,7 +488,6 @@ class NativeGeometryDispatchTest {
     private GeometryDispatcher smallDispatcher(int range) {
         var compute = new ComputeBinder(frames, resources, shaders, new SamplerBinder(device, resources));
         var limited = new GeometryDispatcher(frames, resources, shaders, uniforms, compute, range);
-        limited.setBufferReadback(this::readBuffer);
         return limited;
     }
 

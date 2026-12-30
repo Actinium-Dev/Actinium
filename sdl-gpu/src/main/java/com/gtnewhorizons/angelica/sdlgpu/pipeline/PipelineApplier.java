@@ -139,7 +139,7 @@ public final class PipelineApplier {
     }
 
     public boolean ensureDrawRenderPass(ContextState st, FrameState f) {
-        if (st.boundProgramObj != null && !st.boundProgramObj.uniformBlocks.validRanges(st, frameManager, null)) return false;
+        if (!frameManager.prepareUniformBlocks(st)) return false;
         logicOpEmulator.beforeDraw(st, f);
         ensureRenderPass(st, f, true);
         if (f.renderPass != 0) return true;
