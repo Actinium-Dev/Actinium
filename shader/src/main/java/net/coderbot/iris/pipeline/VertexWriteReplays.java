@@ -1,11 +1,12 @@
 package net.coderbot.iris.pipeline;
 
-import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.VertexWriteReplaySetup;
+import com.gtnewhorizons.angelica.glsm.shader.OpaqueUniformTypes;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntIterator;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.gl.image.ImageHolder;
 import net.coderbot.iris.gl.program.ComputeProgram;
@@ -85,11 +86,7 @@ final class VertexWriteReplays {
             final List<String> writtenImages = RwImageStoreExtractor.parseVertexReplayImages(source);
             final List<String> images = new ObjectArrayList<>(writtenImages);
             images.addAll(RwImageStoreExtractor.parseVertexReplayReadImages(source));
-            final List<String> samplers = new ObjectArrayList<>();
-            for (String sampler : RwImageStoreExtractor.parseVertexReplaySamplers(source)) {
-                if (RenderSystem.getUniformLocation(twin.getProgramId(), sampler) != -1) samplers.add(sampler);
-            }
-            final ResourceCollector resources = new ResourceCollector(twin.getProgramId(), images, samplers);
+            final ResourceCollector resources = new ResourceCollector(twin.getProgramId(), images);
             wireResources.accept(resources, resources);
             if (resources.bindWorldDefault != null) resources.bindWorldDefault.run();
             for (int i = 0; i < resources.images.length; i++) {
@@ -139,17 +136,26 @@ final class VertexWriteReplays {
         final LinkedUniforms linked;
         final List<String> imageNames;
         final IntSupplier[] images;
-        final List<String> samplerNames;
+        final List<String> samplerNames = new ObjectArrayList<>();
+        private final Object2IntOpenHashMap<String> samplerIndices = new Object2IntOpenHashMap<>();
         final int[] samplerUnits;
         final IntSupplier[] samplerTextures;
         final IntSupplier[] samplerObjects;
         Runnable bindWorldDefault;
 
-        ResourceCollector(int programId, List<String> imageNames, List<String> samplerNames) {
+        ResourceCollector(int programId, List<String> imageNames) {
             this.linked = new LinkedUniforms(programId);
             this.imageNames = imageNames;
             this.images = new IntSupplier[imageNames.size()];
-            this.samplerNames = samplerNames;
+            // Linking also discovers samplers nested inside structures and excludes inactive declarations.
+            samplerIndices.defaultReturnValue(-1);
+            linked.inspect((name, size, type) -> {
+                if (!OpaqueUniformTypes.isSampler(type)) return;
+                int index = samplerNames.size();
+                samplerNames.add(name);
+                samplerIndices.put(name, index);
+                if (name.endsWith("[0]")) samplerIndices.put(name.substring(0, name.length() - 3), index);
+            });
             this.samplerUnits = new int[samplerNames.size()];
             Arrays.fill(samplerUnits, -1);
             this.samplerTextures = new IntSupplier[samplerNames.size()];
@@ -174,13 +180,13 @@ final class VertexWriteReplays {
 
         @Override
         public boolean hasSampler(String name) {
-            return samplerNames.contains(name) || imageNames.contains(name);
+            return samplerIndices.containsKey(name) || imageNames.contains(name);
         }
 
         @Override
         public void addExternalSampler(int textureUnit, String... names) {
             for (String name : names) {
-                final int index = samplerNames.indexOf(name);
+                final int index = samplerIndices.getInt(name);
                 if (index >= 0 && unassigned(index)) samplerUnits[index] = textureUnit;
             }
         }
@@ -200,7 +206,7 @@ final class VertexWriteReplays {
         public boolean addDynamicSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, IntSupplier sampler, String... names) {
             boolean used = false;
             for (String name : names) {
-                final int index = samplerNames.indexOf(name);
+                final int index = samplerIndices.getInt(name);
                 if (index < 0) continue;
                 used = true;
                 if (unassigned(index)) {

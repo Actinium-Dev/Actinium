@@ -275,7 +275,7 @@ public final class VertexWriteReplayer {
         final Replay replay = graphics.vertexWriteReplay;
         final ShaderManager.ProgramObject twin = shaderManager.getProgram(replay.replayProgram);
         if (twin == null || !twin.linked || twin.sdlComputePipeline == 0) return;
-        if (!replay.resolve(graphics, twin)) return;
+        if (!replay.resolve(shaderManager, graphics, twin)) return;
         if (pending == MAX_CAPTURES) {
             LOG.warn("More than " + MAX_CAPTURES + " draws to replay vertex image writes for in one render pass; the rest are dropped");
             return;
@@ -583,7 +583,7 @@ public final class VertexWriteReplayer {
             return setup.images();
         }
 
-        boolean resolve(ShaderManager.ProgramObject graphics, ShaderManager.ProgramObject replay) {
+        boolean resolve(ShaderManager shaders, ShaderManager.ProgramObject graphics, ShaderManager.ProgramObject replay) {
             if (resolved) return !broken;
             resolved = true;
 
@@ -609,7 +609,7 @@ public final class VertexWriteReplayer {
             uniformSources = sources.toIntArray();
             uniformTargets = targets.toIntArray();
             lastHashes = new long[uniformSources.length];
-            resolveSamplers(graphics, replay);
+            resolveSamplers(shaders, graphics, replay);
 
             final IntArrayList storage = new IntArrayList();
             for (int slot : replay.computeBindingMap.roSsboGlSlots()) {
@@ -643,14 +643,20 @@ public final class VertexWriteReplayer {
             return !broken;
         }
 
-        private void resolveSamplers(ShaderManager.ProgramObject graphics, ShaderManager.ProgramObject replay) {
+        private void resolveSamplers(ShaderManager shaders, ShaderManager.ProgramObject graphics, ShaderManager.ProgramObject replay) {
             final var map = replay.computeBindingMap;
             final String[] names = map.samplerNames();
             final String[] readImages = map.roStorageTextureNames();
             final List<SamplerBinding> bindings = new ObjectArrayList<>();
             final int[] targetsByUnit = new int[ContextState.MAX_TEXTURE_UNITS];
             final var ownTextureTargets = new Object2IntLinkedOpenHashMap<String>();
-            final List<String> pipelineNames = Arrays.asList(setup.samplerNames());
+            // The GL name may contain [0] or a reserved identifier rewritten by the SPIR-V compiler.
+            final var pipelineNames = new Object2IntLinkedOpenHashMap<String>(setup.samplerNames().length);
+            pipelineNames.defaultReturnValue(-1);
+            for (int i = 0; i < setup.samplerNames().length; i++) {
+                int location = shaders.getUniformLocation(replayProgram, setup.samplerNames()[i]);
+                if (location >= 0) pipelineNames.put(replay.locationName[location], i);
+            }
             for (int slot = 0; slot < names.length + readImages.length; slot++) {
                 final boolean moved = slot >= names.length;
                 final int imageSlot = slot - names.length;
@@ -659,7 +665,7 @@ public final class VertexWriteReplayer {
                 final int target = moved ? TextureTargets.TEXTURE_2D : replay.computeSamplerTargets[slot];
                 int unit = graphics.samplerTextureUnits.getInt(name);
                 if (unit < 0) {
-                    final int i = pipelineNames.indexOf(name);
+                    final int i = pipelineNames.getInt(name);
                     if (i >= 0) {
                         unit = setup.samplerUnits()[i];
                         if (unit < 0 && setup.samplerTextures()[i] != null) {
@@ -681,7 +687,7 @@ public final class VertexWriteReplayer {
             for (var entry : ownTextureTargets.object2IntEntrySet()) {
                 while (targetsByUnit[free] != 0) free--;
                 final String name = entry.getKey();
-                final int i = pipelineNames.indexOf(name);
+                final int i = pipelineNames.getInt(name);
                 replay.samplerTextureUnits.put(name, free);
                 bindings.add(new SamplerBinding(free, entry.getIntValue(), setup.samplerTextures()[i], setup.samplerObjects()[i]));
                 free--;

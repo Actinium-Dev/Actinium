@@ -6,6 +6,7 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.TransferThread;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -403,36 +404,42 @@ class NativeTextureOrderingTest extends MipSamplingFixture {
     }
 
     private int replayProgram(int image, int sampled, String samplerType, int unit) {
+        return replayProgram(image, sampled, samplerType, unit, false);
+    }
+
+    private int replayProgram(int image, int sampled, String samplerType, int unit, boolean renamedArray) {
+        String name = renamedArray ? "bitand[0]" : "src";
         int twin = backend.createProgram();
         attach(twin, GL43.GL_COMPUTE_SHADER, """
             #version 430 core
             layout(local_size_x = 64) in;
-            uniform %s src;
+            uniform %s %s;
             layout(binding = 0, rgba8) writeonly uniform image2D dst;
             uniform ivec4 _vg_draw;
             uniform int _vg_invocationBase;
             void main() {
                 if (_vg_invocationBase + int(gl_GlobalInvocationID.x) == 0)
-                    imageStore(dst, ivec2(_vg_draw.x, 0), vec4(texelFetch(src, ivec2(0), 0)));
+                    imageStore(dst, ivec2(_vg_draw.x, 0), vec4(texelFetch(%s, ivec2(0), 0)));
             }
-            """.formatted(samplerType));
+            """.formatted(samplerType, renamedArray ? "bitand[1]" : name, name));
         use(twin);
         int graphics = sampledProgram(Stage.FRAGMENT, "", "vec4(1.0)");
         backend.setVertexWriteReplay(graphics, new VertexWriteReplaySetup(twin, new String[0], new int[0],
-            new IntSupplier[] {() -> image}, 1, new String[] {"src"}, new int[] {unit},
+            new IntSupplier[] {() -> image}, 1, new String[] {name}, new int[] {unit},
             new IntSupplier[] {() -> sampled}, new IntSupplier[1], 0, 0, 0));
         return graphics;
     }
 
-    @Test
-    void pendingVertexReplaySamplesBeforeTheStagingUpload() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void pendingVertexReplaySamplesBeforeTheStagingUpload(boolean renamedArray) {
         int output = colorTexture(0, 0);
         int buffer = backend.genBuffers();
         try {
             mapUnpackBuffer(buffer);
             int image = colorTexture(0, 0);
             int sampled = colorTexture(RED, RED);
-            int graphics = replayProgram(image, sampled, "sampler2D", -1);
+            int graphics = replayProgram(image, sampled, "sampler2D", -1, renamedArray);
             try {
                 attachColor(output, 0);
                 backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
