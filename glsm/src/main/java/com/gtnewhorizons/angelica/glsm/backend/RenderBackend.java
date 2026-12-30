@@ -990,7 +990,14 @@ public abstract class RenderBackend {
     public abstract void bindBufferRange(int target, int index, int buffer, long offset, long size);
     public abstract int getUniformBlockIndex(int program, CharSequence name);
     public int getUniformBlockIndex(int program, ByteBuffer name) {
-        return getUniformBlockIndex(program, StandardCharsets.UTF_8.decode(name.slice()).toString().trim());
+        return getUniformBlockIndex(program, shaderName(name));
+    }
+
+    protected static String shaderName(ByteBuffer name) {
+        if (name.isDirect()) return MemoryUtilities.memUTF8(name, MemoryUtilities.memLengthNT1(name));
+        int end = name.position();
+        while (end < name.limit() && name.get(end) != 0) end++;
+        return StandardCharsets.UTF_8.decode(name.slice(name.position(), end - name.position())).toString();
     }
     public abstract void uniformBlockBinding(int program, int blockIndex, int binding);
     public abstract int getIndexedBufferBinding(int target, int index);

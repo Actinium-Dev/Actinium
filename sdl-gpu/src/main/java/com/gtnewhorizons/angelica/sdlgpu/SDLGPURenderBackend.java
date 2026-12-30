@@ -3689,15 +3689,15 @@ public class SDLGPURenderBackend extends RenderBackend {
         final List<UniformEntry> entries = getOrBuildUniformEntries(program);
         if (entries == null || index < 0 || index >= entries.size()) {
             if (sizeType != null && sizeType.remaining() >= 2) {
-                sizeType.put(0, 1);
-                sizeType.put(1, GL20.GL_FLOAT_VEC4);
+                sizeType.put(sizeType.position(), 1);
+                sizeType.put(sizeType.position() + 1, GL20.GL_FLOAT_VEC4);
             }
             return "";
         }
         final UniformEntry e = entries.get(index);
         if (sizeType != null && sizeType.remaining() >= 2) {
-            sizeType.put(0, e.arrayLen());
-            sizeType.put(1, e.glType());
+            sizeType.put(sizeType.position(), e.arrayLen());
+            sizeType.put(sizeType.position() + 1, e.glType());
         }
         return maxLength > 0 && e.name().length() > maxLength ? e.name().substring(0, maxLength) : e.name();
     }
@@ -3706,8 +3706,8 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void getActiveUniform(int program, int index, IntBuffer length, IntBuffer size, IntBuffer type, ByteBuffer name) {
         final List<UniformEntry> entries = getOrBuildUniformEntries(program);
         final UniformEntry e = (entries != null && index >= 0 && index < entries.size()) ? entries.get(index) : null;
-        if (size != null && size.remaining() > 0) size.put(0, e != null ? e.arrayLen() : 1);
-        if (type != null && type.remaining() > 0) type.put(0, e != null ? e.glType() : GL20.GL_FLOAT_VEC4);
+        if (size != null && size.hasRemaining()) size.put(size.position(), e != null ? e.arrayLen() : 1);
+        if (type != null && type.hasRemaining()) type.put(type.position(), e != null ? e.glType() : GL20.GL_FLOAT_VEC4);
         writeUtf8(e != null ? e.name() : "", length, name);
     }
 
@@ -3729,7 +3729,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public int getAttribLocation(int program, ByteBuffer name) {
-        return getAttribLocation(program, MemoryUtilities.memASCII(name));
+        return getAttribLocation(program, shaderName(name));
     }
 
     @Override
@@ -3739,7 +3739,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public int getUniformLocation(int program, ByteBuffer name) {
-        return shaderManager.getUniformLocation(program, MemoryUtilities.memASCII(name));
+        return getUniformLocation(program, shaderName(name));
     }
 
     @Override
