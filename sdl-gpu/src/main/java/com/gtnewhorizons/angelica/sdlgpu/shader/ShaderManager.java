@@ -2045,7 +2045,7 @@ public final class ShaderManager {
             if (control != null) mergeGeometryUniforms(prog, getProgram(prog.geometry.controlProgram()), false);
             if (evaluation != null) mergeGeometryUniforms(prog, getProgram(prog.geometry.evaluationProgram()), false);
             if (gs != null) mergeGeometryUniforms(prog, getProgram(prog.geometry.computeProgram()), true);
-            mergeGeometryUniforms(prog, getProgram(prog.geometry.rasterProgram()), false);
+            mergeGeometryUniforms(prog, raster, prog.geometry.vertexOnly());
             String blockError = prog.uniformBlocks.resolve(prog);
             if (blockError == null) blockError = linkUniformDeclarations(prog, vs, control, evaluation, gs, fs);
             if (blockError != null) throw new IllegalArgumentException(blockError);
@@ -2092,12 +2092,12 @@ public final class ShaderManager {
         return free;
     }
 
-    private static void mergeGeometryUniforms(ProgramObject owner, ProgramObject stage, boolean geometryCompute) {
+    private static void mergeGeometryUniforms(ProgramObject owner, ProgramObject stage, boolean hasDispatchUniforms) {
         owner.uniformBlocks.include(stage.uniformBlocks);
         for (var it = FastutilIterators.fastIterator(stage.nameToLocation); it.hasNext();) {
             var entry = it.next();
             String name = entry.getKey();
-            if (geometryCompute && owner.geometry.isDispatchUniform(name)) continue;
+            if (hasDispatchUniforms && owner.geometry.isDispatchUniform(name)) continue;
             int slot = entry.getIntValue();
             boolean sampler = stage.allSamplerNames.contains(name);
             boolean image = stage.allImageNames.contains(name);

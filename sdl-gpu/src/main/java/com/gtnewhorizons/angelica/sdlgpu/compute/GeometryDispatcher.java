@@ -158,6 +158,13 @@ public final class GeometryDispatcher implements AutoCloseable {
                     if (patches) {
                         tessellate(st, graphics, graphicsId, scratch, primitives, first, count * height, raster);
                     } else if (geometry.vertexOnly()) {
+                        if (plan.primitiveCountUniform() != null) {
+                            st.boundProgram = geometry.rasterProgram();
+                            var fragment = shaders.getProgram(st.boundProgram);
+                            st.boundProgramObj = fragment;
+                            integer(st, fragment.nameToLocation.getInt(plan.primitiveCountUniform()), primitives);
+                            integer(st, fragment.nameToLocation.getInt(plan.primitiveOffsetUniform()), first);
+                        }
                         st.boundProgram = graphicsId;
                         st.boundProgramObj = graphics;
                         draw(st, geometry, scratch.records.id, count * height * arity, resources.getBufferHandle(scratch.indices.id), raster);

@@ -33,6 +33,8 @@ final class GeometrySources {
     private final RecordLayout out;
     private final String fragment;
     private String primitiveId;
+    private String rasterPrimitiveCount;
+    private String rasterPrimitiveOffset;
 
     static Plan compile(String vs, String gs, String fs, Bindings bindings, Boolean firstProvoking) {
         String prefix = "sdlGeometry";
@@ -55,7 +57,7 @@ final class GeometrySources {
         var vertex = new GeometryInterface(vertexSource, Shaderc.shaderc_vertex_shader, prefix, true);
         var code = new GeometrySources(vertex, vertex, fragmentSource, bindings, prefix, null);
         return new Plan(null, code.vertex(), null, null, 1, 0, 0, code.out, code.out, null,
-            null, null, null, null, null, code.fragment);
+            null, null, null, code.rasterPrimitiveCount, code.rasterPrimitiveOffset, code.fragment);
     }
 
     static Plan tessellated(GeometryInterface evaluation, Topology topology, String geometrySource,
@@ -94,6 +96,17 @@ final class GeometrySources {
         }
         var fs = fragmentSource == null ? null : new GeometryInterface(fragmentSource, Shaderc.shaderc_fragment_shader, p);
         if (fs != null) fs.validateBlockArrays(gs);
+        if (vertexOnly && fs != null && !fs.index.occurrences("gl_PrimitiveID").isEmpty()) {
+            // Native raster draws restart the ID at each page and concatenate any batched instances.
+            rasterPrimitiveCount = p + "PrimitiveCount";
+            rasterPrimitiveOffset = p + "PrimitiveOffset";
+            int start = fs.index.root().external_declaration(0).getStart().getStartIndex();
+            fs.edits.add(new Edit(start, start - 1, "uniform int " + rasterPrimitiveCount
+                + ", " + rasterPrimitiveOffset + ";\n"));
+            String id = "((gl_PrimitiveID + " + rasterPrimitiveOffset + ") % " + rasterPrimitiveCount + ")";
+            for (var token : fs.index.occurrences("gl_PrimitiveID"))
+                fs.edits.add(new Edit(token.getStartIndex(), token.getStopIndex(), id));
+        }
         fragment = fs == null || fs.edits.isEmpty() ? fragmentSource : GlslVulkanPreprocess.applyEdits(fs.index.source(), fs.edits);
         if (gs.evaluation && fs != null && !fs.index.occurrences("gl_PrimitiveID").isEmpty()) {
             primitiveId = renamed("gl_PrimitiveID");

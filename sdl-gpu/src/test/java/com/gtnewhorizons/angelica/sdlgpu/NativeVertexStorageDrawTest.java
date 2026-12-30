@@ -173,6 +173,33 @@ class NativeVertexStorageDrawTest extends MipSamplingFixture {
     }
 
     @Test
+    void primitiveIdsRestartPerInstanceAndContinuePastRestartIndices() {
+        program(BUFFER + OUTPUT + """
+            void main() {
+                int i = gl_VertexID % 3;
+                value = gl_InstanceID;
+                atomicAdd(bits[gl_VertexID + 6 * gl_InstanceID], 1);
+                gl_Position = vec4(vec2((i<<1)&2, i&2)*2.0-1.0,0,1);
+            }
+            """, """
+            layout(location=0) flat in int value;
+            layout(location=0) out vec4 color;
+            void main() {
+                if (int(gl_FragCoord.x) != value) discard;
+                color = vec4(gl_PrimitiveID + 1 + value * 10);
+            }
+            """, new int[12]);
+        buffer(GL15.GL_ELEMENT_ARRAY_BUFFER, 0, 1, 2, -1, 3, 4, 5);
+        backend.enable(GL43.GL_PRIMITIVE_RESTART_FIXED_INDEX);
+        try {
+            backend.drawElementsInstanced(GL11.GL_TRIANGLES, 7, GL11.GL_UNSIGNED_INT, 0, 2);
+            check(2, 12, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
+        } finally {
+            backend.disable(GL43.GL_PRIMITIVE_RESTART_FIXED_INDEX);
+        }
+    }
+
+    @Test
     void pointsAndLinesUseTheCurrentTopology() {
         int program = program(BUFFER + OUTPUT + """
             uniform float width;
