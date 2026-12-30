@@ -464,7 +464,7 @@ class SDLGPUUniformDedupTest {
     private static StageReflection reflection(int size, List<UboMember> members,
         BlockReflection[] blocks) {
         return new StageReflection(ResourceCounts.EMPTY, List.of(), List.of(), List.of(),
-            List.of(), List.of(), size, members, List.of(), List.of(), -1, 0, 0, 0, 0, blocks, false);
+            List.of(), List.of(), size, members, List.of(), List.of(), -1, 0, 0, 0, 0, blocks, false, List.of());
     }
 
     private static void assertWeights(UniformStaging staging, float first, float second, float third, float exposure) {

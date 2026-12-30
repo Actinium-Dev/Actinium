@@ -8,7 +8,6 @@ import com.gtnewhorizons.angelica.spirv.reflect.StageReflection;
 import com.gtnewhorizons.angelica.spirv.reflect.UboMember;
 import com.gtnewhorizons.angelica.spirv.transform.SamplerOverflow;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.lwjgl.util.spvc.Spvc;
 
 import java.util.List;
@@ -43,6 +42,9 @@ public final class ProgramLinker {
     }
 
     public static void applyStageImages(LinkedProgram prog, StageReflection stage, ShaderType type) {
+        for (String name : stage.samplerNames()) {
+            if (!stage.unusedOpaqueNames().contains(name)) prog.allSamplerNames.add(name);
+        }
         final List<String> reflected = stage.storageImageNames();
         final List<String> names = new ObjectArrayList<>(reflected.size());
         final boolean[] moved = new boolean[reflected.size()];
@@ -53,12 +55,12 @@ public final class ProgramLinker {
                 final String original = SamplerOverflow.originalName(name);
                 names.add(original);
                 moved[i] = true;
-                read[i] = !stage.unusedSamplerNames().contains(name);
+                read[i] = !stage.unusedOpaqueNames().contains(name);
                 prog.hasReadMovedSamplers |= read[i];
-                prog.allSamplerNames.add(original);
+                if (read[i]) prog.allSamplerNames.add(original);
             } else {
                 names.add(name);
-                prog.allImageNames.add(name);
+                if (!stage.unusedOpaqueNames().contains(name)) prog.allImageNames.add(name);
             }
         }
         final StageProgram target = prog.stages[type.ordinal()];
@@ -73,12 +75,6 @@ public final class ProgramLinker {
             prog.fragmentImageNames = names;
             prog.fragmentImageIsMovedSampler = moved;
             prog.fragmentMovedSamplerRead = read;
-        }
-    }
-
-    public static void registerMovedSamplerLocations(LinkedProgram prog, List<String> imageNames, boolean[] read) {
-        for (int i = 0; i < read.length; i++) {
-            if (read[i]) ensureLocation(prog, imageNames.get(i));
         }
     }
 
@@ -183,16 +179,9 @@ public final class ProgramLinker {
         return loc;
     }
 
-    public static void registerSamplerLocations(LinkedProgram prog, StageReflection... stages) {
-        final Set<String> read = new ObjectOpenHashSet<>();
-        for (StageReflection stage : stages) {
-            for (String name : stage.samplerNames()) {
-                if (!stage.unusedSamplerNames().contains(name)) read.add(name);
-            }
-        }
-        for (String name : prog.allSamplerNames) {
-            if (read.contains(name)) ensureLocation(prog, name);
-        }
+    public static void registerOpaqueLocations(LinkedProgram prog) {
+        for (String name : prog.allSamplerNames) ensureLocation(prog, name);
+        for (String name : prog.allImageNames) ensureLocation(prog, name);
     }
 
     public static void applyAttribLocationsAndInputMask(LinkedProgram prog, StageReflection vs) {
@@ -207,7 +196,6 @@ public final class ProgramLinker {
         prog.vertexSamplerNames = List.of();
         prog.fragmentSamplerNames = refl.samplerNames();
         prog.allSamplerNames.clear();
-        prog.allSamplerNames.addAll(refl.samplerNames());
         prog.vertexImageNames = List.of();
         prog.vertexImageIsMovedSampler = LinkedProgram.NO_FLAGS;
         prog.vertexMovedSamplerRead = LinkedProgram.NO_FLAGS;
@@ -218,9 +206,7 @@ public final class ProgramLinker {
 
         applyUboMembers(prog, refl, ShaderType.COMPUTE, null, boolUniforms);
         registerExtraNames(prog, refl);
-        registerSamplerLocations(prog, refl);
-        registerMovedSamplerLocations(prog, prog.fragmentImageNames, prog.fragmentMovedSamplerRead);
-        for (final String name : prog.allImageNames) ensureLocation(prog, name);
+        registerOpaqueLocations(prog);
         prog.buildUniformSlotArrays();
     }
 }

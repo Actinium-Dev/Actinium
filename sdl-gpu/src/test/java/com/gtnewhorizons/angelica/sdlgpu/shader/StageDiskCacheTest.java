@@ -384,13 +384,36 @@ class StageDiskCacheTest {
         rejectMismatch(vertex, fragment.replace("vec4 tint;", "ivec4 tint;").replace("+ b.data[1].tint", "+ vec4(b.data[1].tint)"));
     }
 
+    @Test
+    void cachedStructureLayoutsIncludeUnreferencedNestedMembers() {
+        String declaration = """
+            #version 460 core
+            struct Material { bvec2 flags; vec4 color; };
+            struct Factors { Material layers[2]; float gain; };
+            uniform Factors factors;
+            """;
+        String vertex = declaration + "void main() { gl_Position = factors.layers[0].color; }";
+        String fragment = declaration + "out vec4 color; void main() { color = vec4(factors.gain); }";
+        ShaderManager.prewarmSpirv(vertex, VERTEX);
+        ShaderManager.clearPrewarmCache();
+        ShaderManager.prewarmSpirv(vertex, VERTEX);
+        link(vertex, fragment);
+        rejectMismatch(vertex, fragment.replace("flags", "bits"), "factors");
+        rejectMismatch(vertex, fragment.replace("bvec2", "uvec2"), "factors");
+        rejectMismatch(vertex, fragment.replace("layers[2]", "layers[3]"), "factors");
+    }
+
     private void rejectMismatch(String vertex, String fragment) {
+        rejectMismatch(vertex, fragment, "Factors");
+    }
+
+    private void rejectMismatch(String vertex, String fragment, String name) {
         int program = manager.createProgram();
         manager.attachShader(program, compile(VERTEX, vertex));
         manager.attachShader(program, compile(GL20.GL_FRAGMENT_SHADER, fragment));
         manager.linkProgram(program);
         assertFalse(manager.isLinked(program), () -> vertex + fragment);
-        assertTrue(manager.getProgramInfoLog(program).contains("Factors"), () -> manager.getProgramInfoLog(program));
+        assertTrue(manager.getProgramInfoLog(program).contains(name), () -> manager.getProgramInfoLog(program));
     }
 
     private ShaderManager.ProgramObject link(String vertex, String fragment) {

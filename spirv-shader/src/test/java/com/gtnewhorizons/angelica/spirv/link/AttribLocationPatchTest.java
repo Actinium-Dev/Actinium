@@ -38,10 +38,10 @@ class AttribLocationPatchTest {
             inputs[i] = new StageVariable(names[i], i, 1, i, false, i < VEC_SIZES.length ? VEC_SIZES[i] : 4, i < BASE_TYPES.length ? BASE_TYPES[i] : Spvc.SPVC_BASETYPE_FP32, false, true);
         }
         final StageReflection e = StageReflection.EMPTY;
-        return new StageReflection(e.counts(), e.samplerNames(), e.comparisonSamplers2D(), e.unusedSamplerNames(), e.extraUniformNames(),
+        return new StageReflection(e.counts(), e.samplerNames(), e.comparisonSamplers2D(), e.unusedOpaqueNames(), e.extraUniformNames(),
             e.storageImageNames(), e.uboSize(), e.uboMembers(), List.of(inputs), e.outputs(),
             e.maxOutputLocation(), e.numReadonlyStorageBuffers(), e.numReadwriteStorageBuffers(),
-            e.numReadonlyStorageTextures(), e.numReadwriteStorageTextures(), e.blocks(), e.hasFlatInputs());
+            e.numReadonlyStorageTextures(), e.numReadwriteStorageTextures(), e.blocks(), e.hasFlatInputs(), e.declarations());
     }
 
     @Test

@@ -372,10 +372,10 @@ class StageLinkTest {
 
     private static StageReflection reflection(List<StageVariable> inputs, List<StageVariable> outputs) {
         final StageReflection e = StageReflection.EMPTY;
-        return new StageReflection(e.counts(), e.samplerNames(), e.comparisonSamplers2D(), e.unusedSamplerNames(), e.extraUniformNames(),
+        return new StageReflection(e.counts(), e.samplerNames(), e.comparisonSamplers2D(), e.unusedOpaqueNames(), e.extraUniformNames(),
             e.storageImageNames(), e.uboSize(), e.uboMembers(),
             inputs, outputs, e.maxOutputLocation(), e.numReadonlyStorageBuffers(), e.numReadwriteStorageBuffers(),
-            e.numReadonlyStorageTextures(), e.numReadwriteStorageTextures(), e.blocks(), e.hasFlatInputs());
+            e.numReadonlyStorageTextures(), e.numReadwriteStorageTextures(), e.blocks(), e.hasFlatInputs(), e.declarations());
     }
 
     static Stream<Arguments> tessellationKinds() {

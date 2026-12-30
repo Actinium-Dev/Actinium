@@ -8,6 +8,7 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineApplier;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.ProgramObject;
+import com.gtnewhorizons.angelica.spirv.reflect.StageReflection;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import org.lwjgl.opengl.GL20;
@@ -16,9 +17,7 @@ import org.lwjgl.sdl.SDLError;
 import org.taumc.glsl.grammar.GLSLParser;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERSTAGE_FRAGMENT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERSTAGE_VERTEX;
@@ -169,13 +168,8 @@ public final class GeometryProgram implements AutoCloseable {
         }
     }
 
-    /** Links sampler and image declarations using their original GL types and explicit bindings. */
-    public void linkOpaqueUniforms(String... stageSources) {
-        Map<String, String> types = new HashMap<>();
-        for (String source : stageSources) linkOpaqueDeclarations(source, types);
-    }
-
-    private void linkOpaqueDeclarations(String source, Map<String, String> types) {
+    /** Only active declarations can supply an explicit texture unit to the linked program. */
+    public void linkOpaqueBindings(String source, StageReflection stage) {
         var constants = new GeometryConstants();
         var tree = GlslTransformUtils.parseFullQuiet(source);
         for (var external : tree.external_declaration()) {
@@ -192,15 +186,12 @@ public final class GeometryProgram implements AutoCloseable {
                 }
             } else if (ShaderIndex.hasStorageQualifier(type.type_qualifier(), "uniform")) {
                 int unit = initialBinding(type.type_qualifier(), constants);
-                String declaredType = type.type_specifier().type_specifier_nonarray().getText();
+                if (unit < 0) continue;
                 for (var variable : variables) {
-                    String name = variable.IDENTIFIER().getText();
+                    String name = GlslVulkanPreprocess.targetName(variable.IDENTIFIER().getText());
+                    if (stage.declarations().stream().noneMatch(field -> !field.structure() && field.name().equals(name))) continue;
                     boolean sampler = owner.allSamplerNames.contains(name);
-                    if (!sampler && !owner.allImageNames.contains(name)) continue;
-                    String previous = types.putIfAbsent(name, declaredType);
-                    if (previous != null && !previous.equals(declaredType))
-                        throw new IllegalArgumentException("Conflicting uniform " + name + ": " + previous + " and " + declaredType);
-                    if (unit >= 0) setInitialUnit(sampler ? owner.samplerTextureUnits : owner.imageTextureUnits, name, unit);
+                    setInitialUnit(sampler ? owner.samplerTextureUnits : owner.imageTextureUnits, name, unit);
                 }
             }
         }

@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.spirv.reflect;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
+import com.gtnewhorizons.angelica.spirv.reflect.StageReflection.UniformDeclaration;
 import com.gtnewhorizons.angelica.spirv.transform.PerFrameBlockInjector;
 import com.gtnewhorizons.angelica.spirv.transform.SamplerOverflow;
 import it.unimi.dsi.fastutil.ints.AbstractIntComparator;
@@ -15,6 +16,7 @@ import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.util.spvc.Spv;
 import org.lwjgl.util.spvc.Spvc;
+import org.lwjgl.util.spvc.SpvcBufferRange;
 import org.lwjgl.util.spvc.SpvcReflectedResource;
 
 import java.nio.ByteBuffer;
@@ -175,10 +177,16 @@ public final class SpirvReflector {
         final int numStorageBuffers = roRwBuf[0] + roRwBuf[1];
         final int numStorageTextures = roRwImg[0] + roRwImg[1];
 
-        final List<String> comparisonSamplers2D = new ObjectArrayList<>();
-        final List<String> samplerNames = sortedResourceNames(resources, compiler, stack, comparisonSamplers2D, Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE);
-        final List<String> storageImageNames = sortedResourceNames(resources, compiler, stack, null,
+        final List<UniformDeclaration> declarations = new ObjectArrayList<>();
+        final long active = activeResources(compiler, stack);
+        final var activeImages = resourceIds(active, stack, Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE,
             Spvc.SPVC_RESOURCE_TYPE_SEPARATE_IMAGE, Spvc.SPVC_RESOURCE_TYPE_STORAGE_IMAGE);
+        final List<String> unused = new ObjectArrayList<>();
+        final List<String> comparisonSamplers2D = new ObjectArrayList<>();
+        final List<String> samplerNames = sortedResourceNames(resources, compiler, stack, comparisonSamplers2D,
+            declarations, activeImages, unused, Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE);
+        final List<String> storageImageNames = sortedResourceNames(resources, compiler, stack, null, declarations,
+            activeImages, unused, Spvc.SPVC_RESOURCE_TYPE_SEPARATE_IMAGE, Spvc.SPVC_RESOURCE_TYPE_STORAGE_IMAGE);
         final List<String> extraNames = new ObjectArrayList<>();
         forEachResource(resources, Spvc.SPVC_RESOURCE_TYPE_SEPARATE_SAMPLERS, stack, (i, resource) -> {
             final String name = resource.nameString();
@@ -205,7 +213,8 @@ public final class SpirvReflector {
                 if (Spvc.spvc_compiler_get_declared_struct_size(compiler, baseTypeHandle, pSize) == Spvc.SPVC_SUCCESS) {
                     uboSize = (int) pSize.get(0);
                 }
-                new UniformFields(compiler, pOffset, pStride, pSize, uboMembers).collect(spirv, ubo, baseTypeHandle);
+                new UniformFields(compiler, pOffset, pStride, pSize, uboMembers, declarations)
+                    .collect(spirv, ubo, baseTypeHandle, stack);
             }
         }
 
@@ -237,7 +246,7 @@ public final class SpirvReflector {
         final int[] maxOutputLocation = { -1 };
         final IntBuffer binaryOffset = stack.ints(0);
         if (stage != ShaderType.COMPUTE) {
-            final IntOpenHashSet activeInputs = activeStageInputs(compiler, stack);
+            final IntOpenHashSet activeInputs = resourceIds(active, stack, Spvc.SPVC_RESOURCE_TYPE_STAGE_INPUT);
             forEachResource(resources, Spvc.SPVC_RESOURCE_TYPE_STAGE_INPUT, stack, (i, resource) -> {
                 final StageVariable input = stageVariable(compiler, resource, binaryOffset, locations, true,
                     activeInputs.contains(resource.id()), explicitInputs);
@@ -257,7 +266,7 @@ public final class SpirvReflector {
             new ResourceCounts(samplerNames.size(), numUBOs, numStorageBuffers, numStorageTextures),
             samplerNames,
             comparisonSamplers2D,
-            unusedSamplerNames(compiler, resources, stack),
+            unused,
             extraNames,
             storageImageNames,
             uboSize,
@@ -268,7 +277,7 @@ public final class SpirvReflector {
             roRwBuf[0], roRwBuf[1],
             roRwImg[0], roRwImg[1],
             blocks,
-            locations.hasFlatInputs());
+            locations.hasFlatInputs(), declarations);
     }
 
     private static StageVariable stageVariable(long compiler, SpvcReflectedResource resource, IntBuffer binaryOffset,
@@ -286,40 +295,23 @@ public final class SpirvReflector {
     }
 
     public static IntOpenHashSet activeStageInputs(long compiler, MemoryStack stack) {
+        return resourceIds(activeResources(compiler, stack), stack, Spvc.SPVC_RESOURCE_TYPE_STAGE_INPUT);
+    }
+
+    private static long activeResources(long compiler, MemoryStack stack) {
         final PointerBuffer active = stack.mallocPointer(1);
         final PointerBuffer resources = stack.mallocPointer(1);
         if (Spvc.spvc_compiler_get_active_interface_variables(compiler, active) != Spvc.SPVC_SUCCESS
             || Spvc.spvc_compiler_create_shader_resources_for_active_variables(compiler, resources, active.get(0)) != Spvc.SPVC_SUCCESS) {
-            throw new IllegalStateException("Could not reflect active shader inputs");
+            throw new IllegalStateException("Could not reflect active shader resources");
         }
-        final IntOpenHashSet ids = new IntOpenHashSet();
-        forEachResource(resources.get(0), Spvc.SPVC_RESOURCE_TYPE_STAGE_INPUT, stack, (index, input) -> ids.add(input.id()));
-        return ids;
+        return resources.get(0);
     }
 
-    private static List<String> unusedSamplerNames(long compiler, long resources, MemoryStack stack) {
-        final PointerBuffer pActive = stack.mallocPointer(1);
-        final PointerBuffer pActiveResources = stack.mallocPointer(1);
-        if (Spvc.spvc_compiler_get_active_interface_variables(compiler, pActive) != Spvc.SPVC_SUCCESS
-            || Spvc.spvc_compiler_create_shader_resources_for_active_variables(compiler, pActiveResources, pActive.get(0)) != Spvc.SPVC_SUCCESS) {
-            LOG.warn("SPIRV-Cross could not determine unused samplers. Treating all samplers as active.");
-            return List.of();
-        }
-        final IntOpenHashSet active = new IntOpenHashSet();
-        forEachResource(pActiveResources.get(0), Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE, stack, (i, r) -> active.add(r.id()));
-        forEachResource(pActiveResources.get(0), Spvc.SPVC_RESOURCE_TYPE_SEPARATE_IMAGE, stack, (i, r) -> active.add(r.id()));
-        final List<String> unused = new ObjectArrayList<>();
-        forEachResource(resources, Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE, stack, (i, r) -> {
-            if (active.contains(r.id())) return;
-            final String name = Spvc.spvc_compiler_get_name(compiler, r.id());
-            if (name != null && !name.isEmpty()) unused.add(name);
-        });
-        forEachResource(resources, Spvc.SPVC_RESOURCE_TYPE_SEPARATE_IMAGE, stack, (i, r) -> {
-            if (active.contains(r.id())) return;
-            final String name = Spvc.spvc_compiler_get_name(compiler, r.id());
-            if (name != null && SamplerOverflow.isMoved(name)) unused.add(name);
-        });
-        return unused;
+    private static IntOpenHashSet resourceIds(long resources, MemoryStack stack, int... types) {
+        var ids = new IntOpenHashSet();
+        for (int type : types) forEachResource(resources, type, stack, (index, resource) -> ids.add(resource.id()));
+        return ids;
     }
 
     private static void collectBlockMembers(long compiler, SpvcReflectedResource block, long baseTypeHandle, IntBuffer pOffset, IntBuffer pStride, PointerBuffer pSize, List<UboMember> out) {
@@ -330,15 +322,38 @@ public final class SpirvReflector {
         }
     }
 
-    private record UniformFields(long compiler, IntBuffer offset, IntBuffer stride, PointerBuffer size, List<UboMember> out) {
-        void collect(ByteBuffer spirv, SpvcReflectedResource block, long type) {
+    private record UniformFields(long compiler, IntBuffer offset, IntBuffer stride, PointerBuffer size,
+                                 List<UboMember> out, List<UniformDeclaration> declarations) {
+        private boolean[] activeMembers(SpvcReflectedResource block, int count, MemoryStack stack) {
+            // Named blocks keep the complete schema, including unused members at shared byte offsets.
+            if (!GLSL_DEFAULT_BLOCK_NAME.equals(Spvc.spvc_compiler_get_name(compiler, block.base_type_id()))) return null;
+            boolean[] active = new boolean[count];
+            var data = stack.pointers(0);
+            var length = stack.pointers(0);
+            if (Spvc.spvc_compiler_get_active_buffer_ranges(compiler, block.id(), data, length) != Spvc.SPVC_SUCCESS)
+                throw new IllegalStateException("Could not determine active default uniforms");
+            if (length.get(0) > 0) {
+                var ranges = SpvcBufferRange.create(data.get(0), Math.toIntExact(length.get(0)));
+                for (int i = 0; i < ranges.limit(); i++) active[ranges.get(i).index()] = true;
+            }
+            return active;
+        }
+
+        void collect(ByteBuffer spirv, SpvcReflectedResource block, long type, MemoryStack stack) {
             UniformAccess access = null;
             int count = Spvc.spvc_type_get_num_member_types(type);
+            boolean[] active = activeMembers(block, count, stack);
             for (int i = 0; i < count; i++) {
                 var member = reflectMember(compiler, block.base_type_id(), type, i, offset, stride, size);
                 if (member == null) continue;
                 long field = Spvc.spvc_compiler_get_type_handle(compiler, Spvc.spvc_type_get_member_type(type, i));
                 int dimensions = Spvc.spvc_type_get_num_array_dimensions(field);
+                if (active != null && member.baseType() == Spvc.SPVC_BASETYPE_STRUCT) {
+                    var layout = new StringBuilder();
+                    appendType(layout, field);
+                    declarations.add(new UniformDeclaration(member.name(), layout.toString(), true));
+                }
+                if (active != null && !active[i]) continue;
                 if (member.baseType() != Spvc.SPVC_BASETYPE_STRUCT && dimensions <= 1) {
                     out.add(member);
                     continue;
@@ -347,6 +362,26 @@ public final class SpirvReflector {
                 var reads = access.child(i);
                 if (reads != null) expand(field, dimensions, member.name(), member.offset(), member.size(), reads);
             }
+        }
+
+        // The outer UBO offsets vary per stage. Only the source structure and its array dimensions must agree.
+        private void appendType(StringBuilder layout, long type) {
+            int base = Spvc.spvc_type_get_basetype(type);
+            if (base == Spvc.SPVC_BASETYPE_STRUCT) {
+                int id = Spvc.spvc_type_get_base_type_id(type);
+                layout.append(Spvc.spvc_compiler_get_name(compiler, id)).append('{');
+                for (int i = 0; i < Spvc.spvc_type_get_num_member_types(type); i++) {
+                    layout.append(Spvc.spvc_compiler_get_member_name(compiler, id, i)).append(':');
+                    appendType(layout, Spvc.spvc_compiler_get_type_handle(compiler, Spvc.spvc_type_get_member_type(type, i)));
+                    layout.append(';');
+                }
+                layout.append('}');
+            } else {
+                layout.append(base).append('x').append(Spvc.spvc_type_get_vector_size(type))
+                    .append('x').append(Spvc.spvc_type_get_columns(type));
+            }
+            for (int i = Spvc.spvc_type_get_num_array_dimensions(type) - 1; i >= 0; i--)
+                layout.append('[').append(Spvc.spvc_type_get_array_dimension(type, i)).append(']');
         }
 
         private void expand(long type, int dimensions, String name, int start, int bytes, UniformAccess reads) {
@@ -408,8 +443,31 @@ public final class SpirvReflector {
             (memberArrayStride > 0) ? Math.max(1, memberSize / memberArrayStride) : 1);
     }
 
+    private static String imageType(long compiler, long image, boolean sampler) {
+        long sampled = Spvc.spvc_compiler_get_type_handle(compiler, Spvc.spvc_type_get_image_sampled_type(image));
+        String prefix = switch (Spvc.spvc_type_get_basetype(sampled)) {
+            case Spvc.SPVC_BASETYPE_UINT32 -> "u";
+            case Spvc.SPVC_BASETYPE_INT32 -> "i";
+            default -> "";
+        };
+        String dimension = switch (Spvc.spvc_type_get_image_dimension(image)) {
+            case Spv.SpvDim1D -> "1D";
+            case Spv.SpvDim2D -> "2D";
+            case Spv.SpvDim3D -> "3D";
+            case Spv.SpvDimCube -> "Cube";
+            case Spv.SpvDimBuffer -> "Buffer";
+            case Spv.SpvDimRect -> "2DRect";
+            default -> Integer.toString(Spvc.spvc_type_get_image_dimension(image));
+        };
+        return prefix + (sampler ? "sampler" : "image") + dimension
+            + (Spvc.spvc_type_get_image_multisampled(image) ? "MS" : "")
+            + (Spvc.spvc_type_get_image_arrayed(image) ? "Array" : "")
+            + (Spvc.spvc_type_get_image_is_depth(image) ? "Shadow" : "");
+    }
+
     private static List<String> sortedResourceNames(long resources, long compiler, MemoryStack stack,
-                                                     List<String> comparisonSamplers2D, int... types) {
+                                                     List<String> comparisonSamplers2D, List<UniformDeclaration> declarations,
+                                                     IntOpenHashSet active, List<String> unused, int... types) {
         final IntArrayList bindings = new IntArrayList();
         final List<String> names = new ObjectArrayList<>();
         for (int type : types) {
@@ -417,12 +475,16 @@ public final class SpirvReflector {
                 String name = Spvc.spvc_compiler_get_name(compiler, resource.id());
                 if (name == null) name = "sampler_" + i;
                 names.add(name);
-                if (comparisonSamplers2D != null) {
+                if (active.contains(resource.id())) {
                     long image = Spvc.spvc_compiler_get_type_handle(compiler, resource.base_type_id());
-                    if (Spvc.spvc_type_get_image_is_depth(image) && Spvc.spvc_type_get_image_dimension(image) == Spv.SpvDim2D
+                    boolean sampler = type == Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE || SamplerOverflow.isMoved(name);
+                    declarations.add(new UniformDeclaration(SamplerOverflow.originalName(name), imageType(compiler, image, sampler), false));
+                    if (comparisonSamplers2D != null && Spvc.spvc_type_get_image_is_depth(image) && Spvc.spvc_type_get_image_dimension(image) == Spv.SpvDim2D
                         && !Spvc.spvc_type_get_image_arrayed(image)) {
                         comparisonSamplers2D.add(name);
                     }
+                } else {
+                    unused.add(name);
                 }
                 bindings.add(Spvc.spvc_compiler_get_decoration(compiler, resource.id(), Spv.SpvDecorationBinding));
             });

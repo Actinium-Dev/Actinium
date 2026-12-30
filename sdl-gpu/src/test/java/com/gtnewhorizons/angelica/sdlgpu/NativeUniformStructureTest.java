@@ -168,6 +168,79 @@ class NativeUniformStructureTest extends MipSamplingFixture {
     }
 
     @Test
+    void completeStructureDeclarationsMustAgreeWhenStagesReadDifferentFields() {
+        String vertex = "struct Paint { vec4 color; float gain; }; uniform Paint value;";
+        assertLink(false, vertex, "value.color",
+            "struct Paint { vec4 color; int gain; }; uniform Paint value;", "vec4(value.gain)");
+        assertLink(false, vertex, "value.color",
+            "struct Paint { float gain; vec4 color; }; uniform Paint value;", "vec4(value.gain)");
+        assertLink(false, vertex, "value.color",
+            "struct Other { vec4 color; float gain; }; uniform Other value;", "vec4(value.gain)");
+        assertLink(false, vertex, "value.color",
+            "struct Paint { vec4 color; float alpha; }; uniform Paint value;", "vec4(1)");
+        assertLink(false, vertex.replace("value;", "value[2];"), "value[0].color",
+            vertex.replace("value;", "value[3];"), "vec4(value[2].gain)");
+        String anonymous = "uniform struct { vec4 color; float gain; } value;";
+        assertLink(true, anonymous, "value.color", anonymous, "vec4(value.gain)");
+        assertLink(true, vertex, "value.color", vertex, "vec4(value.gain)");
+        assertLink(true, vertex, "value.color", "uniform float value;", "vec4(value)");
+        assertLink(true, "uniform float value[2][2];", "vec4(value[0][0])",
+            "uniform float value[3][2];", "vec4(value[0][0])");
+    }
+
+    @Test
+    void opaqueUniformsCannotShareAnActiveLocationWithAnotherType() {
+        String sample = "texture(value, vec2(0.5))";
+        String sampler = "uniform sampler2D value;";
+        assertLink(false, "uniform float value;", "vec4(value)", sampler, sample);
+        assertLink(false, sampler, sample, "uniform float value;", "vec4(value)");
+        assertLink(false, sampler, sample, "uniform samplerCube value;", "texture(value, vec3(1))");
+        assertLink(false, sampler, sample, "uniform sampler2DShadow value;", "vec4(texture(value, vec3(1)))");
+        assertLink(false, sampler, sample, "layout(r32f) uniform readonly image2D value;", "imageLoad(value, ivec2(0))");
+        assertLink(true, sampler, sample, sampler, sample);
+        assertLink(true, "uniform float value;", "vec4(value)", sampler, "vec4(1)");
+        assertLink(true, "uniform float value;", "vec4(1)", sampler, sample);
+    }
+
+    @Test
+    void inactiveResourcesLeaveIntegerUploadsAvailableToTheOtherStage() {
+        colorTarget();
+        int program = backend.createProgram();
+        attach(program, GL20.GL_VERTEX_SHADER, """
+            #version 430 core
+            layout(location=0) in vec2 position;
+            uniform samplerCube weight;
+            layout(r32f) uniform readonly image2D gain;
+            void main() { gl_Position = vec4(position, 0, 1); }
+            """);
+        attach(program, GL20.GL_FRAGMENT_SHADER, """
+            #version 430 core
+            uniform int weight, gain;
+            out vec4 color;
+            void main() { color = vec4(weight, gain, 0, 1); }
+            """);
+        use(program);
+        backend.uniform1i(slot(program, "weight"), 3);
+        backend.uniform1i(slot(program, "gain"), 4);
+        assertSample(Stage.FRAGMENT, 3, 4, 0, 1);
+    }
+
+    private void assertLink(boolean expected, String vertex, String position, String fragment, String color) {
+        int program = backend.createProgram();
+        try {
+            attach(program, GL20.GL_VERTEX_SHADER, "#version 430 core\n" + vertex
+                + "\nvoid main() { gl_Position = " + position + "; }");
+            attach(program, GL20.GL_FRAGMENT_SHADER, "#version 430 core\n" + fragment
+                + "\nout vec4 color; void main() { color = " + color + "; }");
+            backend.linkProgram(program);
+            assertEquals(expected, backend.getProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_TRUE,
+                () -> vertex + " / " + fragment + " " + backend.getProgramInfoLog(program, 4096));
+        } finally {
+            backend.deleteProgram(program);
+        }
+    }
+
+    @Test
     void nestedBooleanAndUnsignedFieldsConflictAcrossStages() {
         int program = backend.createProgram();
         try {

@@ -91,6 +91,7 @@ import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -1771,8 +1772,7 @@ public final class ShaderManager {
         prog.fragmentBlocks = Stage.link(fs.graphicsBindingMap.blocks());
         prog.vertexSamplerNames = prog.vertex.samplerNames;
         prog.fragmentSamplerNames = prog.fragment.samplerNames;
-        prog.allSamplerNames.addAll(prog.vertexSamplerNames);
-        prog.allSamplerNames.addAll(prog.fragmentSamplerNames);
+        prog.allSamplerNames.clear();
         prog.allImageNames.clear();
         prog.hasReadMovedSamplers = false;
         ProgramLinker.applyStageImages(prog, vs.reflection, ShaderType.VERTEX);
@@ -1794,6 +1794,7 @@ public final class ShaderManager {
         if (overBudget == null) overBudget = prog.vertexBlocks.sizeError();
         if (overBudget == null) overBudget = prog.fragmentBlocks.sizeError();
         if (overBudget == null) overBudget = prog.uniformBlocks.resolve(prog);
+        if (overBudget == null) overBudget = uniformDeclarationError(prog, vs, fs);
         if (overBudget != null) {
             LOG.error("Program {}: {}. Rejecting link.", program, overBudget);
             prog.infoLog = overBudget;
@@ -1803,16 +1804,40 @@ public final class ShaderManager {
         ProgramLinker.registerExtraNames(prog, vs.reflection);
         ProgramLinker.registerExtraNames(prog, fs.reflection);
 
-        ProgramLinker.registerSamplerLocations(prog, vs.reflection, fs.reflection);
-        for (final String name : prog.allImageNames) ProgramLinker.ensureLocation(prog, name);
-        ProgramLinker.registerMovedSamplerLocations(prog, prog.vertexImageNames, prog.vertexMovedSamplerRead);
-        ProgramLinker.registerMovedSamplerLocations(prog, prog.fragmentImageNames, prog.fragmentMovedSamplerRead);
+        ProgramLinker.registerOpaqueLocations(prog);
 
         prog.buildUniformSlotArrays();
         prog.advancedD3DTextures = device.supportsDxbc() && (DxbcCrossCompile.requiresAdvancedTextures(prog.vertexSpirv)
             || DxbcCrossCompile.requiresAdvancedTextures(prog.fragmentSpirv));
         prog.linked = true;
         prog.infoLog = "";
+    }
+
+    private static String uniformDeclarationError(ProgramObject prog, ShaderObject... stages) {
+        var structures = new HashMap<String, String>();
+        var opaque = new HashMap<String, String>();
+        for (var stage : stages) {
+            if (stage == null) continue;
+            var reflection = prog.stages[stage.stage.ordinal()].reflection;
+            for (var declaration : reflection.declarations()) {
+                String name = declaration.name();
+                String type = declaration.type();
+                if (declaration.structure()) {
+                    // Shaderc lowers booleans to uint even in fields the current stage does not read.
+                    String prefix = name + ".";
+                    var flags = stage.compiledSource.boolUniforms().stream().filter(field -> field.startsWith(prefix)).sorted().toList();
+                    if (!flags.isEmpty()) type += flags;
+                } else {
+                    int location = prog.nameToLocation.getInt(name);
+                    if (location >= 0 && (prog.locationToMemberInfo.containsKey(location) || prog.anyBlockMemberInfo(location) != null))
+                        return "Uniform '" + GlslVulkanPreprocess.sourceName(name) + "' is also declared as " + type;
+                }
+                String previous = (declaration.structure() ? structures : opaque).putIfAbsent(name, type);
+                if (previous != null && !previous.equals(type))
+                    return "Uniform '" + GlslVulkanPreprocess.sourceName(name) + "' has conflicting declarations: " + previous + " versus " + type;
+            }
+        }
+        return null;
     }
 
     private void linkGeometryProgram(int program, ProgramObject prog, ShaderObject vs, ShaderObject control,
@@ -1860,16 +1885,16 @@ public final class ShaderManager {
             if (gs != null) mergeGeometryUniforms(prog, getProgram(prog.geometry.computeProgram()), true);
             mergeGeometryUniforms(prog, getProgram(prog.geometry.rasterProgram()), false);
             String blockError = prog.uniformBlocks.resolve(prog);
+            if (blockError == null) blockError = uniformDeclarationError(prog, vs, control, evaluation, gs, fs);
             if (blockError != null) throw new IllegalArgumentException(blockError);
             prog.buildUniformSlotArrays();
             prog.geometry.linkUniforms();
             if (!prog.allImageNames.isEmpty() || !prog.allSamplerNames.isEmpty()) {
-                var sources = new ObjectArrayList<String>();
                 for (ShaderObject stage : new ShaderObject[]{vs, control, evaluation, gs}) {
-                    if (stage != null) sources.add(preprocessed(stage.compiledOriginalSource, stage.stage.id));
+                    if (stage != null) prog.geometry.linkOpaqueBindings(preprocessed(stage.compiledOriginalSource, stage.stage.id),
+                        prog.stages[stage.stage.ordinal()].reflection);
                 }
-                sources.add(fragmentSource);
-                prog.geometry.linkOpaqueUniforms(sources.toArray(String[]::new));
+                prog.geometry.linkOpaqueBindings(fragmentSource, prog.fragment.reflection);
             }
             prog.linked = true;
             prog.infoLog = "";

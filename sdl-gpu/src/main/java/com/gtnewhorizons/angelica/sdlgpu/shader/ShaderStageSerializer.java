@@ -7,6 +7,7 @@ import com.gtnewhorizons.angelica.spirv.transform.ShaderTransform.Transformed;
 import com.gtnewhorizons.angelica.spirv.reflect.BlockReflection;
 import com.gtnewhorizons.angelica.spirv.reflect.ResourceCounts;
 import com.gtnewhorizons.angelica.spirv.reflect.StageReflection;
+import com.gtnewhorizons.angelica.spirv.reflect.StageReflection.UniformDeclaration;
 import com.gtnewhorizons.angelica.spirv.reflect.StageVariable;
 import com.gtnewhorizons.angelica.spirv.reflect.UboMember;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -36,7 +37,7 @@ import static com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO.writeStr;
 
 final class ShaderStageSerializer {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
-    private static final int STAGE_VERSION = 11;
+    private static final int STAGE_VERSION = 12;
     private static final int TRANSFORM_VERSION = 8;
 
     record Stage(byte[] spirv, StageReflection reflection, GraphicsBindingMap bindingMap, Set<String> boolUniforms,
@@ -136,11 +137,16 @@ final class ShaderStageSerializer {
         out.writeInt(r.counts().numStorageTextures());
         writeStrList(out, r.samplerNames());
         writeStrList(out, r.comparisonSamplers2D());
-        writeStrList(out, r.unusedSamplerNames());
+        writeStrList(out, r.unusedOpaqueNames());
         writeStrList(out, r.extraUniformNames());
         writeStrList(out, r.storageImageNames());
         out.writeInt(r.uboSize());
         writeList(out, r.uboMembers(), ShaderStageSerializer::writeMember);
+        writeList(out, r.declarations(), (stream, declaration) -> {
+            writeStr(stream, declaration.name());
+            writeStr(stream, declaration.type());
+            stream.writeBoolean(declaration.structure());
+        });
         writeList(out, r.inputs(), ShaderStageSerializer::writeVariable);
         writeList(out, r.outputs(), ShaderStageSerializer::writeVariable);
         out.writeBoolean(r.hasFlatInputs());
@@ -162,11 +168,12 @@ final class ShaderStageSerializer {
         final ResourceCounts counts = new ResourceCounts(in.getInt(), in.getInt(), in.getInt(), in.getInt());
         final List<String> samplerNames = readStrList(in);
         final List<String> comparisonSamplers2D = readStrList(in);
-        final List<String> unusedSamplerNames = readStrList(in);
+        final List<String> unusedOpaqueNames = readStrList(in);
         final List<String> extraNames = readStrList(in);
         final List<String> storageImageNames = readStrList(in);
         final int uboSize = in.getInt();
         final List<UboMember> uboMembers = readList(in, ShaderStageSerializer::readMember);
+        final var declarations = readList(in, data -> new UniformDeclaration(readStr(data), readStr(data), data.get() != 0));
         final List<StageVariable> inputs = readList(in, ShaderStageSerializer::readVariable);
         final List<StageVariable> outputs = readList(in, ShaderStageSerializer::readVariable);
         final boolean hasFlatInputs = in.get() != 0;
@@ -180,8 +187,8 @@ final class ShaderStageSerializer {
         for (int b = 0; b < blockCount; b++) {
             blocks[b] = new BlockReflection(in.getInt(), in.getInt(), readList(in, ShaderStageSerializer::readMember), in.get() != 0);
         }
-        return new StageReflection(counts, samplerNames, comparisonSamplers2D, unusedSamplerNames, extraNames, storageImageNames, uboSize, uboMembers, inputs, outputs,
-            maxOutputLocation, roBuf, rwBuf, roTex, rwTex, blocks, hasFlatInputs);
+        return new StageReflection(counts, samplerNames, comparisonSamplers2D, unusedOpaqueNames, extraNames, storageImageNames, uboSize, uboMembers, inputs, outputs,
+            maxOutputLocation, roBuf, rwBuf, roTex, rwTex, blocks, hasFlatInputs, declarations);
     }
 
     private static void writeVariable(DataOutputStream out, StageVariable v) throws IOException {
