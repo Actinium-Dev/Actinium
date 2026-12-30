@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.sdlgpu.compute;
 
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.sdlgpu.compute.GeometryDispatcher.BufferReadback;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.Hashing;
@@ -50,6 +51,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
     private long[][] samplerOverrides;
     private long[] rwBufferOverrides;
     private ByteBuffer[] uniformBlockOverrides;
+    private BufferReadback storageReadback;
 
     private void warnMissingBinding(ContextState st, String kind, int slotOrUnit, boolean dropped) {
         LOG.warn("[ComputeBinder] program " + st.boundProgram + " has nothing bound at " + kind + " " + slotOrUnit + (dropped ? "; skipping the dispatch" : "; substituting a zeroed stand-in"), new Throwable("binding site"));
@@ -72,6 +74,10 @@ public final class ComputeBinder implements ComputeDispatchSink {
 
     public void setUniformBlockOverrides(ByteBuffer[] byIndex) {
         uniformBlockOverrides = byIndex;
+    }
+
+    public void setStorageReadback(BufferReadback readback) {
+        storageReadback = readback;
     }
 
     private long beginComputePass(ContextState st, boolean cycleRwBuffers, boolean bindRoBuffers, ByteBuffer[] blocks, boolean oneGroup) {
@@ -191,6 +197,13 @@ public final class ComputeBinder implements ComputeDispatchSink {
     public void executeComputeDispatch(ContextState st, int gx, int gy, int gz, long indirectHandle, boolean indirect, int indirectOffset) {
         long sdlComputePassToken1 = RenderProfiling.beginCpu(Z_SDL_COMPUTE_PASS);
         try {
+            if (st.rangedStorageSlots != 0 && st.boundProgramObj != null && st.boundProgramObj.sdlComputePipeline != 0) {
+                final var map = st.boundProgramObj.computeBindingMap;
+                if (st.usesStorageRange(map.roSsboGlSlots()) || st.usesStorageRange(map.rwSsboGlSlots())) {
+                    executeWithRanges(st, gx, gy, gz, indirectHandle, indirect, indirectOffset);
+                    return;
+                }
+            }
             if (st.computeBatchRequested) {
                 executeInBatchScope(st, gx, gy, gz, indirectHandle, indirect, indirectOffset);
                 return;
@@ -201,6 +214,30 @@ public final class ComputeBinder implements ComputeDispatchSink {
             endBatchedComputeDispatch(pass);
         } finally {
             RenderProfiling.endCpu(sdlComputePassToken1);
+        }
+    }
+
+    private void executeWithRanges(ContextState st, int gx, int gy, int gz, long indirectHandle, boolean indirect, int indirectOffset) {
+        endBatchPassIfOpen(st);
+        frameManager.endRenderPassIfActive(FrameManager.PASS_END_COMPUTE);
+        frameManager.endCopyPassIfActive();
+        try (var bindings = new GeometryStorageBindings(st, frameManager, resourceManager, storageReadback)) {
+            try {
+                bindings.prepareComputeRanges(st.boundProgramObj.computeBindingMap);
+            } catch (IllegalArgumentException failure) {
+                st.recordError(GL11.GL_INVALID_OPERATION);
+                LOG.error("Compute program {}: {}", st.boundProgram, failure.getMessage());
+                return;
+            }
+            final boolean singleGroup = !indirect && gx == 1 && gy == 1 && gz == 1;
+            long pass = beginComputePass(st, false, true, uniformBlockOverrides, singleGroup, bindings.aliases);
+            if (pass == 0) return;
+            try {
+                dispatch(pass, gx, gy, gz, indirectHandle, indirect, indirectOffset);
+            } finally {
+                endBatchedComputeDispatch(pass);
+            }
+            bindings.writeBack(resourceManager::markBufferContentsDefined);
         }
     }
 

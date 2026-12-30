@@ -366,6 +366,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         textureOps.setSampledRangeChanged(sampledViews::parametersChanged);
         geometryDispatcher.setBufferWrittenListener(this::onBufferContentsWritten);
         geometryDispatcher.setBufferReadback(this::downloadBufferBlocking);
+        computeBinder.setStorageReadback(this::downloadBufferBlocking);
         textureOps.setMipmapGenerator(this::generateTextureMipmap);
         device.setLossDiagnostics(resourceManager::describeGpuState);
         frameManager.setBeforeEndCopyPassCallback(() -> resourceManager.flushBatchedUploads(frameManager.getCopyPass()));
@@ -4138,6 +4139,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                 st.boundSsboByIndex[i] = 0;
                 st.ssboRangeOffset[i] = 0;
                 st.ssboRangeSize[i] = 0;
+                st.rangedStorageSlots &= ~(1 << i);
                 ssboChanged = true;
             }
         }
@@ -4212,6 +4214,8 @@ public class SDLGPURenderBackend extends RenderBackend {
             state.boundSsboByIndex[index] = buffer;
             state.ssboRangeOffset[index] = offset;
             state.ssboRangeSize[index] = size;
+            if (size == 0) state.rangedStorageSlots &= ~(1 << index);
+            else state.rangedStorageSlots |= 1 << index;
             state.ssboBindGen++;
         }
         bindBuffer(target, buffer);

@@ -344,6 +344,17 @@ public final class ContextState extends ThreadRegistry.Owned {
     public final int[] boundSsboByIndex = new int[MAX_INDEXED_BUFFERS];
     public final long[] ssboRangeOffset = new long[MAX_INDEXED_BUFFERS];
     public final long[] ssboRangeSize = new long[MAX_INDEXED_BUFFERS];
+    /** Explicit application ranges. Internal substitutions temporarily reset their size to zero. */
+    public int rangedStorageSlots;
+
+    public boolean usesStorageRange(int[] slots) {
+        if (rangedStorageSlots == 0) return false;
+        for (int slot : slots) {
+            if (slot >= 0 && slot < MAX_INDEXED_BUFFERS && ssboRangeSize[slot] != 0) return true;
+        }
+        return false;
+    }
+
     public final int[] boundStorageTextureByUnit = new int[MAX_IMAGE_UNITS];
     public final int[] boundStorageTextureLevel = new int[MAX_IMAGE_UNITS];
     public final boolean[] boundStorageTextureLayered = new boolean[MAX_IMAGE_UNITS];
