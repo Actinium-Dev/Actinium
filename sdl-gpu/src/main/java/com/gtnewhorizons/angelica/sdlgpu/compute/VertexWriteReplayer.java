@@ -121,6 +121,8 @@ public final class VertexWriteReplayer {
         // A sampler entering or leaving a writable image changes both the pipeline and its storage view.
         for (int i = 0; i < first.samplerTextures.length; i++) {
             if (first.samplerTextures[i] == next.samplerTextures[i]) continue;
+            // A sampler moved to read-only storage needs a new view when the compute pass begins.
+            if (first.replay.samplers[i].moved) return false;
             for (int j = 0; j < first.replay.setup.writtenImageCount(); j++) {
                 final int image = first.imageTextures[j];
                 if (image != 0 && (image == first.samplerTextures[i] || image == next.samplerTextures[i])) return false;
@@ -518,7 +520,7 @@ public final class VertexWriteReplayer {
         int restartIndex;
     }
 
-    private record SamplerBinding(int target, int location, int unit, IntSupplier texture, IntSupplier object) {}
+    private record SamplerBinding(int target, int location, int unit, boolean moved, IntSupplier texture, IntSupplier object) {}
 
     public static final class Replay {
         private static final Set<String> DISPATCH_UNIFORMS = Set.of("_vg_attr", "_vg_attrDefault", "_vg_draw",
@@ -681,7 +683,7 @@ public final class VertexWriteReplayer {
                     unit = moved ? ComputeImageBindings.movedSamplerUnit(replay, imageSlot) : SamplerLookup.computeUnit(replay, map, slot);
                 }
                 replay.samplerTextureUnits.put(name, bindings.size());
-                bindings.add(new SamplerBinding(target, location, unit, texture, object));
+                bindings.add(new SamplerBinding(target, location, unit, moved, texture, object));
             }
             samplers = bindings.toArray(new SamplerBinding[0]);
         }

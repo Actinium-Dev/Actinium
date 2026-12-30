@@ -517,8 +517,9 @@ class NativeTextureOrderingTest extends MipSamplingFixture {
         }
     }
 
-    @Test
-    void aliasedReplaySamplersCanMoveIndependentlyBetweenQueuedDraws() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aliasedReplaySamplersCanMoveIndependentlyBetweenQueuedDraws(boolean movedToStorage) {
         colorTarget();
         int image = colorTexture(0, 0);
         backend.activeTexture(GL13.GL_TEXTURE1);
@@ -526,8 +527,19 @@ class NativeTextureOrderingTest extends MipSamplingFixture {
         backend.activeTexture(GL13.GL_TEXTURE2);
         colorTexture(WHITE, WHITE);
         backend.activeTexture(GL13.GL_TEXTURE0);
-        String samplers = "uniform sampler2D src, bitand[1];";
-        String sample = "vec4(1.0 - texelFetch(src, ivec2(0), 0).g, texelFetch(bitand[0], ivec2(0), 0).gb, 1)";
+        colorTexture(RED, RED);
+        String name = movedToStorage ? "fetched" : "bitand[0]";
+        String samplers = "uniform sampler2D " + (movedToStorage ? name : "bitand[1]") + ";\nuniform sampler2D src;\n";
+        String sample = "vec4(1.0 - textureLod(src, vec2(.5), 0).g, texelFetch(" + name + ", ivec2(0), 0).gb, 1)";
+        StringBuilder declarations = new StringBuilder(samplers);
+        StringBuilder channels = new StringBuilder(sample);
+        if (movedToStorage) {
+            // Leave only the texelFetch input eligible for a read-only storage slot.
+            for (int i = 0; i < 15; i++) {
+                declarations.append("uniform sampler2D filtered").append(i).append(";\n");
+                channels.append("+ textureLod(filtered").append(i).append(",vec2(.5),0).g");
+            }
+        }
         int twin = backend.createProgram();
         attach(twin, GL43.GL_COMPUTE_SHADER, """
             #version 430 core
@@ -540,15 +552,15 @@ class NativeTextureOrderingTest extends MipSamplingFixture {
                 if (_vg_invocationBase + int(gl_GlobalInvocationID.x) == 0)
                     imageStore(dst, ivec2(_vg_draw.x / 3, 0), %s);
             }
-            """.formatted(samplers, sample));
+            """.formatted(declarations, channels));
         use(twin);
         int graphics = sampledProgram(Stage.FRAGMENT, samplers, sample);
         backend.setVertexWriteReplay(graphics, new VertexWriteReplaySetup(twin, new String[0], new int[0],
-            new IntSupplier[]{() -> image}, 1, new String[]{"src", "bitand[0]"}, new int[]{1, 1},
+            new IntSupplier[]{() -> image}, 1, new String[]{"src", name}, new int[]{1, 1},
             new IntSupplier[2], new IntSupplier[2], 0, 0, 0));
         try {
             backend.bufferData(GL15.GL_ARRAY_BUFFER, new float[]{-1,-1, 3,-1, -1,3, -1,-1, 3,-1, -1,3}, GL15.GL_STATIC_DRAW);
-            int second = backend.getUniformLocation(graphics, "bitand[0]");
+            int second = backend.getUniformLocation(graphics, name);
             backend.uniform1i(backend.getUniformLocation(graphics, "src"), 1);
             backend.uniform1i(second, 1);
             backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
