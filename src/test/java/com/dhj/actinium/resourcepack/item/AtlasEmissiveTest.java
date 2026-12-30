@@ -1,6 +1,8 @@
 package com.dhj.actinium.resourcepack.item;
 
+import com.dhj.actinium.render.terrain.compile.pipeline.TerrainPackGeometry;
 import com.dhj.actinium.resourcepack.ResourcePackTestSupport;
+import com.dhj.actinium.resourcepack.ctm.TerrainPackRules.Light;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,16 +17,21 @@ import net.minecraft.client.resources.FolderResourcePack;
 import net.minecraft.client.resources.IResource;
 import net.minecraft.client.resources.SimpleReloadableResourceManager;
 import net.minecraft.client.resources.data.MetadataSerializer;
+import net.minecraft.util.BlockRenderLayer;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.ResourceLocation;
+import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AtlasEmissiveTest {
     @Test
@@ -84,6 +91,36 @@ class AtlasEmissiveTest {
             assertEquals(0x00F000F0, result.getVertexData()[offset + result.getFormat().getUvOffsetById(1) / Integer.BYTES]);
         }
         assertNull(new AtlasEmissive(Map.of()).copy(source));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"SOLID,CUTOUT_MIPPED", "CUTOUT,CUTOUT", "CUTOUT_MIPPED,CUTOUT_MIPPED", "TRANSLUCENT,TRANSLUCENT"})
+    void terrainEmissiveCopiesRespectSpriteAlpha(BlockRenderLayer layer, BlockRenderLayer expected) {
+        var base = sprite("base", 0);
+        var glow = sprite("glow", 32);
+        var geometry = new TerrainPackGeometry(null, new AtlasEmissive(Map.of(base, glow)));
+        var format = DefaultVertexFormats.BLOCK;
+        var plain = new BakedQuad(new int[format.getIntegerSize() * 4], -1, EnumFacing.NORTH,
+                sprite("plain", 16), true, format);
+        var source = new BakedQuad(new int[format.getIntegerSize() * 4], 2, EnumFacing.NORTH, base, true, format);
+        for (boolean override : new boolean[]{false, true}) {
+            var original = layer == BlockRenderLayer.SOLID ? BlockRenderLayer.TRANSLUCENT : BlockRenderLayer.SOLID;
+            var output = geometry.transform(null, null, BlockPos.ORIGIN, override ? original : layer, layer, override,
+                    EnumFacing.NORTH, 0, List.of(plain, source, plain), null);
+            assertNotNull(output);
+            assertEquals(4, output.size());
+            assertSame(plain, output.getFirst().quad());
+            assertSame(source, output.get(1).quad());
+            assertEquals(layer, output.get(1).layer());
+            var copy = output.get(2);
+            assertSame(glow, copy.quad().getSprite());
+            assertEquals(expected, copy.layer());
+            assertNull(copy.renderPass());
+            assertTrue(copy.appended());
+            assertEquals(2, copy.tintIndex());
+            assertEquals(new Light(15, 15), copy.light());
+            assertSame(plain, output.getLast().quad());
+        }
     }
 
     private static TextureAtlasSprite sprite(String name, int x) {
