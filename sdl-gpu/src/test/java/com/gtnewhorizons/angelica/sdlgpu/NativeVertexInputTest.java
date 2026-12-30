@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu;
 
+import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -16,6 +17,46 @@ import java.nio.IntBuffer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class NativeVertexInputTest extends MipSamplingFixture {
+    @Test
+    void outputBlocksRemainReadableWhenOnlyTheVertexShaderUsesThem() {
+        colorTarget();
+        String vertex = """
+            #version 430 core
+            layout(location=0) in vec2 position;
+            out Scratch { flat int selector; vec2 coords; } scratch;
+            out Pair { vec2 coords; } pair[2];
+            out Payload { vec2 coords; } payload;
+            void main() {
+                gl_Position = vec4(position, 0, 1);
+                scratch.selector = 1;
+                scratch.coords = vec2(0.25, 0.75);
+                pair[0].coords = scratch.coords;
+                pair[1].coords = scratch.coords.yx;
+                payload.coords = pair[scratch.selector].coords;
+            }
+            """;
+        ShaderManager.prewarmSpirv(vertex, GL20.GL_VERTEX_SHADER);
+        try {
+            for (boolean useScratch : new boolean[]{false, true}) {
+                int program = backend.createProgram();
+                attach(program, GL20.GL_VERTEX_SHADER, vertex);
+                attach(program, GL20.GL_FRAGMENT_SHADER, """
+                    #version 430 core
+                    in Scratch { flat int selector; vec2 coords; } scratch;
+                    in Payload { vec2 coords; } payload;
+                    layout(location=0) out vec4 color;
+                    void main() { color = vec4(payload.coords, %s); }
+                    """.formatted(useScratch ? "scratch.coords" : "gl_FragCoord.xy"));
+                use(program);
+                backend.clearColor(0, 0, 0, 0);
+                backend.clear(GL11.GL_COLOR_BUFFER_BIT);
+                assertSample(Stage.FRAGMENT, 0.75f, 0.25f, useScratch ? 0.25f : 0.5f, useScratch ? 0.75f : 0.5f);
+            }
+        } finally {
+            ShaderManager.clearPrewarmCache();
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"vec2(0.25, 0.75)", "tint + coords", "vec2(fog, tint.y * 2.0)"})
     void inactiveFragmentInputsKeepTheLinkedVaryingsAndClipDistances(String expression) {
