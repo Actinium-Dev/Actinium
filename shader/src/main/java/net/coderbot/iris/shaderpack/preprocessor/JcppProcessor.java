@@ -72,7 +72,8 @@ public class JcppProcessor {
 		source = source.replace("#extension", GlslCollectingListener.EXTENSION_MARKER);
 		source = source.replace("\u0000", "");
 
-		GlslCollectingListener listener = new GlslCollectingListener();
+		final StringBuilder builder = new StringBuilder();
+		GlslCollectingListener listener = new GlslCollectingListener(builder);
 
 		@SuppressWarnings("resource")
 		final Preprocessor pp = new Preprocessor();
@@ -89,7 +90,6 @@ public class JcppProcessor {
 		pp.addInput(new StringLexerSource(source, true));
 		pp.addFeature(Feature.KEEPCOMMENTS);
 
-		final StringBuilder builder = new StringBuilder();
 		final Set<String> realtimeUniforms = realtime.isEmpty() ? null : new ObjectLinkedOpenHashSet<>();
 
 		try {
