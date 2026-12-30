@@ -3389,6 +3389,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         cs.pipeline.vertexShader = prog.sdlVertexShader;
         cs.pipeline.fragmentShader = prog.sdlFragmentShader;
         cs.pipeline.programId = program;
+        cs.pipeline.linkGeneration = prog.linkGeneration();
         cs.pipeline.setVertexInputs(prog.vertexInputMask, prog.vertexInputVecSize, prog.vertexInputBaseType, prog.vertexInputName, prog.vertexInputSetId);
         cs.pipeline.markInputDirty();
         cs.pipeline.markShaderDirty();

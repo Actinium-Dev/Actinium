@@ -187,6 +187,7 @@ public final class PipelineCache {
     public long vertexShader;
     public long fragmentShader;
     public int programId;
+    public int linkGeneration;
     private int debugFboId;
 
     public void setFboDebug(int fboId) {
@@ -408,6 +409,7 @@ public final class PipelineCache {
         vertexShader = 0;
         fragmentShader = 0;
         programId = 0;
+        linkGeneration = 0;
         markShaderDirty();
     }
 
@@ -523,7 +525,8 @@ public final class PipelineCache {
         long h = SHADER_SEED;
         h = Hashing.fmix64(h, vertexShader);
         h = Hashing.fmix64(h, fragmentShader);
-        h = Hashing.fmix64(h, programId);
+        // SDL can recycle both shader handles while the previous pipeline is still cached.
+        h = Hashing.fmix64(h, Hashing.packHiLo(programId, linkGeneration));
         return h;
     }
 

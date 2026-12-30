@@ -2002,6 +2002,11 @@ public final class ShaderManager {
         private final IntArrayList attachedShaders = new IntArrayList();
         public volatile List<UniformEntry> uniformEntries;
         private int linkCount;
+
+        public int linkGeneration() {
+            return linkCount;
+        }
+
         /** Total context bindings for this GL name, including contexts still using a previous executable. */
         private int nameBindings;
         private int executableBindings;
