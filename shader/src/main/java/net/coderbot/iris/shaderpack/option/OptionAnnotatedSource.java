@@ -89,9 +89,9 @@ public final class OptionAnnotatedSource {
 			parseLine(builder, index, line);
 		}
 
-        this.booleanOptions = ReadOnlyIntMaps.objectSnapshot(builder.booleanOptions);
-        this.stringOptions = ReadOnlyIntMaps.objectSnapshot(builder.stringOptions);
-        this.diagnostics = ReadOnlyIntMaps.objectSnapshot(builder.diagnostics);
+		this.booleanOptions = ReadOnlyIntMaps.objectView(builder.booleanOptions);
+		this.stringOptions = ReadOnlyIntMaps.objectView(builder.stringOptions);
+		this.diagnostics = ReadOnlyIntMaps.objectView(builder.diagnostics);
 		this.booleanDefineReferences = ImmutableMap.copyOf(builder.booleanDefineReferences);
 	}
 
@@ -473,10 +473,10 @@ public final class OptionAnnotatedSource {
 		private final Map<String, IntList> booleanDefineReferences;
 
 		private AnnotationsBuilder() {
-            booleanOptions = new Int2ObjectLinkedOpenHashMap<>();
-            stringOptions = new Int2ObjectLinkedOpenHashMap<>();
-            diagnostics = new Int2ObjectLinkedOpenHashMap<>();
-            booleanDefineReferences = new Object2ObjectOpenHashMap<>();
+			booleanOptions = new Int2ObjectLinkedOpenHashMap<>(0);
+			stringOptions = new Int2ObjectLinkedOpenHashMap<>(0);
+			diagnostics = new Int2ObjectLinkedOpenHashMap<>(0);
+			booleanDefineReferences = new Object2ObjectOpenHashMap<>(0);
 		}
 	}
 }

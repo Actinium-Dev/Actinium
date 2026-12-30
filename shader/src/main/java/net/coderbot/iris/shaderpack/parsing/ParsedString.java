@@ -70,7 +70,8 @@ public class ParsedString {
 
 		int position = 0;
 
-		for (char character : text.toCharArray()) {
+		while (position < text.length()) {
+			char character = text.charAt(position);
 			if (!Character.isDigit(character)
 				&& !Character.isAlphabetic(character)
 				&& character != '_') {
