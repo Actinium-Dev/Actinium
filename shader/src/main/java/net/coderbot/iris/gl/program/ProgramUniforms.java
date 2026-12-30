@@ -1,6 +1,7 @@
 package net.coderbot.iris.gl.program;
 
 import com.google.common.collect.ImmutableList;
+import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -184,8 +185,12 @@ public class ProgramUniforms {
 				linked.inspect((active, size, glType) -> types.put(arrayBase(active), glType));
 				linkedTypes = types;
 			}
-			String key = name.endsWith("]") && !linkedTypes.containsKey(name) ? arrayBase(name) : name;
+			String key = typeKey(name);
 			int glType = linkedTypes.getInt(key);
+			if (glType == GL11.GL_NONE) {
+				key = typeKey(GlslTransformUtils.renamedUniform(name));
+				glType = linkedTypes.getInt(key);
+			}
 			if (glType == GL11.GL_NONE) {
 				Iris.logger.error("[{}] Missing active uniform type for {} at location {}. Disabling that uniform.", this.name, name, id);
 				return OptionalInt.empty();
@@ -198,6 +203,11 @@ public class ProgramUniforms {
 			}
 			locations.put(id, name);
 			return OptionalInt.of(id);
+		}
+
+		// A subarray such as weights[1] is already the key for weights[1][0].
+		private String typeKey(String name) {
+			return name.endsWith("]") && !linkedTypes.containsKey(name) ? arrayBase(name) : name;
 		}
 
 		// OpenGL reports the first element with [0], while SDL reports the base name.

@@ -283,8 +283,7 @@ public class RenderSystem {
     }
 
     public static int getUniformLocation(int programId, String name) {
-        GLStateManager.rejectExitCapture();
-        return RENDER_BACKEND.getUniformLocation(programId, name);
+        return GLSMPrograms.uniformLocation(programId, name);
     }
 
     public static void texParameteriv(int texture, int target, int pname, IntBuffer params) {

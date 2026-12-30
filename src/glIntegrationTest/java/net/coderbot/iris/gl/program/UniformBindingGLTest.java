@@ -1,8 +1,10 @@
 package net.coderbot.iris.gl.program;
 
+import com.gtnewhorizons.angelica.glsm.CompatShaderTransformer;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import it.unimi.dsi.fastutil.ints.IntSets;
 import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
 import org.joml.Vector3f;
@@ -10,20 +12,163 @@ import org.joml.Vector3i;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL41;
 import org.lwjgl.opengl.GL43;
 
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static net.coderbot.iris.gl.uniform.UniformUpdateFrequency.PER_FRAME;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class UniformBindingGLTest extends GLStateManagerIntegrationFixture {
+    private static final String VERTEX = """
+        #version 330 core
+        void main() { gl_Position = vec4(1.0); }
+        """;
+
+    @Test
+    void legacyNamesBindRenamedUniformsAndSamplersAfterShaderUpload() {
+        installDefaultGlsmConfig();
+        GLStateManager.bindDisplayContext(new Object(), context);
+        try (var builder = ProgramBuilder.begin("legacy", VERTEX, null, """
+            #version 330 core
+            out vec4 color;
+            uniform float sample[2];
+            uniform sampler2D new;
+            uniform float sampleWeight;
+            void main() { color = texture(new, vec2(0.0)) * vec4(sample[0], sample[1], sampleWeight, 1.0); }
+            """, IntSets.singleton(3))) {
+            int id = builder.getProgramId();
+            var rejected = new AtomicInteger();
+            builder.uniform1i(PER_FRAME, "sample[1]", rejected::incrementAndGet);
+            builder.uniform1f(PER_FRAME, "sample", () -> 0.25f);
+            builder.uniform1f(PER_FRAME, "sample[1]", () -> 0.75f);
+            builder.uniform1f(PER_FRAME, "sampleWeight", () -> 0.5f);
+            builder.addExternalSampler(3, "new");
+            var program = builder.build();
+            try {
+                program.use();
+                assertAll(
+                    () -> assertEquals(0, rejected.get()),
+                    () -> assertEquals(0.25f, GL20.glGetUniformf(id, GL20.glGetUniformLocation(id, "actinium_renamed_sample[0]"))),
+                    () -> assertEquals(0.75f, GL20.glGetUniformf(id, GL20.glGetUniformLocation(id, "actinium_renamed_sample[1]"))),
+                    () -> assertEquals(0.5f, GL20.glGetUniformf(id, GL20.glGetUniformLocation(id, "sampleWeight"))),
+                    () -> assertEquals(3, GL20.glGetUniformi(id, GL20.glGetUniformLocation(id, "actinium_renamed_new"))),
+                    () -> assertEquals(GL11.GL_NO_ERROR, GL11.glGetError()));
+            } finally {
+                Program.unbind();
+                program.discard();
+            }
+        }
+    }
+
+    @Test
+    void renamedSubarrayBindsItsFirstElementByBaseName() {
+        assumeTrue(GL.getCapabilities().OpenGL43);
+        installDefaultGlsmConfig();
+        GLStateManager.bindDisplayContext(new Object(), context);
+        try (var builder = ProgramBuilder.begin("subarray", VERTEX, null, """
+            #version 430 core
+            out vec4 color;
+            uniform float sample[2][2];
+            void main() { color = vec4(sample[0][0], sample[0][1], sample[1][0], sample[1][1]); }
+            """, IntSets.EMPTY_SET)) {
+            int id = builder.getProgramId();
+            builder.uniform1f(PER_FRAME, "sample[1]", () -> 0.25f);
+            builder.uniform1f(PER_FRAME, "sample[1][1]", () -> 0.75f);
+            var program = builder.build();
+            try {
+                program.use();
+                assertEquals(0.25f, GL20.glGetUniformf(id, GL20.glGetUniformLocation(id, "actinium_renamed_sample[1][0]")));
+                assertEquals(0.75f, GL20.glGetUniformf(id, GL20.glGetUniformLocation(id, "actinium_renamed_sample[1][1]")));
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            } finally {
+                Program.unbind();
+                program.discard();
+            }
+        }
+    }
+
+    @Test
+    void samplerArrayUsesTheShaderVersionAboveTheBackendMinimum() {
+        assumeTrue(GL.getCapabilities().OpenGL41);
+        installDefaultGlsmConfig();
+        GLStateManager.bindDisplayContext(new Object(), context);
+        int id = GL41.glCreateShaderProgramv(GL20.GL_FRAGMENT_SHADER, CompatShaderTransformer.transform("""
+            #version 410 compatibility
+            uniform sampler2D sampler[2];
+            void main() { gl_FragColor = texture2D(sampler[0], vec2(0.0)) + texture2D(sampler[1], vec2(1.0)); }
+            """, true));
+        try {
+            assertEquals(GL11.GL_TRUE, GL20.glGetProgrami(id, GL20.GL_LINK_STATUS), GL20.glGetProgramInfoLog(id));
+            var samplers = ProgramSamplers.builder(id, IntSets.singleton(2));
+            assertTrue(samplers.hasSampler("sampler"));
+            assertFalse(samplers.hasSampler("sampler[2]"));
+            samplers.addExternalSampler(2, "sampler[1]");
+            GLSMPrograms.glUseProgram(id);
+            samplers.build().update();
+            int location = GL20.glGetUniformLocation(id, "actinium_renamed_sampler[1]");
+            assertEquals(2, GL20.glGetUniformi(id, location));
+            byte[] text = "sampler[1]".getBytes(StandardCharsets.UTF_8);
+            var name = BufferUtils.createByteBuffer(text.length + 2);
+            name.position(1);
+            name.put(text).put((byte) 0);
+            name.flip();
+            name.position(1);
+            assertEquals(location, GLSMPrograms.glGetUniformLocation(id, name));
+            assertEquals(1, name.position());
+            assertEquals(location, GLSMPrograms.glGetUniformLocation(id, "sampler[1]"));
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        } finally {
+            Program.unbind();
+            GL20.glDeleteProgram(id);
+        }
+    }
+
+    @Test
+    void explicitLinkedNamesTakePriorityOverAliases() {
+        installDefaultGlsmConfig();
+        GLStateManager.bindDisplayContext(new Object(), context);
+        try (var builder = ProgramBuilder.begin("exact", VERTEX, null, """
+            #version 330 core
+            out vec4 color;
+            uniform int sampler[1];
+            uniform float actinium_renamed_sampler[2];
+            uniform sampler2D gtexture;
+            void main() {
+                vec2 uv = vec2(actinium_renamed_sampler[0], actinium_renamed_sampler[1]);
+                color = texture(gtexture, uv) * float(sampler[0]);
+            }
+            """, IntSets.EMPTY_SET)) {
+            int id = builder.getProgramId();
+            assertEquals(-1, GLSMPrograms.glGetUniformLocation(id, "sampler[1]"));
+            assertEquals(GL20.glGetUniformLocation(id, "gtexture"), GLSMPrograms.glGetUniformLocation(id, "texture"));
+            assertFalse(builder.hasSampler("texture"));
+            builder.uniform1i(PER_FRAME, "sampler", () -> 2);
+            builder.uniform1f(PER_FRAME, "actinium_renamed_sampler[1]", () -> 0.5f);
+            var program = builder.build();
+            try {
+                program.use();
+                assertEquals(2, GL20.glGetUniformi(id, GL20.glGetUniformLocation(id, "sampler[0]")));
+                assertEquals(0.5f, GL20.glGetUniformf(id, GL20.glGetUniformLocation(id, "actinium_renamed_sampler[1]")));
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            } finally {
+                Program.unbind();
+                program.discard();
+            }
+        }
+    }
+
     @Test
     void booleanUniformsAcceptIntegerAndFloatInputsWithMatchingWidths() {
         assumeTrue(GL.getCapabilities().OpenGL41);

@@ -138,6 +138,12 @@ public class GlslTransformUtils {
         return source;
     }
 
+    /** A linked program can target a higher GLSL version than the backend minimum. */
+    public static String renamedUniform(String name) {
+        if (!name.startsWith("sample") && !name.startsWith("new") && name.indexOf('.') < 0) return name;
+        return renameReservedWords(name, RESERVED_FROM_VERSION);
+    }
+
     public static String renameReservedWords(String source, int targetVersion) {
         if (!containsWholeWord(source, "sample") && !containsWholeWord(source, "new")
             && (targetVersion < 400 || !containsWholeWord(source, "sampler"))) {

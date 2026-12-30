@@ -329,18 +329,27 @@ public final class GLSMPrograms {
     }
 
     public static int glGetUniformLocation(int program, CharSequence name) {
+        int loc = uniformLocation(program, name);
+        return loc == -1 && TEXTURE.contentEquals(name) ? RENDER_BACKEND.getUniformLocation(program, TEXTURE_RENAMED) : loc;
+    }
+
+    // Iris handles the texture/gtexture pair itself, including packs that declare both samplers.
+    static int uniformLocation(int program, CharSequence name) {
         rejectExitCapture();
         int loc = RENDER_BACKEND.getUniformLocation(program, name);
-        if (loc == -1 && TEXTURE.contentEquals(name)) {
-            loc = RENDER_BACKEND.getUniformLocation(program, TEXTURE_RENAMED);
+        return loc == -1 ? renamedUniformLocation(program, name.toString()) : loc;
+    }
+
+    private static int renamedUniformLocation(int program, String name) {
+        String renamed = GlslTransformUtils.renamedUniform(name);
+        if (renamed.equals(name)) return -1;
+        int location = RENDER_BACKEND.getUniformLocation(program, renamed);
+        if (location != -1 && name.endsWith("]")) {
+            // An out-of-bounds element of an existing array must not bind a distinct, longer array.
+            String base = name.substring(0, name.lastIndexOf('['));
+            if (RENDER_BACKEND.getUniformLocation(program, base) != -1) return -1;
         }
-        if (loc == -1) {
-            // The program may carry the renamed form when the shader was emitted at a GLSL version
-            // that reserves this identifier.
-            final String renamed = GlslTransformUtils.renameReservedWords(name.toString(), RENDER_BACKEND.getMinGLSLVersion());
-            if (!renamed.contentEquals(name)) loc = RENDER_BACKEND.getUniformLocation(program, renamed);
-        }
-        return loc;
+        return location;
     }
 
     public static int glGetUniformLocation(int program, ByteBuffer name) {
@@ -349,12 +358,10 @@ public final class GLSMPrograms {
         if (loc == -1 && isTextureBuffer(name)) {
             loc = RENDER_BACKEND.getUniformLocation(program, TEXTURE_RENAMED);
         }
-        if (loc == -1) {
-            final String text = MemoryUtilities.memUTF8(name);
-            final String renamed = GlslTransformUtils.renameReservedWords(text, RENDER_BACKEND.getMinGLSLVersion());
-            if (!renamed.equals(text)) loc = RENDER_BACKEND.getUniformLocation(program, renamed);
-        }
-        return loc;
+        if (loc != -1) return loc;
+        int length = name.remaining();
+        if (length != 0 && name.get(name.limit() - 1) == 0) length--;
+        return renamedUniformLocation(program, MemoryUtilities.memUTF8(name, length));
     }
 
     public static int glGetAttribLocation(int program, CharSequence name) {
