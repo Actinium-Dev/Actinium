@@ -625,6 +625,10 @@ public abstract class RenderBackend {
     public abstract void genTextures(IntBuffer textures);
     public abstract void deleteTextures(int texture);
     public abstract void bindTexture(int target, int texture);
+    /** Attach the buffer's storage to the bound texture, or detach it when buffer is zero. */
+    public void texBuffer(int target, int internalFormat, int buffer) {
+        throw new UnsupportedOperationException(getName() + ": texture buffers unsupported");
+    }
     public abstract void activeTexture(int texture);
     public abstract void texImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, ByteBuffer pixels);
     public abstract void texImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, DoubleBuffer pixels);

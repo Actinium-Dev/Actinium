@@ -83,6 +83,8 @@ public class GLSMRedirector {
     private static final String EXT_GEOMETRY_SHADER_4 = "org/lwjgl/opengl/EXTGeometryShader4";
     private static final String NV_GEOMETRY_PROGRAM_4 = "org/lwjgl/opengl/NVGeometryProgram4";
     private static final String EXT_TEXTURE_ARRAY = "org/lwjgl/opengl/EXTTextureArray";
+    private static final String ARB_TEXTURE_BUFFER_OBJECT = "org/lwjgl/opengl/ARBTextureBufferObject";
+    private static final String EXT_TEXTURE_BUFFER_OBJECT = "org/lwjgl/opengl/EXTTextureBufferObject";
     private static final String ARB_DRAW_BUFFERS_BLEND = "org/lwjgl/opengl/ARBDrawBuffersBlend";
     private static final String EXT_DRAW_BUFFERS2 = "org/lwjgl/opengl/EXTDrawBuffers2";
     private static final String ARB_VIEWPORT_ARRAY = "org/lwjgl/opengl/ARBViewportArray";
@@ -563,6 +565,7 @@ public class GLSMRedirector {
             .add("glBindBufferBase")
             .add("glBindBufferRange");
         Map<String, String> gl31 = RedirectMap.newMap()
+            .add("glTexBuffer")
             .add("glDrawElementsInstanced")
             .add("glDrawArraysInstanced")
             .add("glCopyBufferSubData")
@@ -1154,6 +1157,10 @@ public class GLSMRedirector {
         METHOD_REDIRECTS.put(EXT_TEXTURE_ARRAY, RedirectMap.newMap()
             .add("glFramebufferTextureLayerEXT", "glFramebufferTextureLayer")
         );
+        METHOD_REDIRECTS.put(ARB_TEXTURE_BUFFER_OBJECT, RedirectMap.newMap()
+            .add("glTexBufferARB", "glTexBuffer"));
+        METHOD_REDIRECTS.put(EXT_TEXTURE_BUFFER_OBJECT, RedirectMap.newMap()
+            .add("glTexBufferEXT", "glTexBuffer"));
         METHOD_REDIRECTS.put(ARB_OCCLUSION_QUERY, RedirectMap.newMap()
             .add("glGenQueriesARB", "glGenQueries")
             .add("glDeleteQueriesARB", "glDeleteQueries")

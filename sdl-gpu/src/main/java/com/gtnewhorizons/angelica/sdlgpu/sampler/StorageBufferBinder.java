@@ -4,6 +4,8 @@ import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
+import com.gtnewhorizons.angelica.sdlgpu.shader.BufferSampler;
+import com.gtnewhorizons.angelica.spirv.transform.BufferSamplers;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.PointerBuffer;
@@ -23,7 +25,8 @@ public final class StorageBufferBinder {
 
     public void bindStorageBuffers(long renderPass, ContextState st, long bindCb) {
         if (st.boundProgram == 0) return;
-        if (st.boundProgram == st.lastAppliedStorageBufProgram
+        if ((st.boundProgramObj == null || st.boundProgramObj.bufferSamplers == null)
+            && st.boundProgram == st.lastAppliedStorageBufProgram
             && st.ssboBindGen == st.lastAppliedStorageBufBindGen
             && bindCb == st.lastAppliedStorageBufCb) {
             return;
@@ -63,8 +66,10 @@ public final class StorageBufferBinder {
         final long fallback = resourceManager.getOrCreateFallbackStorageBuffer();
         for (int i = 0; i < count; i++) {
             final int glIndex = slots[i];
-            final int glBufId = (glIndex >= 0 && glIndex < ContextState.MAX_INDEXED_BUFFERS) ? st.boundSsboByIndex[glIndex] : 0;
-            long bufHandle = glBufId == 0 ? 0 : st.ssboRangeSize[glIndex] != 0
+            final boolean textureBuffer = glIndex >= BufferSamplers.FIRST_BINDING && prog.bufferSamplers != null;
+            final int glBufId = textureBuffer ? BufferSampler.resolve(st, resourceManager, fragment, glIndex)
+                : (glIndex >= 0 && glIndex < ContextState.MAX_INDEXED_BUFFERS) ? st.boundSsboByIndex[glIndex] : 0;
+            long bufHandle = glBufId == 0 ? 0 : !textureBuffer && st.ssboRangeSize[glIndex] != 0
                 ? st.graphicsRangeHandles[glIndex] : resourceManager.getBufferHandle(glBufId);
             if (bufHandle == 0) {
                 LOG.warn("StorageBufferBinder: program {} {} stage SSBO at glIndex={} has no bound buffer (glBufId={}); substituting fallback", st.boundProgram, fragment ? "fragment" : "vertex", glIndex, glBufId);

@@ -261,6 +261,9 @@ public final class SDLGPULWJGLService implements LWJGLService {
         for (int t : textures) GLSMTextures.glDeleteTextures(t);
     }
     @Override public void glBindTexture(int target, int texture) { GLSMTextures.glBindTexture(target, texture); }
+    @Override public void glTexBuffer(int target, int internalFormat, int buffer) { GLSMTextures.glTexBuffer(target, internalFormat, buffer); }
+    @Override public void glTexBufferARB(int target, int internalFormat, int buffer) { glTexBuffer(target, internalFormat, buffer); }
+    @Override public void glTexBufferEXT(int target, int internalFormat, int buffer) { glTexBuffer(target, internalFormat, buffer); }
     @Override public void glActiveTexture(int texture) { GLSMTextures.glActiveTexture(texture); }
     @Override public int glGetTexLevelParameteri(int target, int level, int pname) {
         return GLSMTextures.glGetTexLevelParameteri(target, level, pname);

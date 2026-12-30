@@ -1089,6 +1089,11 @@ public final class GLSMTextures {
             };
         }
 
+    public static void glTexBuffer(int target, int internalFormat, int buffer) {
+        beforeTextureAccess();
+        RENDER_BACKEND.texBuffer(target, internalFormat, buffer);
+    }
+
     public static void glTexStorage2D(int target, int levels, int internalFormat, int width, int height) {
         beforeTextureTransfer();
         if (RenderSystem.isGLES()) internalFormat = GLESFormatRemap.remapInternalFormat(internalFormat);

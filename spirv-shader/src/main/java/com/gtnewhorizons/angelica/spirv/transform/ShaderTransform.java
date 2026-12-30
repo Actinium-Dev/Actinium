@@ -140,6 +140,9 @@ public final class ShaderTransform {
         final Set<String> strippedSamplers = options.stripUnusedSamplers()
             ? SamplerStripper.collectEdits(index, declarations, edits) : Set.of();
         final boolean compute = stage == ShaderType.COMPUTE;
+        if ((compute || injected) && body.contains("samplerBuffer")) {
+            BufferSamplers.collectEdits(index, declarations, strippedSamplers, stage, edits);
+        }
         final boolean movedSamplers = (compute || injected) && SamplerOverflow.collectEdits(index, declarations, strippedSamplers,
             compute, debugName, options.samplerSlots(), options.textureSlots(), edits);
         if (stage == ShaderType.FRAGMENT && options.hoistDerivatives()) {

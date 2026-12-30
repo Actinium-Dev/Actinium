@@ -670,7 +670,9 @@ public class RenderSystem {
         } else if (caps != null && RENDER_BACKEND.isOpenGL()) {
             if (!caps.OpenGL30 && !caps.GL_EXT_texture_array) targets &= ~(1 << TextureTargets.index(GL30.GL_TEXTURE_1D_ARRAY)
                 | 1 << TextureTargets.index(GL30.GL_TEXTURE_2D_ARRAY));
-            if (!caps.OpenGL31 && !caps.GL_ARB_texture_buffer_object) targets &= ~(1 << TextureTargets.index(GL31.GL_TEXTURE_BUFFER));
+            if (!caps.OpenGL31 && !caps.GL_ARB_texture_buffer_object && !caps.GL_EXT_texture_buffer_object) {
+                targets &= ~(1 << TextureTargets.index(GL31.GL_TEXTURE_BUFFER));
+            }
             if (!caps.OpenGL31 && !caps.GL_ARB_texture_rectangle) targets &= ~(1 << TextureTargets.index(GL31.GL_TEXTURE_RECTANGLE));
             if (!caps.OpenGL32 && !caps.GL_ARB_texture_multisample) targets &= ~(1 << TextureTargets.index(GL32.GL_TEXTURE_2D_MULTISAMPLE)
                 | 1 << TextureTargets.index(GL32.GL_TEXTURE_2D_MULTISAMPLE_ARRAY));

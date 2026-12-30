@@ -8,6 +8,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GL44;
@@ -32,6 +34,10 @@ class NativeVertexStorageRangeTest extends MipSamplingFixture {
     }
 
     private int replay(String body, String declaration, String expression) {
+        return replay(body, declaration, expression, "");
+    }
+
+    private int replay(String body, String declaration, String expression, String computeDeclaration) {
         colorTarget();
         int replay = backend.createProgram();
         attach(replay, GL43.GL_COMPUTE_SHADER, """
@@ -44,9 +50,10 @@ class NativeVertexStorageRangeTest extends MipSamplingFixture {
             uniform ivec2 _vg_parameters;
             uniform ivec3 _vg_index;
             uniform int _vg_invocationBase;
+            %s
             void main() {
                 if (int(gl_GlobalInvocationID.x) + _vg_invocationBase != 0 || _vg_draw.y <= 0) return;
-            """ + body + "}");
+            """.formatted(computeDeclaration) + body + "}");
         use(replay);
         int graphics = sampledProgram(Stage.FRAGMENT, declaration, expression);
         backend.setVertexWriteReplay(graphics, new VertexWriteReplaySetup(replay, new String[0], new int[0],
@@ -73,6 +80,29 @@ class NativeVertexStorageRangeTest extends MipSamplingFixture {
         bytes.rewind().asIntBuffer().get(actual);
         assertArrayEquals(expected, actual);
         assertEquals(GL11.GL_NO_ERROR, backend.getError());
+    }
+
+    @Test
+    void replayCapturesTheTextureBufferViewForEachDraw() {
+        int graphics = replay("dst[_vg_draw.y - 1] = texelFetch(tableData, 1).r + 10 * textureSize(tableData);",
+            "", "vec4(1.0)", "uniform isamplerBuffer tableData;");
+        int source = storage();
+        int destination = storage();
+        int texture = backend.genTextures();
+        try {
+            backend.bindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, destination);
+            backend.bindTexture(GL31.GL_TEXTURE_BUFFER, texture);
+            backend.texBuffer(GL31.GL_TEXTURE_BUFFER, GL30.GL_R32I, source);
+            backend.drawArrays(GL11.GL_POINTS, 0, 1);
+            backend.texBuffer(GL31.GL_TEXTURE_BUFFER, GL30.GL_RG32I, source);
+            backend.drawArrays(GL11.GL_POINTS, 0, 2);
+            assertStorage(destination, 82, 43, 3, 4, 5, 6, 7, 8);
+        } finally {
+            backend.setVertexWriteReplay(graphics, null);
+            backend.deleteTextures(texture);
+            backend.deleteBuffers(destination);
+            backend.deleteBuffers(source);
+        }
     }
 
     @Test

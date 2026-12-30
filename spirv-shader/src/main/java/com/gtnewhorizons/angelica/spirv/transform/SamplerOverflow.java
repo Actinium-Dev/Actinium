@@ -48,6 +48,7 @@ public final class SamplerOverflow {
         final ObjectArrayList<SamplerDecl> samplers = new ObjectArrayList<>();
         int textureSlotsTaken = 0;
         for (TextureDeclarations.Declaration decl : declarations) {
+            if (decl.type().getText().endsWith("samplerBuffer")) continue;
             if (!decl.sampler()) {
                 if (!compute || decl.readOnly()) textureSlotsTaken += decl.names().size();
                 continue;

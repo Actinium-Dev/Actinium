@@ -15,6 +15,8 @@ import com.gtnewhorizons.angelica.spirv.transform.SamplerOverflow;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
+import com.gtnewhorizons.angelica.sdlgpu.shader.BufferSampler;
+import com.gtnewhorizons.angelica.spirv.transform.BufferSamplers;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UniformStaging;
 import com.gtnewhorizons.angelica.spirv.util.MemoryAccess;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
@@ -461,7 +463,8 @@ public final class ComputeBinder implements ComputeDispatchSink {
     }
 
     private long resolveStorageBufHandle(ContextState st, int slot) {
-        final int glId = st.boundSsboByIndex[slot];
+        final int glId = slot >= BufferSamplers.FIRST_BINDING
+            ? BufferSampler.resolve(st, resourceManager, false, slot) : st.boundSsboByIndex[slot];
         return glId != 0 ? resourceManager.getBufferHandle(glId) : 0;
     }
 
@@ -636,7 +639,8 @@ public final class ComputeBinder implements ComputeDispatchSink {
         if (slots.length == 0) return true;
         final PointerBuffer ptrs = stack.mallocPointer(slots.length);
         for (int i = 0; i < slots.length; i++) {
-            long handle = ranges == null ? resolveStorageBufHandle(st, slots[i])
+            long handle = ranges == null || slots[i] >= BufferSamplers.FIRST_BINDING
+                ? resolveStorageBufHandle(st, slots[i])
                 : resourceManager.getBufferHandle(ranges.readBuffer(slots[i]));
             if (handle == 0) {
                 handle = resourceManager.getOrCreateFallbackStorageBuffer();

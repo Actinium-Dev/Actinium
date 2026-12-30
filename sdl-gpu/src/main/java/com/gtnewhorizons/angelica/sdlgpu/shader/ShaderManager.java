@@ -57,6 +57,7 @@ import com.gtnewhorizons.angelica.spirv.transform.OpaqueArrays;
 import com.gtnewhorizons.angelica.spirv.transform.PrecisePositionChain;
 import com.gtnewhorizons.angelica.spirv.transform.SamplerOverflow;
 import com.gtnewhorizons.angelica.spirv.transform.ShaderTransform;
+import com.gtnewhorizons.angelica.spirv.transform.BufferSamplers;
 import com.gtnewhorizons.angelica.spirv.transform.ShaderTransform.Transformed;
 import com.gtnewhorizons.angelica.spirv.transform.TransformOptions;
 import com.gtnewhorizons.angelica.spirv.transform.UscaledRetype;
@@ -215,6 +216,7 @@ public final class ShaderManager {
 
     private static ShaderDiskCache.Key appendTransformInputs(ShaderDiskCache.Key key, SourceKey inputs) {
         key.str(inputs.source()).i(inputs.glShaderType());
+        if (inputs.source().contains("samplerBuffer")) key.str("buffer-samplers-v2");
         if (inputs.glShaderType() == GL20.GL_VERTEX_SHADER) {
             key.b(inputs.precisePosition());
             if (inputs.relativeInstanceId()) key.str("draw-parameters-v2");
@@ -698,6 +700,8 @@ public final class ShaderManager {
         prog.uniformDefaults = cs.compiledSource.uniformDefaults();
         try {
             ProgramLinker.linkCompute(prog, refl, cs.compiledSource.boolUniforms());
+            BufferSampler.link(prog);
+            if (prog.bufferSamplers != null) prog.buildUniformSlotArrays();
         } catch (UniformDeclarationConflict conflict) {
             failUniformLink(program, prog, conflict);
             return;
@@ -1674,6 +1678,7 @@ public final class ShaderManager {
             if (slots[i].length > limits[i]) return slots[i].length + " " + names[i] + " exceed SDL limit " + limits[i];
             if (i == 3 || i == 4) {
                 for (int slot : slots[i]) {
+                    if (i == 3 && slot >= BufferSamplers.FIRST_BINDING && slot < BufferSamplers.FIRST_BINDING + limits[i]) continue;
                     if (slot < 0 || slot >= ContextState.MAX_INDEXED_BUFFERS) return names[i] + " binding out of range: " + slot;
                 }
             }
@@ -1955,6 +1960,7 @@ public final class ShaderManager {
         ProgramLinker.registerExtraNames(prog, fs.reflection);
 
         ProgramLinker.registerOpaqueLocations(prog);
+        BufferSampler.link(prog);
 
         prog.buildUniformSlotArrays();
         prog.advancedD3DTextures = device.supportsDxbc() && (DxbcCrossCompile.requiresAdvancedTextures(prog.vertexSpirv)
@@ -2200,6 +2206,7 @@ public final class ShaderManager {
     }
 
     public static final class ProgramObject extends LinkedProgram {
+        public BufferSampler[][] bufferSamplers;
         private final IntArrayList attachedShaders = new IntArrayList();
         public volatile List<UniformEntry> uniformEntries;
         private int linkCount;

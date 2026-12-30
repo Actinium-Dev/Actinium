@@ -20,10 +20,12 @@ import com.gtnewhorizons.angelica.glsm.texture.ProxyTexture;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import org.lwjgl.opengl.ARBClearTexture;
 import org.lwjgl.opengl.ARBPolygonOffsetClamp;
+import org.lwjgl.opengl.ARBTextureBufferObject;
 import org.lwjgl.opengl.DrawableGL;
 import org.lwjgl.opengl.EXTDirectStateAccess;
 import org.lwjgl.opengl.EXTPolygonOffsetClamp;
 import org.lwjgl.opengl.EXTShaderImageLoadStore;
+import org.lwjgl.opengl.EXTTextureBufferObject;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.opengl.GL11C;
@@ -641,6 +643,19 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     @Override
     public void bindTexture(int target, int texture) {
         GL11C.glBindTexture(textureTarget(target), texture);
+    }
+
+    @Override
+    public void texBuffer(int target, int internalFormat, int buffer) {
+        if (gles != null || caps.OpenGL31) {
+            GL31C.glTexBuffer(target, internalFormat, buffer);
+        } else if (caps.GL_ARB_texture_buffer_object) {
+            ARBTextureBufferObject.glTexBufferARB(target, internalFormat, buffer);
+        } else if (caps.GL_EXT_texture_buffer_object) {
+            EXTTextureBufferObject.glTexBufferEXT(target, internalFormat, buffer);
+        } else {
+            super.texBuffer(target, internalFormat, buffer);
+        }
     }
 
     @Override
