@@ -25,7 +25,7 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
 /** Temporarily substitutes internal SSBOs and materializes GL ranges for SDL whole-buffer bindings. */
 public final class GeometryStorageBindings implements AutoCloseable {
     private record Binding(int slot, int buffer, long offset, long size) {}
-    private record View(int source, int temporary, long offset, long size, boolean writable) {}
+    private record View(int slot, int source, int temporary, long offset, long size, boolean writable) {}
     private record Request(int slot, int source, long offset, long size, int usage) {
         long end() { return offset + size; }
         boolean writes() { return usage == SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE; }
@@ -171,7 +171,7 @@ public final class GeometryStorageBindings implements AutoCloseable {
             if (handle == 0)
                 throw new IllegalStateException("Failed to create SSBO view at binding " + slot);
         }
-        View view = new View(source, temporary, offset, size, write);
+        View view = new View(slot, source, temporary, offset, size, write);
         views.add(view);
         if (temporary != 0) {
             transfer(view, false);
@@ -251,15 +251,31 @@ public final class GeometryStorageBindings implements AutoCloseable {
         }
     }
 
-    @Override
-    public void close() {
+    /** Page changes replace the vertex input while shader-pack ranges keep their exact SDL views. */
+    int readBuffer(int slot) {
+        for (int i = 0; i < views.size(); i++) {
+            View view = views.get(i);
+            if (view.slot == slot && view.temporary != 0) return view.temporary;
+        }
+        return st.boundSsboByIndex[slot];
+    }
+
+    /** Expose the original GL bindings while the encoder still owns its temporary buffers. */
+    void restoreBindings() {
+        if (saved.isEmpty()) return;
         for (int i = saved.size() - 1; i >= 0; i--) {
             Binding b = saved.get(i);
             st.boundSsboByIndex[b.slot] = b.buffer;
             st.ssboRangeOffset[b.slot] = b.offset;
             st.ssboRangeSize[b.slot] = b.size;
         }
-        if (!saved.isEmpty()) st.ssboBindGen++;
+        saved.clear();
+        st.ssboBindGen++;
+    }
+
+    @Override
+    public void close() {
+        restoreBindings();
         for (View view : views) if (view.temporary != 0) resources.deleteBuffer(view.temporary);
     }
 }

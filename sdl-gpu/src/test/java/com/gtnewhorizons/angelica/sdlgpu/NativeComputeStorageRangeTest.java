@@ -3,6 +3,7 @@ package com.gtnewhorizons.angelica.sdlgpu;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
@@ -86,6 +87,108 @@ class NativeComputeStorageRangeTest extends MipSamplingFixture {
         } finally {
             backend.deleteBuffers(commands);
             backend.deleteBuffers(buffer);
+        }
+    }
+
+    @Test
+    void voxelizationRejectsMissingRangeDataAndReleasesTheFailedBatch() {
+        int buffer = storage(GL_SHADER_STORAGE_BUFFER);
+        int vertices = storage(GL_SHADER_STORAGE_BUFFER);
+        try {
+            writer();
+            backend.bindBufferBase(GL_SHADER_STORAGE_BUFFER, 16, vertices);
+            backend.bindBufferRange(GL_SHADER_STORAGE_BUFFER, SLOT, buffer, 1L << 36, 8);
+            long invalid = backend.beginVoxelizationBatch(16);
+            if (invalid != 0) backend.endVoxelizationBatch(invalid);
+            assertEquals(0, invalid);
+            assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+            assertContents(buffer, INITIAL);
+
+            backend.bindBufferRange(GL_SHADER_STORAGE_BUFFER, SLOT, buffer, 8, 12);
+            long pass = backend.beginVoxelizationBatch(16);
+            assertTrue(pass != 0);
+            try {
+                backend.voxelizeRegion(pass, false, 0, 0, 0, 0, 1, 1);
+            } finally {
+                backend.endVoxelizationBatch(pass);
+            }
+            backend.memoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+            assertContents(buffer, 1, 2, 13, 3, 5, 6, 7, 8);
+            assertEquals(GL11.GL_NO_ERROR, backend.getError());
+        } finally {
+            backend.deleteBuffers(vertices);
+            backend.deleteBuffers(buffer);
+        }
+    }
+
+    private void assertRange(int slot, int buffer, long offset, long size) {
+        assertEquals(buffer, backend.getIndexedBufferBinding(GL_SHADER_STORAGE_BUFFER, slot));
+        assertEquals(offset, backend.getInteger64Indexed(GL43.GL_SHADER_STORAGE_BUFFER_START, slot));
+        assertEquals(size, backend.getInteger64Indexed(GL43.GL_SHADER_STORAGE_BUFFER_SIZE, slot));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void voxelizationKeepsPackRangesWhenChangingTerrainPages(boolean overlapping) {
+        int source = storage(GL_SHADER_STORAGE_BUFFER);
+        int target = overlapping ? source : storage(GL_SHADER_STORAGE_BUFFER);
+        int vertices = storage(GL_SHADER_STORAGE_BUFFER);
+        int nextVertices = backend.genBuffers();
+        int ranges = backend.genBuffers();
+        try {
+            int program = backend.createProgram();
+            attach(program, GL43.GL_COMPUTE_SHADER, """
+                #version 430 core
+                layout(local_size_x=64) in;
+                layout(std430,binding=2) coherent readonly buffer Source { int src[]; };
+                layout(std430,binding=3) coherent buffer Destination { int dst[]; };
+                layout(std430,binding=16) readonly buffer Vertices { int vertex[]; };
+                layout(std430,binding=17) readonly buffer Ranges { uvec2 ranges[]; };
+                uniform int _vg_rangeBase;
+                uniform int _vg_vertexTotal;
+                void main() {
+                    if (gl_GlobalInvocationID.x >= uint(_vg_vertexTotal)) return;
+                    int offset = 2 * _vg_rangeBase;
+                    dst[offset] = src[0] + vertex[ranges[_vg_rangeBase].x];
+                    memoryBarrierBuffer();
+                    dst[offset + 1] = src[offset + 1] + src.length() + dst.length();
+                }
+                """);
+            use(program);
+            backend.bindBufferRange(GL_SHADER_STORAGE_BUFFER, 2, source, 4, 20);
+            backend.bindBufferRange(GL_SHADER_STORAGE_BUFFER, SLOT, target, 8, 16);
+            backend.bindBufferBase(GL_SHADER_STORAGE_BUFFER, 16, nextVertices);
+            backend.bufferData(GL_SHADER_STORAGE_BUFFER, new int[]{23}, GL15.GL_STATIC_DRAW);
+            backend.bindBufferBase(GL_SHADER_STORAGE_BUFFER, 17, ranges);
+            backend.bufferData(GL_SHADER_STORAGE_BUFFER, new int[]{1, 0, 0, 0}, GL15.GL_STATIC_DRAW);
+            backend.bindBufferBase(GL_SHADER_STORAGE_BUFFER, 16, vertices);
+            long pass = backend.beginVoxelizationBatch(16);
+            assertTrue(pass != 0);
+            try {
+                backend.voxelizeRegion(pass, false, 0, 0, 0, 0, 1, 1);
+                backend.bindBufferBase(GL_SHADER_STORAGE_BUFFER, 16, nextVertices);
+                assertRange(2, source, 4, 20);
+                assertRange(SLOT, target, 8, 16);
+                backend.voxelizeRegion(pass, true, 0, 0, 0, 1, 1, 1);
+            } finally {
+                backend.endVoxelizationBatch(pass);
+            }
+            backend.memoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+            assertRange(2, source, 4, 20);
+            assertRange(SLOT, target, 8, 16);
+            if (overlapping) {
+                assertContents(target, 1, 2, 4, 13, 25, 34, 7, 8);
+            } else {
+                assertContents(target, 1, 2, 4, 12, 25, 14, 7, 8);
+                assertContents(source, INITIAL);
+            }
+            assertEquals(GL11.GL_NO_ERROR, backend.getError());
+        } finally {
+            backend.deleteBuffers(ranges);
+            backend.deleteBuffers(nextVertices);
+            backend.deleteBuffers(vertices);
+            if (!overlapping) backend.deleteBuffers(target);
+            backend.deleteBuffers(source);
         }
     }
 
