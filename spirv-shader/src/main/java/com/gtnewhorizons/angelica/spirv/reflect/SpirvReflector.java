@@ -404,7 +404,8 @@ public final class SpirvReflector {
                     var fieldReads = reads.child(i);
                     if (fieldReads == null) continue;
                     var member = reflectMember(compiler, baseId, base, i, offset, stride, size);
-                    if (member == null) continue;
+                    // glslang leaves an integer slot for each extracted descriptor when passing a whole structure.
+                    if (member == null || member.name().startsWith("/*")) continue;
                     long field = Spvc.spvc_compiler_get_type_handle(compiler, Spvc.spvc_type_get_member_type(base, i));
                     expand(field, Spvc.spvc_type_get_num_array_dimensions(field), name + "." + member.name(),
                         start + member.offset(), member.size(), fieldReads);

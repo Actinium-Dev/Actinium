@@ -301,8 +301,8 @@ class NativeUniformStructureTest extends MipSamplingFixture {
             struct Paint { image2D tex[2]; };
             uniform Paint paint;
             void main() {
-                imageStore(paint.tex[1], ivec2(0), vec4(5));
-                imageStore(paint.tex[0], ivec2(0), vec4(10));
+                int index = int(gl_WorkGroupID.x);
+                imageStore(paint.tex[index], ivec2(0), vec4(index == 0 ? 10 : 5));
             }
             """);
         use(program);
@@ -328,7 +328,7 @@ class NativeUniformStructureTest extends MipSamplingFixture {
                     backend.uniform1iv(second, units.put(1, 1));
                     assertEquals(GL11.GL_NO_ERROR, backend.getError());
                 }
-                backend.dispatchCompute(1, 1, 1);
+                backend.dispatchCompute(2, 1, 1);
                 backend.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
                 for (int i = 0; i < textures.length; i++) {
                     backend.getTextureImage(textures[i], 0, GL11.GL_RGBA, GL11.GL_FLOAT, pixels.clear());

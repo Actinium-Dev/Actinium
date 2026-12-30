@@ -39,6 +39,7 @@ public final class OpaqueArrays {
     private static final Pattern TYPE = Pattern.compile(
         "[iu]?(?:sampler|image|texture)(?:[123]D(?:MS)?(?:Array|Rect)?|Cube(?:Array)?|Buffer)(?:Shadow)?");
     private static final Pattern DECLARATION = Pattern.compile("\\b" + TYPE + "\\s*(?:\\[|\\b\\w+(?:\\s*,\\s*\\w+)*\\s*\\[)");
+    private static final Pattern FIELD = Pattern.compile("\\b" + TYPE + "\\b");
     private static final Set<String> IMPLICIT_LOD = Set.of("texture", "textureOffset", "textureProj", "textureProjOffset", "textureQueryLod");
 
     /** The compute alias compiler needs the same identifiers as the expanded shader. */
@@ -55,12 +56,13 @@ public final class OpaqueArrays {
             for (int i = SpirvWords.HEADER_WORDS; i < words.limit(); i = SpirvWords.next(words, i)) {
                 int op = SpirvWords.opcode(words, i);
                 if (op == Spv.SpvOpFunction) break;
-                if (op != Spv.SpvOpName) continue;
-                String name = MemoryUtilities.memUTF8(MemoryUtilities.memAddress(words, i + 2));
+                if (op != Spv.SpvOpName && op != Spv.SpvOpMemberName) continue;
+                int word = i + (op == Spv.SpvOpName ? 2 : 3);
+                String name = MemoryUtilities.memUTF8(MemoryUtilities.memAddress(words, word));
                 String element = uniforms.get(SamplerOverflow.originalName(name));
                 if (element != null && SamplerOverflow.isMoved(name)) element = SamplerOverflow.PREFIX + element;
                 // GLSL identifiers and their indexed GL names have identical byte lengths.
-                if (element != null) module.put((i + 2) * Integer.BYTES, element.getBytes(StandardCharsets.UTF_8));
+                if (element != null) module.put(word * Integer.BYTES, element.getBytes(StandardCharsets.UTF_8));
             }
             return result;
         }
@@ -85,6 +87,11 @@ public final class OpaqueArrays {
     private static boolean mayHaveArrays(String source) {
         int bracket = source.indexOf('[');
         if (bracket < 0) return false;
+        for (int i = source.indexOf("struct"); i >= 0; i = source.indexOf("struct", i + "struct".length())) {
+            int end = source.indexOf('}', i);
+            if (end < 0) break;
+            if (FIELD.matcher(source).region(i, end).find()) return true;
+        }
         for (int i = source.indexOf("uniform"); i >= 0; i = source.indexOf("uniform", i + "uniform".length())) {
             int end = source.indexOf(';', i);
             if (end < 0) break;
@@ -95,7 +102,24 @@ public final class OpaqueArrays {
         return false;
     }
 
-    private record Array(String type, List<Integer> dimensions, String[] elements) {}
+    private record Array(String type, List<Integer> dimensions, String[] elements, List<Array> resources) {
+        Array(String type, List<Integer> dimensions, String[] elements) {
+            this(type, dimensions, elements, List.of());
+        }
+
+        String argument(int start, int stride, int indexed) {
+            if (resources.isEmpty()) return String.join(", ", Arrays.copyOfRange(elements, start, start + stride));
+            String name = elements[start];
+            for (int i = indexed; i < dimensions.size(); i++) name = name.substring(0, name.lastIndexOf('['));
+            var argument = new StringBuilder(name);
+            for (var resource : resources) {
+                int size = resource.elements().length / elements.length;
+                for (int i = start * size; i < (start + stride) * size; i++) argument.append(", ").append(resource.elements()[i]);
+            }
+            return argument.toString();
+        }
+    }
+    private record FieldPath(String key, List<Integer> dimensions, String[] elements) {}
     private record Use(Array array, List<GLSLParser.Integer_expressionContext> indices) {}
     private record Argument(String selector, List<String> values, @Nullable String nonUniformSampler) {}
 
@@ -104,6 +128,7 @@ public final class OpaqueArrays {
     private final ConstantInts constants;
     private final Map<String, String> uniforms = new HashMap<>();
     private final Map<GLSLParser.Type_specifierContext, Map<String, Array>> arrays = new HashMap<>();
+    private final Map<String, GLSLParser.Struct_specifierContext> structures = new HashMap<>();
     private final Map<String, String> overloads = new HashMap<>();
     private final Set<String> reserved = new HashSet<>();
     private final Set<String> names = new HashSet<>();
@@ -122,6 +147,7 @@ public final class OpaqueArrays {
     }
 
     private Expansion expand(String label, boolean compute, TransformOptions options) {
+        if (source.contains("struct")) structures();
         for (var declaration : TextureDeclarations.collect(index)) {
             if (declaration.sampler()) samplerCount += declaration.names().size();
             if (TYPE.matcher(declaration.type().getText()).matches()
@@ -153,6 +179,97 @@ public final class OpaqueArrays {
             }
         }
         return new Expansion(expanded, uniforms);
+    }
+
+    private void structures() {
+        for (var declaration : index.globalDeclarations()) {
+            var list = declaration.init_declarator_list();
+            if (list == null || list.single_declaration() == null) continue;
+            var type = list.single_declaration().fully_specified_type();
+            if (type == null || type.type_specifier() == null) continue;
+            var base = type.type_specifier().type_specifier_nonarray();
+            var structure = base.struct_specifier();
+            if (structure == null) {
+                structure = structures.get(base.getText());
+            } else {
+                if (structure.struct_declaration_list().struct_declaration().stream().noneMatch(member -> {
+                    String kind = member.type_specifier().type_specifier_nonarray().getText();
+                    return structures.containsKey(kind) || TYPE.matcher(kind).matches();
+                })) continue;
+                if (structure.IDENTIFIER() != null) structures.put(structure.IDENTIFIER().getText(), structure);
+            }
+            if (structure == null || !ShaderIndex.hasStorageQualifier(type.type_qualifier(), "uniform")) continue;
+            for (var variable : ShaderIndex.declarators(list)) {
+                String name = variable.IDENTIFIER().getText();
+                var root = new ShaderIndex.Variable(type.type_specifier(), variable.array_specifier(), true);
+                names.add(name);
+                fields(root.type(), structure, path(null, name, root), null);
+            }
+        }
+    }
+
+    private FieldPath path(@Nullable FieldPath parent, String field, ShaderIndex.Variable variable) {
+        String suffix = parent == null ? field : "." + field;
+        String key = parent == null ? field : parent.key() + suffix;
+        List<Integer> sizes = variable.dimensions(constants);
+        if (sizes == null) throw new IllegalArgumentException("Cannot determine dimensions of " + key);
+        var dimensions = new ArrayList<Integer>();
+        if (parent != null) dimensions.addAll(parent.dimensions());
+        dimensions.addAll(sizes);
+        String[] elements = new String[elementCount(key, dimensions)];
+        int count = parent == null ? elements.length : elements.length / parent.elements().length;
+        for (int i = 0; i < elements.length; i++) {
+            String prefix = parent == null ? "" : parent.elements()[i / count];
+            elements[i] = elementName(prefix + suffix, sizes, i % count);
+        }
+        return new FieldPath(key, dimensions, elements);
+    }
+
+    /** Flatten the resources in declaration order for both uniform accesses and whole-structure arguments. */
+    private Array fields(GLSLParser.Type_specifierContext root, GLSLParser.Struct_specifierContext structure,
+                         FieldPath parent, @Nullable StringBuilder parameters) {
+        var resources = new ArrayList<Array>();
+        var paths = arrays.computeIfAbsent(root, key -> new HashMap<>());
+        for (var member : structure.struct_declaration_list().struct_declaration()) {
+            var type = member.type_specifier();
+            var base = type.type_specifier_nonarray();
+            String kind = base.getText();
+            var nested = structures.get(kind);
+            if (nested == null && !TYPE.matcher(kind).matches()) continue;
+            for (var field : member.struct_declarator_list().struct_declarator()) {
+                var token = field.IDENTIFIER().getSymbol();
+                var child = new ShaderIndex.Variable(type, field.array_specifier(), parameters == null);
+                var path = path(parent, token.getText(), child);
+                if (nested != null) {
+                    resources.addAll(fields(root, nested, path, parameters).resources());
+                    continue;
+                }
+                // Match glslang's default-block layout and field labels while exposing a scalar descriptor per element.
+                if (!edits.containsKey(startIdx(base))) replace(base, "int");
+                if (!edits.containsKey(token.getStartIndex())) {
+                    String marker = identifier("/*" + token.getText() + "*/");
+                    edits.put(token.getStartIndex(), new Edit(token.getStartIndex(), token.getStopIndex(), marker));
+                }
+                var identifiers = new String[path.elements().length];
+                for (int i = 0; i < identifiers.length; i++) {
+                    if (parameters == null) {
+                        identifiers[i] = identifier(path.elements()[i]);
+                        declarations.append("uniform ").append(kind).append(' ').append(identifiers[i]).append(";\n");
+                    } else {
+                        identifiers[i] = temporary();
+                        parameters.append(", ").append(kind).append(' ').append(identifiers[i]);
+                    }
+                }
+                if (parameters == null && kind.contains("sampler")) samplerCount += identifiers.length;
+                var resource = new Array(kind, path.dimensions(), identifiers);
+                paths.put(path.key(), resource);
+                resources.add(resource);
+            }
+        }
+        String name = structure.IDENTIFIER() == null ? "" : structure.IDENTIFIER().getText();
+        var array = new Array(name, parent.dimensions(), parent.elements(), resources);
+        paths.put(parent.key(), array);
+        return array;
     }
 
     private void uniform(TextureDeclarations.Declaration declaration) {
@@ -196,8 +313,18 @@ public final class OpaqueArrays {
             var decl = param.parameter_declarator();
             var type = decl == null ? param.parameter_type_specifier().type_specifier() : decl.type_specifier();
             var base = type.type_specifier_nonarray();
-            if (!TYPE.matcher(base.getText()).matches()) continue;
             String name = decl == null ? "" : decl.IDENTIFIER().getText();
+            var structure = structures.get(base.getText());
+            if (structure != null) {
+                names.add(name);
+                var variable = new ShaderIndex.Variable(type, decl == null ? null : decl.array_specifier(), false);
+                var parameters = new StringBuilder(text(param));
+                var array = fields(type, structure, path(null, name, variable), parameters);
+                shape.append(i).append(':').append(array.type()).append(array.dimensions());
+                replace(param, parameters.toString());
+                continue;
+            }
+            if (!TYPE.matcher(base.getText()).matches()) continue;
             Array field = array(type, decl == null ? null : decl.array_specifier(), name, false);
             if (field == null) continue;
             shape.append(i).append(field.dimensions());
@@ -216,12 +343,7 @@ public final class OpaqueArrays {
         if (type.array_specifier() == null && suffix == null) return null;
         List<Integer> dimensions = new ShaderIndex.Variable(type, suffix, global).dimensions(constants);
         if (dimensions == null) throw new IllegalArgumentException("Cannot determine dimensions of " + name);
-        int count = 1;
-        for (int size : dimensions) {
-            if (size <= 0 || size > Integer.SIZE / count)
-                throw new IllegalArgumentException(name + " must have fixed dimensions within the texture binding mask");
-            count *= size;
-        }
+        int count = elementCount(name, dimensions);
         String[] elements = new String[count];
         for (int i = 0; i < count; i++) {
             if (!global) {
@@ -233,18 +355,32 @@ public final class OpaqueArrays {
                 elements[i] = element;
                 continue;
             }
-            String candidate = element.replace('[', 'A').replace(']', 'X');
-            while (!reserve(candidate)) {
-                String number = Integer.toString(nextName++, Character.MAX_RADIX);
-                candidate = "a" + "0".repeat(element.length() - 1 - number.length()) + number;
-            }
-            elements[i] = candidate;
-            uniforms.put(candidate, element);
+            elements[i] = identifier(element);
         }
         var field = new Array(type.type_specifier_nonarray().getText(), dimensions, elements);
         arrays.computeIfAbsent(type, key -> new HashMap<>()).put(name, field);
         names.add(name);
         return field;
+    }
+
+    private static int elementCount(String name, List<Integer> dimensions) {
+        int count = 1;
+        for (int size : dimensions) {
+            if (size <= 0 || size > Integer.SIZE / count)
+                throw new IllegalArgumentException(name + " must have fixed dimensions within the texture binding mask");
+            count *= size;
+        }
+        return count;
+    }
+
+    private String identifier(String element) {
+        String candidate = element.replace('[', 'A').replace(']', 'X').replace('.', 'F').replace('/', 'S').replace('*', 'T');
+        while (!reserve(candidate)) {
+            String number = Integer.toString(nextName++, Character.MAX_RADIX);
+            candidate = "a" + "0".repeat(element.length() - 1 - number.length()) + number;
+        }
+        uniforms.put(candidate, element);
+        return candidate;
     }
 
     /** The last subscript advances first, including for declarations with dimensions on the type. */
@@ -269,23 +405,26 @@ public final class OpaqueArrays {
         return name;
     }
 
-    private @Nullable Array resolve(ParserRuleContext use, String name) {
+    private @Nullable Array resolve(ParserRuleContext use, String name, String suffix) {
         if (!names.contains(name)) return null;
         var variable = ShaderIndex.variableAt(use, name);
         if (variable == null) return null;
         var candidates = arrays.get(variable.type());
-        return candidates == null ? null : candidates.get(name);
+        return candidates == null ? null : candidates.get(name + suffix);
     }
 
     private @Nullable Use use(ParserRuleContext argument) {
         var base = ungroup(argument);
         List<GLSLParser.Integer_expressionContext> indices = new ArrayList<>();
-        while (base instanceof GLSLParser.Postfix_expressionContext p && p.integer_expression() != null) {
-            indices.add(0, p.integer_expression());
+        String suffix = "";
+        while (base instanceof GLSLParser.Postfix_expressionContext p) {
+            if (p.integer_expression() != null) indices.add(0, p.integer_expression());
+            else if (p.field_selection() != null && p.LEFT_PAREN() == null) suffix = "." + p.field_selection().getText() + suffix;
+            else break;
             base = ungroup(p.postfix_expression());
         }
         if (base.getStart() != base.getStop()) return null;
-        Array array = resolve(base, base.getStart().getText());
+        Array array = resolve(base, base.getStart().getText(), suffix);
         if (array == null) return null;
         if (indices.size() > array.dimensions().size()) throw new IllegalArgumentException("Too many subscripts for " + base.getText());
         return new Use(array, indices);
@@ -294,7 +433,7 @@ public final class OpaqueArrays {
     private void visit(ParseTree tree) {
         for (int i = 0; i < tree.getChildCount(); i++) visit(tree.getChild(i));
         if (tree instanceof GLSLParser.Type_specifierContext type && type.array_specifier() != null
-            && resolve(type, type.type_specifier_nonarray().getText()) != null) {
+            && resolve(type, type.type_specifier_nonarray().getText(), "") != null) {
             // The grammar parses a discarded access like a[i++] as an unnamed declaration.
             List<String> effects = new ArrayList<>();
             for (var dimension : type.array_specifier().dimension()) effects.add(text(dimension.constant_expression()));
@@ -317,7 +456,9 @@ public final class OpaqueArrays {
             Use use = use(args.get(i));
             if (use == null) continue;
             var dims = use.array().dimensions();
-            if (use.indices().size() < dims.size()) shape.append(i).append(dims.subList(use.indices().size(), dims.size()));
+            if (!use.array().resources().isEmpty()) {
+                shape.append(i).append(':').append(use.array().type()).append(dims.subList(use.indices().size(), dims.size()));
+            } else if (use.indices().size() < dims.size()) shape.append(i).append(dims.subList(use.indices().size(), dims.size()));
             arguments[i] = argument(use);
             changed = true;
         }
@@ -371,7 +512,7 @@ public final class OpaqueArrays {
             }
         }
         var values = new ArrayList<String>(offsets.size());
-        for (int start : offsets) values.add(String.join(", ", Arrays.copyOfRange(elements, start, start + stride)));
+        for (int start : offsets) values.add(use.array().argument(start, stride, use.indices().size()));
         return new Argument(selector, values, divergent && stride == 1 && use.array().type().contains("sampler") ? use.array().type() : null);
     }
 

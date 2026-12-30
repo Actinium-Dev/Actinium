@@ -18,11 +18,82 @@ import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 
 import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NativeOpaqueArrayTest extends MipSamplingFixture {
+    @ParameterizedTest
+    @EnumSource(Stage.class)
+    void nestedSamplerFieldsKeepOrdinaryUniformsAndFunctionArguments(Stage stage) {
+        textures(false);
+        int program = sampledProgram(stage, """
+            struct Pigment { sampler2D tex[2]; };
+            struct Paint { float scale; Pigment layer[2]; };
+            uniform Paint paint[2];
+            uniform int choice;
+            float readRow(sampler2D row[2]) { return texelFetch(row[choice], ivec2(0), 0).r; }
+            float readPigment(Pigment p) { return readRow(p.tex); }
+            vec4 selected() {
+                int i = choice, j = 1 - choice;
+                float sampleA = texelFetch(paint[i++].layer[1].tex[j++], ivec2(0), 0).r;
+                return vec4(sampleA, readPigment(paint[choice].layer[1]), paint[choice].scale, i + j);
+            }
+            """, "selected()");
+        var uniforms = new HashSet<String>();
+        for (int i = 0; i < backend.getProgrami(program, GL20.GL_ACTIVE_UNIFORMS); i++)
+            uniforms.add(backend.getActiveUniform(program, i, 128, BufferUtils.createIntBuffer(2)));
+        assertEquals(Set.of("choice", "paint[0].scale", "paint[1].scale",
+            "paint[0].layer[1].tex[0]", "paint[1].layer[1].tex[0]"), uniforms);
+        for (int i = 0; i < 2; i++) {
+            String root = "paint[" + i + "]";
+            String row = root + ".layer[1].tex";
+            assertArray(program, row + "[0]", 2, GL20.GL_SAMPLER_2D);
+            assertEquals(-1, backend.getUniformLocation(program, root + ".layer[0].tex"));
+            backend.uniform1iv(slot(program, row), BufferUtils.createIntBuffer(2).put(new int[]{2 * i, 2 * i + 1}).flip());
+            backend.uniform1f(slot(program, root + ".scale"), 7 + i);
+        }
+        backend.uniform1i(slot(program, "choice"), 0);
+        assertSample(stage, .25f, .125f, 7, 3);
+        backend.uniform1i(slot(program, "choice"), 1);
+        assertSample(stage, .375f, .5f, 8, 3);
+    }
+
+    @Test
+    void aliasedSamplerFieldsReadTheLatestImageWrite() {
+        int[] images = overflowTextures(2);
+        String structShader = """
+            #version 460 core
+            layout(local_size_x=1) in;
+            struct Paint { sampler2D history[2]; };
+            uniform Paint paint;
+            layout(binding=1, r32f) coherent uniform image2D dst;
+            uniform int selected;
+            void main() {
+                imageStore(dst, ivec2(0), vec4(4));
+                memoryBarrierImage();
+                imageStore(dst, ivec2(0), texelFetch(paint.history[selected], ivec2(0), 0) + vec4(2));
+            }
+            """;
+        int program = backend.createProgram();
+        attach(program, GL43.GL_COMPUTE_SHADER, structShader);
+        use(program);
+        var pixel = BufferUtils.createByteBuffer(Float.BYTES);
+        try {
+            backend.bindImageTexture(1, images[1], 0, false, 0, GL15.GL_READ_WRITE, GL30.GL_R32F);
+            backend.uniform1iv(slot(program, "paint.history"), BufferUtils.createIntBuffer(2).put(new int[]{0, 1}).flip());
+            backend.uniform1i(slot(program, "selected"), 1);
+            backend.dispatchCompute(1, 1, 1);
+            backend.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+            backend.getTextureImage(images[1], 0, GL11.GL_RED, GL11.GL_FLOAT, pixel.clear());
+            assertEquals(6, pixel.getFloat(0));
+        } finally {
+            backend.bindImageTexture(1, 0, 0, false, 0, GL15.GL_READ_WRITE, GL30.GL_R32F);
+        }
+    }
+
     @ParameterizedTest
     @EnumSource(Stage.class)
     void movedElementsKeepTheirUnitsAcrossUpdatesAndRelinks(Stage stage) {
