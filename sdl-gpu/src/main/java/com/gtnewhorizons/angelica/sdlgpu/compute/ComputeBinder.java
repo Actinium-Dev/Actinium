@@ -218,13 +218,18 @@ public final class ComputeBinder implements ComputeDispatchSink {
         }
     }
 
-    private void executeWithRanges(ContextState st, int gx, int gy, int gz, long indirectHandle, boolean indirect, int indirectOffset) {
+    GeometryStorageBindings beginStorageBindings(ContextState st) {
         endBatchPassIfOpen(st);
         frameManager.endRenderPassIfActive(FrameManager.PASS_END_COMPUTE);
         frameManager.endCopyPassIfActive();
-        try (var bindings = new GeometryStorageBindings(st, frameManager, resourceManager, storageReadback)) {
+        return new GeometryStorageBindings(st, frameManager, resourceManager, storageReadback);
+    }
+
+    private void executeWithRanges(ContextState st, int gx, int gy, int gz, long indirectHandle, boolean indirect, int indirectOffset) {
+        try (var bindings = beginStorageBindings(st)) {
             try {
-                bindings.prepareComputeRanges(st.boundProgramObj.computeBindingMap);
+                final var map = st.boundProgramObj.computeBindingMap;
+                bindings.prepareComputeRanges(map, map.roSsboGlSlots());
             } catch (IllegalArgumentException failure) {
                 st.recordError(GL11.GL_INVALID_OPERATION);
                 LOG.error("Compute program {}: {}", st.boundProgram, failure.getMessage());
@@ -328,15 +333,15 @@ public final class ComputeBinder implements ComputeDispatchSink {
         return beginComputePass(st, false, true, blocks, false, storage);
     }
 
-    public long beginComputePassWithoutStorageBuffers(ContextState st) {
-        return beginComputePass(st, false, false, uniformBlockOverrides, false);
+    long beginComputePassWithoutStorageBuffers(ContextState st, ComputeStorageAliases storage) {
+        return beginComputePass(st, false, false, uniformBlockOverrides, false, storage);
     }
 
-    public boolean bindRoStorageBufferHandles(long pass, ContextState st, long[] handlesByGlSlot) {
+    boolean bindRoStorageBufferHandles(long pass, ContextState st, long[] handlesByGlSlot, ComputeStorageAliases storage) {
         if (pass == 0) return false;
         final ShaderManager.ProgramObject prog = st.boundProgramObj;
         if (prog == null || !prog.linked) return false;
-        final int[] slots = prog.computeBindingMap.roSsboGlSlots();
+        final int[] slots = storage == null ? prog.computeBindingMap.roSsboGlSlots() : storage.readers;
         if (slots.length == 0) return true;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             final PointerBuffer ptrs = stack.mallocPointer(slots.length);

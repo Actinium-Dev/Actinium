@@ -84,17 +84,17 @@ public final class GeometryStorageBindings implements AutoCloseable {
     }
 
     void prepare(ComputeBindingMap map, boolean lengthQuery) {
-        prepareStorage(map, lengthQuery, false);
+        prepareStorage(map, map.roSsboGlSlots(), lengthQuery, false);
         prepareUniformBlocks(map);
     }
 
-    void prepareComputeRanges(ComputeBindingMap map) {
-        prepareStorage(map, true, true);
+    void prepareComputeRanges(ComputeBindingMap map, int[] readers) {
+        prepareStorage(map, readers, true, true);
     }
 
-    private void prepareStorage(ComputeBindingMap map, boolean lengthQuery, boolean rangesOnly) {
+    private void prepareStorage(ComputeBindingMap map, int[] readers, boolean lengthQuery, boolean rangesOnly) {
         List<Request> requests = new ArrayList<>();
-        collect(requests, map.roSsboGlSlots(), SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ);
+        collect(requests, readers, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ);
         collect(requests, map.rwSsboGlSlots(), SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE);
         requests.sort(Comparator.comparingInt(Request::source).thenComparingLong(Request::offset));
         List<Range> ranges = new ArrayList<>();

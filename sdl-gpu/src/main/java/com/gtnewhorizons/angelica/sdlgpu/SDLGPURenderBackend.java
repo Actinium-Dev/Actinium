@@ -242,7 +242,8 @@ public class SDLGPURenderBackend extends RenderBackend {
     private final ReadbackShadows readbackShadows = new ReadbackShadows(device, resourceManager, fenceTracker);
     private final PersistentBufferSync persistentSync = new PersistentBufferSync(frameManager, resourceManager, this::writeMappedSnapshot);
     private final PipelineApplier pipelineApplier = new PipelineApplier(frameManager, resourceManager, shaderManager, pipelineStore, fboClearTracker, persistentSync, samplerBinder, storageTextureBinder, storageBufferBinder, movedSamplerCopies);
-    private final VertexWriteReplayer vertexWriteReplayer = new VertexWriteReplayer(shaderManager, resourceManager, pipelineApplier, computeBinder, SDLGPURenderBackend::s);
+    private final VertexWriteReplayer vertexWriteReplayer = new VertexWriteReplayer(shaderManager, resourceManager,
+        pipelineApplier, computeBinder, SDLGPURenderBackend::s, this::onBufferContentsWritten);
     private final AttachmentClear attachmentClear = new AttachmentClear(frameManager, pipelineStore, fullscreenPass);
     private final DepthMipmapPass depthMipmaps = new DepthMipmapPass(resourceManager, pipelineStore, fullscreenPass, depthStencilReadback);
     private final DrawDispatch drawDispatch = new DrawDispatch(device, frameManager, resourceManager, pipelineApplier, this::enqueuePreCopied);
@@ -1945,6 +1946,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (rp == 0) return;
         final int elementSize = FormatMap.indexElementSize(type);
         final int ebo = st.currentVao.elementBuffer;
+        final boolean replay = st.boundProgramObj != null && st.boundProgramObj.vertexWriteReplay != null;
         for (int i = 0; i < drawcount; i++) {
             final long offset = (long) i * Integer.BYTES;
             final int count = MemoryUtilities.memGetInt(pCount + offset);
@@ -1955,8 +1957,9 @@ public class SDLGPURenderBackend extends RenderBackend {
             if (i > 0 && stageDrawParameters(st, i, false)) pipelineApplier.pushUniforms(rp, st);
             drawCapture.draw(st, "multiElementsBaseVertex", mode, count, type, firstIndex, baseVertex, 1);
             drawDispatch.issueIndexedDraw(st, rp, ebo, type, count, 1, firstIndex, baseVertex, 0);
-            captureVertexWrites(st, 0, count, 1, type, indices, baseVertex, 0, i);
+            if (replay) vertexWriteReplayer.capture(st, 0, count, 1, type, indices, baseVertex, 0, i);
         }
+        if (replay) finishVertexWrites();
     }
 
     @Override
@@ -2017,7 +2020,10 @@ public class SDLGPURenderBackend extends RenderBackend {
                 }
             }
             st.frameUses.add(indirectHandle);
-            if (replayCommands != null) vertexWriteReplayer.captureIndexedIndirect(st, type, replayCommands, drawcount, spacing);
+            if (replayCommands != null) {
+                vertexWriteReplayer.captureIndexedIndirect(st, type, replayCommands, drawcount, spacing);
+                finishVertexWrites();
+            }
         } finally {
             if (replayCommands != null) MemoryUtilities.memFree(replayCommands);
             RenderProfiling.endCpu(sdlIndirectDrawToken1);
@@ -7019,8 +7025,13 @@ public class SDLGPURenderBackend extends RenderBackend {
         final ShaderManager.ProgramObject prog = st.boundProgramObj;
         if (prog != null && prog.vertexWriteReplay != null) {
             vertexWriteReplayer.capture(st, first, count, instances, indexType, indexOffset, baseVertex, baseInstance, drawId);
-            if (!frameManager.isRenderPassActive()) vertexWriteReplayer.flush();
+            finishVertexWrites();
         }
+    }
+
+    private void finishVertexWrites() {
+        if (vertexWriteReplayer.needsStorageFlush()) frameManager.endRenderPassIfActive(FrameManager.PASS_END_COMPUTE);
+        if (!frameManager.isRenderPassActive()) vertexWriteReplayer.flush();
     }
 
     @Override
