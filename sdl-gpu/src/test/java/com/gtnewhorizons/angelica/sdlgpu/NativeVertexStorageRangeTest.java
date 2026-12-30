@@ -28,6 +28,10 @@ class NativeVertexStorageRangeTest extends MipSamplingFixture {
         """;
 
     private int replay(String body) {
+        return replay(body, "", "vec4(1.0)");
+    }
+
+    private int replay(String body, String declaration, String expression) {
         colorTarget();
         int replay = backend.createProgram();
         attach(replay, GL43.GL_COMPUTE_SHADER, """
@@ -44,7 +48,7 @@ class NativeVertexStorageRangeTest extends MipSamplingFixture {
                 if (int(gl_GlobalInvocationID.x) + _vg_invocationBase != 0 || _vg_draw.y <= 0) return;
             """ + body + "}");
         use(replay);
-        int graphics = sampledProgram(Stage.FRAGMENT, "", "vec4(1.0)");
+        int graphics = sampledProgram(Stage.FRAGMENT, declaration, expression);
         backend.setVertexWriteReplay(graphics, new VertexWriteReplaySetup(replay, new String[0], new int[0],
             new IntSupplier[0], 0, new String[0], new int[0], new IntSupplier[0], new IntSupplier[0], 16, 4, 20));
         return graphics;
@@ -69,6 +73,27 @@ class NativeVertexStorageRangeTest extends MipSamplingFixture {
         bytes.rewind().asIntBuffer().get(actual);
         assertArrayEquals(expected, actual);
         assertEquals(GL11.GL_NO_ERROR, backend.getError());
+    }
+
+    @Test
+    void aStorageBarrierMakesReplayedWritesVisibleToTheNextFragment() {
+        int graphics = replay("dst[0] += src[1];",
+            "layout(std430,binding=4) readonly buffer Data { int values[]; };",
+            "vec4(values[0], values[1], values[2], values[3])");
+        int source = storage();
+        int destination = storage();
+        try {
+            backend.bindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, source);
+            backend.bindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, destination);
+            backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+            backend.memoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+            assertSample(Stage.FRAGMENT, 3, 2, 3, 4);
+            assertStorage(destination, 5, 2, 3, 4, 5, 6, 7, 8);
+        } finally {
+            backend.setVertexWriteReplay(graphics, null);
+            backend.deleteBuffers(destination);
+            backend.deleteBuffers(source);
+        }
     }
 
     @Test

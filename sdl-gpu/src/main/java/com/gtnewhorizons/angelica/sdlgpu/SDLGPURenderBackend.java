@@ -6816,11 +6816,15 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void memoryBarrier(int barriers) {
-        if ((barriers & (GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT)) != 0) {
-            computeBinder.endBatchPassIfOpen(s());
+        boolean images = (barriers & (GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT)) != 0;
+        boolean buffers = (barriers & (GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_COMMAND_BARRIER_BIT)) != 0;
+        if (images || buffers) {
+            // SDL orders dependent dispatches across passes. Iris may bind the indirect buffer after the barrier.
+            var state = s();
+            if (images || state.computeBatchRwBufCount > 0) computeBinder.endBatchPassIfOpen(state);
         }
         frameManager.endCopyPassIfActive();
-        if ((barriers & (GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT)) != 0 && vertexWriteReplayer.hasPending()) {
+        if ((images && vertexWriteReplayer.hasPending()) || (buffers && vertexWriteReplayer.hasPendingStorageWrites())) {
             frameManager.endRenderPassIfActive(FrameManager.PASS_END_COMPUTE);
         }
     }

@@ -8,6 +8,7 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
+import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GL44;
 
@@ -85,6 +86,94 @@ class NativeComputeStorageRangeTest extends MipSamplingFixture {
         } finally {
             backend.deleteBuffers(commands);
             backend.deleteBuffers(buffer);
+        }
+    }
+
+    @Test
+    void storageBarriersOrderDirectAndIndirectDispatchesInOneBatch() {
+        int buffer = storage(GL_SHADER_STORAGE_BUFFER);
+        int commands = backend.genBuffers();
+        try {
+            backend.bindBufferBase(GL_SHADER_STORAGE_BUFFER, SLOT, buffer);
+            backend.bindBuffer(GL43.GL_DISPATCH_INDIRECT_BUFFER, commands);
+            backend.bufferData(GL43.GL_DISPATCH_INDIRECT_BUFFER, new int[]{1, 1, 1}, GL15.GL_STATIC_DRAW);
+            int program = backend.createProgram();
+            attach(program, GL43.GL_COMPUTE_SHADER, """
+                #version 430 core
+                layout(local_size_x=1) in;
+                layout(std430, binding=3) coherent buffer Data { int value; };
+                uniform int digit;
+                void main() { value = value * 10 + digit; }
+                """);
+            use(program);
+            int digit = backend.getUniformLocation(program, "digit");
+            backend.beginComputeDispatchBatch();
+            try {
+                backend.uniform1i(digit, 2);
+                backend.dispatchCompute(1, 1, 1);
+                backend.memoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+                backend.uniform1i(digit, 3);
+                backend.dispatchCompute(1, 1, 1);
+                backend.memoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_COMMAND_BARRIER_BIT);
+                backend.uniform1i(digit, 4);
+                backend.dispatchComputeIndirect(0);
+                backend.memoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_COMMAND_BARRIER_BIT);
+                backend.uniform1i(digit, 5);
+                backend.dispatchComputeIndirect(0);
+                backend.memoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+                backend.uniform1i(digit, 6);
+                backend.dispatchCompute(1, 1, 1);
+            } finally {
+                backend.endComputeDispatchBatch();
+            }
+            backend.memoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+            assertContents(buffer, 123456, 2, 3, 4, 5, 6, 7, 8);
+            assertEquals(GL11.GL_NO_ERROR, backend.getError());
+        } finally {
+            backend.deleteBuffers(commands);
+            backend.deleteBuffers(buffer);
+        }
+    }
+
+    @Test
+    void aCommandBarrierPublishesWorkgroupCountsBeforeBindingTheIndirectBuffer() {
+        int result = storage(GL_SHADER_STORAGE_BUFFER);
+        int commands = backend.genBuffers();
+        try {
+            backend.bindBufferBase(GL_SHADER_STORAGE_BUFFER, SLOT, commands);
+            backend.bufferData(GL_SHADER_STORAGE_BUFFER, new int[]{0, 1, 1, 1}, GL15.GL_DYNAMIC_COPY);
+            int program = backend.createProgram();
+            attach(program, GL43.GL_COMPUTE_SHADER, """
+                #version 430 core
+                layout(local_size_x=1) in;
+                layout(std430, binding=3) buffer Data { int values[]; };
+                uniform bool generate;
+                void main() {
+                    if (generate) values[1] = 2;
+                    else values[gl_GlobalInvocationID.x] += 10;
+                }
+                """);
+            use(program);
+            int generate = backend.getUniformLocation(program, "generate");
+            backend.beginComputeDispatchBatch();
+            try {
+                backend.uniform1i(generate, 1);
+                backend.dispatchCompute(1, 1, 1);
+                backend.memoryBarrier(GL42.GL_COMMAND_BARRIER_BIT);
+                backend.bindBuffer(GL43.GL_DISPATCH_INDIRECT_BUFFER, commands);
+                backend.bindBufferBase(GL_SHADER_STORAGE_BUFFER, SLOT, result);
+                backend.uniform1i(generate, 0);
+                backend.dispatchComputeIndirect(Integer.BYTES);
+            } finally {
+                backend.endComputeDispatchBatch();
+            }
+            backend.memoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+            assertEquals(result, backend.getIndexedBufferBinding(GL_SHADER_STORAGE_BUFFER, SLOT));
+            assertContents(result, 11, 12, 3, 4, 5, 6, 7, 8);
+            assertEquals(GL11.GL_NO_ERROR, backend.getError());
+        } finally {
+            backend.deleteBuffers(commands);
+            backend.deleteBuffers(result);
         }
     }
 

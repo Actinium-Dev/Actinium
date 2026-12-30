@@ -72,6 +72,7 @@ public final class VertexWriteReplayer {
     private final int[] savedTextures = new int[ContextState.MAX_SAMPLERS + ContextState.MAX_IMAGE_UNITS];
     private final InvocationDispatch.IntUniformWriter invocationBaseWriter = (st, location, value) -> putIntVector(st, location, 1, value, 0, 0, 0);
     private int pending;
+    private boolean pendingStorageWrites;
     private float[] uniformValues = new float[4096];
     private int[] uniformLengths = new int[256];
     private int uniformValueCount;
@@ -105,6 +106,7 @@ public final class VertexWriteReplayer {
             st.boundProgramObj = savedProgramObj;
             for (int i = 0; i < size; i++) ((Capture) array[i]).replay = null;
             pending = 0;
+            pendingStorageWrites = false;
             uniformCount = 0;
             uniformValueCount = 0;
             flushing = false;
@@ -336,6 +338,7 @@ public final class VertexWriteReplayer {
         if (!captureUniformBlocks(st, twin, replay, c)) return;
 
         captureUniforms(st, graphics, replay);
+        pendingStorageWrites |= c.packRwStorage.length != 0;
         pending++;
         if (RenderCaptures.wants(CaptureEvidence.STATE)) {
             RenderCaptures.event(CaptureEvidence.STATE, "sdl_vertex_write_replay", Map.of(
@@ -466,6 +469,11 @@ public final class VertexWriteReplayer {
 
     public boolean hasPending() {
         return pending > 0;
+    }
+
+    /** A buffer barrier only needs to replay draws whose compute shader can write a pack SSBO. */
+    public boolean hasPendingStorageWrites() {
+        return pendingStorageWrites;
     }
 
     /** Ranges must be copied and written back before the next GL call can replace the bindings or storage. */
