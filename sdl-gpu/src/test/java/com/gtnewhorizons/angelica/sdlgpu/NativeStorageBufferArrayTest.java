@@ -55,6 +55,40 @@ class NativeStorageBufferArrayTest extends MipSamplingFixture {
 
     @ParameterizedTest
     @EnumSource(Stage.class)
+    void unboundBlocksStartAtZeroAlongsideSamplersAndBlockArrays(Stage stage) {
+        if (stage != Stage.COMPUTE) colorTarget();
+        texture(TARGET);
+        backend.texStorage2D(TARGET, 1, GL30.GL_R32F, 2, 1);
+        bind(0, 31);
+        bind(1, 47);
+        String source = """
+            layout(binding=0) uniform sampler2D source;
+            layout(std430) readonly buffer Input { int value; } data[2];
+            layout(std430) readonly buffer Single { int value; } one;
+            layout(std430) readonly buffer Anonymous { int scalar; };
+            ivec4 values() { return ivec4(textureSize(source, 0).x, one.value, data[1].value, scalar); }
+            """;
+        if (stage == Stage.COMPUTE) {
+            bind(7, 0, 0, 0, 0);
+            int program = backend.createProgram();
+            attach(program, GL43.GL_COMPUTE_SHADER, "#version 460 core\n" + source + """
+                layout(local_size_x=1) in;
+                layout(std430, binding=7) buffer Output { ivec4 result; };
+                void main() { result = values(); }
+                """);
+            use(program);
+            backend.dispatchCompute(1, 1, 1);
+            backend.memoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+            assertBuffer(7, 2, 31, 47, 31);
+        } else {
+            sampledProgram(stage, source, "vec4(values())");
+            assertSample(stage, 2, 31, 47, 31);
+        }
+        assertEquals(GL11.GL_NO_ERROR, backend.getError());
+    }
+
+    @ParameterizedTest
+    @EnumSource(Stage.class)
     void readsNestedInstancesAndTheirOwnRuntimeLengths(Stage stage) {
         colorTarget();
         bind(1, 1, 2);

@@ -37,8 +37,8 @@ import static com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO.writeStr;
 
 final class ShaderStageSerializer {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
-    private static final int STAGE_VERSION = 14;
-    private static final int TRANSFORM_VERSION = 9;
+    private static final int STAGE_VERSION = 15;
+    private static final int TRANSFORM_VERSION = 10;
 
     record Stage(byte[] spirv, StageReflection reflection, GraphicsBindingMap bindingMap, Set<String> boolUniforms,
                  Map<String, int[]> uniformDefaults, String source) {}

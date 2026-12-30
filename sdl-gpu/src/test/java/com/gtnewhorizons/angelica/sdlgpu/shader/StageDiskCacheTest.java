@@ -151,17 +151,22 @@ class StageDiskCacheTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void storageArrayBindingsSurviveStageAndPrewarmCacheReloads(boolean prewarm) {
+    void storageBlockBindingsSurviveStageAndPrewarmCacheReloads(boolean prewarm) {
         String vertex = """
             #version 460 core
+            layout(std430) readonly buffer Single { float x; } one;
+            layout(std430) buffer;
             layout(std430, binding=6) readonly buffer Explicit { float x; } origin;
             layout(std430) readonly buffer A { float x; } a[2];
             layout(std430) readonly buffer B { float x; } b[2];
-            void main() { gl_Position = vec4(origin.x, a[1].x, b[gl_VertexID & 1].x, 1); }
+            void main() {
+                gl_Position = vec4(origin.x, a[1].x, one.x, b[gl_VertexID & 1].x);
+                gl_ClipDistance[0] = one.x;
+            }
             """;
         if (prewarm) ShaderManager.prewarmSpirv(vertex, VERTEX);
         var first = link(vertex, FRAGMENT);
-        assertArrayEquals(new int[]{6, 0, 1, 0, 1}, first.vertexGraphicsBindingMap.roSsboGlSlots());
+        assertArrayEquals(new int[]{6, 0, 1, 0, 0, 1}, first.vertexGraphicsBindingMap.roSsboGlSlots());
         ShaderManager.clearPrewarmCache();
         if (prewarm) ShaderManager.prewarmSpirv(vertex, VERTEX);
         var cached = link(vertex, FRAGMENT);

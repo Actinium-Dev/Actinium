@@ -97,10 +97,10 @@ public final class ShaderTransform {
         return preprocessed != null ? preprocessed : source;
     }
 
-    // shaderc assigns consecutive resource numbers even when GL starts each unbound instance array at zero.
-    private static void bindStorageArrays(ShaderIndex index, List<Edit> edits) {
+    // shaderc shares auto-assigned bindings across resource types. GL starts each unqualified SSBO at zero.
+    private static void bindStorageBlocks(ShaderIndex index, List<Edit> edits) {
         declarations: for (var declaration : index.globalDeclarations()) {
-            if (declaration.array_specifier() == null || !ShaderIndex.hasStorageQualifier(declaration.type_qualifier(), "buffer")) continue;
+            if (declaration.struct_declaration_list() == null || !ShaderIndex.hasStorageQualifier(declaration.type_qualifier(), "buffer")) continue;
             for (var qualifier : declaration.type_qualifier().single_type_qualifier()) {
                 if (qualifier.layout_qualifier() == null) continue;
                 for (var id : qualifier.layout_qualifier().layout_qualifier_id_list().layout_qualifier_id()) {
@@ -125,7 +125,6 @@ public final class ShaderTransform {
         }
         final GlslVulkanPreprocess.Metadata meta = GlslVulkanPreprocess.collectEdits(index, glShaderType,
             options.samplerlessReadonlyImages(), relativeInstanceId, edits);
-        bindStorageArrays(index, edits);
         if (relativeInstanceId && stage == ShaderType.VERTEX) VertexDrawParameters.collectEdits(index, original, edits);
         if (stage == options.clipZStage()) {
             // At the same insertion point, gl_PerVertex must precede precise gl_Position.
@@ -135,6 +134,8 @@ public final class ShaderTransform {
                     stage == ShaderType.GEOMETRY ? "EmitVertex()" : "main()", stage, debugName);
             }
         }
+        // A qualifier on the first declaration must follow injected uniforms and gl_PerVertex.
+        bindStorageBlocks(index, edits);
         final List<TextureDeclarations.Declaration> declarations = TextureDeclarations.collect(index);
         final Set<String> strippedSamplers = options.stripUnusedSamplers()
             ? SamplerStripper.collectEdits(index, declarations, edits) : Set.of();
