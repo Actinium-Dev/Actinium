@@ -7,6 +7,7 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.antlr.v4.runtime.tree.ParseTree;
 import org.taumc.glsl.ShaderParser;
+import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLParser;
 
 import java.util.List;
@@ -30,12 +31,19 @@ final class FragmentGradients {
     private boolean linked;
     private int serial;
 
-    FragmentGradients(ShaderIndex index, String prefix) {
-        this.index = index;
-        this.prefix = prefix + "grad_";
+    static boolean usesImplicitLod(ShaderIndex index) {
+        return !index.callsTo("texture").isEmpty() || !index.callsTo("textureOffset").isEmpty()
+            || !index.callsTo("textureProj").isEmpty() || !index.callsTo("textureProjOffset").isEmpty();
     }
 
-    void rewrite() {
+    FragmentGradients(ShaderIndex index) {
+        this.index = index;
+        String candidate = "_vg_grad_";
+        while (index.source().contains(candidate)) candidate += "_";
+        prefix = candidate;
+    }
+
+    void rewrite(Transformer transformer) {
         for (String name : List.of("textureProj", "textureProjOffset")) {
             if (!index.callsTo(name).isEmpty()) throw unsupported(index.callsTo(name).get(0));
         }
@@ -47,6 +55,7 @@ final class FragmentGradients {
         }
         for (var call : index.callsTo("texture")) rewrite(call, false);
         for (var call : index.callsTo("textureOffset")) rewrite(call, true);
+        declarations().lines().forEach(transformer::injectVariable);
     }
 
     private static IllegalArgumentException unsupported(ParseTree expression) {
@@ -186,7 +195,7 @@ final class FragmentGradients {
         }
     }
 
-    String declarations() {
+    private String declarations() {
         return serial == 0 ? "" : "vec2 " + prefix + "step;\n" + declarations;
     }
 

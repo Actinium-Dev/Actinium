@@ -195,7 +195,7 @@ public final class RwImageStoreExtractor {
         boolean dependent = compositeFragment && (storage.dependent() || FragmentResults.requiresImageResults(images, exprs));
         boolean strippedVertex = !dependent && vertexReplay != null;
         var vs = vertex == null ? null : vertexIndex(strippedVertex ? vertexReplay.strippedSource() : vertex);
-        var fs = vs != null || dependent ? new ShaderIndex(root, source) : null;
+        var fs = compositeFragment ? new ShaderIndex(root, source) : null;
         boolean capture = vs != null && needsVertexCapture(vs, fs, writtenBuffers, writtenImages);
         if (capture) {
             if (strippedVertex) vs = vertexIndex(vertex);
@@ -220,17 +220,21 @@ public final class RwImageStoreExtractor {
             for (VertexInput input : inputs) inputNames.add(input.name());
         }
 
+        boolean samples = fs != null && FragmentGradients.usesImplicitLod(fs);
+        if (samples && fragment == null) fs = RasterOnlyOutputs.remove(fs);
+        final var gradients = samples ? new FragmentGradients(fs) : null;
         final var quad = vs == null ? null : CompositeVaryings.link(fs, vs, images, capture);
         String rasterVertex = capture ? quad.captureOnce(fragment) : null;
         if (quad != null) applyComputeMutations(quad.vertex(), Set.of(), RwExtractMode.COMPOSITE_VSH, images, declared, null);
         final Transformer tc = computeTransformer(root, images, readImages);
+        if (gradients != null) gradients.rewrite(tc);
         applyComputeMutations(tc, inputNames, mode, images, declared, fragment);
         if (injectTransform) {
             ShaderTransformer.addIfNotExists(tc, "iris_ModelViewMatrix", "uniform mat4 iris_ModelViewMatrix;");
             ShaderTransformer.addIfNotExists(tc, "iris_ProjectionMatrix", "uniform mat4 iris_ProjectionMatrix;");
             tc.injectFunction("vec4 iris_ftransform() { return iris_ProjectionMatrix * iris_ModelViewMatrix * gl_Vertex; }");
         }
-        final String compute = buildComputeOutput(parsed, mode, writtenImages, images.nonWriteonly, declared, inputs, quadInputs, replay, quad, fragment);
+        final String compute = buildComputeOutput(parsed, mode, writtenImages, images.nonWriteonly, declared, inputs, quadInputs, replay, quad, fragment, gradients);
         return new Result(fragment == null ? stripped : fragment.raster(), compute, writtenImages, mode, atomicImages, writtenBuffers, rasterVertex);
     }
 
@@ -532,7 +536,7 @@ public final class RwImageStoreExtractor {
         }
     }
 
-    private static boolean mayChangeState(ParseTree node, Set<String> functions) {
+    static boolean mayChangeState(ParseTree node, Set<String> functions) {
         if (node instanceof GLSLParser.Assignment_operatorContext) return true;
         if (node instanceof TerminalNode leaf) {
             int token = leaf.getSymbol().getType();
@@ -919,7 +923,8 @@ public final class RwImageStoreExtractor {
 
     private static String buildComputeOutput(ShaderParser.ParsedShader parsed, RwExtractMode mode, Set<String> writtenImages,
                                              Set<String> nonWriteonlyImages, Map<String, ImageDecl> declared, List<VertexInput> chunkInputs,
-                                             Set<String> quadInputs, ReplayLayout replay, CompositeVaryings quad, FragmentResults fragment) {
+                                             Set<String> quadInputs, ReplayLayout replay, CompositeVaryings quad, FragmentResults fragment,
+                                             FragmentGradients gradients) {
         final StringBuilder out = new StringBuilder(8192);
         out.append("// _vg_mode: ").append(modeTag(mode)).append('\n');
         if (mode == RwExtractMode.CHUNK) out.append(inputHeader(chunkInputs)).append('\n');
@@ -946,7 +951,7 @@ public final class RwImageStoreExtractor {
         out.append(GlslTransformUtils.getFormattedShader(parsed.full(), ""));
         out.append('\n');
         if (quad != null) quad.emit(out);
-        emitDispatchMain(out, mode, replay != null ? replay.inputs() : chunkInputs, quadInputs, quad, fragment);
+        emitDispatchMain(out, mode, replay != null ? replay.inputs() : chunkInputs, quadInputs, quad, fragment, gradients);
         return out.toString();
     }
 
@@ -1082,7 +1087,7 @@ public final class RwImageStoreExtractor {
     }
 
     private static void emitDispatchMain(StringBuilder out, RwExtractMode mode, List<VertexInput> inputs, Set<String> quadInputs,
-                                         CompositeVaryings quad, FragmentResults fragment) {
+                                         CompositeVaryings quad, FragmentResults fragment, FragmentGradients gradients) {
         out.append("void main() {\n");
         switch (mode) {
             case CHUNK -> {
@@ -1113,9 +1118,11 @@ public final class RwImageStoreExtractor {
                 out.append("    ivec2 _vg_pixel = ivec2(gl_GlobalInvocationID.xy) + max(_vg_viewport_origin, ivec2(0));\n");
                 out.append("    if (any(greaterThanEqual(_vg_pixel, _vg_viewport_end))) return;\n");
                 if (fragment != null) fragment.beginPixel(out);
+                if (gradients != null) gradients.begin(out);
                 out.append("    ivec2 px = _vg_pixel - _vg_viewport_origin;\n");
                 out.append("    _vg_gl_fragcoord_raw = vec4(vec2(_vg_pixel) + 0.5, 0.5, 1.0);\n");
-                if (quad != null) quad.interpolate(out, fragment);
+                if (quad != null) quad.interpolate(out, gradients);
+                if (gradients != null) gradients.verify();
                 out.append("    _vg_body();\n");
                 if (fragment != null) fragment.store(out);
             }

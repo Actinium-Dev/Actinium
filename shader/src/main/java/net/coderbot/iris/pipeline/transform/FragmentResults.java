@@ -27,7 +27,6 @@ final class FragmentResults {
     private int vertexWords;
     private final Map<String, String> builtins = new Object2ObjectOpenHashMap<>();
     private final ConstantInts constants;
-    private final FragmentGradients gradients;
     private int words = 1;
     private String discarded;
 
@@ -58,7 +57,6 @@ final class FragmentResults {
         String candidate = "_vg_result_";
         while (index.source().contains(candidate)) candidate += "_";
         prefix = candidate;
-        gradients = new FragmentGradients(index, prefix);
         constants = new ConstantInts(index);
         // SDL_GPU binds up to eight writable buffers in a single compute pass.
         if (writtenBuffers.size() >= 8) throw new IllegalArgumentException("Composite output replay needs one free writable SSBO");
@@ -177,8 +175,6 @@ final class FragmentResults {
     }
 
     void renameBuiltins(Transformer transformer) {
-        gradients.rewrite();
-        gradients.declarations().lines().forEach(transformer::injectVariable);
         builtins.forEach((name, type) -> {
             transformer.rename(name, prefix + name);
             if (!type.isEmpty()) transformer.injectVariable(type + " " + prefix + name + ";");
@@ -236,19 +232,13 @@ final class FragmentResults {
     }
 
     void beginPixel(StringBuilder out) {
-        gradients.begin(out);
         out.append("""
             uint @offset = (gl_GlobalInvocationID.y * @width + gl_GlobalInvocationID.x) * %du;
             @pixels_data[@offset] = 0u;
             """.formatted(words).replace("@", prefix));
     }
 
-    void interpolate(StringBuilder out, String quad, List<CompositeVaryings.Link> links) {
-        gradients.interpolate(out, quad, links);
-    }
-
     void store(StringBuilder out) {
-        gradients.verify();
         if (discarded != null) out.append("if (").append(discarded).append(") return;\n");
         out.append(stores).append("@pixels_data[@offset] = 1u;\n".replace("@", prefix));
     }

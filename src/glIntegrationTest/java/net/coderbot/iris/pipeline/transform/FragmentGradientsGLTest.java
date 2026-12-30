@@ -67,12 +67,33 @@ class FragmentGradientsGLTest extends GLStateManagerIntegrationFixture {
         "texture(sampleTex, (gl_FragCoord.xy - vec2(1.0)) * 0.125)"
     })
     void mipSelectionMatchesRasterAcrossPrimitiveAndViewportEdges(String sample) {
+        compare(fragment(sample), false);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"texture(sampleTex, uv, 1.0)", "textureOffset(sampleTex, uv, ivec2(1), -1.0)"})
+    void standaloneImageWritesKeepMipLevelsWithoutComputingRasterOnlyHelpers(String sample) {
+        compare("""
+            #version 460 core
+            layout(location=0) noperspective in vec2 uv;
+            layout(binding=0) uniform sampler2D sampleTex;
+            layout(binding=0, r32f) writeonly uniform image2D sink;
+            layout(location=0) out vec4 color;
+            vec4 shade(vec2 coord) { return texture(sampleTex, coord, 0.5) + dFdx(coord.x); }
+            void main() {
+                vec4 lit = shade(uv);
+                color = lit;
+                imageStore(sink, ivec2(gl_FragCoord.xy) - 1, %s);
+            }
+            """.formatted(sample), true);
+    }
+
+    private static void compare(String source, boolean independent) {
         assumeTrue(GL.getCapabilities().OpenGL46);
-        String source = fragment(sample);
         var replay = RwImageStoreExtractor.tryExtractCompositeFragment(source, VERTEX, "composite");
         assertNotNull(replay);
         int words = RwImageStoreExtractor.parseFragmentWords(replay.computeSource());
-        assertTrue(words > 0);
+        assertEquals(independent, words == 0);
         int texture = GL11.glGenTextures();
         int vao = GL30.glGenVertexArrays();
         int storage = GL15.glGenBuffers();
@@ -91,9 +112,9 @@ class FragmentGradientsGLTest extends GLStateManagerIntegrationFixture {
             GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, pixels);
             GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, (3L + PIXELS * words) * Integer.BYTES, GL15.GL_DYNAMIC_READ);
             GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, VG_FRAGMENT_SSBO_BINDING, pixels);
-            var expected = run(storage, source, false);
-            var actual = run(storage, replay.computeSource(), true);
-            assertTrue(Float.intBitsToFloat(expected[PIXELS]) > 1.0f);
+            var expected = run(storage, source, false, independent);
+            var actual = run(storage, replay.computeSource(), true, independent);
+            assertTrue(Float.intBitsToFloat(expected[independent ? 0 : PIXELS]) > 1.0f);
             assertArrayEquals(expected, actual, "per-pixel invocation counts and sampled mip levels");
         } finally {
             GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, VG_FRAGMENT_SSBO_BINDING, 0);
@@ -113,9 +134,18 @@ class FragmentGradientsGLTest extends GLStateManagerIntegrationFixture {
         assertThrows(IllegalArgumentException.class, () -> RwImageStoreExtractor.tryExtractCompositeFragment(source, VERTEX, "composite"));
     }
 
-    private static int[] run(int storage, String source, boolean compute) {
+    private static int[] run(int storage, String source, boolean compute, boolean independent) {
         int program = GL20.glCreateProgram();
+        int image = independent ? GL11.glGenTextures() : 0;
+        int sampled = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         try {
+            if (independent) {
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, image);
+                GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL30.GL_R32F, WIDTH, HEIGHT, 0, GL11.GL_RED, GL11.GL_FLOAT, new int[PIXELS]);
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+                GL42.glBindImageTexture(0, image, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_R32F);
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, sampled);
+            }
             if (!compute) attach(program, GL20.GL_VERTEX_SHADER, VERTEX);
             attach(program, compute ? GL43.GL_COMPUTE_SHADER : GL20.GL_FRAGMENT_SHADER, source);
             GL20.glLinkProgram(program);
@@ -134,10 +164,18 @@ class FragmentGradientsGLTest extends GLStateManagerIntegrationFixture {
             } else {
                 GL11.glDrawArrays(GL11.GL_TRIANGLE_STRIP, 0, 4);
             }
-            GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
-            GL15.glGetBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, 0, result);
+            GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT | GL42.GL_TEXTURE_UPDATE_BARRIER_BIT);
+            if (independent) {
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, image);
+                GL11.glGetTexImage(GL11.GL_TEXTURE_2D, 0, GL11.GL_RED, GL11.GL_FLOAT, result);
+            } else GL15.glGetBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, 0, result);
             return result;
         } finally {
+            if (independent) {
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, sampled);
+                GL42.glBindImageTexture(0, 0, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_R32F);
+                GL11.glDeleteTextures(image);
+            }
             GL20.glUseProgram(0);
             GL20.glDeleteProgram(program);
         }

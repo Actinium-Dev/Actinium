@@ -197,7 +197,7 @@ final class CompositeVaryings {
         out.append(captured ? "}\nreturn;\n}\n" : "}\nbarrier();\n");
     }
 
-    void interpolate(StringBuilder out, FragmentResults fragment) {
+    void interpolate(StringBuilder out, FragmentGradients gradients) {
         out.append("""
             vec3 @pixel = vec3((vec2(px) * 2.0 + 1.0 - vec2(_vg_target_size)) / vec2(_vg_target_size), 1.0);
             vec3 @affine, @smooth;
@@ -222,6 +222,6 @@ final class CompositeVaryings {
             }
             out.append(";\n");
         }
-        if (fragment != null) fragment.interpolate(out, prefix, links);
+        if (gradients != null) gradients.interpolate(out, prefix, links);
     }
 }
