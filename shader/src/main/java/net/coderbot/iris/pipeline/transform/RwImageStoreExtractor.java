@@ -3,7 +3,6 @@ package net.coderbot.iris.pipeline.transform;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.shader.ConstantInts;
-import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import com.gtnewhorizons.angelica.glsm.texture.StorageImageReads;
 import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
@@ -28,7 +27,9 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 
@@ -55,10 +56,10 @@ public final class RwImageStoreExtractor {
             return glslType + " " + name;
         }
 
-        private String storageFormat() {
+        private ImageDecl withStorageFormat() {
             final ImageInformation info = activeCustomImages.get(name);
             final InternalTextureFormat format = info == null ? null : info.internalTextureFormat();
-            return format == null ? layoutFormat : format.name().toLowerCase(Locale.ROOT);
+            return format == null ? this : new ImageDecl(name, glslType, format.name().toLowerCase(Locale.ROOT));
         }
     }
 
@@ -141,10 +142,14 @@ public final class RwImageStoreExtractor {
             new Class<?>[] { GLSLParser.Single_declarationContext.class, GLSLParser.Postfix_expressionContext.class });
 
         final Map<String, ImageDecl> declared = collectImageDecls(root, source);
-        final Set<String> writtenImages = new ObjectLinkedOpenHashSet<>();
-        final Set<String> nonWriteonlyImages = new ObjectLinkedOpenHashSet<>();
-        final Set<String> atomicImages = classifyImageCalls(exprs, declared, writtenImages, nonWriteonlyImages);
+        final var images = new ImageArguments(root, source, declared.keySet(), exprs);
+        final Set<String> writtenImages = images.written;
+        final Set<String> atomicImages = images.atomics;
         if (writtenImages.isEmpty() && storage.isEmpty()) return null;
+        // A readable parameter and its actual image must have matching GLSL formats.
+        if (!activeCustomImages.isEmpty()) {
+            declared.replaceAll((name, image) -> images.requiresDeclaredFormat(name) ? image : image.withStorageFormat());
+        }
         final Set<String> writtenBuffers = new ObjectLinkedOpenHashSet<>();
         for (var write : storage.writes()) writtenBuffers.add(write.block());
 
@@ -157,7 +162,7 @@ public final class RwImageStoreExtractor {
             : vertexMode == null ? RwExtractMode.COMPOSITE_VSH : vertexMode;
         final Set<String> functions = writtenImages.isEmpty() && mode != RwExtractMode.COMPOSITE_VSH
             ? Set.of() : functionNames(root);
-        final String stripped = buildRasterOutputViaSourceSlicing(source, root, exprs, writtenImages, declared, storage, writtenBuffers, functions);
+        final String stripped = buildRasterOutputViaSourceSlicing(source, root, images, declared, storage, writtenBuffers, functions);
         if (inputs == null) {
             if (mode == RwExtractMode.VERTEX_REPLAY && storage.isEmpty()) {
                 return new Result(stripped, null, writtenImages, mode, atomicImages, writtenBuffers);
@@ -170,20 +175,21 @@ public final class RwImageStoreExtractor {
         Set<String> inputNames = quadInputs;
         List<String> readImages = List.of();
         if (mode == RwExtractMode.VERTEX_REPLAY) {
-            readImages = readOnlyImages(exprs, declared, writtenImages);
+            readImages = sortedImages(images.raster);
+            readImages.removeAll(writtenImages);
             replay = new ReplayLayout(inputs, readImages, replayHeader(inputs, writtenImages, readImages));
             inputNames = new ObjectLinkedOpenHashSet<>();
             for (VertexInput input : inputs) inputNames.add(input.name());
         }
 
-        final Transformer tc = computeTransformer(root, writtenImages, readImages);
+        final Transformer tc = computeTransformer(root, images, readImages);
         applyComputeMutations(tc, inputNames, mode);
         if (injectTransform) {
             ShaderTransformer.addIfNotExists(tc, "iris_ModelViewMatrix", "uniform mat4 iris_ModelViewMatrix;");
             ShaderTransformer.addIfNotExists(tc, "iris_ProjectionMatrix", "uniform mat4 iris_ProjectionMatrix;");
             tc.injectFunction("vec4 iris_ftransform() { return iris_ProjectionMatrix * iris_ModelViewMatrix * gl_Vertex; }");
         }
-        final String compute = buildComputeOutput(parsed, mode, writtenImages, nonWriteonlyImages, declared, inputs, quadInputs, replay);
+        final String compute = buildComputeOutput(parsed, mode, writtenImages, images.nonWriteonly, declared, inputs, quadInputs, replay);
         return new Result(stripped, compute, writtenImages, mode, atomicImages, writtenBuffers);
     }
 
@@ -210,27 +216,6 @@ public final class RwImageStoreExtractor {
         out.append('\n').append(REPLAY_READ_IMAGES_HEADER);
         for (String image : readImages) out.append(' ').append(image);
         return out.append('\n').toString();
-    }
-
-    /** Images the shader reads but never writes, sorted; the replay binds them after the written ones. */
-    private static List<String> readOnlyImages(ObjectArrayList<GLSLParser.Postfix_expressionContext> exprs, Map<String, ImageDecl> declared, Set<String> writtenImages) {
-        if (writtenImages.size() == declared.size()) return List.of();
-        final Set<String> read = new ObjectLinkedOpenHashSet<>();
-        final var exprsSize = exprs.size();
-        final Object[] exprsArray = exprs.elements();
-        for (int exprIndex = 0; exprIndex < exprsSize; exprIndex++) {
-            GLSLParser.Postfix_expressionContext expr = (GLSLParser.Postfix_expressionContext) exprsArray[exprIndex];
-            if (expr.function_call_parameters() == null) continue;
-            for (var argument : GlslAstHelpers.argsOf(expr)) {
-                final String name = GlslVulkanPreprocess.imageIdentifier(argument);
-                if (!declared.containsKey(name) || writtenImages.contains(name) || read.contains(name)) continue;
-                final var variable = ShaderIndex.variableAt(argument, name);
-                if (variable != null && variable.global()) read.add(name);
-            }
-        }
-        final ObjectArrayList<String> sorted = new ObjectArrayList<>(read);
-        Collections.sort(sorted);
-        return sorted;
     }
 
     /** The images a vertex-replay compute source only reads, in the order of their bindings after the written ones. */
@@ -378,32 +363,12 @@ public final class RwImageStoreExtractor {
             || t == GLSLLexer.UIMAGE1D || t == GLSLLexer.UIMAGE2D || t == GLSLLexer.UIMAGE3D;
     }
 
-    private static Set<String> classifyImageCalls(ObjectArrayList<GLSLParser.Postfix_expressionContext> exprs, Map<String, ImageDecl> declared, Set<String> writtenImages, Set<String> nonWriteonlyImages) {
-        final Set<String> atomicImages = new ObjectLinkedOpenHashSet<>();
-        final var exprsSize = exprs.size();
-        final Object[] exprsArray = exprs.elements();
-        for (int exprIndex = 0; exprIndex < exprsSize; exprIndex++) {
-            GLSLParser.Postfix_expressionContext expr = (GLSLParser.Postfix_expressionContext) exprsArray[exprIndex];
-            final String fname = GlslAstHelpers.extractCallName(expr);
-            if (fname == null) continue;
-            final boolean writes = RW_CALLS.contains(fname);
-            if (!writes && !"imageLoad".equals(fname)) continue;
-            final String firstArg = GlslAstHelpers.firstImageIdentifier(expr);
-            if (firstArg.isEmpty() || !declared.containsKey(firstArg)) continue;
-            if (writes) writtenImages.add(firstArg);
-            if (!"imageStore".equals(fname)) {
-                nonWriteonlyImages.add(firstArg);
-                if (writes) atomicImages.add(firstArg);
-            }
-        }
-        return atomicImages;
-    }
-
     private record SourceEdit(int start, int stop, String replacement) {}
 
     private static String buildRasterOutputViaSourceSlicing(String source, GLSLParser.Translation_unitContext root,
-            ObjectArrayList<GLSLParser.Postfix_expressionContext> exprs, Set<String> writtenImages, Map<String, ImageDecl> declared,
+            ImageArguments images, Map<String, ImageDecl> declared,
             StorageWrites storage, Set<String> writtenBuffers, Set<String> functions) {
+        final Set<String> writtenImages = images.written;
         final ObjectArrayList<SourceEdit> edits = new ObjectArrayList<>();
         if (!storage.isEmpty()) {
             for (var write : storage.writes()) edits.add(replaceOf(write.statement(), ";"));
@@ -417,61 +382,71 @@ public final class RwImageStoreExtractor {
                     if ("buffer".equals(qualifier.getText())) edits.add(replaceOf(qualifier, "readonly buffer"));
                 }
             }
-            if (writtenImages.isEmpty()) return applyEdits(source, edits);
+            if (declared.isEmpty()) return applyEdits(source, edits);
         }
-        final Set<String> readImages = new ObjectLinkedOpenHashSet<>();
-        for (var expr : exprs) {
-            final String call = GlslAstHelpers.extractCallName(expr);
-            if ("imageLoad".equals(call) || "imageSize".equals(call)) readImages.add(GlslAstHelpers.firstImageIdentifier(expr));
+        // Preserve the call and its non-image effects while the raster helper receives a sampled texture.
+        for (var parameter : images.parameters.keySet()) {
+            if (ShaderIndex.hasStorageQualifier(parameter.type_qualifier(), "writeonly")) {
+                for (var qualifier : parameter.type_qualifier().single_type_qualifier()) {
+                    if ("writeonly".equals(qualifier.getText())) edits.add(replaceOf(qualifier, "readonly"));
+                }
+            } else {
+                int start = parameter.getStart().getStartIndex();
+                edits.add(new SourceEdit(start, start, "readonly "));
+            }
         }
         for (var external : root.external_declaration()) {
             final var list = imageUniforms(external);
             if (list == null) continue;
             final var variables = ShaderIndex.declarators(list);
-            if (variables.stream().noneMatch(v -> writtenImages.contains(v.IDENTIFIER().getText()))) continue;
+            if (variables.stream().noneMatch(v -> declared.containsKey(v.IDENTIFIER().getText()))) continue;
             final var type = list.single_declaration().fully_specified_type();
             final StringBuilder replacement = new StringBuilder();
             for (var variable : variables) {
                 final String name = variable.IDENTIFIER().getText();
                 final ImageDecl image = declared.get(name);
-                if (image != null && readImages.contains(name)) {
-                    replacement.append(readableQualifiers(type.type_qualifier(), image.storageFormat(), false))
+                if (image != null && images.raster.contains(name)) {
+                    replacement.append(readableQualifiers(type.type_qualifier(), image.layoutFormat(), false))
                         .append(image.declaration()).append(';');
-                } else if (!writtenImages.contains(name)) {
+                } else if (!writtenImages.contains(name) && !images.unused.contains(name)) {
                     replacement.append(source, type.getStart().getStartIndex(), type.getStop().getStopIndex() + 1)
                         .append(' ').append(source, variable.getStart().getStartIndex(), variable.getStop().getStopIndex() + 1).append(';');
                 }
             }
             edits.add(replaceOf(external, replacement.toString()));
         }
-        for (var expr : exprs) {
-            final String fname = GlslAstHelpers.extractCallName(expr);
-            if (fname == null || !RW_CALLS.contains(fname)) continue;
-            final String firstArg = GlslAstHelpers.firstImageIdentifier(expr);
-            if (!writtenImages.contains(firstArg)) continue;
+        // An argument with side effects can contain another image atomic. Apply its edit first.
+        final NavigableMap<Integer, SourceEdit> stores = new TreeMap<>();
+        final var calls = new ObjectArrayList<>(images.stores.keySet());
+        calls.sort(Comparator.comparingInt(expr -> -expr.getStart().getStartIndex()));
+        for (var expr : calls) {
             final var arguments = GlslAstHelpers.argsOf(expr);
             final var effects = new ObjectArrayList<String>();
-            addIndexEffects(source, arguments.get(0), functions, effects);
-            for (int i = 1; i < arguments.size(); i++) addEffect(source, arguments.get(i), functions, effects);
-            if (!isCallTopLevelStatement(expr)) effects.add(scalarZeroFor(declared.get(firstArg).glslType()));
-            edits.add(replaceOf(expr, effects.isEmpty() ? "" : "(" + String.join(", ", effects) + ")"));
+            addIndexEffects(source, arguments.get(0), functions, effects, stores);
+            for (int i = 1; i < arguments.size(); i++) addEffect(source, arguments.get(i), functions, effects, stores);
+            if (!isCallTopLevelStatement(expr)) effects.add(scalarZeroFor(declared.get(images.stores.get(expr)).glslType()));
+            stores.put(expr.getStart().getStartIndex(), replaceOf(expr, effects.isEmpty() ? "" : "(" + String.join(", ", effects) + ")"));
         }
-
+        edits.addAll(stores.values());
         return applyEdits(source, edits);
     }
 
     // Preserve argument evaluation inside the original branch, including index and inout updates.
-    private static void addIndexEffects(String source, ParseTree image, Set<String> functions, List<String> effects) {
+    private static void addIndexEffects(String source, ParseTree image, Set<String> functions, List<String> effects,
+                                        NavigableMap<Integer, SourceEdit> stores) {
         if (image instanceof GLSLParser.Integer_expressionContext index) {
-            addEffect(source, index, functions, effects);
+            addEffect(source, index, functions, effects, stores);
             return;
         }
-        for (int i = 0; i < image.getChildCount(); i++) addIndexEffects(source, image.getChild(i), functions, effects);
+        for (int i = 0; i < image.getChildCount(); i++) addIndexEffects(source, image.getChild(i), functions, effects, stores);
     }
 
-    private static void addEffect(String source, ParserRuleContext argument, Set<String> functions, List<String> effects) {
+    private static void addEffect(String source, ParserRuleContext argument, Set<String> functions, List<String> effects,
+                                  NavigableMap<Integer, SourceEdit> stores) {
         if (mayChangeState(argument, functions)) {
-            effects.add(source.substring(argument.getStart().getStartIndex(), argument.getStop().getStopIndex() + 1));
+            int start = argument.getStart().getStartIndex();
+            int stop = argument.getStop().getStopIndex() + 1;
+            effects.add(applyEdits(source, start, stop, stores.subMap(start, true, stop, false).values()));
         }
     }
 
@@ -501,29 +476,42 @@ public final class RwImageStoreExtractor {
     private static String applyEdits(String source, ObjectArrayList<SourceEdit> edits) {
         if (edits.isEmpty()) return source;
         edits.sort(Comparator.comparingInt(SourceEdit::start));
-        final StringBuilder out = new StringBuilder(source.length());
-        int cursor = 0;
-        final var editsSize = edits.size();
-        final Object[] editsArray = edits.elements();
-        for (int eIndex = 0; eIndex < editsSize; eIndex++) {
-            SourceEdit e = (SourceEdit) editsArray[eIndex];
+        return applyEdits(source, 0, source.length(), edits);
+    }
+
+    private static String applyEdits(String source, int start, int stop, Iterable<SourceEdit> edits) {
+        final StringBuilder out = new StringBuilder(stop - start);
+        int cursor = start;
+        for (var e : edits) {
             if (e.start() < cursor) continue;
             out.append(source, cursor, e.start());
             out.append(e.replacement());
             cursor = e.stop();
         }
-        if (cursor < source.length()) out.append(source, cursor, source.length());
+        if (cursor < stop) out.append(source, cursor, stop);
         return out.toString();
     }
 
-    private static Transformer computeTransformer(GLSLParser.Translation_unitContext root, Set<String> written, List<String> read) {
+    private static Transformer computeTransformer(GLSLParser.Translation_unitContext root, ImageArguments images, List<String> read) {
+        if (!read.isEmpty()) {
+            images.parameters.forEach((parameter, writes) -> {
+                if (writes) return;
+                if (ShaderIndex.hasStorageQualifier(parameter.type_qualifier(), "writeonly")) {
+                    for (var qualifier : parameter.type_qualifier().single_type_qualifier()) {
+                        if ("writeonly".equals(qualifier.getText())) setFirstTerminal(qualifier, "readonly");
+                    }
+                } else {
+                    setFirstTerminal(parameter, "readonly " + parameter.getStart().getText());
+                }
+            });
+        }
         // Remove entire declarators so a sibling never inherits another image's array suffix.
         for (var external : root.external_declaration()) {
             final var list = imageUniforms(external);
             if (list == null) continue;
             for (var variable : ShaderIndex.declarators(list)) {
                 final String name = variable.IDENTIFIER().getText();
-                if (written.contains(name) || read.contains(name)) {
+                if (images.written.contains(name) || read.contains(name) || images.unused.contains(name)) {
                     GlslAstHelpers.removeGlobalDeclarator(external, list, variable);
                 }
             }
@@ -894,7 +882,7 @@ public final class RwImageStoreExtractor {
             final String name = ((String) sortedArray[i]);
             final ImageDecl d = declared.get(name);
             if (d == null) continue;
-            final String format = d.storageFormat();
+            final String format = d.layoutFormat();
             final String layoutInner = (format != null) ? "binding = " + i + ", " + format : "binding = " + i;
             final String qualifier = nonWriteonlyImages.contains(name) ? "" : "writeonly ";
             out.append("layout(").append(layoutInner).append(") ").append(qualifier).append("uniform ").append(d.declaration()).append(";\n");
@@ -951,7 +939,7 @@ public final class RwImageStoreExtractor {
         emitImageDecls(out, writtenImages, nonWriteonlyImages, declared);
         for (int i = 0; i < replay.readImages().size(); i++) {
             final ImageDecl d = declared.get(replay.readImages().get(i));
-            final String format = d.storageFormat();
+            final String format = d.layoutFormat();
             out.append("layout(binding = ").append(writtenImages.size() + i).append(format != null ? ", " + format : "").append(") readonly uniform ")
                 .append(d.declaration()).append(";\n");
         }
