@@ -35,6 +35,7 @@ import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
@@ -510,6 +511,9 @@ public final class VertexWriteReplayer {
     private record SamplerBinding(int unit, int target, IntSupplier texture, IntSupplier object) {}
 
     public static final class Replay {
+        private static final Set<String> DISPATCH_UNIFORMS = Set.of("_vg_attr", "_vg_attrDefault", "_vg_draw",
+            "_vg_parameters", "_vg_index", "_vg_restart", "_vg_invocationBase");
+
         final int replayProgram;
         final VertexWriteReplaySetup setup;
         int[] inputLocations;
@@ -540,7 +544,7 @@ public final class VertexWriteReplayer {
         private static boolean capturesUniform(ShaderManager.ProgramObject twin, int slot) {
             return twin.locationKind[slot] == ShaderManager.ProgramObject.LOCATION_KIND_PLAIN
                 && twin.arrayIndexBySlot[slot] == 0 && twin.compute.infoBySlot[slot] != null
-                && !twin.locationName[slot].startsWith("_vg_");
+                && !DISPATCH_UNIFORMS.contains(twin.locationName[slot]);
         }
 
         /** Restore inputs read only by the vertex writes before GL reports the graphics program's active uniforms. */

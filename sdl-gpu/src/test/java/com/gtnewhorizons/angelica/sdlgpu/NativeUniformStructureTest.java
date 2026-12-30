@@ -74,7 +74,7 @@ class NativeUniformStructureTest extends MipSamplingFixture {
         backend.texImage2D(TARGET, 0, GL30.GL_RGBA32F, 2, 1, 0, GL11.GL_RGBA, GL11.GL_FLOAT, pixels);
         String declarations = """
             uniform int frameCounter = 3;
-            uniform int values[2], unused;
+            uniform int values[2], unused, _vg_hue;
             struct Info { int value; mat2 basis; bvec2 bitand[2]; float gain; };
             uniform Info info;
             """;
@@ -95,7 +95,7 @@ class NativeUniformStructureTest extends MipSamplingFixture {
             uniform int _vg_invocationBase, column;
             void main() {
                 if (int(gl_GlobalInvocationID.x) + _vg_invocationBase != 0 || _vg_draw.y == 0) return;
-                imageStore(result, ivec2(column, 0), vec4(frameCounter, values[1], info.value,
+                imageStore(result, ivec2(column, 0), vec4(frameCounter, values[1], info.value + _vg_hue,
                     info.basis[1][0] + dot(vec2(info.bitand[1]), vec2(1, 2))));
             }
             """;
@@ -117,7 +117,7 @@ class NativeUniformStructureTest extends MipSamplingFixture {
             use(graphics);
             var integer = new Uniform(1, GL11.GL_INT);
             assertEquals(Map.of("column", integer, "frameCounter", integer, "values[0]", new Uniform(2, GL11.GL_INT),
-                "info.value", integer, "info.basis", new Uniform(1, GL20.GL_FLOAT_MAT2),
+                "_vg_hue", integer, "info.value", integer, "info.basis", new Uniform(1, GL20.GL_FLOAT_MAT2),
                 "info.bitand[0]", new Uniform(2, GL20.GL_BOOL_VEC2)), activeUniforms(graphics));
             for (String name : new String[]{"_vg_draw", "_vg_invocationBase", "unused", "info.gain", "values[2]"})
                 assertEquals(-1, backend.getUniformLocation(graphics, name), name);
@@ -129,20 +129,21 @@ class NativeUniformStructureTest extends MipSamplingFixture {
             backend.uniform2f(slot(graphics, "info.bitand[1]"), -0f, -.25f);
             backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
             backend.uniform1i(slot(graphics, "column"), 1);
+            backend.uniform1i(slot(graphics, "_vg_hue"), 12);
             backend.uniform1i(slot(graphics, "values[1]"), 5);
             backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
             backend.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
             backend.getTextureImage(image, 0, GL11.GL_RGBA, GL11.GL_FLOAT, pixels.clear());
             var result = new float[8];
             pixels.rewind().asFloatBuffer().get(result);
-            assertArrayEquals(new float[]{37, 7, 8, 9, 37, 5, 8, 9}, result);
+            assertArrayEquals(new float[]{37, 7, 8, 9, 37, 5, 20, 9}, result);
             backend.linkProgram(graphics);
             assertEquals(GL11.GL_TRUE, backend.getProgrami(graphics, GL20.GL_LINK_STATUS));
             backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
             backend.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
             backend.getTextureImage(image, 0, GL11.GL_RGBA, GL11.GL_FLOAT, pixels.clear());
             pixels.rewind().asFloatBuffer().get(result);
-            assertArrayEquals(new float[]{3, 0, 0, 0, 37, 5, 8, 9}, result);
+            assertArrayEquals(new float[]{3, 0, 0, 0, 37, 5, 20, 9}, result);
             backend.setVertexWriteReplay(graphics, null);
             backend.linkProgram(graphics);
             assertEquals(Map.of("column", integer), activeUniforms(graphics));
