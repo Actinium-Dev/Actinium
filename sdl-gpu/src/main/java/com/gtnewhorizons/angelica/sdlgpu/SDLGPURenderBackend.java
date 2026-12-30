@@ -3813,7 +3813,8 @@ public class SDLGPURenderBackend extends RenderBackend {
         final var prog = st.boundProgramObj;
         if (prog == null || location < 0 || location >= prog.uniformSlotCount) return false;
         final int width = prog.booleanWidth(location);
-        if (width != 0 && (width != vectorWidth || count > 1 && prog.arrayLenBySlot[location] == 0)) {
+        if (prog.locationKind[location] != ShaderManager.ProgramObject.LOCATION_KIND_PLAIN
+            || width != 0 && (width != vectorWidth || count > 1 && prog.arrayLenBySlot[location] == 0)) {
             st.recordError(GL11.GL_INVALID_OPERATION);
             return false;
         }
@@ -3832,6 +3833,14 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (prog != null) {
             final boolean inBounds = location < prog.locationKind.length;
             final byte kind = inBounds ? prog.locationKind[location] : ShaderManager.ProgramObject.LOCATION_KIND_PLAIN;
+            if (kind != ShaderManager.ProgramObject.LOCATION_KIND_PLAIN) {
+                int limit = kind == ShaderManager.ProgramObject.LOCATION_KIND_SAMPLER
+                    ? ContextState.MAX_TEXTURE_UNITS : ContextState.MAX_IMAGE_UNITS;
+                if (v0 < 0 || v0 >= limit) {
+                    st.recordError(GL11.GL_INVALID_VALUE);
+                    return;
+                }
+            }
             if (kind == ShaderManager.ProgramObject.LOCATION_KIND_SAMPLER) {
                 if (prog.locationSamplerUnit[location] != v0) {
                     prog.locationSamplerUnit[location] = v0;
@@ -3851,6 +3860,10 @@ public class SDLGPURenderBackend extends RenderBackend {
         } else if (debugLabels.isEnabled() && v0 >= 0 && v0 <= 16) {
             LOG.warn("uniform1i: loc={} val={} -- NO program bound", location, v0);
         }
+        storeInteger(st, location, v0);
+    }
+
+    private void storeInteger(ContextState st, int location, int v0) {
         final float[] a = vectorStorage(st, location, 1, 1);
         if (a == null) return;
         a[0] = Float.intBitsToFloat(v0);
@@ -3951,6 +3964,19 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void uniform1iv(int location, IntBuffer value) {
+        if (location < 0 || !value.hasRemaining()) return;
+        final ContextState state = s();
+        final var program = state.boundProgramObj;
+        if (program != null && location < program.uniformSlotCount
+            && program.locationKind[location] != ShaderManager.ProgramObject.LOCATION_KIND_PLAIN) {
+            // A split struct field retains its [0] suffix even when shaderc emits a scalar descriptor.
+            if (value.remaining() > 1 && program.arrayLenBySlot[location] == 0 && !program.locationName[location].endsWith("[0]")) {
+                state.recordError(GL11.GL_INVALID_OPERATION);
+                return;
+            }
+            uniform1i(location, value.get(value.position()));
+            return;
+        }
         storeIntUniform(location, value, 1);
     }
 
@@ -5763,7 +5789,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             // Iris budgets unit assignments here; only 16 can be filtered, with up to 8 float 2D fetch-only samplers.
             case GL20.GL_MAX_TEXTURE_IMAGE_UNITS, GL20.GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS ->
                 ContextState.MAX_SAMPLERS + ContextState.MAX_IMAGE_UNITS;
-            case GL20.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS -> 32;
+            case GL20.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS -> ContextState.MAX_TEXTURE_UNITS;
             case GL20.GL_MAX_VERTEX_ATTRIBS, GL43.GL_MAX_VERTEX_ATTRIB_BINDINGS -> ContextState.MAX_VERTEX_ATTRIBS;
             case GL43.GL_MAX_VERTEX_ATTRIB_RELATIVE_OFFSET -> 2047;
             case GL44.GL_MAX_VERTEX_ATTRIB_STRIDE -> 2048;
@@ -5787,7 +5813,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             case GL30.GL_MAJOR_VERSION -> 4;
             case GL30.GL_MINOR_VERSION -> 6;
             case GL30.GL_NUM_EXTENSIONS -> ADVERTISED_EXTENSIONS.length;
-            case GL42.GL_MAX_IMAGE_UNITS -> 8;
+            case GL42.GL_MAX_IMAGE_UNITS -> ContextState.MAX_IMAGE_UNITS;
             case GL31.GL_MAX_UNIFORM_BUFFER_BINDINGS, GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS -> ContextState.MAX_INDEXED_BUFFERS;
             case GL31.GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT -> 1;
             case GL43.GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT -> ContextState.STORAGE_BUFFER_OFFSET_ALIGNMENT;
@@ -6526,7 +6552,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void uniform1ui(int location, int value) {
-        uniform1i(location, value);
+        storeInteger(s(), location, value);
     }
 
     @Override

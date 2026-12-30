@@ -186,11 +186,14 @@ class NativeUniformStructureTest extends MipSamplingFixture {
         backend.bindImageTexture(0, small, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
         backend.bindImageTexture(1, large, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
         try {
-            backend.uniform1i(slot(program, "layers"), 2);
-            backend.uniform1i(slot(program, "source[0]"), 1);
+            var units = BufferUtils.createIntBuffer(3).put(new int[]{0, 2, 1}).flip();
+            backend.uniform1iv(slot(program, "layers"), units.position(1));
+            assertEquals(1, units.position());
+            backend.uniform1iv(slot(program, "source[0]"), units.position(2));
+            assertEquals(GL11.GL_NO_ERROR, backend.getError());
             assertSample(stage, .875f, .25f, 1.875f, 8.25f);
             backend.uniform1i(slot(program, "layers[0]"), 0);
-            backend.uniform1i(slot(program, "paint.detail"), 2);
+            backend.uniform1iv(slot(program, "paint.detail"), units.position(1));
             backend.uniform1i(slot(program, "source"), 0);
             backend.uniform1i(slot(program, "mirror[0]"), 1);
             assertSample(stage, .25f, .875f, 8.25f, 1.875f);
@@ -200,6 +203,42 @@ class NativeUniformStructureTest extends MipSamplingFixture {
             assertSample(stage, .25f, .25f, 1.25f, 1.25f);
         } finally {
             for (int i = 0; i < 2; i++) backend.bindImageTexture(i, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
+        }
+    }
+
+    @Test
+    void resourceUnitsRejectInvalidWritesWithoutChangingTheBinding() {
+        colorTarget();
+        int program = sampledProgram(Stage.FRAGMENT, """
+            uniform sampler2D surface;
+            layout(r32f) readonly uniform image2D preview[1];
+            """, "texelFetch(surface, ivec2(0), 0) + imageLoad(preview[0], ivec2(0))");
+        var units = BufferUtils.createIntBuffer(2).put(new int[]{3, 4}).flip();
+        for (String name : new String[]{"surface", "preview[0]"}) {
+            int location = slot(program, name);
+            backend.uniform1iv(location, units.limit(1));
+            backend.uniform1iv(location, units.limit(0));
+            assertEquals(GL11.GL_NO_ERROR, backend.getError());
+            backend.uniform1i(location, -1);
+            assertEquals(GL11.GL_INVALID_VALUE, backend.getError());
+            int limit = name.equals("surface") ? GL20.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS : GL42.GL_MAX_IMAGE_UNITS;
+            backend.uniform1i(location, backend.getInteger(limit));
+            assertEquals(GL11.GL_INVALID_VALUE, backend.getError());
+            backend.uniform1iv(location, units.limit(2).position(1));
+            assertEquals(GL11.GL_NO_ERROR, backend.getError());
+            backend.uniform1f(location, 2);
+            assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+            backend.uniform1ui(location, 2);
+            assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+            backend.uniform2iv(location, units.rewind());
+            assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+            if (name.equals("surface")) {
+                backend.uniform1iv(location, units);
+                assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+            }
+            var result = BufferUtils.createIntBuffer(1);
+            backend.getUniformiv(program, location, result);
+            assertEquals(4, result.get(0));
         }
     }
 
