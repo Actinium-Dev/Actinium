@@ -108,7 +108,7 @@ public final class CommonUniforms {
         }
         WorldTimeUniforms.addWorldTimeUniforms(uniforms);
         SystemTimeUniforms.addSystemTimeUniforms(uniforms);
-        BiomeUniforms.addBiomeUniforms(uniforms, idMap.usesLegacyBiomeIds());
+        BiomeUniforms.addBiomeUniforms(uniforms, idMap.getBiomeIds(), idMap.usesLegacyBiomeIds());
         new CelestialUniforms(directives.getSunPathRotation()).addCelestialUniforms(uniforms);
         IrisExclusiveUniforms.addIrisExclusiveUniforms(uniforms, setupMaterials);
         IdMapUniforms.addIdMapUniforms(updateNotifier, uniforms, idMap, directives.isOldHandLight());

@@ -90,6 +90,7 @@ import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.Mod.EventHandler;
 import net.minecraftforge.fml.common.event.FMLConstructionEvent;
 import net.minecraftforge.fml.common.event.FMLInitializationEvent;
+import net.minecraftforge.fml.common.event.FMLModIdMappingEvent;
 import net.minecraftforge.fml.common.eventhandler.EventPriority;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
@@ -278,10 +279,12 @@ public class Actinium {
 
     }
 
-    /**
-     * Drops every cache keyed by world or pass state when a world is left: batched TESR meshes,
-     * the entity atlas pages and the interned layers all belong to the world that produced them.
-     */
+    @EventHandler
+    public void onRegistryRemap(FMLModIdMappingEvent event) {
+        // Restoring the client registry also changes IDs, even when Forge reports no individual remaps.
+        if (Iris.enabled) Iris.onRegistryRemap();
+    }
+
     @SubscribeEvent
     public void onWorldUnload(WorldEvent.Unload event) {
         if (!event.getWorld().isRemote) return;

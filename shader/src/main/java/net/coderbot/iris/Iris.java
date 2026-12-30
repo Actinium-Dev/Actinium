@@ -157,6 +157,7 @@ public class Iris {
     // behavior is more concrete and therefore is more likely to repair a user's issues
     private static boolean resetShaderPackOptions = false;
     private static boolean loadShaderPackWhenPossible = false;
+    private static volatile boolean checkBiomeIds;
     private static boolean renderSystemInitialized = false;
     private static boolean runtimeGlInitialized = false;
 
@@ -173,7 +174,18 @@ public class Iris {
         loadShaderPackWhenPossible = true;
     }
 
+    public static void onRegistryRemap() {
+        checkBiomeIds = true;
+    }
+
     public static void tryLoadShaderpackWhenPossible() {
+        if (checkBiomeIds && isWorldReadyForShaderpackLoad()) {
+            checkBiomeIds = false;
+            if (!loadShaderPackWhenPossible && currentPack != null && !currentPack.getIdMap().getBiomeIds().matchesRegistry()) {
+                logger.info("Reloading {} because Forge reassigned shader biome IDs", currentPackName);
+                loadShaderPackWhenPossible = true;
+            }
+        }
         if (loadShaderPackWhenPossible) {
             if (!isWorldReadyForShaderpackLoad()) {
                 return;
