@@ -7,6 +7,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL42;
@@ -22,6 +23,45 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREUSAGE_SAMPLER;
 
 class NativeImageBindingsTest extends MipSamplingFixture {
+    @ParameterizedTest
+    @EnumSource(Stage.class)
+    void integerFetchPreservesIndependentFilteredSamplerBindings(Stage stage) {
+        backend.activeTexture(GL13.GL_TEXTURE0);
+        if (stage != Stage.COMPUTE) colorTarget();
+        int image = texture(TARGET);
+        backend.texImage2D(TARGET, 0, GL30.GL_R32F, 2, 1, 0, GL11.GL_RED, GL11.GL_FLOAT,
+            BufferUtils.createByteBuffer(8).putFloat(.25f).putFloat(.75f).flip());
+        backend.texParameteri(TARGET, GL11.GL_TEXTURE_WRAP_S, GL11.GL_REPEAT);
+        int clamp = backend.genSamplers();
+        try {
+            backend.activeTexture(GL13.GL_TEXTURE1);
+            backend.bindTexture(TARGET, image);
+            backend.samplerParameteri(clamp, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+            backend.samplerParameteri(clamp, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+            backend.samplerParameteri(clamp, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+            backend.bindSampler(1, clamp);
+            backend.activeTexture(GL13.GL_TEXTURE2);
+            texture(TARGET);
+            backend.texImage2D(TARGET, 0, GL30.GL_R16UI, 1, 1, 0, GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_SHORT,
+                BufferUtils.createByteBuffer(2).putShort((short) 17).flip());
+            int program = sampledProgram(stage, """
+                uniform sampler2D repeated;
+                uniform usampler2D ids;
+                uniform sampler2D clamped;
+                """, """
+                vec4(textureLod(repeated, vec2(1.25, .5), 0).r, textureLod(clamped, vec2(1.25, .5), 0).r,
+                    texelFetch(ids, ivec2(0), 0).r, 1)
+                """);
+            backend.uniform1i(backend.getUniformLocation(program, "clamped"), 1);
+            backend.uniform1i(backend.getUniformLocation(program, "ids"), 2);
+            assertSample(stage, .25f, .75f, 17, 1);
+        } finally {
+            backend.bindSampler(1, 0);
+            backend.deleteSamplers(clamp);
+            backend.activeTexture(GL13.GL_TEXTURE0);
+        }
+    }
+
     @ParameterizedTest
     @EnumSource(Stage.class)
     void vulkanSamplerPromotionPreservesTheUploadedTexels(Stage stage) {

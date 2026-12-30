@@ -36,9 +36,9 @@ public final class DxbcCrossCompile {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
     private static final String BACKEND = "DXBC";
 
-    private static final CrossCompileCache CACHE = new CrossCompileCache("dxbc-v4", () -> CrossCompileUtil.spvcId() + '|' + D3DCompiler.LIBRARY_ID, DxbcCrossCompile::crossCompileUncached);
+    private static final CrossCompileCache CACHE = new CrossCompileCache("dxbc-v5", () -> CrossCompileUtil.spvcId() + '|' + D3DCompiler.LIBRARY_ID, DxbcCrossCompile::crossCompileUncached);
 
-    private static final CrossCompileCache DXIL = new CrossCompileCache("dxil-texture-v4", () ->
+    private static final CrossCompileCache DXIL = new CrossCompileCache("dxil-texture-v5", () ->
         CrossCompileUtil.spvcId() + '|' + DxilCompiler.LIBRARY_ID, DxbcCrossCompile::compileDxilUncached);
 
     private DxbcCrossCompile() {}
@@ -360,7 +360,7 @@ public final class DxbcCrossCompile {
         };
     }
 
-    private enum ResourceClass { SRV_WITH_SAMPLER, SAMPLER_ONLY, CBV }
+    private enum ResourceClass { SRV_WITH_SAMPLER, CBV }
 
     @FunctionalInterface
     private interface ReadOnlyClassifier {
@@ -368,10 +368,11 @@ public final class DxbcCrossCompile {
     }
 
     private static void addStageBindings(long compiler, long resources, StageBindingLayout layout, MemoryStack stack) {
+        // Splitting integer samplers also splits float pairs. SPIRV-Cross replaces the entire remap for a shared set and binding.
         addBindingsForType(compiler, resources, Spvc.SPVC_RESOURCE_TYPE_SAMPLED_IMAGE, layout, stack, ResourceClass.SRV_WITH_SAMPLER, layout.srvSpace);
-        addBindingsForType(compiler, resources, Spvc.SPVC_RESOURCE_TYPE_SEPARATE_SAMPLERS, layout, stack, ResourceClass.SAMPLER_ONLY,     layout.srvSpace);
-        addBindingsForType(compiler, resources, Spvc.SPVC_RESOURCE_TYPE_UNIFORM_BUFFER, layout, stack, ResourceClass.CBV,              layout.uboSpace);
-        addStorageBindings(compiler, resources, Spvc.SPVC_RESOURCE_TYPE_SEPARATE_IMAGE, layout, stack, (c, id, st) -> true);
+        addBindingsForType(compiler, resources, Spvc.SPVC_RESOURCE_TYPE_SEPARATE_SAMPLERS, layout, stack, ResourceClass.SRV_WITH_SAMPLER, layout.srvSpace);
+        addBindingsForType(compiler, resources, Spvc.SPVC_RESOURCE_TYPE_SEPARATE_IMAGE, layout, stack, ResourceClass.SRV_WITH_SAMPLER, layout.srvSpace);
+        addBindingsForType(compiler, resources, Spvc.SPVC_RESOURCE_TYPE_UNIFORM_BUFFER, layout, stack, ResourceClass.CBV, layout.uboSpace);
         addStorageBindings(compiler, resources, Spvc.SPVC_RESOURCE_TYPE_STORAGE_IMAGE,  layout, stack, (c, id, st) -> Spvc.spvc_compiler_has_decoration(c, id, Spv.SpvDecorationNonWritable));
         addStorageBindings(compiler, resources, Spvc.SPVC_RESOURCE_TYPE_STORAGE_BUFFER, layout, stack, SpirvReflector::isStorageBufferReadOnly);
     }
@@ -386,7 +387,6 @@ public final class DxbcCrossCompile {
                     b.srv().set(space, binding);
                     b.sampler().set(space, binding);
                 }
-                case SAMPLER_ONLY -> b.sampler().set(space, binding);
                 case CBV -> b.cbv().set(space, binding);
             }
             if (Spvc.spvc_compiler_hlsl_add_resource_binding(compiler, b) != Spvc.SPVC_SUCCESS) {
