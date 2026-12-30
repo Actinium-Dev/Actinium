@@ -9,6 +9,7 @@ import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
 import org.joml.Vector3f;
 import org.joml.Vector3i;
+import org.joml.Vector4f;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -166,6 +167,92 @@ class UniformBindingGLTest extends GLStateManagerIntegrationFixture {
                 Program.unbind();
                 program.discard();
             }
+        }
+    }
+
+    @Test
+    void incompatibleDefaultsLeaveShaderInitializersAndProvidersIntact() {
+        installDefaultGlsmConfig();
+        GLStateManager.bindDisplayContext(new Object(), context);
+        try (var builder = ProgramBuilder.begin("incompatible", VERTEX, null, """
+            #version 330 core
+            out vec4 color;
+            uniform float iris_currentAlphaFunc = 0.25;
+            uniform int iris_currentAlphaTest = 3;
+            uniform int alphaTestRef = 5;
+            uniform float iris_ColorModulator = 0.75;
+            void main() { color = vec4(iris_currentAlphaFunc, iris_currentAlphaTest, alphaTestRef, iris_ColorModulator); }
+            """, IntSets.EMPTY_SET)) {
+            int id = builder.getProgramId();
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            assertEquals(0.25f, GL20.glGetUniformf(id, GL20.glGetUniformLocation(id, "iris_currentAlphaFunc")));
+            assertEquals(3, GL20.glGetUniformi(id, GL20.glGetUniformLocation(id, "iris_currentAlphaTest")));
+            assertEquals(5, GL20.glGetUniformi(id, GL20.glGetUniformLocation(id, "alphaTestRef")));
+            assertEquals(0.75f, GL20.glGetUniformf(id, GL20.glGetUniformLocation(id, "iris_ColorModulator")));
+            builder.uniform1i(PER_FRAME, "alphaTestRef", () -> 9);
+            var program = builder.build();
+            try {
+                program.use();
+                assertEquals(9, GL20.glGetUniformi(id, GL20.glGetUniformLocation(id, "alphaTestRef")));
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            } finally {
+                Program.unbind();
+                program.discard();
+            }
+        }
+    }
+
+    @Test
+    void retainedProgramsResetDefaultsBeforeFirstFrameUpdates() {
+        installDefaultGlsmConfig();
+        GLStateManager.bindDisplayContext(new Object(), context);
+        String fragment = """
+            #version 330 core
+            out vec4 color;
+            uniform int iris_currentAlphaFunc;
+            uniform float iris_currentAlphaTest;
+            uniform float alphaTestRef;
+            uniform vec4 iris_ColorModulator;
+            void main() { color = iris_ColorModulator * vec4(iris_currentAlphaFunc, iris_currentAlphaTest, alphaTestRef, 1.0); }
+            """;
+        int retained = 0;
+        try {
+            for (int pass = 0; pass < 2; pass++) {
+                try (var builder = ProgramBuilder.begin("defaults", VERTEX, null, fragment, IntSets.EMPTY_SET)) {
+                    int id = builder.getProgramId();
+                    if (pass == 1) assertEquals(retained, id);
+                    int func = GL20.glGetUniformLocation(id, "iris_currentAlphaFunc");
+                    int test = GL20.glGetUniformLocation(id, "iris_currentAlphaTest");
+                    int ref = GL20.glGetUniformLocation(id, "alphaTestRef");
+                    int modulator = GL20.glGetUniformLocation(id, "iris_ColorModulator");
+                    var color = new float[4];
+                    assertEquals(7, GL20.glGetUniformi(id, func));
+                    assertEquals(-1.0f, GL20.glGetUniformf(id, test));
+                    assertEquals(-1.0f, GL20.glGetUniformf(id, ref));
+                    GL20.glGetUniformfv(id, modulator, color);
+                    assertArrayEquals(new float[]{1, 1, 1, 1}, color);
+                    builder.uniform1i(PER_FRAME, "iris_currentAlphaFunc", () -> 3);
+                    builder.uniform1f(PER_FRAME, "iris_currentAlphaTest", () -> 0.25f);
+                    builder.uniform1f(PER_FRAME, "alphaTestRef", () -> 0.5f);
+                    builder.uniform4f(PER_FRAME, "iris_ColorModulator", () -> new Vector4f(1, 0, 1, 0));
+                    var program = builder.build();
+                    try {
+                        program.use();
+                        assertEquals(3, GL20.glGetUniformi(id, func));
+                        assertEquals(0.25f, GL20.glGetUniformf(id, test));
+                        assertEquals(0.5f, GL20.glGetUniformf(id, ref));
+                        GL20.glGetUniformfv(id, modulator, color);
+                        assertArrayEquals(new float[]{1, 0, 1, 0}, color);
+                        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+                    } finally {
+                        Program.unbind();
+                        program.destroy();
+                    }
+                    retained = id;
+                }
+            }
+        } finally {
+            RetainedPrograms.useConfiguration(null);
         }
     }
 

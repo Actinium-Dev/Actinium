@@ -18,6 +18,7 @@ import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.gl.state.ValueUpdateNotifier;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.gl.texture.TextureType;
+import net.coderbot.iris.gl.uniform.UniformType;
 import net.coderbot.iris.shaderpack.ComputeSource;
 import net.coderbot.iris.shaderpack.FilledIndirectPointer;
 import org.jetbrains.annotations.Nullable;
@@ -138,47 +139,28 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
     private static ProgramBuilder initialize(String name, int program, IntSet reserved, RetainedPrograms.Sources sources) {
         try {
             if (sources.tessEval() != null) GLSMPrograms.registerTrianglePatchProgram(program);
-            initializeFallbackUniforms(program);
-            return new ProgramBuilder(name, program, reserved, sources);
+            var builder = new ProgramBuilder(name, program, reserved, sources);
+            builder.initializeFallbackUniforms();
+            return builder;
         } catch (RuntimeException | Error failure) {
             GLSMPrograms.glDeleteProgram(program);
             throw failure;
         }
     }
 
-	/**
-	 * Seeds the uniforms that shader pack code reads before the first pass update. A program restored from the
-	 * binary cache skips linking and never receives these values, so they are set right after the program exists.
-	 */
-	private static void initializeFallbackUniforms(int programId) {
+	/** Retained programs can still hold alpha and color values from their previous pass. */
+	private void initializeFallbackUniforms() {
 		final int previous = GLSMPrograms.getActiveProgram();
 		final CommandRecorder recorder = DisplayListManager.isRecording() ? DisplayListManager.pauseRecording() : null;
 		try {
-			GLSMPrograms.glUseProgram(programId);
-			seedUniform1i(programId, "iris_currentAlphaFunc", 7);
-			seedUniform1f(programId, "iris_currentAlphaTest", -1.0f);
-			seedUniform1f(programId, "alphaTestRef", -1.0f);
-			final int modulator = GLSMPrograms.glGetUniformLocation(programId, "iris_ColorModulator");
-			if (modulator != -1) {
-				RenderSystem.uniform4f(modulator, 1.0f, 1.0f, 1.0f, 1.0f);
-			}
+			GLSMPrograms.glUseProgram(program);
+			checkedLocation("iris_currentAlphaFunc", UniformType.INT).ifPresent(id -> RenderSystem.uniform1i(id, 7));
+			checkedLocation("iris_currentAlphaTest", UniformType.FLOAT).ifPresent(id -> RenderSystem.uniform1f(id, -1.0f));
+			checkedLocation("alphaTestRef", UniformType.FLOAT).ifPresent(id -> RenderSystem.uniform1f(id, -1.0f));
+			checkedLocation("iris_ColorModulator", UniformType.VEC4).ifPresent(id -> RenderSystem.uniform4f(id, 1.0f, 1.0f, 1.0f, 1.0f));
 		} finally {
 			GLSMPrograms.glUseProgram(previous);
 			if (recorder != null) DisplayListManager.resumeRecording(recorder);
-		}
-	}
-
-	private static void seedUniform1i(int programId, String name, int value) {
-		final int location = GLSMPrograms.glGetUniformLocation(programId, name);
-		if (location != -1) {
-			RenderSystem.uniform1i(location, value);
-		}
-	}
-
-	private static void seedUniform1f(int programId, String name, float value) {
-		final int location = GLSMPrograms.glGetUniformLocation(programId, name);
-		if (location != -1) {
-			RenderSystem.uniform1f(location, value);
 		}
 	}
 

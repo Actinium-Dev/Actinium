@@ -168,6 +168,13 @@ public class ProgramUniforms {
 
 		@Override
 		public OptionalInt location(String name, UniformType type) {
+			var location = checkedLocation(name, type);
+			if (location.isPresent()) locations.put(location.getAsInt(), name);
+			return location;
+		}
+
+		// Initial values must not claim locations needed by the first pass's providers.
+		final OptionalInt checkedLocation(String name, UniformType type) {
 			int id = RenderSystem.getUniformLocation(linked.program(), name);
 
 			if (id == -1) {
@@ -201,7 +208,6 @@ public class ProgramUniforms {
 					this.name, name, type, getTypeName(glType));
 				return OptionalInt.empty();
 			}
-			locations.put(id, name);
 			return OptionalInt.of(id);
 		}
 
