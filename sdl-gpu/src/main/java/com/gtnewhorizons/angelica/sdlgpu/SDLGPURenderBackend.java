@@ -7044,6 +7044,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void endVoxelizationBatch(long pass) {
         voxelizationDispatcher.endBatch(pass);
+        if (pass != 0) invalidateComputeBufferWrites(s());
     }
 
     @Override

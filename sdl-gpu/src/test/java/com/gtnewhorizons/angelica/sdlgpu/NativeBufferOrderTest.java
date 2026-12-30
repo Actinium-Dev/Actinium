@@ -1005,8 +1005,9 @@ class NativeBufferOrderTest {
         }
     }
 
-    @Test
-    void computeWritesShaderPackBuffersAlongsideVoxelizationInputs() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void computeWritesShaderPackBuffersAlongsideVoxelizationInputs(boolean voxelize) {
         int program = backend.createProgram();
         try {
             attach(program, GL43.GL_COMPUTE_SHADER, """
@@ -1030,10 +1031,25 @@ class NativeBufferOrderTest {
             int last = ssbo(12, 0);
             ssbo(16, 23);
             ssbo(17, 41);
-            backend.dispatchCompute(1, 1, 1);
+            backend.bindBuffer(EBO, last);
+            assertBufferWords(EBO, 0);
+            assertBufferWords(EBO, 0);
+            if (voxelize) {
+                long pass = backend.beginVoxelizationBatch(16);
+                assertTrue(pass != 0);
+                try {
+                    backend.voxelizeRegion(pass, false, 0, 0, 0, 0, 1, 1);
+                } finally {
+                    backend.endVoxelizationBatch(pass);
+                }
+            } else {
+                backend.dispatchCompute(1, 1, 1);
+            }
+            backend.memoryBarrier(GL43.GL_BUFFER_UPDATE_BARRIER_BIT);
             assertAll(
                 () -> assertEquals(23, readWord(first)),
                 () -> assertEquals(41, readWord(middle)),
+                () -> assertBufferWords(EBO, 64),
                 () -> assertEquals(64, readWord(last)));
         } finally {
             backend.useProgram(0);
