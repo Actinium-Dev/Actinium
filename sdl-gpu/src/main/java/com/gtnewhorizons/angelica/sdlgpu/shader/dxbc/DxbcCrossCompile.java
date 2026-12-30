@@ -36,9 +36,9 @@ public final class DxbcCrossCompile {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
     private static final String BACKEND = "DXBC";
 
-    private static final CrossCompileCache CACHE = new CrossCompileCache("dxbc-v5", () -> CrossCompileUtil.spvcId() + '|' + D3DCompiler.LIBRARY_ID, DxbcCrossCompile::crossCompileUncached);
+    private static final CrossCompileCache CACHE = new CrossCompileCache("dxbc-v6", () -> CrossCompileUtil.spvcId() + '|' + D3DCompiler.LIBRARY_ID, DxbcCrossCompile::crossCompileUncached);
 
-    private static final CrossCompileCache DXIL = new CrossCompileCache("dxil-texture-v5", () ->
+    private static final CrossCompileCache DXIL = new CrossCompileCache("dxil-texture-v6", () ->
         CrossCompileUtil.spvcId() + '|' + DxilCompiler.LIBRARY_ID, DxbcCrossCompile::compileDxilUncached);
 
     private DxbcCrossCompile() {}
@@ -99,6 +99,7 @@ public final class DxbcCrossCompile {
     }
 
     private static String compileToHlsl(ByteBuffer spirv, int glShaderType, ComparisonLod lod) {
+        final ByteBuffer module = HlslBufferAtomics.lower(spirv, glShaderType);
         try (MemoryStack stack = stackPush()) {
             final PointerBuffer pContext = stack.pointers(0);
             if (Spvc.spvc_context_create(pContext) != Spvc.SPVC_SUCCESS) {
@@ -106,7 +107,7 @@ public final class DxbcCrossCompile {
             }
             final long ctx = pContext.get(0);
             try {
-                final IntBuffer spirvWords = spirv.asIntBuffer();
+                final IntBuffer spirvWords = module.asIntBuffer();
                 final PointerBuffer pParsedIR = stack.pointers(0);
                 if (Spvc.spvc_context_parse_spirv(ctx, spirvWords, spirvWords.remaining(), pParsedIR) != Spvc.SPVC_SUCCESS) {
                     throw CrossCompileUtil.spvcError(ctx, BACKEND, "parse_spirv");
@@ -169,6 +170,8 @@ public final class DxbcCrossCompile {
             } finally {
                 Spvc.spvc_context_destroy(ctx);
             }
+        } finally {
+            if (module != spirv) MemoryUtilities.memFree(module);
         }
     }
 

@@ -88,6 +88,36 @@ class NativeStorageBufferArrayTest extends MipSamplingFixture {
     }
 
     @Test
+    void scopedStoresPublishSignedAndUnsignedValuesAcrossStorageBlocks() {
+        bind(0, -17, 2);
+        bind(1, 13, 5);
+        bind(2, 0, 0);
+        int program = backend.createProgram();
+        attach(program, GL43.GL_COMPUTE_SHADER, """
+            #version 460 core
+            #extension GL_KHR_memory_scope_semantics : require
+            layout(local_size_x=1) in;
+            layout(std430,binding=0) coherent buffer Grid { int count; uint bits; } grid[2];
+            layout(std430,binding=2) buffer Output { int previous; uint stored; };
+            void main() {
+                int n = atomicLoad(grid[0].count, gl_ScopeDevice, gl_StorageSemanticsBuffer, gl_SemanticsAcquire);
+                atomicStore(grid[1].count, n, gl_ScopeDevice, gl_StorageSemanticsBuffer, gl_SemanticsRelease);
+                atomicStore(grid[1].bits, bitfieldInsert(grid[0].bits, 1u, 31, 1), gl_ScopeWorkgroup,
+                    gl_StorageSemanticsNone, gl_SemanticsRelaxed);
+                previous = atomicCompSwap(grid[0].count, n, 0);
+                stored = atomicExchange(grid[1].bits, 19u);
+            }
+            """);
+        use(program);
+        backend.dispatchCompute(1, 1, 1);
+        backend.memoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+        assertBuffer(0, 0, 2);
+        assertBuffer(1, -17, 19);
+        assertBuffer(2, -17, 0x80000002);
+        assertEquals(GL11.GL_NO_ERROR, backend.getError());
+    }
+
+    @Test
     void writesToTheDefaultSlotReachAliasedComputeAndGraphicsReaders() {
         colorTarget();
         bind(0, 5, 7, 9);
