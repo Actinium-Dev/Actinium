@@ -1106,7 +1106,7 @@ public final class RwImageStoreExtractor {
                 if (fragment != null) fragment.beginPixel(out);
                 out.append("    ivec2 px = _vg_pixel - _vg_viewport_origin;\n");
                 out.append("    _vg_gl_fragcoord_raw = vec4(vec2(_vg_pixel) + 0.5, 0.5, 1.0);\n");
-                if (quad != null) quad.interpolate(out);
+                if (quad != null) quad.interpolate(out, fragment);
                 out.append("    _vg_body();\n");
                 if (fragment != null) fragment.store(out);
             }

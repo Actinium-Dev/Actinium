@@ -19,7 +19,7 @@ import static net.coderbot.iris.pipeline.transform.RwImageStoreExtractor.VG_FRAG
 
 /** Interpolates the strip at covered pixels. Stateful vertices must execute once before any fragment. */
 final class CompositeVaryings {
-    private record Link(String name, CompositeInterface.Slot input, String output) {}
+    record Link(String name, CompositeInterface.Slot input, String output) {}
 
     private final String prefix;
     private final Transformer vertex;
@@ -148,7 +148,7 @@ final class CompositeVaryings {
         });
         // Solving in homogeneous space gives screen barycentrics divided by each vertex's clip w.
         out.append("""
-            bool @coverage(ivec3 tri, vec3 pixel, out vec3 linearWeights, out vec3 smoothWeights, out vec2 depth) {
+            bool @coverage(ivec3 tri, vec3 pixel, out vec3 linearWeights, out vec3 smoothWeights, out vec2 depth, bool clip) {
                 vec4 a = @positions[tri.x], b = @positions[tri.y], c = @positions[tri.z];
                 vec3 bc = cross(b.xyw, c.xyw);
                 float area = dot(a.xyw, bc);
@@ -156,7 +156,7 @@ final class CompositeVaryings {
                 vec3 weights = vec3(dot(pixel, bc), dot(pixel, cross(c.xyw, a.xyw)), dot(pixel, cross(a.xyw, b.xyw))) / area;
                 float reciprocal = dot(weights, vec3(1.0));
                 float z = dot(weights, vec3(a.z, b.z, c.z));
-                if (any(lessThan(weights, vec3(0.0))) || reciprocal <= 0.0 || abs(z) > 1.0) return false;
+                if (clip && (any(lessThan(weights, vec3(0.0))) || reciprocal <= 0.0 || abs(z) > 1.0)) return false;
                 linearWeights = weights * vec3(a.w, b.w, c.w);
                 smoothWeights = weights / reciprocal;
                 depth = vec2(z * 0.5 + 0.5, reciprocal);
@@ -179,14 +179,14 @@ final class CompositeVaryings {
         out.append(captured ? "}\nreturn;\n}\n" : "}\nbarrier();\n");
     }
 
-    void interpolate(StringBuilder out) {
+    void interpolate(StringBuilder out, FragmentResults fragment) {
         out.append("""
             vec3 @pixel = vec3((vec2(px) * 2.0 + 1.0 - vec2(_vg_target_size)) / vec2(_vg_target_size), 1.0);
             vec3 @affine, @smooth;
             ivec3 @tri = ivec3(0, 1, 2);
-            if (!@coverage(@tri, @pixel, @affine, @smooth, _vg_gl_fragcoord_raw.zw)) {
+            if (!@coverage(@tri, @pixel, @affine, @smooth, _vg_gl_fragcoord_raw.zw, true)) {
                 @tri = ivec3(2, 1, 3);
-                if (!@coverage(@tri, @pixel, @affine, @smooth, _vg_gl_fragcoord_raw.zw)) return;
+                if (!@coverage(@tri, @pixel, @affine, @smooth, _vg_gl_fragcoord_raw.zw, true)) return;
             }
             """.replace("@", prefix));
         if (flat) out.append("int @provoking = @tri.z - (_vg_first_provoking != 0 ? 2 : 0);\n".replace("@", prefix));
@@ -204,5 +204,6 @@ final class CompositeVaryings {
             }
             out.append(";\n");
         }
+        if (fragment != null) fragment.interpolate(out, prefix, links);
     }
 }
