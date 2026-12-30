@@ -68,6 +68,9 @@ public final class GLSMBuffers {
     }
 
     static void bindBufferInternal(GLContextState glCtx, int target, int buffer) {
+        RENDER_BACKEND.bindBuffer(target, buffer);
+        if ((target == GL31.GL_UNIFORM_BUFFER || target == GL43.GL_SHADER_STORAGE_BUFFER)
+            && !validShaderBuffer(glCtx, buffer)) return;
         if (target == GL15.GL_ARRAY_BUFFER) {
             glCtx.boundVBO = buffer;
         } else if (target == GL15.GL_ELEMENT_ARRAY_BUFFER) {
@@ -85,7 +88,15 @@ public final class GLSMBuffers {
         } else {
             trackOtherBuffer(glCtx, target, buffer);
         }
-        RENDER_BACKEND.bindBuffer(target, buffer);
+    }
+
+    // glGenBuffers reserves a name, but glIsBuffer can only verify it after the first bind.
+    private static boolean validShaderBuffer(GLContextState state, int buffer) {
+        if (buffer == 0 || !RenderSystem.isCoreProfile() || !RENDER_BACKEND.isOpenGL()) return true;
+        if (state.shaderBuffers.contains(buffer)) return true;
+        if (!RENDER_BACKEND.isBuffer(buffer)) return false;
+        state.shaderBuffers.add(buffer);
+        return true;
     }
 
     private static void trackOtherBuffer(GLContextState glCtx, int target, int buffer) {
@@ -685,6 +696,7 @@ public final class GLSMBuffers {
             // Leave the backend error pending. Polling glGetError would consume unrelated errors.
             if (index < 0 || index >= bindingLimit(glCtx, target) || offset < 0) return;
             if (range && buffer != 0 && (size <= 0 || (offset != 0 && offset % offsetAlignment(glCtx, target) != 0))) return;
+            if (!validShaderBuffer(glCtx, buffer)) return;
             final int[] bindings = indexedBufferBindings(glCtx, target, index);
             if (bindings != null) bindings[index] = buffer;
             if (target == GL43.GL_SHADER_STORAGE_BUFFER) {

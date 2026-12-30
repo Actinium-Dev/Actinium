@@ -2152,8 +2152,10 @@ public class GLStateManager {
         glCtx.vaos.init(glCtx.defaultVAO);
         glCtx.streamingVaos.reset();
         glCtx.ffp.resetForContextMigration();
-        // Indexed bindings are per-context driver state, so the slots recorded by the previous context must not
-        // survive the swap; the replacement context has no base or range binding for those names.
+        glCtx.shaderBuffers.clear();
+        glCtx.boundOtherBuffers.remove(GL31.GL_UNIFORM_BUFFER);
+        glCtx.uniformBufferLimit = glCtx.storageBufferLimit = 0;
+        glCtx.uniformBufferAlignment = glCtx.storageBufferAlignment = 0;
         Arrays.fill(glCtx.uniformBufferBindings, 0);
         Arrays.fill(glCtx.storageBufferBindings, 0);
         Arrays.fill(glCtx.storageBufferOffsets, 0);
@@ -3468,6 +3470,7 @@ public class GLStateManager {
     static void invalidateDeletedBuffer(int buffer) {
         if (buffer == 0) return;
         final GLContextState glCtx = ctx();
+        glCtx.shaderBuffers.remove(buffer);
         if (glCtx.boundVBO == buffer) {
             glCtx.boundVBO = 0;
         }

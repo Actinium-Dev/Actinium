@@ -393,6 +393,8 @@ public class GLContextState {
     public int boundCopyReadBuffer;
     public int boundCopyWriteBuffer;
     final Int2IntOpenHashMap boundOtherBuffers = new Int2IntOpenHashMap();
+    /** Names verified after their first successful UBO or SSBO bind in a core context. */
+    final IntOpenHashSet shaderBuffers = new IntOpenHashSet();
     /** Generic shader storage binding, including the side effect of indexed base and range binds. */
     public int boundStorageBuffer;
     /** Buffers mapped for writing since the last unmap, so the contents change without a respecification call. */
