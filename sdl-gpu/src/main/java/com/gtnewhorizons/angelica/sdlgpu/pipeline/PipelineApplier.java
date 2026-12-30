@@ -35,6 +35,8 @@ import com.gtnewhorizons.angelica.spirv.util.MemoryAccess;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL44;
 import org.lwjgl.sdl.SDL_FColor;
 import org.lwjgl.sdl.SDL_GPUBufferBinding;
 import org.lwjgl.sdl.SDL_GPUColorTargetInfo;
@@ -698,8 +700,10 @@ public final class PipelineApplier {
         final boolean vsChanged = cb != st.lastPushedCbVs || program != st.lastPushedProgramVs;
         final boolean fsChanged = cb != st.lastPushedCbFs || program != st.lastPushedProgramFs;
         if (prog.vertexBlocks.hasNamedBlocks() || prog.fragmentBlocks.hasNamedBlocks()) {
-            boolean vs = prog.vertexBlocks.hasNamedBlocks() && (vsChanged || st.uboRangeGen != st.lastPushedUboGenVs);
-            boolean fs = prog.fragmentBlocks.hasNamedBlocks() && (fsChanged || st.uboRangeGen != st.lastPushedUboGenFs);
+            boolean vs = prog.vertexBlocks.hasNamedBlocks() && (vsChanged || st.uboRangeGen != st.lastPushedUboGenVs
+                || hasCoherentWrites(st, prog.vertexBlocks));
+            boolean fs = prog.fragmentBlocks.hasNamedBlocks() && (fsChanged || st.uboRangeGen != st.lastPushedUboGenFs
+                || hasCoherentWrites(st, prog.fragmentBlocks));
             if (vs) {
                 pushNamedBlocks(cb, st, prog.vertexBlocks, true);
                 st.lastPushedCbVs = cb;
@@ -738,6 +742,17 @@ public final class PipelineApplier {
             st.lastPushedProgramFs = program;
             if (RenderProfiling.isEnabled()) frameManager.noteUniformPushBytes(prog.fragmentUboSize);
         }
+    }
+
+    private boolean hasCoherentWrites(ContextState state, Stage stage) {
+        // Coherent CPU writes do not issue a flush or change the binding generation.
+        int flags = GL44.GL_MAP_COHERENT_BIT | GL30.GL_MAP_WRITE_BIT;
+        for (int i = 0; i < stage.slots().length; i++) {
+            if (i == stage.defaultSlot()) continue;
+            var mapped = resourceManager.getPersistentMapping(state.boundUboByIndex[stage.slots()[i]]);
+            if (mapped != null && (mapped.accessFlags & flags) == flags) return true;
+        }
+        return false;
     }
 
     private void pushNamedBlocks(long cb, ContextState state, Stage stage, boolean vertex) {

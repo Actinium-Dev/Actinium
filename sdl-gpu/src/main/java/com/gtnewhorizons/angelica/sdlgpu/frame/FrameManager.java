@@ -110,7 +110,8 @@ public final class FrameManager {
         final int size = (int) length;
         final PersistentMapping mapping = resourceManager.getPersistentMapping(glId);
         final ByteBuffer shadow = resourceManager.getUboShadow(glId);
-        if (shadow != null && mapping != null && (mapping.accessFlags & GL30.GL_MAP_FLUSH_EXPLICIT_BIT) != 0) {
+        if (shadow != null && mapping != null && (mapping.sharesUniformStore
+            || (mapping.accessFlags & GL30.GL_MAP_FLUSH_EXPLICIT_BIT) != 0)) {
             return getUboPushView(glId, shadow, offset, size);
         }
         if (mapping != null && mapping.covers(offset, size)) {

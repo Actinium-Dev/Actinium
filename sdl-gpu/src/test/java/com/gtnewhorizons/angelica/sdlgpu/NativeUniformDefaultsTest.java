@@ -10,11 +10,14 @@ import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL43;
+import org.lwjgl.opengl.GL44;
 
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
@@ -128,6 +131,35 @@ class NativeUniformDefaultsTest extends MipSamplingFixture {
     }
 
     @ParameterizedTest
+    @EnumSource(value = Stage.class, names = {"VERTEX", "FRAGMENT"})
+    void consecutiveDrawsObserveCoherentUniformWritesWithoutRebinding(Stage stage) {
+        colorTarget();
+        sampledProgram(stage, "layout(std140,binding=3) uniform Paint { vec4 tint; };", "tint");
+        int buffer = backend.genBuffers();
+        int target = GL31.GL_UNIFORM_BUFFER;
+        try {
+            backend.bindBufferBase(target, 3, buffer);
+            int flags = GL44.GL_MAP_PERSISTENT_BIT | GL44.GL_MAP_COHERENT_BIT | GL30.GL_MAP_WRITE_BIT;
+            backend.bufferStorage(target, 16L, flags);
+            var mapped = backend.mapBufferRange(target, 0, 16, flags).asFloatBuffer();
+            for (int i = 0; i < 2; i++) {
+                mapped.clear().put(new float[]{1 + 4 * i, 2 + 4 * i, 3 + 4 * i, 4 + 4 * i});
+                backend.viewport(i, 0, 1, 1);
+                backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+            }
+            var pixels = BufferUtils.createFloatBuffer(8);
+            backend.readPixels(0, 0, 2, 1, GL11.GL_RGBA, GL11.GL_FLOAT, pixels);
+            backend.unmapBuffer(target);
+            float[] values = new float[8];
+            pixels.rewind().get(values);
+            assertArrayEquals(new float[]{1, 2, 3, 4, 5, 6, 7, 8}, values);
+        } finally {
+            backend.bindBufferBase(target, 3, 0);
+            backend.deleteBuffers(buffer);
+        }
+    }
+
+    @ParameterizedTest
     @EnumSource(Stage.class)
     void implicitBlocksStartAtBindingZeroRegardlessOfCompilerOrdering(Stage stage) {
         if (stage != Stage.COMPUTE) colorTarget();
@@ -198,6 +230,32 @@ class NativeUniformDefaultsTest extends MipSamplingFixture {
             backend.bindBufferBase(GL31.GL_UNIFORM_BUFFER, 5, 0);
             backend.deleteBuffers(a);
             backend.deleteBuffers(b);
+        }
+    }
+
+    @Test
+    void partialPersistentMappingPreservesUniformDataBeforeAndAfterUnmap() {
+        colorTarget();
+        sampledProgram(Stage.FRAGMENT, "layout(std140,binding=3) uniform Paint { vec4 tint; };", "tint");
+        int buffer = backend.genBuffers();
+        int target = GL31.GL_UNIFORM_BUFFER;
+        try {
+            backend.bindBufferBase(target, 3, buffer);
+            int flags = GL44.GL_MAP_PERSISTENT_BIT | GL44.GL_MAP_COHERENT_BIT | GL30.GL_MAP_WRITE_BIT | GL30.GL_MAP_READ_BIT;
+            var bytes = BufferUtils.createByteBuffer(16);
+            bytes.asFloatBuffer().put(new float[]{1, 2, 3, 4});
+            backend.bufferStorage(target, bytes, flags);
+            var mapped = backend.mapBufferRange(target, 4, 8, flags).asFloatBuffer();
+            assertEquals(2, mapped.get(0));
+            mapped.put(1, 9);
+            assertSample(Stage.FRAGMENT, 1, 2, 9, 4);
+            backend.getBufferSubData(target, 0, bytes);
+            assertEquals(9, bytes.getFloat(8));
+            backend.unmapBuffer(target);
+            assertSample(Stage.FRAGMENT, 1, 2, 9, 4);
+        } finally {
+            backend.bindBufferBase(target, 3, 0);
+            backend.deleteBuffers(buffer);
         }
     }
 

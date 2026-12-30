@@ -4570,6 +4570,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final PersistentMapping mapped = resourceManager.getPersistentMapping(glId);
         if (mapped != null) {
             persistentSync.consumeDirtyRange(glId, mapped);
+            if (mapped.sharesUniformStore) cs.uboRangeGen++;
             final PersistentMapping pm = resourceManager.removePersistentMapping(glId);
             if (pm != null) resourceManager.releasePersistentStaging(pm, glId, "unmap");
             return true;
@@ -4662,10 +4663,17 @@ public class SDLGPURenderBackend extends RenderBackend {
                 warnInvalidBufferOp("glMapBufferRange persistent without persistent storage", glId);
                 return null;
             }
-            final ByteBuffer staging = MemoryUtilities.memCalloc((int) length);
-            final PersistentMapping fresh = new PersistentMapping(staging, offset, length, access);
+            if (offset < 0 || length > Integer.MAX_VALUE || offset > resourceManager.getBufferSize(glId) - length) {
+                cs.recordError(GL11.GL_INVALID_VALUE);
+                return null;
+            }
+            // CPU-backed UBOs must expose the same bytes to coherent writes, copies and later reads after unmapping.
+            final ByteBuffer shadow = (access & GL44.GL_MAP_COHERENT_BIT) == 0 ? null : resourceManager.getUboShadow(glId);
+            final ByteBuffer staging = shadow == null ? MemoryUtilities.memCalloc((int) length)
+                : shadow.slice(Math.toIntExact(offset), (int) length).order(shadow.order());
+            final PersistentMapping fresh = new PersistentMapping(staging, offset, length, access, shadow != null);
             if (!resourceManager.putPersistentMappingIfAbsent(glId, fresh)) {
-                MemoryUtilities.memFree(staging);
+                if (shadow == null) MemoryUtilities.memFree(staging);
                 warnInvalidBufferOp("glMapBufferRange on mapped buffer", glId);
                 return null;
             }

@@ -1515,7 +1515,7 @@ public final class ResourceManager {
     }
 
     public void releasePersistentStaging(PersistentMapping pm, int glId, String cause) {
-        if (pm == null || pm.staging == null) return;
+        if (pm == null || pm.staging == null || pm.sharesUniformStore) return;
         if (LOG.isDebugEnabled()) LOG.debug("Persistent mapping released: buffer {} ({} KiB) via {}", glId, pm.length >> 10, cause);
         final TransferThread tt = transferThread;
         final long seq = pm.lastEnqueuedSeq;

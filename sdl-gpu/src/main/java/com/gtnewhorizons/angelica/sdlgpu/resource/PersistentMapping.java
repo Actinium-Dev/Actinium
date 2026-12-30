@@ -8,15 +8,21 @@ public final class PersistentMapping {
     public final long offset;
     public final long length;
     public final int accessFlags;
+    public final boolean sharesUniformStore;
     private final AtomicLong dirtyRange = new AtomicLong(CLEAN);
     public static final long CLEAN = -1L;
 
     public volatile long lastEnqueuedSeq = 0L;
     public PersistentMapping(ByteBuffer staging, long offset, long length, int accessFlags) {
+        this(staging, offset, length, accessFlags, false);
+    }
+
+    public PersistentMapping(ByteBuffer staging, long offset, long length, int accessFlags, boolean sharesUniformStore) {
         this.staging = staging;
         this.offset = offset;
         this.length = length;
         this.accessFlags = accessFlags;
+        this.sharesUniformStore = sharesUniformStore;
     }
 
     public static boolean isClean(long packed) { return packed == CLEAN; }
