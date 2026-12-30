@@ -1752,8 +1752,8 @@ public class SDLGPURenderBackend extends RenderBackend {
                 default -> throw new IllegalStateException("Invalid geometry output " + geometry.plan().outputTopology());
             };
             drawDispatch.setPrimitiveTypeForDraw(st, FormatMap.mapPrimitiveType(mode));
-            pipelineApplier.ensureDrawRenderPass(st);
-            if (!frameManager.isRenderPassActive() || !pipelineApplier.applyPipelineAndState(st))
+            if (!pipelineApplier.ensureDrawRenderPass(st)) return;
+            if (!pipelineApplier.applyPipelineAndState(st))
                 throw new IllegalStateException("Could not bind raster stage for geometry program " + owner);
             long pass = frameManager.getRenderPass();
             if (elements == 0) {
@@ -1836,10 +1836,8 @@ public class SDLGPURenderBackend extends RenderBackend {
             return;
         }
         drawDispatch.setPrimitiveTypeForDraw(st, FormatMap.mapPrimitiveType(mode));
-        pipelineApplier.ensureDrawRenderPass(st, f);
-        if (f.renderPass == 0) {
+        if (!pipelineApplier.ensureDrawRenderPass(st, f)) {
             f.droppedDrawsThisFrame++;
-            drawDispatch.warnDrawArraysNoRenderPass(mode, st.boundFboId);
             return;
         }
         if (!pipelineApplier.applyPipelineAndState(st, f)) {
@@ -6731,8 +6729,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         prepareVertexWrites(state);
         stageDrawParameters(state, drawId, true);
         drawDispatch.setPrimitiveTypeForDraw(state, FormatMap.mapPrimitiveType(mode));
-        pipelineApplier.ensureDrawRenderPass(state);
-        if (!frameManager.isRenderPassActive() || !pipelineApplier.applyPipelineAndState(state)) return;
+        if (!pipelineApplier.ensureDrawRenderPass(state) || !pipelineApplier.applyPipelineAndState(state)) return;
         final long pass = frameManager.getRenderPass();
         pipelineApplier.bindInstancedConstants(state, pass, Math.addExact(instances, baseInstance));
         drawCapture.draw(state, "arraysIndirect", mode, count, 0, first, 0, instances);
@@ -7044,8 +7041,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         prepareVertexWrites(st);
         stageDrawParameters(st, 0, true);
         drawDispatch.setPrimitiveTypeForDraw(st, FormatMap.mapPrimitiveType(mode));
-        pipelineApplier.ensureDrawRenderPass(st);
-        if (!frameManager.isRenderPassActive()) return;
+        if (!pipelineApplier.ensureDrawRenderPass(st)) return;
         if (!pipelineApplier.applyPipelineAndState(st)) return;
         drawCapture.draw(st, "arraysInstanced", mode, count, 0, first, 0, primcount);
         final long rp = frameManager.getRenderPass();

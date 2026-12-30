@@ -99,15 +99,19 @@ public final class FrameManager {
         return f.lastAcquiredFence != 0;
     }
 
-    public ByteBuffer uniformBlockView(ContextState st, int binding, int declaredSize) {
+    public long uniformBlockBytes(ContextState st, int binding) {
+        int buffer = st.boundUboByIndex[binding];
+        long offset = st.uboRangeOffset[binding];
+        if (buffer == 0 || offset < 0) return 0;
+        long available = Math.max(0, resourceManager.getBufferSize(buffer) - offset);
+        long length = st.uboRangeSize[binding];
+        return length > 0 ? Math.min(length, available) : available;
+    }
+
+    public ByteBuffer uniformBlockView(ContextState st, int binding, int size) {
+        if (uniformBlockBytes(st, binding) < size) return null;
         final int glId = st.boundUboByIndex[binding];
         final long startOffset = st.uboRangeOffset[binding];
-        if (glId == 0 || startOffset < 0) return null;
-        long length = resourceManager.getBufferSize(glId) - startOffset;
-        if (declaredSize > 0) length = Math.min(length, declaredSize);
-        if (st.uboRangeSize[binding] > 0) length = Math.min(length, st.uboRangeSize[binding]);
-        if (length <= 0 || length > Integer.MAX_VALUE) return null;
-        final int size = (int) length;
         final PersistentMapping mapping = resourceManager.getPersistentMapping(glId);
         final ByteBuffer shadow = resourceManager.getUboShadow(glId);
         if (mapping != null && (shadow == null || (!mapping.sharesUniformStore
@@ -119,7 +123,7 @@ public final class FrameManager {
         if (mapping == null || mapping.sharesUniformStore || (mapping.accessFlags & GL30.GL_MAP_FLUSH_EXPLICIT_BIT) != 0)
             return getUboPushView(glId, shadow, offset, size);
         final long start = Math.max(offset, mapping.offset);
-        final long end = Math.min(offset + length, mapping.offset + mapping.length);
+        final long end = Math.min(startOffset + size, mapping.offset + mapping.length);
         if (end <= start) return getUboPushView(glId, shadow, offset, size);
 
         // A block crossing the mapping boundary needs both sources in a contiguous SDL push.

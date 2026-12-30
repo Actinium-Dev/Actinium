@@ -2,8 +2,11 @@ package com.gtnewhorizons.angelica.sdlgpu.shader;
 
 import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
+import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.spirv.link.LinkedProgram;
 import com.gtnewhorizons.angelica.spirv.reflect.SpirvReflector;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.lwjgl.util.spvc.Spv;
 import org.lwjgl.util.spvc.Spvc;
 import org.taumc.glsl.grammar.GLSLParser;
@@ -16,6 +19,7 @@ import java.util.Set;
 
 /** Maps one GL block index to all SDL stage slots that read it, including lowered graphics stages. */
 public final class UniformBlockBindings {
+    private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
     public static final int MAX_PER_STAGE = 4;
     public static final int MAX_BLOCK_BYTES = 32768;
 
@@ -123,6 +127,27 @@ public final class UniformBlockBindings {
 
     private final List<String> names = new ArrayList<>();
     private final List<Linked> stages = new ArrayList<>();
+    private int reportedBinding = -1;
+
+    /** SDL retains the previous push if a block is omitted. Validate before any stage can write. */
+    public boolean validRanges(ContextState state, FrameManager frames, Stage skipped) {
+        if (stages.isEmpty()) return true;
+        for (int i = 0; i < stages.size(); i++) {
+            Linked linked = stages.get(i);
+            if (linked.stage() == skipped) continue;
+            int binding = linked.stage().slots()[linked.slot()];
+            long bytes = frames.uniformBlockBytes(state, binding);
+            if (bytes >= linked.block().size()) continue;
+            if (reportedBinding != binding) {
+                LOG.warn("Skipping program {} because uniform block {} at binding {} needs {} bytes, has {}",
+                    state.boundProgram, linked.block().name(), binding, linked.block().size(), bytes);
+                reportedBinding = binding;
+            }
+            return false;
+        }
+        reportedBinding = -1;
+        return true;
+    }
 
     void add(Stage stage, Set<String> explicit, Map<String, Fields> declarations) {
         if (!stage.hasNamedBlocks()) return;

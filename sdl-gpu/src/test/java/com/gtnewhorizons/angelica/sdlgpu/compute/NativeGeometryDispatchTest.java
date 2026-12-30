@@ -244,6 +244,41 @@ class NativeGeometryDispatchTest {
     }
 
     @Test
+    void geometryChecksAllExecutingStagesBeforeVertexSideEffects() {
+        int id = shaders.createProgram();
+        attach(id, GL20.GL_VERTEX_SHADER, """
+            layout(std430,binding=1) buffer Result { int vertices; };
+            void main(){ atomicAdd(vertices, 1); gl_Position=vec4(0,0,0,1); }
+            """);
+        attach(id, GL32.GL_GEOMETRY_SHADER, """
+            layout(points) in;
+            layout(points,max_vertices=1) out;
+            layout(std140,binding=3) uniform Movement { vec4 offset; };
+            void main(){ gl_Position=gl_in[0].gl_Position + offset; EmitVertex(); }
+            """);
+        attach(id, GL20.GL_FRAGMENT_SHADER, """
+            layout(std140,binding=4) uniform Paint { vec4 tint; };
+            layout(location=0) out vec4 pixel;
+            void main(){ pixel=tint; }
+            """);
+        bindProgram(id);
+        var geometry = state.boundProgramObj.geometry;
+        var point = new Batch(new int[]{0}, new int[]{0});
+        int counter = storage(0);
+        state.boundSsboByIndex[1] = counter;
+        state.boundUboByIndex[3] = storage(0, 0, 0, 0);
+        dispatcher.dispatch(state, geometry, point, 1, 0, 0, 0, (n, elements) -> fail("Missing fragment block"));
+        assertEquals(0, read(counter, 1)[0]);
+        state.rasterizerDiscard = true;
+        state.uboRangeSize[3] = Integer.BYTES;
+        dispatcher.dispatch(state, geometry, point, 1, 0, 0, 0, (n, elements) -> fail("Incomplete geometry block"));
+        assertEquals(0, read(counter, 1)[0]);
+        state.uboRangeSize[3] = 0;
+        dispatcher.dispatch(state, geometry, point, 1, 0, 0, 0, (n, elements) -> fail("Discarded draw reached raster"));
+        assertEquals(1, read(counter, 1)[0]);
+    }
+
+    @Test
     void ssboWritesReachGpuBackedUniformBlocksAndCpuBackedStorageRanges() {
         link("""
             layout(std430,binding=0) buffer GpuStore { int value; };

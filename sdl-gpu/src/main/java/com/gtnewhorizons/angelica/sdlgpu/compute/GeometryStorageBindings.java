@@ -59,11 +59,7 @@ public final class GeometryStorageBindings implements AutoCloseable {
             long handle = resources.getBufferHandle(buffer);
             if (handle == 0) continue;
             long offset = st.uboRangeOffset[slot];
-            long bytes = resources.getBufferSize(buffer) - offset;
-            if (st.uboRangeSize[slot] > 0) bytes = Math.min(bytes, st.uboRangeSize[slot]);
             int declaredSize = map.ubos().blocks()[i].size();
-            if (offset < 0 || bytes < declaredSize)
-                throw new IllegalArgumentException("Geometry UBO at binding " + slot + " needs " + declaredSize + " bytes, has " + bytes);
             // FrameManager reuses the view for other ranges. ComputeBinder consumes it immediately at push time.
             if (frames.uniformBlockView(st, slot, declaredSize) != null) continue;
             if (uniformBlocks == null) uniformBlocks = new ByteBuffer[slots.length];

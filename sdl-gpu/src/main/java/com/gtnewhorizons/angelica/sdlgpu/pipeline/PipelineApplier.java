@@ -134,13 +134,17 @@ public final class PipelineApplier {
         return st.pipeline.constantInputType(index) == GL11.GL_FLOAT ? offset : offset + ContextState.ATTRIB_DEFAULT_COMPONENTS * Integer.BYTES;
     }
 
-    public void ensureDrawRenderPass(ContextState st) {
-        ensureDrawRenderPass(st, frameManager.frame());
+    public boolean ensureDrawRenderPass(ContextState st) {
+        return ensureDrawRenderPass(st, frameManager.frame());
     }
 
-    public void ensureDrawRenderPass(ContextState st, FrameState f) {
+    public boolean ensureDrawRenderPass(ContextState st, FrameState f) {
+        if (st.boundProgramObj != null && !st.boundProgramObj.uniformBlocks.validRanges(st, frameManager, null)) return false;
         logicOpEmulator.beforeDraw(st, f);
         ensureRenderPass(st, f, true);
+        if (f.renderPass != 0) return true;
+        LOG.warn("Skipping draw for program {} because framebuffer {} has no active render pass", st.boundProgram, st.boundFboId);
+        return false;
     }
 
     public void ensureRenderPass(ContextState st) {

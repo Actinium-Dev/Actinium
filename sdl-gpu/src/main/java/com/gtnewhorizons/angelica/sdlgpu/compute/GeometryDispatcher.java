@@ -136,6 +136,8 @@ public final class GeometryDispatcher implements AutoCloseable {
         int graphicsId = st.boundProgram;
         ProgramObject vs = internalProgram(geometry.vertexComputeProgram());
         if (graphics == null) throw new IllegalStateException("Geometry draw requires a linked graphics program");
+        var skipped = st.rasterizerDiscard ? shaders.getProgram(geometry.rasterProgram()).fragmentBlocks : null;
+        if (!graphics.uniformBlocks.validRanges(st, frames, skipped)) return;
 
         frames.endRenderPassIfActive(FrameManager.PASS_END_COMPUTE);
         resources.flushUploadArena();

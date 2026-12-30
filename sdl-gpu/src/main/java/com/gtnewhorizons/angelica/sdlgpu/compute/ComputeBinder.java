@@ -197,6 +197,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
     public void executeComputeDispatch(ContextState st, int gx, int gy, int gz, long indirectHandle, boolean indirect, int indirectOffset) {
         long sdlComputePassToken1 = RenderProfiling.beginCpu(Z_SDL_COMPUTE_PASS);
         try {
+            if (st.boundProgramObj != null && !st.boundProgramObj.uniformBlocks.validRanges(st, frameManager, null)) return;
             if (st.rangedStorageSlots != 0 && st.boundProgramObj != null && st.boundProgramObj.sdlComputePipeline != 0) {
                 final var map = st.boundProgramObj.computeBindingMap;
                 if (st.usesStorageRange(map.roSsboGlSlots()) || st.usesStorageRange(map.rwSsboGlSlots())) {
@@ -319,6 +320,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
 
     @Override
     public long beginBatchedComputeDispatch(ContextState st, boolean cycleRwBuffers) {
+        if (st.boundProgramObj != null && !st.boundProgramObj.uniformBlocks.validRanges(st, frameManager, null)) return 0;
         return beginComputePass(st, cycleRwBuffers, true, uniformBlockOverrides, false);
     }
 

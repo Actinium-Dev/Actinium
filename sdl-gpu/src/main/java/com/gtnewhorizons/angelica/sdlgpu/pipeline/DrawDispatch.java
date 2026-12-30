@@ -62,10 +62,6 @@ public final class DrawDispatch {
         st.lastBoundEboOffset = offset;
     }
 
-    public void warnDrawArraysNoRenderPass(int mode, int boundFbo) {
-        LOG.warn("drawArrays: render pass not active after ensureRenderPass; draw skipped (mode=0x{} boundFbo={}).", Integer.toHexString(mode), boundFbo);
-    }
-
     public boolean prepareIndexedDraw(ContextState st, int mode, int type) {
         final FrameState f = frameManager.frame();
         if (type == GL11.GL_UNSIGNED_BYTE) {
@@ -79,13 +75,7 @@ public final class DrawDispatch {
             return false;
         }
         setPrimitiveTypeForDraw(st, FormatMap.mapPrimitiveType(mode));
-        pipelineApplier.ensureDrawRenderPass(st, f);
-        if (!frameManager.isRenderPassActive(f)) {
-            f.droppedDrawsThisFrame++;
-            LOG.warn("prepareIndexedDraw: render pass not active after ensureRenderPass; draw skipped (mode=0x{} type=0x{} boundFbo={})", Integer.toHexString(mode), Integer.toHexString(type), st.boundFboId);
-            return false;
-        }
-        if (!pipelineApplier.applyPipelineAndState(st, f)) {
+        if (!pipelineApplier.ensureDrawRenderPass(st, f) || !pipelineApplier.applyPipelineAndState(st, f)) {
             f.droppedDrawsThisFrame++;
             return false;
         }
@@ -164,8 +154,7 @@ public final class DrawDispatch {
         st.fanIndexBufferOffset += indexDataSize;
 
         setPrimitiveTypeForDraw(st, SDL_GPU_PRIMITIVETYPE_TRIANGLELIST);
-        pipelineApplier.ensureDrawRenderPass(st);
-        if (!frameManager.isRenderPassActive()) return false;
+        if (!pipelineApplier.ensureDrawRenderPass(st)) return false;
         if (!pipelineApplier.applyPipelineAndState(st)) return false;
 
         final int elementSize = use32bit ? SDL_GPU_INDEXELEMENTSIZE_32BIT : SDL_GPU_INDEXELEMENTSIZE_16BIT;
