@@ -1119,7 +1119,11 @@ public final class ResourceManager {
     }
 
     private long createBuffer(int glId, int usage, long size, boolean exact) {
-        final int requested = BufferParams.sdlBytes(size);
+        int requested = BufferParams.sdlBytes(size);
+        if (exact && size < Integer.BYTES) {
+            // D3D12 raw descriptors require at least one word. Vulkan forbids zero-byte allocations.
+            requested = Math.max(requested, device.supportsDxbc() ? Integer.BYTES : 1);
+        }
         wLock.lock();
         try {
             final long pooled = exact ? 0 : acquirePooledBuffer(usage, size);
@@ -1133,7 +1137,7 @@ public final class ResourceManager {
                 return pooled;
             }
             final int bucket = exact ? -1 : findGpuBucketIndex(size);
-            final long allocSize = bucket >= 0 ? GPU_BUFFER_BUCKET_SIZES[bucket] : size;
+            final long allocSize = bucket >= 0 ? GPU_BUFFER_BUCKET_SIZES[bucket] : Integer.toUnsignedLong(requested);
             try (var stack = stackPush()) {
                 final SDL_GPUBufferCreateInfo ci = SDL_GPUBufferCreateInfo.calloc(stack)
                     .usage(usage)
