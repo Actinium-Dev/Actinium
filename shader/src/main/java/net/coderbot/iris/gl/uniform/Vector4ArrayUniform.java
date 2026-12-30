@@ -26,7 +26,7 @@ public class Vector4ArrayUniform extends Uniform {
     protected void updateValue() {
         float[] newValue = value.get();
 
-        if (!Arrays.equals(newValue, cachedValue)) {
+        if (!isInitialized() || !Arrays.equals(newValue, cachedValue)) {
             System.arraycopy(newValue, 0, cachedValue, 0, 4);
             RenderSystem.uniform4f(location, cachedValue[0], cachedValue[1], cachedValue[2], cachedValue[3]);
         }

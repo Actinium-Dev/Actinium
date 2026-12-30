@@ -16,7 +16,6 @@ public class IntUniform extends Uniform {
 	IntUniform(int location, IntSupplier value, ValueUpdateNotifier notifier) {
 		super(location, notifier);
 
-		this.cachedValue = 0;
 		this.value = value;
 	}
 
@@ -24,7 +23,7 @@ public class IntUniform extends Uniform {
 	protected void updateValue() {
 		int newValue = value.getAsInt();
 
-		if (cachedValue != newValue) {
+		if (!isInitialized() || cachedValue != newValue) {
 			cachedValue = newValue;
 			RenderSystem.uniform1i(location, newValue);
 		}
