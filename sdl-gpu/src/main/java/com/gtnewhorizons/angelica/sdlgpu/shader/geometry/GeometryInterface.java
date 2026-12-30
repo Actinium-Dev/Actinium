@@ -43,6 +43,7 @@ final class GeometryInterface {
     final String prefix;
     private final boolean geometry;
     private final boolean fragment;
+    private final boolean directRaster;
     final boolean control;
     final boolean evaluation;
     private final boolean compute;
@@ -69,6 +70,11 @@ final class GeometryInterface {
     }
 
     GeometryInterface(String source, int stage, String prefix) {
+        this(source, stage, prefix, false);
+    }
+
+    GeometryInterface(String source, int stage, String prefix, boolean directRaster) {
+        this.directRaster = directRaster;
         geometry = stage == Shaderc.shaderc_geometry_shader;
         fragment = stage == Shaderc.shaderc_fragment_shader;
         control = stage == Shaderc.shaderc_tess_control_shader;
@@ -230,7 +236,7 @@ final class GeometryInterface {
     }
 
     private void readInterface(GLSLParser.DeclarationContext decl) {
-        if (compute && "invariant".equals(decl.getStart().getText())) {
+        if ((compute || directRaster) && "invariant".equals(decl.getStart().getText())) {
             String declaration = index.source().substring(decl.getStart().getStartIndex(), decl.getStop().getStopIndex() + 1);
             if (INVARIANT_NAMES.matcher(declaration).matches()) {
                 if (!control) vertexDeclarations.append(declaration).append('\n');
@@ -268,7 +274,7 @@ final class GeometryInterface {
             String expression = vertexLength != 0 ? name + "[$]" : name;
             (input ? inputs : outputs).add(new Variable(name, expression, type, location,
                 layout.getOrDefault("component", 0), hasFlat(q), patch, List.of()));
-            if (compute) {
+            if (compute || directRaster) {
                 if (control && !input) replacement.append("shared ");
                 replacement.append(privateQualifiers(q)).append(type.name()).append(' ').append(name);
                 if (vertexLength != 0) replacement.append('[').append(vertexLength).append(']');
@@ -293,7 +299,7 @@ final class GeometryInterface {
         if (!input && (fragment || !ShaderIndex.hasStorageQualifier(q, "out"))) return;
         boolean patch = ShaderIndex.hasStorageQualifier(q, "patch");
         boolean shared = control && !input;
-        boolean rasterOutput = compute && !control && !input;
+        boolean rasterOutput = (compute || directRaster) && !control && !input;
         String block = decl.IDENTIFIER(0).getText();
         String instance = decl.IDENTIFIER().size() > 1 ? decl.IDENTIFIER(1).getText() : "";
         boolean builtin = block.equals("gl_PerVertex");

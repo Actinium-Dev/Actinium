@@ -90,11 +90,16 @@ public final class GeometryDispatcher implements AutoCloseable {
 
     public void dispatch(ContextState st, GeometryProgram geometry, Batch batch, int instances, int baseInstance,
                          int baseVertex, int drawId, RasterDraw raster) {
+        dispatch(st, geometry, batch, instances, baseInstance, baseVertex, drawId, 0, raster);
+    }
+
+    public void dispatch(ContextState st, GeometryProgram geometry, Batch batch, int instances, int baseInstance,
+                         int baseVertex, int drawId, int directArity, RasterDraw raster) {
         int unique = batch.vertexIds().length;
         if (unique == 0 || instances == 0) return;
         Plan plan = geometry.plan();
         boolean patches = geometry.tessellation() != null;
-        int arity = patches ? st.patchVertices : plan.inputTopology().vertices();
+        int arity = patches ? st.patchVertices : geometry.vertexOnly() ? directArity : plan.inputTopology().vertices();
         int[] corners = batch.corners();
         if (instances < 0 || corners.length % arity != 0) throw new IllegalArgumentException("Invalid geometry batch");
         for (int corner : corners)
@@ -106,7 +111,7 @@ public final class GeometryDispatcher implements AutoCloseable {
         if (geometry.controlProgram() != 0) {
             int controlBytes = Math.max(geometry.tessellation().controlRecord().stride(), TessellationBatch.LEVEL_BYTES);
             primitiveLimit = Math.min(primitiveLimit, storageRange / controlBytes);
-        } else if (!patches) {
+        } else if (!patches && !geometry.vertexOnly()) {
             primitiveLimit = Math.min(primitiveLimit, geometryLimit(plan));
         }
         if (unique > pageSize) primitiveLimit = Math.min(primitiveLimit, pageSize / arity);
@@ -152,6 +157,10 @@ public final class GeometryDispatcher implements AutoCloseable {
                     }
                     if (patches) {
                         tessellate(st, graphics, graphicsId, scratch, primitives, first, count * height, raster);
+                    } else if (geometry.vertexOnly()) {
+                        st.boundProgram = graphicsId;
+                        st.boundProgramObj = graphics;
+                        draw(st, geometry, scratch.records.id, count * height * arity, resources.getBufferHandle(scratch.indices.id), raster);
                     } else {
                         int slots = geometryStage(st, geometry, scratch, scratch.records.id, scratch.indices.id,
                             first, count, height);
@@ -547,8 +556,8 @@ public final class GeometryDispatcher implements AutoCloseable {
     private final class Scratch {
         final Buffer metadata = new Buffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ);
         final Buffer fetch = new Buffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ);
-        final Buffer indices = new Buffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ);
-        final Buffer records = new Buffer(RECORD_USAGE);
+        final Buffer indices = new Buffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_INDEX);
+        final Buffer records = new Buffer(RECORD_USAGE | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ);
         final Buffer control = new Buffer(RECORD_USAGE);
         final Buffer factors = new Buffer(RECORD_USAGE);
         final Buffer evaluated = new Buffer(RECORD_USAGE);

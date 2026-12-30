@@ -1704,9 +1704,11 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (count <= 0 || instances <= 0 || !frameManager.isFrameActive()) return;
         var geometry = st.boundProgramObj.geometry;
         boolean patches = geometry.tessellation() != null;
-        if (patches != (mode == GL40.GL_PATCHES) || !patches && GeometryPrimitives.topology(mode) != geometry.plan().inputTopology()) {
+        if (patches != (mode == GL40.GL_PATCHES) || !patches && !geometry.vertexOnly()
+            && GeometryPrimitives.topology(mode) != geometry.plan().inputTopology()) {
             LOG.error("Program {} expects geometry input {}, draw mode was 0x{}", st.boundProgram,
-                patches ? "patches" : geometry.plan().inputTopology(), Integer.toHexString(mode));
+                patches ? "patches" : geometry.vertexOnly() ? "points, lines or triangles" : geometry.plan().inputTopology(),
+                Integer.toHexString(mode));
             return;
         }
         GeometryPrimitives.Batch batch;
@@ -1734,11 +1736,18 @@ public class SDLGPURenderBackend extends RenderBackend {
                 MemoryUtilities.memFree(data);
             }
         }
-        geometryDispatcher.dispatch(st, geometry, batch, instances, baseInstance, baseVertex, drawId,
-            (slots, elements) -> drawGeometryOutput(st, geometry, slots, elements));
+        var topology = geometry.vertexOnly() ? GeometryPrimitives.topology(mode) : geometry.plan().outputTopology();
+        int rasterMode = switch (topology) {
+            case POINTS -> GL11.GL_POINTS;
+            case LINES -> GL11.GL_LINES;
+            case TRIANGLES -> GL11.GL_TRIANGLES;
+            default -> throw new IllegalStateException("Invalid geometry output " + topology);
+        };
+        geometryDispatcher.dispatch(st, geometry, batch, instances, baseInstance, baseVertex, drawId, topology.vertices(),
+            (slots, elements) -> drawGeometryOutput(st, geometry, slots, elements, rasterMode));
     }
 
-    private void drawGeometryOutput(ContextState st, GeometryProgram geometry, int slots, long elements) {
+    private void drawGeometryOutput(ContextState st, GeometryProgram geometry, int slots, long elements, int mode) {
         int owner = st.boundProgram;
         var ownerObject = st.boundProgramObj;
         int raster = geometry.rasterProgram();
@@ -1747,12 +1756,6 @@ public class SDLGPURenderBackend extends RenderBackend {
             st.boundProgram = raster;
             st.boundProgramObj = shaderManager.getProgram(raster);
             refreshBoundProgramShaderHandles(raster);
-            int mode = switch (geometry.plan().outputTopology()) {
-                case POINTS -> GL11.GL_POINTS;
-                case LINES -> GL11.GL_LINES;
-                case TRIANGLES -> GL11.GL_TRIANGLES;
-                default -> throw new IllegalStateException("Invalid geometry output " + geometry.plan().outputTopology());
-            };
             drawDispatch.setPrimitiveTypeForDraw(st, FormatMap.mapPrimitiveType(mode));
             if (!pipelineApplier.ensureDrawRenderPass(st)) return;
             if (!pipelineApplier.applyPipelineAndState(st))

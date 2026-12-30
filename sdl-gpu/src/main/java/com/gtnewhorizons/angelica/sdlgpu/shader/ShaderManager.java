@@ -1857,7 +1857,7 @@ public final class ShaderManager {
         }
 
         prog.uniformDefaults = defaults;
-        if (gs != null || evaluation != null) {
+        if (gs != null || evaluation != null || VertexStorage.writes(vs.spirv, vs.graphicsBindingMap)) {
             linkGeometryProgram(program, prog, vs, control, evaluation, gs, fs);
             return;
         }
@@ -2251,7 +2251,7 @@ public final class ShaderManager {
         public long[] lastComputeUboHash;
 
         public boolean hasFlatFragmentInputs() {
-            return geometry == null && fragment.reflection.hasFlatInputs();
+            return (geometry == null || geometry.vertexOnly()) && fragment.reflection.hasFlatInputs();
         }
 
         public ProgramObject() {

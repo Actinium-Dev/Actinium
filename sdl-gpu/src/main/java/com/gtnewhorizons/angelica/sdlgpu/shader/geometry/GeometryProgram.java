@@ -23,7 +23,7 @@ import java.util.List;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERSTAGE_FRAGMENT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERSTAGE_VERTEX;
 
-/** Owns the compute stages and raster executable of a linked patch or geometry program. */
+/** Owns compute stages and the raster executable for vertex storage writes, tessellation or geometry. */
 public final class GeometryProgram implements AutoCloseable {
     private final ShaderManager shaders;
     private final ProgramObject owner;
@@ -51,8 +51,9 @@ public final class GeometryProgram implements AutoCloseable {
         this.vertexBindings = vertexBindings;
         this.tessellation = tessellation;
         this.patchBindings = patchBindings;
-        plan = tessellation == null ? GeometryShaderCompiler.compile(vertexSource, geometrySource, fragmentSource, bindings)
-            : tessellation.raster();
+        plan = tessellation != null ? tessellation.raster() : geometrySource != null
+            ? GeometryShaderCompiler.compile(vertexSource, geometrySource, fragmentSource, bindings)
+            : GeometrySources.vertexOnly(vertexSource, fragmentSource, bindings);
         String computeVertex = GeometryVertexCompiler.compile(vertexSource, vertexRecord(), owner.resolvedAttribLocations, vertexBindings);
         String rasterVertex = plan.vertexSource();
         String varying = plan.primitiveIdVarying();
@@ -63,7 +64,8 @@ public final class GeometryProgram implements AutoCloseable {
             rasterVertex = replaceIdentifier(index, varying, unique, new ArrayList<>());
             varying = unique;
         }
-        String rasterFragment = rasterFragment(plan.fragmentSource(), varying);
+        String rasterFragment = geometrySource == null && tessellation == null
+            ? plan.fragmentSource() : rasterFragment(plan.fragmentSource(), varying);
         vertexComputeProgram = shaders.createProgram();
         controlProgram = tessellation != null && tessellation.controlSource() != null ? shaders.createProgram() : 0;
         evaluationProgram = tessellation != null ? shaders.createProgram() : 0;
@@ -135,6 +137,7 @@ public final class GeometryProgram implements AutoCloseable {
     }
 
     public GeometryShaderCompiler.Plan plan() { return plan; }
+    public boolean vertexOnly() { return tessellation == null && computeProgram == 0; }
     public GeometryShaderCompiler.RecordLayout vertexRecord() {
         return tessellation == null ? plan.inputRecord() : tessellation.inputRecord();
     }

@@ -22,6 +22,7 @@ final class GeometrySources {
     private final GeometryInterface gs;
     private final Bindings bindings;
     private final boolean tessellated;
+    private final boolean vertexOnly;
     private final int arity;
     private final int slots;
     private final List<Variable> consumers = new ArrayList<>();
@@ -48,6 +49,15 @@ final class GeometrySources {
             p + "InstanceBase", p + "PrimitiveCount", p + "PrimitiveOffset", fragment);
     }
 
+    static Plan vertexOnly(String vertexSource, String fragmentSource, Bindings bindings) {
+        String prefix = "sdlVertexResult";
+        while (vertexSource.contains(prefix) || fragmentSource.contains(prefix)) prefix += "_";
+        var vertex = new GeometryInterface(vertexSource, Shaderc.shaderc_vertex_shader, prefix, true);
+        var code = new GeometrySources(vertex, vertex, fragmentSource, bindings, prefix, null);
+        return new Plan(null, code.vertex(), null, null, 1, 0, 0, code.out, code.out, null,
+            null, null, null, null, null, code.fragment);
+    }
+
     static Plan tessellated(GeometryInterface evaluation, Topology topology, String geometrySource,
                             String fragmentSource, Bindings bindings) {
         String prefix = evaluation.prefix;
@@ -68,11 +78,12 @@ final class GeometrySources {
         this.bindings = bindings;
         this.gs = gs;
         tessellated = producer.evaluation;
-        arity = (direct == null ? gs.outputTopology : direct).vertices();
+        vertexOnly = producer == gs && !gs.evaluation;
+        arity = vertexOnly ? 0 : (direct == null ? gs.outputTopology : direct).vertices();
         slots = direct == null ? Math.multiplyExact(arity, Math.max(0, gs.maxVertices - arity + 1)) : arity;
-        in = direct == null ? linkInputs(producer) : null;
+        in = direct == null && !vertexOnly ? linkInputs(producer) : null;
         gs.outputBuiltins.putIfAbsent("gl_Position", 0);
-        results.add(builtin("$valid", "$valid", GeometryType.of("uint", List.of()), false));
+        if (!vertexOnly) results.add(builtin("$valid", "$valid", GeometryType.of("uint", List.of()), false));
         for (var entry : gs.outputBuiltins.entrySet()) {
             String name = entry.getKey();
             var type = builtinType(name, entry.getValue());
@@ -308,14 +319,16 @@ final class GeometrySources {
             .append(buffer(bindings.vertexSet(), bindings.vertexBinding(), "readonly", p + "Output", "Outputs"))
             .append(gs.vertexDeclarations);
         if (primitiveId != null) text.append("flat out int ").append(primitiveId).append(";\n");
-        text.append("void main() {\n    uint " + p + "Slot = uint(gl_VertexIndex);\n    if (").append(p)
+        text.append("void main() {\n    uint " + p + "Slot = uint(gl_VertexIndex);\n");
+        if (!vertexOnly) text.append("    if (").append(p)
             .append("Outputs[" + p + "Slot].f0 == 0u) {\n        gl_Position = vec4(2.0, 0.0, 0.0, 1.0);\n    } else {\n");
-        for (int i = 1; i < results.size(); i++) {
+        for (int i = vertexOnly ? 0 : 1; i < results.size(); i++) {
             var result = results.get(i);
             String target = result.key().equals("gl_PrimitiveID") ? primitiveId : result.expression();
             var field = out.fields().get(i);
             field.loadRaster(text.append("        "), target, p + "Outputs[" + p + "Slot]." + field.name());
         }
-        return text.append("    }\n}\n").toString().replace("@", p);
+        if (!vertexOnly) text.append("    }\n");
+        return text.append("}\n").toString().replace("@", p);
     }
 }
