@@ -179,6 +179,13 @@ public final class UniformBlockBindings {
         return names.indexOf(name);
     }
 
+    public int binding(String name, int defaultBinding) {
+        for (Linked stage : stages) {
+            if (name.equals(stage.block().name())) return stage.stage().slots()[stage.slot()];
+        }
+        return defaultBinding;
+    }
+
     public int count() {
         return names.size();
     }

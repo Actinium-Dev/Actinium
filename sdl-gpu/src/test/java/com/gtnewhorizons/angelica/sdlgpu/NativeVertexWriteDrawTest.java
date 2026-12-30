@@ -2,12 +2,14 @@ package com.gtnewhorizons.angelica.sdlgpu;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.backend.VertexWriteReplaySetup;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
@@ -18,6 +20,68 @@ import java.util.function.IntSupplier;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 
 class NativeVertexWriteDrawTest extends MipSamplingFixture {
+    @Test
+    void replayUsesTheUniformBlockBindingOfEachOriginalDraw() {
+        colorTarget();
+        int image = texture(TARGET);
+        var pixels = BufferUtils.createByteBuffer(8 * Float.BYTES);
+        backend.texImage2D(TARGET, 0, GL30.GL_RGBA32F, 2, 1, 0, GL11.GL_RGBA, GL11.GL_FLOAT, pixels);
+        int twin = backend.createProgram();
+        attach(twin, GL43.GL_COMPUTE_SHADER, """
+            #version 430 core
+            layout(local_size_x=64) in;
+            layout(binding=0, rgba32f) writeonly uniform image2D result;
+            layout(std140,binding=3) uniform Paint { vec4 tint; };
+            uniform ivec4 _vg_draw;
+            uniform int _vg_invocationBase;
+            uniform int column;
+            void main() {
+                if (int(gl_GlobalInvocationID.x) + _vg_invocationBase != 0 || _vg_draw.y == 0) return;
+                imageStore(result, ivec2(column,0), tint);
+            }
+            """);
+        use(twin);
+        int graphics = sampledProgram(Stage.VERTEX,
+            "layout(std140,binding=3) uniform Paint { vec4 tint; }; uniform int column;",
+            "tint + vec4(column * 0.0)");
+        backend.setVertexWriteReplay(graphics, new VertexWriteReplaySetup(twin, new String[0], new int[0],
+            new IntSupplier[]{() -> image}, 1, new String[0], new int[0], new IntSupplier[0], new IntSupplier[0], 16, 4, 20));
+        int first = backend.genBuffers();
+        int second = backend.genBuffers();
+        try {
+            int target = GL31.GL_UNIFORM_BUFFER;
+            backend.bindBufferBase(target, 3, first);
+            backend.bufferData(target, new float[]{1, 2, 3, 4}, GL15.GL_STATIC_DRAW);
+            backend.bindBufferBase(target, 4, second);
+            backend.bufferData(target, new float[]{5, 6, 7, 8}, GL15.GL_STATIC_DRAW);
+            int index = backend.getUniformBlockIndex(graphics, "Paint");
+            int column = backend.getUniformLocation(graphics, "column");
+            for (int i = 0; i < 2; i++) {
+                backend.uniformBlockBinding(graphics, index, 4 - i);
+                backend.uniform1i(column, i);
+                backend.viewport(i, 0, 1, 1);
+                backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+            }
+            backend.uniformBlockBinding(graphics, index, 4);
+            backend.bindBufferBase(target, 3, 0);
+            backend.bindBufferBase(target, 4, 0);
+            backend.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+            backend.getTextureImage(image, 0, GL11.GL_RGBA, GL11.GL_FLOAT, pixels.clear());
+            var replay = new float[8];
+            pixels.rewind().asFloatBuffer().get(replay);
+            var read = BufferUtils.createFloatBuffer(8);
+            backend.readPixels(0, 0, 2, 1, GL11.GL_RGBA, GL11.GL_FLOAT, read);
+            var main = new float[8];
+            read.rewind().get(main);
+            assertArrayEquals(new float[]{5, 6, 7, 8, 1, 2, 3, 4}, main);
+            assertArrayEquals(main, replay);
+        } finally {
+            backend.setVertexWriteReplay(graphics, null);
+            backend.deleteBuffers(first);
+            backend.deleteBuffers(second);
+        }
+    }
+
     enum Draw {
         ARRAYS, ELEMENTS, ARRAYS_INDIRECT, ELEMENTS_INDIRECT, GENERATED_ELEMENTS, DIRECT_INSTANCE
     }

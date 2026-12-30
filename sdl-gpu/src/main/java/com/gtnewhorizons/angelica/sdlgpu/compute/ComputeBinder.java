@@ -528,7 +528,7 @@ public final class ComputeBinder implements ComputeDispatchSink {
                 view.position(0);
                 if (!view.hasRemaining()) continue;
             } else {
-                view = uniformBlockView(st, prog, i);
+                view = frameManager.uniformBlockView(st, uboSlots[i], map.ubos().blocks()[i].size());
                 if (view == null) continue;
             }
             final int pos = view.position();
@@ -583,11 +583,11 @@ public final class ComputeBinder implements ComputeDispatchSink {
         return true;
     }
 
-    public ByteBuffer uniformBlockView(ContextState st, ShaderManager.ProgramObject prog, int i) {
-        final ShaderManager.ComputeBindingMap map = prog.computeBindingMap;
-        final int[] uboSlots = map.ubos().slots();
-        if (i >= uboSlots.length) return null;
-        return frameManager.uniformBlockView(st, uboSlots[i], map.ubos().blocks()[i].size());
+    ByteBuffer replayBlock(ContextState st, ShaderManager.ProgramObject twin, int i) {
+        var stage = twin.computeBindingMap.ubos();
+        var block = stage.blocks()[i];
+        int binding = st.boundProgramObj.uniformBlocks.binding(block.name(), stage.slots()[i]);
+        return frameManager.uniformBlockView(st, binding, block.size());
     }
 
 }

@@ -163,6 +163,7 @@ public final class VertexWriteReplayer {
 
             st.boundProgram = replay.replayProgram;
             st.boundProgramObj = twin;
+            computeBinder.setUniformBlockOverrides(first.uniformBlocks);
             final long pass = computeBinder.beginComputePassWithoutStorageBuffers(st);
             if (pass == 0) {
                 for (int i = start; i < end; i++) applyUniforms(st, replay);
@@ -310,7 +311,7 @@ public final class VertexWriteReplayer {
             c.packRwStorage[i] = resourceManager.getBufferHandle(st.boundSsboByIndex[replay.packRwStorageSlots[i]]);
             if (c.packRwStorage[i] != 0) st.frameUses.add(c.packRwStorage[i]);
         }
-        captureUniformBlocks(st, twin, replay, c);
+        if (!captureUniformBlocks(st, twin, replay, c)) return;
 
         captureUniforms(st, graphics, replay);
         pending++;
@@ -399,13 +400,15 @@ public final class VertexWriteReplayer {
         return c.bufferCount++;
     }
 
-    private void captureUniformBlocks(ContextState st, ShaderManager.ProgramObject twin, Replay replay, Capture c) {
+    private boolean captureUniformBlocks(ContextState st, ShaderManager.ProgramObject twin, Replay replay, Capture c) {
         if (c.uniformBlocks.length != replay.uniformBlockCount) c.uniformBlocks = new ByteBuffer[replay.uniformBlockCount];
         for (int index : replay.uniformBlockIndices) {
-            final ByteBuffer view = computeBinder.uniformBlockView(st, twin, index);
-            if (view == null) {
-                if (c.uniformBlocks[index] != null) c.uniformBlocks[index].limit(0);
-                continue;
+            final ByteBuffer view = computeBinder.replayBlock(st, twin, index);
+            var block = twin.computeBindingMap.ubos().blocks()[index];
+            if (view == null || view.remaining() != block.size()) {
+                LOG.warn("Vertex write replay for program {} requires {} bytes for block {}, skipping capture",
+                    st.boundProgram, block.size(), block.name());
+                return false;
             }
             ByteBuffer copy = c.uniformBlocks[index];
             if (copy == null || copy.capacity() < view.remaining()) copy = c.uniformBlocks[index] = ByteBuffer.allocateDirect(view.remaining()).order(ByteOrder.nativeOrder());
@@ -413,6 +416,7 @@ public final class VertexWriteReplayer {
             copy.put(view);
             copy.flip();
         }
+        return true;
     }
 
     private void captureUniforms(ContextState st, ShaderManager.ProgramObject graphics, Replay replay) {
