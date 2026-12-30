@@ -24,6 +24,57 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 class SdlVertexReplayTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
+        "float mask[1] = float[1](0.5); value = vec4(mask[0]); | false",
+        "float mask = 0.5; value = vec4((mask)); | false",
+        "float mask = 0.5, f = abs(mask); value = vec4(f); | false",
+        "for (float mask = 0; mask < 1; ++mask) value += vec4(mask); | false",
+        "while (bool mask = value.x < 1.0) value += vec4(float(mask)); | false",
+        "switch (gl_VertexID) { case 0: float mask = 0.5; value = vec4(mask); break; } | false",
+        "{ float mask = 0.5; value = vec4(mask); } value += imageLoad(mask[0], ivec2(0)); | true",
+        "value = vec4(imageSize(mask[0]), 0, 1); float mask = 0.5; value += vec4(mask); | true",
+        "float mask = imageLoad(mask[0], ivec2(0)).x; value = vec4(mask); | true"
+    })
+    void replayOnlyBindsReferencesToVisibleGlobalImages(String code, boolean readsImage) {
+        var replay = RwImageStoreExtractor.tryExtractVertexReplay("""
+            #version 460 core
+            layout(rgba32f) readonly uniform image2D mask[1];
+            layout(rgba32f) writeonly uniform image2D result;
+            void main() {
+                vec4 value = vec4(0);
+                %s
+                gl_Position = vec4(1);
+                imageStore(result, ivec2(0), value);
+            }
+            """.formatted(code));
+        assertNotNull(replay);
+        assertEquals(readsImage ? List.of("mask") : List.of(), RwImageStoreExtractor.parseVertexReplayReadImages(replay.computeSource()));
+        SdlShaderTransformsTest.assertCompiles(replay.strippedSource(), GL20.GL_VERTEX_SHADER);
+        SdlShaderTransformsTest.assertCompiles(replay.computeSource(), GL43.GL_COMPUTE_SHADER);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"sourceA[0], sourceB", "sourceB, (sourceA)[0]"})
+    void replayTracksImagesInAllHelperArgumentsWithoutBindingTheirParameterNames(String arguments) {
+        var replay = RwImageStoreExtractor.tryExtractVertexReplay("""
+            #version 460 core
+            #extension GL_EXT_shader_image_load_formatted : require
+            readonly uniform image2D sourceA[1], sourceB, mask;
+            layout(rgba32f) writeonly uniform image2D result;
+            vec4 combine(float mask) { return vec4(mask); }
+            vec4 combine(ivec2 pixel, readonly image2D mask, readonly image2D tint) {
+                return imageLoad(mask, pixel) * imageLoad(tint, pixel) * combine(0.5);
+            }
+            void main() {
+                gl_Position = vec4(1);
+                imageStore(result, ivec2(0), combine(ivec2(0), %s));
+            }
+            """.formatted(arguments));
+        assertNotNull(replay);
+        assertEquals(List.of("sourceA", "sourceB"), RwImageStoreExtractor.parseVertexReplayReadImages(replay.computeSource()));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
         "image2D result; layout(rgba32f) readonly uniform image2D src | (result) | (src)",
         "image2D result[1]; layout(rgba32f) readonly uniform image2D[1] src | result[0] | src[0]",
         "image2D[1] result; layout(rgba32f) readonly uniform image2D src[1] | ((result)[0]) | (src[0])",

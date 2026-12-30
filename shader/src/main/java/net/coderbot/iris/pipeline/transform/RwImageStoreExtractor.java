@@ -3,6 +3,7 @@ package net.coderbot.iris.pipeline.transform;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.shader.ConstantInts;
+import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import com.gtnewhorizons.angelica.glsm.texture.StorageImageReads;
 import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
@@ -211,14 +212,19 @@ public final class RwImageStoreExtractor {
 
     /** Images the shader reads but never writes, sorted; the replay binds them after the written ones. */
     private static List<String> readOnlyImages(ObjectArrayList<GLSLParser.Postfix_expressionContext> exprs, Map<String, ImageDecl> declared, Set<String> writtenImages) {
+        if (writtenImages.size() == declared.size()) return List.of();
         final Set<String> read = new ObjectLinkedOpenHashSet<>();
         final var exprsSize = exprs.size();
         final Object[] exprsArray = exprs.elements();
         for (int exprIndex = 0; exprIndex < exprsSize; exprIndex++) {
             GLSLParser.Postfix_expressionContext expr = (GLSLParser.Postfix_expressionContext) exprsArray[exprIndex];
-            if (GlslAstHelpers.extractCallName(expr) == null) continue;
-            final String firstArg = GlslAstHelpers.firstImageIdentifier(expr);
-            if (declared.containsKey(firstArg) && !writtenImages.contains(firstArg)) read.add(firstArg);
+            if (expr.function_call_parameters() == null) continue;
+            for (var argument : GlslAstHelpers.argsOf(expr)) {
+                final String name = GlslVulkanPreprocess.imageIdentifier(argument);
+                if (!declared.containsKey(name) || writtenImages.contains(name) || read.contains(name)) continue;
+                final var variable = ShaderIndex.variableAt(argument, name);
+                if (variable != null && variable.global()) read.add(name);
+            }
         }
         final ObjectArrayList<String> sorted = new ObjectArrayList<>(read);
         Collections.sort(sorted);
