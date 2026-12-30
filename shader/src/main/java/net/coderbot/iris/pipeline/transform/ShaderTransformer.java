@@ -465,7 +465,12 @@ public class ShaderTransformer {
         };
         String vertex = result.get(PatchShaderType.VERTEX);
         String fragment = result.get(PatchShaderType.FRAGMENT);
-        var fsh = RwImageStoreExtractor.tryExtract(fragment, PatchShaderType.FRAGMENT, patchType.name());
+        boolean expanded = result.containsKey(PatchShaderType.GEOMETRY) || result.containsKey(PatchShaderType.TESS_EVAL);
+        var vsh = vertexMode == null || expanded ? null
+            : RwImageStoreExtractor.tryExtract(vertex, PatchShaderType.VERTEX, patchType.name(), vertexMode);
+        var fsh = patchType == Patch.COMPOSITE
+            ? RwImageStoreExtractor.tryExtractCompositeFragment(fragment, vsh == null ? vertex : vsh.strippedSource(), patchType.name())
+            : RwImageStoreExtractor.tryExtract(fragment, PatchShaderType.FRAGMENT, patchType.name());
         if (fsh != null) {
             if (patchType == Patch.COMPOSITE) {
                 // SDL executes any original vertex writes before rasterizing this fragment replay.
@@ -479,8 +484,6 @@ public class ShaderTransformer {
             Iris.logger.warn("[RwImageStoreExtractor] Dropped {} fragment image writes without raster coverage ({})",
                 patchType, fsh.writtenImages());
         }
-        if (vertexMode == null || result.containsKey(PatchShaderType.GEOMETRY) || result.containsKey(PatchShaderType.TESS_EVAL)) return;
-        var vsh = RwImageStoreExtractor.tryExtract(vertex, PatchShaderType.VERTEX, patchType.name(), vertexMode);
         if (vsh != null) installReplay(result, patchType, PatchShaderType.VERTEX, vsh, imageAtomics);
     }
 

@@ -118,6 +118,14 @@ public final class RwImageStoreExtractor {
     }
 
     public static Result tryExtract(String source, PatchShaderType stage, String programName, RwExtractMode vertexMode) {
+        return tryExtract(source, stage, programName, vertexMode, null);
+    }
+
+    public static Result tryExtractCompositeFragment(String source, String vertex, String programName) {
+        return tryExtract(source, PatchShaderType.FRAGMENT, programName, null, vertex);
+    }
+
+    private static Result tryExtract(String source, PatchShaderType stage, String programName, RwExtractMode vertexMode, String vertex) {
         if (source == null) return null;
         final boolean hasImages = source.contains("imageStore") || source.contains("imageAtomic");
         final boolean hasBuffers = source.contains("buffer") && BUFFER_KEYWORD.matcher(source).find();
@@ -192,6 +200,8 @@ public final class RwImageStoreExtractor {
             for (VertexInput input : inputs) inputNames.add(input.name());
         }
 
+        final var quad = vertex == null ? null : CompositeVaryings.link(root, source, vertex, images);
+        if (quad != null) applyComputeMutations(quad.vertex(), Set.of(), RwExtractMode.COMPOSITE_VSH, images, declared);
         final Transformer tc = computeTransformer(root, images, readImages);
         applyComputeMutations(tc, inputNames, mode, images, declared);
         if (injectTransform) {
@@ -199,7 +209,7 @@ public final class RwImageStoreExtractor {
             ShaderTransformer.addIfNotExists(tc, "iris_ProjectionMatrix", "uniform mat4 iris_ProjectionMatrix;");
             tc.injectFunction("vec4 iris_ftransform() { return iris_ProjectionMatrix * iris_ModelViewMatrix * gl_Vertex; }");
         }
-        final String compute = buildComputeOutput(parsed, mode, writtenImages, images.nonWriteonly, declared, inputs, quadInputs, replay);
+        final String compute = buildComputeOutput(parsed, mode, writtenImages, images.nonWriteonly, declared, inputs, quadInputs, replay, quad);
         return new Result(stripped, compute, writtenImages, mode, atomicImages, writtenBuffers);
     }
 
@@ -553,6 +563,7 @@ public final class RwImageStoreExtractor {
             removeQualifierOnlyDeclarations(tc);
             stripStorageQualifiers(tc, Set.of("in", "attribute", "out", "varying"));
         } else if (mode == RwExtractMode.COMPOSITE_FSH) {
+            convertInterfaceBlocks(tc);
             removeQualifierOnlyDeclarations(tc);
             stripInterfaceLayoutQualifiers(tc);
             stripStorageQualifiers(tc, Set.of("in", "out", "varying"));
@@ -845,7 +856,7 @@ public final class RwImageStoreExtractor {
         return functions;
     }
 
-    private static String buildComputeOutput(ShaderParser.ParsedShader parsed, RwExtractMode mode, Set<String> writtenImages, Set<String> nonWriteonlyImages, Map<String, ImageDecl> declared, List<VertexInput> chunkInputs, Set<String> quadInputs, ReplayLayout replay) {
+    private static String buildComputeOutput(ShaderParser.ParsedShader parsed, RwExtractMode mode, Set<String> writtenImages, Set<String> nonWriteonlyImages, Map<String, ImageDecl> declared, List<VertexInput> chunkInputs, Set<String> quadInputs, ReplayLayout replay, CompositeVaryings quad) {
         final StringBuilder out = new StringBuilder(8192);
         out.append("// _vg_mode: ").append(modeTag(mode)).append('\n');
         if (mode == RwExtractMode.CHUNK) out.append(inputHeader(chunkInputs)).append('\n');
@@ -869,7 +880,8 @@ public final class RwImageStoreExtractor {
         out.append('\n');
         out.append(GlslTransformUtils.getFormattedShader(parsed.full(), ""));
         out.append('\n');
-        emitDispatchMain(out, mode, replay != null ? replay.inputs() : chunkInputs, quadInputs);
+        if (quad != null) quad.emit(out);
+        emitDispatchMain(out, mode, replay != null ? replay.inputs() : chunkInputs, quadInputs, quad);
         return out.toString();
     }
 
@@ -1004,7 +1016,8 @@ public final class RwImageStoreExtractor {
         out.append("#define gl_FragCoord _vg_gl_fragcoord_raw\n");
     }
 
-    private static void emitDispatchMain(StringBuilder out, RwExtractMode mode, List<VertexInput> inputs, Set<String> quadInputs) {
+    private static void emitDispatchMain(StringBuilder out, RwExtractMode mode, List<VertexInput> inputs, Set<String> quadInputs,
+                                         CompositeVaryings quad) {
         out.append("void main() {\n");
         switch (mode) {
             case CHUNK -> {
@@ -1030,10 +1043,12 @@ public final class RwImageStoreExtractor {
                 out.append("    _vg_body();\n");
             }
             case COMPOSITE_FSH -> {
+                if (quad != null) quad.capture(out);
                 out.append("    ivec2 _vg_pixel = ivec2(gl_GlobalInvocationID.xy) + max(_vg_viewport_origin, ivec2(0));\n");
                 out.append("    if (any(greaterThanEqual(_vg_pixel, _vg_viewport_end))) return;\n");
                 out.append("    ivec2 px = _vg_pixel - _vg_viewport_origin;\n");
                 out.append("    _vg_gl_fragcoord_raw = vec4(vec2(_vg_pixel) + 0.5, 0.5, 1.0);\n");
+                if (quad != null) quad.interpolate(out);
                 out.append("    _vg_body();\n");
             }
             case VERTEX_REPLAY -> {
