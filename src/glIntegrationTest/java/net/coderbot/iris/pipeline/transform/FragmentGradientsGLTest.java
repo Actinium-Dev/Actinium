@@ -41,14 +41,18 @@ class FragmentGradientsGLTest extends GLStateManagerIntegrationFixture {
             #version 460 core
             layout(location=0) noperspective in vec2 uv;
             layout(binding=0) uniform sampler2D sampleTex;
+            uniform float scale;
             layout(std430, binding=0) buffer Probe { uint visits[%d]; float values[%d]; };
             layout(location=0) out vec4 color;
             void main() {
                 ivec2 p = ivec2(gl_FragCoord.xy) - 1;
                 int i = p.y * %d + p.x;
                 uint previous = atomicAdd(visits[i], 1u);
-                vec2 halfUV = uv * 0.5;
-                color = %s + float(previous);
+                vec2 halfUV = uv * scale;
+                {
+                    float scale = 8.0;
+                    color = %s + float(previous);
+                }
                 values[i] = color.r;
             }
             """.formatted(PIXELS, PIXELS, WIDTH, sample);
@@ -59,6 +63,7 @@ class FragmentGradientsGLTest extends GLStateManagerIntegrationFixture {
         "texture(sampleTex, uv)",
         "texture(sampleTex, uv, 1.0)",
         "textureOffset(sampleTex, halfUV, ivec2(1), -1.0)",
+        "texture(sampleTex, halfUV) + texture(sampleTex, halfUV, 1.0)",
         "texture(sampleTex, (gl_FragCoord.xy - vec2(1.0)) * 0.125)"
     })
     void mipSelectionMatchesRasterAcrossPrimitiveAndViewportEdges(String sample) {
@@ -116,6 +121,7 @@ class FragmentGradientsGLTest extends GLStateManagerIntegrationFixture {
             GL20.glLinkProgram(program);
             assertEquals(GL11.GL_TRUE, GL20.glGetProgrami(program, GL20.GL_LINK_STATUS), () -> GL20.glGetProgramInfoLog(program));
             GL20.glUseProgram(program);
+            GL20.glUniform1f(GL20.glGetUniformLocation(program, "scale"), 0.5f);
             int[] result = new int[PIXELS * 2];
             GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, storage);
             GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, result, GL15.GL_DYNAMIC_READ);

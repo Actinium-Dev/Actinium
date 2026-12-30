@@ -25,6 +25,7 @@ final class FragmentGradients {
     private final Map<String, CompositeInterface.Slot> inputs = new Object2ObjectOpenHashMap<>();
     private final Map<String, String> neighbors = new Object2ObjectLinkedOpenHashMap<>();
     private final Set<String> functions = new ObjectOpenHashSet<>();
+    private final Map<GLSLParser.Typeless_declarationContext, String> aliases = new Object2ObjectOpenHashMap<>();
     private final StringBuilder declarations = new StringBuilder();
     private boolean linked;
     private int serial;
@@ -135,13 +136,24 @@ final class FragmentGradients {
             if (spec == null) throw unsupported(v);
             var q = spec.type_qualifier();
             if (variable.global() && (hasStorageQualifier(q, "uniform") || hasStorageQualifier(q, "const"))) return name;
-            // Re-evaluate an immutable alias at the adjacent pixel without replaying the fragment body.
-            if (!hasStorageQualifier(q, "const") && index.occurrences(name).size() != 2) throw unsupported(v);
             var list = GlslAstHelpers.enclosingOfType(spec, GLSLParser.Init_declarator_listContext.class);
-            if (list == null) throw unsupported(v);
+            if (list == null || variable.array()) throw unsupported(v);
             for (var alias : ShaderIndex.declarators(list)) {
-                if (alias.IDENTIFIER() != null && name.equals(alias.IDENTIFIER().getText()) && alias.initializer() != null)
-                    return "(" + neighbor(alias.initializer(), axis) + ")";
+                if (alias.IDENTIFIER() == null || !name.equals(alias.IDENTIFIER().getText()) || alias.initializer() == null) continue;
+                String temp = aliases.get(alias);
+                if (temp == null) {
+                    checkImmutable(name, variable);
+                    // Evaluate in the declaration's scope, before a nested block can shadow any initializer input.
+                    var init = alias.initializer();
+                    String dx = neighbor(init, "x");
+                    String dy = neighbor(init, "y");
+                    temp = prefix + "alias" + aliases.size();
+                    aliases.put(alias, temp);
+                    declarations.append(variable.type().getText()).append(' ').append(temp).append("x, ").append(temp).append("y;\n");
+                    String replacement = "(" + temp + "x = (" + dx + "), " + temp + "y = (" + dy + "), " + text(init) + ")";
+                    GlslAstHelpers.replaceNode(init, ShaderParser.parseSnippet(replacement, GLSLParser::initializer));
+                }
+                return temp + axis;
             }
             throw unsupported(v);
         }
@@ -149,6 +161,29 @@ final class FragmentGradients {
         var out = new StringJoiner(" ");
         for (int i = 0; i < node.getChildCount(); i++) out.add(neighbor(node.getChild(i), axis));
         return out.toString();
+    }
+
+    private void checkImmutable(String name, ShaderIndex.Variable target) {
+        for (var ref : GlslAstHelpers.collectAll(index.root(), GLSLParser.Variable_identifierContext.class)) {
+            if (!name.equals(ref.getText())) continue;
+            var variable = ShaderIndex.variableAt(ref, name);
+            if (variable == null || variable.type() != target.type()) continue;
+            for (ParseTree child = ref, parent = ref.getParent(); parent != null; child = parent, parent = parent.getParent()) {
+                if (parent instanceof GLSLParser.Assignment_expressionContext a && a.unary_expression() == child
+                    || parent instanceof GLSLParser.Unary_expressionContext u && (u.INC_OP() != null || u.DEC_OP() != null)
+                    || parent instanceof GLSLParser.Postfix_expressionContext p && (p.INC_OP() != null || p.DEC_OP() != null))
+                    throw unsupported(parent);
+                if (parent instanceof GLSLParser.Function_call_parametersContext args
+                    && args.getParent() instanceof GLSLParser.Postfix_expressionContext call) {
+                    String callee = GlslAstHelpers.extractCallName(call);
+                    if (callee != null && (functions.contains(callee) || switch (callee) {
+                        case "modf", "frexp", "uaddCarry", "usubBorrow", "umulExtended", "imulExtended" -> true;
+                        default -> false;
+                    })) throw unsupported(call);
+                }
+                if (parent instanceof GLSLParser.Simple_statementContext) break;
+            }
+        }
     }
 
     String declarations() {
