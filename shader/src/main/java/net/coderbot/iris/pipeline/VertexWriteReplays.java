@@ -126,7 +126,7 @@ final class VertexWriteReplays {
         final LinkedUniforms linked;
         final List<String> imageNames;
         final IntSupplier[] images;
-        final List<String> samplerNames = new ObjectArrayList<>();
+        final List<String> samplerNames;
         private final Object2IntOpenHashMap<String> samplerIndices = new Object2IntOpenHashMap<>();
         final int[] samplerUnits;
         final IntSupplier[] samplerTextures;
@@ -137,15 +137,13 @@ final class VertexWriteReplays {
             this.linked = new LinkedUniforms(programId);
             this.imageNames = imageNames;
             this.images = new IntSupplier[imageNames.size()];
-            // Linking also discovers samplers nested inside structures and excludes inactive declarations.
+            this.samplerNames = linked.samplerNames(OpaqueUniformTypes::isSampler);
             samplerIndices.defaultReturnValue(-1);
-            linked.inspect((name, size, type) -> {
-                if (!OpaqueUniformTypes.isSampler(type)) return;
-                int index = samplerNames.size();
-                samplerNames.add(name);
+            for (int index = 0; index < samplerNames.size(); index++) {
+                String name = samplerNames.get(index);
                 samplerIndices.put(name, index);
                 if (name.endsWith("[0]")) samplerIndices.put(name.substring(0, name.length() - 3), index);
-            });
+            }
             this.samplerUnits = new int[samplerNames.size()];
             Arrays.fill(samplerUnits, -1);
             this.samplerTextures = new IntSupplier[samplerNames.size()];

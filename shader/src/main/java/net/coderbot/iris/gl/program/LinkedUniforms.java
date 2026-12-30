@@ -9,6 +9,7 @@ import net.coderbot.iris.Iris;
 import org.lwjgl.opengl.GL20;
 
 import java.util.List;
+import java.util.function.IntPredicate;
 
 /** Shared only while setting up one link. GL can reuse the same program id after deletion. */
 public final class LinkedUniforms {
@@ -38,11 +39,17 @@ public final class LinkedUniforms {
 
     /** A world texture override can also supply unnamed bindings, including individual array elements. */
     public List<String> sampler2DNames() {
+        return samplerNames(type -> type == GL20.GL_SAMPLER_2D);
+    }
+
+    /** The reported size expands the innermost array, including fields of a struct array. */
+    public List<String> samplerNames(IntPredicate acceptsType) {
         List<String> names = new ObjectArrayList<>();
         inspect((name, size, type) -> {
-            if (type != GL20.GL_SAMPLER_2D) return;
+            if (!acceptsType.test(type)) return;
             names.add(name);
-            int index = name.indexOf("[0]");
+            if (size == 1) return;
+            int index = name.lastIndexOf("[0]");
             for (int element = 1; element < size; element++) {
                 names.add(index < 0 ? name + "[" + element + "]"
                     : name.substring(0, index) + "[" + element + "]" + name.substring(index + 3));
