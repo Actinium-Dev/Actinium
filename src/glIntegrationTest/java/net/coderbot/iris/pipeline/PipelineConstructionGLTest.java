@@ -14,6 +14,7 @@ import com.seibel.distanthorizons.api.DhApi;
 import com.seibel.distanthorizons.api.interfaces.config.IDhApiConfig;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import dhj.embeddedt.embeddium.impl.gl.shader.GlProgram;
+import dhj.embeddedt.embeddium.impl.render.chunk.ChunkRenderMatrices;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderPassConfiguration;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
@@ -26,17 +27,20 @@ import net.coderbot.iris.Iris;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
 import net.coderbot.iris.celeritas.IrisCeleritasShaderProvider;
 import net.coderbot.iris.celeritas.IrisTerrainPass;
+import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
 import net.coderbot.iris.compat.dh.DHCompat;
 import net.coderbot.iris.compat.dh.DHCompatInternal;
 import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.gl.blending.DepthColorStorage;
 import net.coderbot.iris.gl.buffer.ShaderStorageBuffer;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
+import net.coderbot.iris.gl.program.ComputeProgram;
 import net.coderbot.iris.gl.program.RetainedPrograms;
 import net.coderbot.iris.gl.shader.ShaderCompileException;
 import net.coderbot.iris.gl.texture.DepthBufferFormat;
 import net.coderbot.iris.gl.uniform.UniformHolder;
 import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
+import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.rendertarget.DepthTexture;
 import net.coderbot.iris.rendertarget.IRenderTargetExt;
 import net.coderbot.iris.rendertarget.RenderTarget;
@@ -76,6 +80,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.joml.Matrix4f;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
@@ -97,14 +102,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -640,6 +648,81 @@ class PipelineConstructionGLTest extends GLStateManagerIntegrationFixture.WithDi
                     assertEquals(expected, links.stream().map(TerrainLink::source).sorted().toList());
                     for (var link : links) assertFalse(GL20.glIsProgram(link.id()));
                 } finally {
+                    pipeline.destroy();
+                    RetainedPrograms.useConfiguration(null);
+                }
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            }
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void replaysGbufferTerrainWritesIndependentlyOfShadowRendering(boolean shadow, @TempDir Path root) throws IOException {
+        assumeTrue(GL11.glGetInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS) > RwImageStoreExtractor.VG_RANGES_SSBO_BINDING);
+        Files.writeString(root.resolve("shaders.properties"), """
+            iris.features.required=SSBO
+            bufferObject.0=4096
+            shadow.enabled=%s
+            sky=false
+            uniform.float.terrainGain=2.0 + 3.0
+            """.formatted(shadow));
+        Files.writeString(root.resolve("gbuffers_terrain.vsh"), """
+            #version 430 core
+            layout(std430, binding=0) buffer Results { int value; };
+            uniform float terrainGain;
+            in vec3 vaPosition;
+            void main() {
+                value = gl_VertexID + int(terrainGain);
+                gl_Position = vec4(vaPosition, 1.0);
+            }
+            """);
+        Files.writeString(root.resolve("gbuffers_terrain.fsh"), """
+            #version 430 core
+            out vec4 outColor0;
+            void main() { outColor0 = vec4(1.0); }
+            """);
+        var pack = new ShaderPack(root, List.of()).getProgramSetForFolder(null);
+        withWorld(scene -> {
+            // Run transforms on the GL thread so they see the same device capability override.
+            try (var render = mockStatic(RenderSystem.class, CALLS_REAL_METHODS);
+                 var tasks = mockStatic(Iris.ShaderTransformExecutor.class)) {
+                render.when(RenderSystem::supportsGraphicsStageStorageWrites).thenReturn(false);
+                tasks.when(() -> Iris.ShaderTransformExecutor.submitTracked(any(Supplier.class)))
+                    .thenAnswer(call -> CompletableFuture.completedFuture(call.getArgument(0, Supplier.class).get()));
+                var pipeline = new DeferredWorldRenderingPipeline(pack);
+                int ranges = GLSMBuffers.glGenBuffers();
+                int vertices = GLSMBuffers.glGenBuffers();
+                int binding = RwImageStoreExtractor.VG_RANGES_SSBO_BINDING;
+                try {
+                    Minecraft.getMinecraft().world = new WorldClient(null,
+                        new WorldSettings(0L, GameType.SURVIVAL, false, false, WorldType.DEFAULT),
+                        DimensionType.OVERWORLD.getId(), EnumDifficulty.NORMAL, new Profiler());
+                    pipeline.beginLevelRendering();
+                    var replay = pipeline.getTerrainReplay(IrisTerrainPass.GBUFFER_SOLID);
+                    assertNotNull(replay);
+                    assertSame(replay, pipeline.getTerrainReplay(IrisTerrainPass.GBUFFER_CUTOUT));
+                    assertNull(pipeline.getTerrainReplay(IrisTerrainPass.SHADOW));
+                    if (shadow) assertTrue(pipeline.getShadowRenderer().canReuseShadowGraph());
+                    GLSMBuffers.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, binding, ranges);
+                    GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, new int[]{7, 0}, GL15.GL_STATIC_DRAW);
+                    var format = new ExtendedChunkVertexType().getVertexFormat();
+                    GLSMBuffers.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, RwImageStoreExtractor.VG_VBUF_SSBO_BINDING, vertices);
+                    GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, BufferUtils.createByteBuffer(8 * format.getStride()), GL15.GL_STATIC_DRAW);
+                    int id = replay.bind(new ChunkRenderMatrices(new Matrix4f(), new Matrix4f()), format);
+                    GL20.glUniform1i(GL20.glGetUniformLocation(id, "_vg_rangeCount"), 1);
+                    GL20.glUniform1i(GL20.glGetUniformLocation(id, "_vg_vertexTotal"), 1);
+                    GL43.glDispatchCompute(1, 1, 1);
+                    int result = readCounter(GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING, 0));
+                    System.out.printf("[IrisTerrainReplay] shadow=%s firstVertex=7 gain=5 result=%d%n", shadow, result);
+                    assertEquals(12, result);
+                } finally {
+                    ComputeProgram.unbind();
+                    GLSMBuffers.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, binding, 0);
+                    GLSMBuffers.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, RwImageStoreExtractor.VG_VBUF_SSBO_BINDING, 0);
+                    GLSMBuffers.glDeleteBuffers(vertices);
+                    GLSMBuffers.glDeleteBuffers(ranges);
+                    pipeline.abortLevelRendering();
                     pipeline.destroy();
                     RetainedPrograms.useConfiguration(null);
                 }

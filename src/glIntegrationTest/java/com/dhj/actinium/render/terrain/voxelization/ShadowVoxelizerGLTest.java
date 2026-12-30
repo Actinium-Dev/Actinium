@@ -164,7 +164,7 @@ class ShadowVoxelizerGLTest extends GLStateManagerIntegrationFixture {
             RangeCollector sink = new RangeCollector();
             VoxelizationCapture capture = new VoxelizationCapture();
             ShadowVoxelizerImpl.walkPass(new RenderLists(lists), SOLID, CAMERA, CAMERA, false, sink, capture);
-            try (CaptureScope scope = capture.open(SOLID.name())) {
+            try (CaptureScope scope = capture.open(SOLID.name(), true)) {
                 assertTrue(scope.selected());
                 assertEquals(RenderSubject.Kind.PASS, session.context().subject().kind());
             }

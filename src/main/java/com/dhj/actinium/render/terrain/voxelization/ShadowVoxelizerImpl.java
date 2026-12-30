@@ -2,6 +2,7 @@ package com.dhj.actinium.render.terrain.voxelization;
 
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMQueries;
+import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
@@ -17,11 +18,14 @@ import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.celeritas.IrisCeleritasChunkShaderInterface;
 import net.coderbot.iris.celeritas.IrisTerrainPass;
+import net.coderbot.iris.gl.blending.AlphaTestOverride;
 import net.coderbot.iris.debug.ShaderRenderCaptures;
 import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.program.ProgramUniforms;
 import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
 
 /** Replays the same section face ranges the terrain renderer uses, before rasterization starts. */
@@ -32,23 +36,26 @@ final class ShadowVoxelizerImpl implements ShadowVoxelizer {
     public void voxelize(ChunkRenderMatrices matrices, ChunkRenderListIterable renderLists,
                          TerrainRenderPass renderPass, GlVertexFormat format, CameraTransform occlusionCamera,
                          CameraTransform camera, boolean useBlockFaceCulling) {
-        if (RenderSystem.supportsGraphicsStageStorageWrites() || !ShaderProviderHolder.isShadowPass()
-            || !renderLists.hasPass(renderPass)) {
+        if (RenderSystem.supportsGraphicsStageStorageWrites() || !renderLists.hasPass(renderPass)) {
             return;
         }
         if (!(Iris.getPipelineManager().getPipelineNullable() instanceof DeferredWorldRenderingPipeline pipeline)) {
             return;
         }
-        var compute = pipeline.getShadowVoxelization(IrisTerrainPass.fromTerrainPass(renderPass, true));
+        var pass = IrisTerrainPass.fromTerrainPass(renderPass, ShaderProviderHolder.isShadowPass());
+        var compute = pipeline.getTerrainReplay(pass);
         if (compute == null) {
             return;
         }
         int previousProgram = GLSMQueries.glGetInteger(GL20.GL_CURRENT_PROGRAM);
+        int previousTexture = GL13.GL_TEXTURE0 + GLSMTextures.getActiveTextureUnitForServerState();
         try {
+            IrisCeleritasChunkShaderInterface.bindTerrainTextures();
+            pipeline.getCeleritasTerrainPipeline().getPassInfo(pass).alphaTestOverride().apply();
             int programId = compute.bind(matrices, format);
             VoxelizationCapture capture = RenderCaptures.isActive() ? new VoxelizationCapture() : null;
             walkPass(renderLists, renderPass, occlusionCamera, camera, useBlockFaceCulling, this.sink, capture);
-            try (CaptureScope ignored = capture == null ? CaptureScope.INACTIVE : capture.open(renderPass.name())) {
+            try (CaptureScope ignored = capture == null ? CaptureScope.INACTIVE : capture.open(renderPass.name(), pass.isShadow())) {
                 ShaderRenderCaptures.program("compute", programId);
                 this.sink.flush();
             }
@@ -56,6 +63,8 @@ final class ShadowVoxelizerImpl implements ShadowVoxelizer {
             this.sink.discard();
             ProgramUniforms.clearActiveUniforms();
             ProgramSamplers.clearActiveSamplers();
+            AlphaTestOverride.restore();
+            GLSMTextures.glActiveTexture(previousTexture);
             GLSMPrograms.glUseProgram(previousProgram);
         }
     }

@@ -45,7 +45,7 @@ final class SdlShadowVoxelizationSinkImpl implements ShadowVoxelizationSink {
             GLSMBuffers.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, VERTEX_BINDING, this.table.vertexBuffer(0));
             long encoder = backend.beginVoxelizationBatch(VERTEX_BINDING);
             if (encoder == 0L) {
-                throw new IllegalStateException("SDL refused the shadow terrain voxelization compute encoder");
+                throw new IllegalStateException("SDL refused the terrain compute encoder");
             }
             try {
                 for (int region = 0; region < this.table.regionCount(); region++) {

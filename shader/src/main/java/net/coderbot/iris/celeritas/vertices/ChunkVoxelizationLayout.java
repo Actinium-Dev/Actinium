@@ -9,7 +9,7 @@ import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor.VertexInput;
 
 import java.util.List;
 
-/** Binds the terrain draw's vertex descriptors to the shadow compute program. */
+/** Binds the terrain draw's vertex descriptors to its storage write replay. */
 public final class ChunkVoxelizationLayout {
     private final List<VertexInput> inputs;
     private final int[] locations;

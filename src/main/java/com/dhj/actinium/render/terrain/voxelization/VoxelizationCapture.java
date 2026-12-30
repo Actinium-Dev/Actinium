@@ -52,11 +52,12 @@ final class VoxelizationCapture {
     }
 
     /** Selects the actual shared compute submission by pass or any contributing section. */
-    CaptureScope open(String pass) {
+    CaptureScope open(String pass, boolean shadow) {
         long context = BackendManager.RENDER_BACKEND.hasContextOnThread()
             ? RenderCaptures.graphicsContext(GLStateManager.getBoundContextToken()) : 0;
         CaptureScope scope = RenderCaptures.openRelated(
-            new RenderSubject(RenderSubject.Kind.PASS, Map.of("name", pass)), "shadow_voxelization", context, subjects);
+            new RenderSubject(RenderSubject.Kind.PASS, Map.of("name", pass)),
+            shadow ? "shadow_voxelization" : "terrain_voxelization", context, subjects);
         try {
             CaptureEvidence evidence = evidence();
             if (RenderCaptures.wants(evidence)) {

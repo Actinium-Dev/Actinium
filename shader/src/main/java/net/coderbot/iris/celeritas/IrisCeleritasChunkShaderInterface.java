@@ -125,12 +125,7 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
             GLStateManager.disableCull();
         }
 
-        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + IrisSamplers.ALBEDO_TEXTURE_UNIT);
-        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, Minecraft.getMinecraft().getTextureMapBlocks().getGlTextureId());
-
-        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + IrisSamplers.LIGHTMAP_TEXTURE_UNIT);
-        final DynamicTexture lightmapTexture = PostProcessingBridge.getLightmapTexture(Minecraft.getMinecraft().entityRenderer);
-        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, lightmapTexture.getGlTextureId());
+        bindTerrainTextures();
 
         if (blendModeOverride != null) {
             blendModeOverride.apply();
@@ -161,6 +156,16 @@ public class IrisCeleritasChunkShaderInterface implements ChunkShaderInterface {
 
         customUniforms.push(this);
         IrisGlDebug.logCeleritasTerrainState(pass.name(), this.handle, alphaTestOverride != null, alphaReference);
+    }
+
+    /** Both the draw and its compute replay sample the block atlas and lightmap. */
+    public static void bindTerrainTextures() {
+        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + IrisSamplers.ALBEDO_TEXTURE_UNIT);
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, Minecraft.getMinecraft().getTextureMapBlocks().getGlTextureId());
+
+        GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + IrisSamplers.LIGHTMAP_TEXTURE_UNIT);
+        final DynamicTexture lightmapTexture = PostProcessingBridge.getLightmapTexture(Minecraft.getMinecraft().entityRenderer);
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, lightmapTexture.getGlTextureId());
     }
 
     public static boolean shouldWriteDepth(TerrainRenderPass pass, boolean shadowPass) {
