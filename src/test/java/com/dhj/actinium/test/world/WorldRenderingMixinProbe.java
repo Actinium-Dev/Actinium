@@ -2,6 +2,7 @@ package com.dhj.actinium.test.world;
 
 import com.dhj.actinium.render.world.WorldRenderFrames;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import net.minecraft.client.model.ModelShield;
 import net.minecraft.launchwrapper.Launch;
 import net.minecraft.util.EnumHand;
 import org.objectweb.asm.ClassReader;
@@ -38,6 +39,7 @@ public final class WorldRenderingMixinProbe {
         checkMinecraft(transform(transformer, "net.minecraft.client.Minecraft"));
         checkEntityRenderer(transform(transformer, "net.minecraft.client.renderer.EntityRenderer"));
         checkItemRenderer(transform(transformer, "net.minecraft.client.renderer.ItemRenderer"));
+        checkShield(transformer);
         checkFramebuffer(transform(transformer, "net.minecraft.client.shader.Framebuffer"));
 
         ClassNode clipping = transform(transformer, "net.minecraft.client.renderer.culling.ClippingHelperImpl");
@@ -119,6 +121,27 @@ public final class WorldRenderingMixinProbe {
             "actinium$captureRightArm", "actinium$captureLeftArm");
         assertCallOrder(method(target, "renderArmFirstPerson", "(FFLnet/minecraft/util/EnumHandSide;)V"),
             "actinium$captureRightArm", "actinium$captureLeftArm");
+    }
+
+    private static void checkShield(IMixinTransformer transformer) throws IOException {
+        String name = "net.minecraft.client.renderer.tileentity.TileEntityItemStackRenderer";
+        String descriptor = "(Lnet/minecraft/item/ItemStack;F)V";
+        var target = new ClassNode();
+        new ClassReader(Launch.classLoader.getClassBytes(name)).accept(target, 0);
+        MethodNode entry = method(target, "renderByItem", descriptor);
+        MethodInsnNode draw = calls(entry).stream()
+            .filter(call -> call.owner.equals(Type.getInternalName(ModelShield.class)) && call.name.equals("render"))
+            .findFirst().orElseThrow();
+        entry.instructions.set(draw, new MethodInsnNode(Opcodes.INVOKESTATIC, Type.getInternalName(WorldRenderingMixinProbe.class),
+            "customShield", "(Lnet/minecraft/client/model/ModelShield;)V", false));
+        transformer.transformClass(MixinEnvironment.getCurrentEnvironment(), name, target);
+        MethodNode gui = wrappedBody(target, method(target, "renderByItem", descriptor), "actinium$shieldGlint");
+        MethodNode body = wrappedBody(target, gui, "actinium$supersampleGuiBlock");
+        assertCallOrder(body, "actinium$refreshModels", "customShield");
+    }
+
+    public static void customShield(ModelShield model) {
+        model.render();
     }
 
     private static String hand(MethodInsnNode call) {

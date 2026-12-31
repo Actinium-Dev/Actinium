@@ -18,7 +18,6 @@ import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.coderbot.iris.uniforms.GlintMode;
 import net.minecraft.client.model.ModelBase;
 import net.minecraft.client.model.ModelElytra;
-import net.minecraft.client.model.ModelShield;
 import net.minecraft.client.renderer.RenderItem;
 import net.minecraft.client.renderer.block.model.IBakedModel;
 import net.minecraft.entity.Entity;
@@ -58,8 +57,12 @@ public final class InlineGlintRendering {
         return draw(itemGlint(stack) ? projection(stack) : GlintMode.NONE, original, renderer, model, stack);
     }
 
-    public static void drawShield(ItemStack stack, ModelShield shield, Operation<Void> original) {
-        draw(itemGlint(stack) ? GlintMode.ENTITY : GlintMode.NONE, original, shield);
+    public static void renderByItem(ItemStack stack, float partialTicks, Operation<Void> original) {
+        if (stack.getItem() != Items.SHIELD) {
+            original.call(stack, partialTicks);
+            return;
+        }
+        draw(itemGlint(stack) ? GlintMode.ENTITY : GlintMode.NONE, original, stack, partialTicks);
     }
 
     public static boolean drawElytra(ItemStack stack, ModelElytra model, Entity entity, float swing, float amount,

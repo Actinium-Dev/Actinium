@@ -10,6 +10,9 @@ import net.coderbot.iris.uniforms.GlintMode;
 import net.coderbot.iris.uniforms.RecordingStateRecorder;
 import net.minecraft.client.model.ModelBase;
 import net.minecraft.client.renderer.block.model.ItemCameraTransforms.TransformType;
+import net.minecraft.init.Bootstrap;
+import net.minecraft.init.Items;
+import net.minecraft.item.ItemStack;
 import net.minecraft.util.EnumHandSide;
 import org.junit.jupiter.api.Test;
 
@@ -24,6 +27,25 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class InlineGlintRenderingTest {
+    @Test
+    void onlyShieldDrawsOverrideTheOuterGlintAndForwardTheOriginalArguments() {
+        Bootstrap.register();
+        var state = CapturedRenderingState.INSTANCE;
+        try (var ignored = new CapturedStateScope()) {
+            state.setInlineGlint(GlintMode.ARMOR);
+            var draws = new ArrayList<GlintMode>();
+            for (var stack : List.of(new ItemStack(Items.BANNER), new ItemStack(Items.SHIELD))) {
+                InlineGlintRendering.renderByItem(stack, 0.5f, arguments -> {
+                    assertArrayEquals(new Object[]{stack, 0.5f}, arguments);
+                    draws.add(state.getInlineGlint());
+                    return null;
+                });
+                assertEquals(GlintMode.ARMOR, state.getInlineGlint());
+            }
+            assertEquals(List.of(GlintMode.ARMOR, GlintMode.NONE), draws);
+        }
+    }
+
     @Test
     void customArmorForwardsEachDrawOnceWithTheOriginalAnimationArguments() {
         var model = new ModelBase() {};
