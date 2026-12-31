@@ -3,6 +3,7 @@ package com.dhj.actinium.compat.mekanism;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.states.BlendState;
 import net.coderbot.iris.gl.blending.BlendModeStorage;
 import org.junit.jupiter.api.AfterEach;
@@ -132,6 +133,29 @@ class MekanismGlowBlendGLTest extends GLStateManagerIntegrationFixture {
         glow.end();
         assertFalse(GL30.glIsEnabledi(GL11.GL_BLEND, 0));
         assertFalse(GL30.glIsEnabledi(GL11.GL_BLEND, 1));
+    }
+
+    @Test
+    void batchFlushDuringGlowEntryKeepsTheNewPassBlend() {
+        BlendModeStorage.overrideBlend(null);
+        BlendModeStorage.overrideBufferBlend(1, null);
+        BlendModeStorage.overrideBufferBlend(2, null);
+        Runnable previous = BatchStateGuard.flush;
+        BatchStateGuard.flush = () -> {
+            BatchStateGuard.flush = previous;
+            BlendModeStorage.restoreBlend();
+            BlendModeStorage.overrideBlend(new BlendState(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE));
+        };
+        try {
+            glow.begin(true);
+            assertFactors(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
+            glow.end();
+            assertFactors(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE);
+            assertTrue(GL30.glIsEnabledi(GL11.GL_BLEND, 1));
+            assertTrue(GL30.glIsEnabledi(GL11.GL_BLEND, 2));
+        } finally {
+            BatchStateGuard.flush = previous;
+        }
     }
 
     @Test
