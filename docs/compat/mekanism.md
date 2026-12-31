@@ -2,7 +2,7 @@
 
 兼容状态：部分（MakeUp UltraFast 9.1f 下的 dev 实测通过；其他光影包待验证）
 
-最后更新：2026-11-20
+最后更新：2026-12-31
 
 ## 验证范围
 
@@ -29,6 +29,23 @@ Iris 在 shaderpack pass 内锁定 blend state。GLSM 会把锁定期间的 vani
 - 诊断日志记录 13,529 个 shaderpack glow pass 应用了保存的 alpha blend 请求；506 个无光影 pass 未触发兼容覆盖。每个已覆盖 pass 都记录了 shaderpack blend 状态恢复。
 - 最终源码清理后，`./gradlew check --no-daemon` 通过。
 - 其他用户报告过问题的光影包仍待实测；手持物品的最终回归也待补。
+
+## 大型燃气发电机发光时崩溃
+
+[#600](https://github.com/Actinium-Dev/Actinium/issues/600) 报告在贪婪整合包 2 中使用
+Mekanism CEU 10.0.5.222 和 Complementary Unbound r5.10.1 + Euphoria Patches 1.11.5 时，
+大型燃气发电机绘制发光层会触发空指针异常。用户确认 Actinium 0.2.2 正常。
+
+0.2.3 中，GLSM 在写入各颜色附件的混合状态前会提交待绘制的模型。提交过程中切换光影 pass
+会清空旧 pass 的混合状态表。此时 `BlendModeStorage.applyBufferOverrides()` 正在遍历该表，
+fastutil 迭代器读取下一项时抛出 `this.wrapped is null`。即使只有一个附件，旧设置也可能覆盖新 pass 的混合状态。
+
+Iris 现在先提交批次，再检查当前 pass 和临时混合作用域。重新应用各附件设置期间暂停批次提交。
+退出发光阶段时，即使提交失败，也会释放仍属于当前作用域的临时状态并保留原异常。
+
+使用 0.2.3 的 `BlendModeStorage` 和 fastutil 8.5.18，在 OpenGL 集成测试中复现了报告中的调用栈。
+修复后，16 项混合状态单元测试、28 项定向 OpenGL 测试及 Gradle `check`、`build` 均通过。
+原整合包中发电机运行、停机和重新启动时的发光贴图仍待实测。
 
 ## 激光粒子
 

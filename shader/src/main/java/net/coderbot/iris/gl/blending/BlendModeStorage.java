@@ -2,6 +2,7 @@ package net.coderbot.iris.gl.blending;
 
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import com.gtnewhorizons.angelica.glsm.hooks.VanillaBooleanLayer;
 import com.gtnewhorizons.angelica.glsm.hooks.VanillaStateLayer;
@@ -83,9 +84,9 @@ public class BlendModeStorage {
 	}
 
 	public static void flushDeferredBlend() {
-		if (!hasDeferredChanges || hasGlobalOverride || temporary != null) {
-			return;
-		}
+		if (!canFlushDeferredBlend()) return;
+		flushBatchesBeforeIndexedBlend();
+		if (!canFlushDeferredBlend()) return;
 
 		boolean previousLock = blendLocked;
 		blendLocked = false;
@@ -98,12 +99,26 @@ public class BlendModeStorage {
 		}
 	}
 
+	private static boolean canFlushDeferredBlend() {
+		return hasDeferredChanges && !hasGlobalOverride && temporary == null;
+	}
+
+	// Draining queued geometry can switch passes and replace the indexed overrides.
+	private static void flushBatchesBeforeIndexedBlend() {
+		if (!bufferOverrides.isEmpty()) stateAccess.beforeIndexedBlendChange();
+	}
+
 	// Global blend calls update every buffer, so reapply the pack's indexed overrides.
 	private static void applyBufferOverrides() {
 		if (bufferOverrides.isEmpty()) return;
-		for (var iterator = bufferOverrides.int2ObjectEntrySet().fastIterator(); iterator.hasNext(); ) {
-			var entry = iterator.next();
-			applyBufferBlend(entry.getIntKey(), entry.getValue());
+		BatchStateGuard.suspend();
+		try {
+			for (var iterator = bufferOverrides.int2ObjectEntrySet().fastIterator(); iterator.hasNext(); ) {
+				var entry = iterator.next();
+				applyBufferBlend(entry.getIntKey(), entry.getValue());
+			}
+		} finally {
+			BatchStateGuard.resume();
 		}
 	}
 
@@ -115,6 +130,8 @@ public class BlendModeStorage {
 
 		public void apply(BlendState requested) {
 			if (!blendLocked) throw new IllegalStateException("Temporary blending requires a locked pass");
+			flushBatchesBeforeIndexedBlend();
+			if (!blendLocked) return;
 			previous = temporary;
 			enabled = stateAccess.isBlendEnabled();
 			stateAccess.copyBlendState(saved);
@@ -126,11 +143,7 @@ public class BlendModeStorage {
 				// A pack can store non-color data in any target, including draw buffer zero.
 				applyBufferOverrides();
 			} catch (RuntimeException | Error failure) {
-				try {
-					restore();
-				} catch (RuntimeException | Error cleanup) {
-					if (cleanup != failure) failure.addSuppressed(cleanup);
-				}
+				restoreAfterFailure(failure);
 				throw failure;
 			} finally {
 				blendLocked = overrideHeld;
@@ -138,7 +151,25 @@ public class BlendModeStorage {
 		}
 
 		public void restore() {
-			// A pass switch has already installed a new owner and its overrides.
+			if (temporary != this) return;
+			try {
+				flushBatchesBeforeIndexedBlend();
+			} catch (RuntimeException | Error failure) {
+				restoreAfterFailure(failure);
+				throw failure;
+			}
+			restoreCurrent();
+		}
+
+		private void restoreAfterFailure(Throwable failure) {
+			try {
+				restoreCurrent();
+			} catch (RuntimeException | Error cleanup) {
+				if (cleanup != failure) failure.addSuppressed(cleanup);
+			}
+		}
+
+		private void restoreCurrent() {
 			if (temporary != this) return;
 			temporary = previous;
 			previous = null;
@@ -285,6 +316,9 @@ public class BlendModeStorage {
 	 * Provides the concrete blend state operations used by the override state machine.
 	 */
 	interface BlendStateAccess {
+		/** Drains draws that depend on the current pass before its indexed state changes. */
+		void beforeIndexedBlendChange();
+
 		/** Returns the actual global blend enable state. */
 		boolean isBlendEnabled();
 
@@ -305,6 +339,11 @@ public class BlendModeStorage {
 	}
 
 	private static final class BlendStateAccessImpl implements BlendStateAccess {
+		@Override
+		public void beforeIndexedBlendChange() {
+			GLStateManager.beforeUncapturedStateChange();
+		}
+
 		@Override
 		public boolean isBlendEnabled() {
 			return GLStateManager.getBlendMode().isEnabled();

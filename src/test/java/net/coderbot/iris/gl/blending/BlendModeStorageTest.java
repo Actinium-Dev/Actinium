@@ -203,6 +203,55 @@ final class BlendModeStorageTest {
     }
 
     @Test
+    void deferredBlendDoesNotOverwriteAPassSelectedByBatchFlush() {
+        BlendModeStorage.overrideBufferBlend(1, null);
+        BlendModeStorage.deferBlendModeToggle(true);
+        stateAccess.pendingDraw = () -> {
+            BlendModeStorage.restoreBlend();
+            BlendModeOverride.OFF.apply();
+        };
+
+        BlendModeStorage.flushDeferredBlend();
+
+        assertFalse(stateAccess.enabled);
+        assertTrue(BlendModeStorage.isBlendLocked());
+        assertTrue(stateAccess.bufferEnabled.isEmpty());
+    }
+
+    @Test
+    void glowExitPreservesThePassSelectedByBatchFlush() {
+        BlendModeStorage.overrideBufferBlend(1, null);
+        var glow = new BlendModeStorage.TemporaryBlend();
+        glow.apply(new BlendState(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE));
+        stateAccess.pendingDraw = () -> {
+            BlendModeStorage.restoreBlend();
+            BlendModeOverride.OFF.apply();
+        };
+
+        glow.restore();
+
+        assertFalse(stateAccess.enabled);
+        assertTrue(BlendModeStorage.isBlendLocked());
+        assertTrue(stateAccess.bufferEnabled.isEmpty());
+    }
+
+    @Test
+    void failedBatchFlushOnGlowExitReleasesTheTemporaryBlend() {
+        BlendModeStorage.overrideBufferBlend(1, null);
+        var glow = new BlendModeStorage.TemporaryBlend();
+        glow.apply(new BlendState(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ONE));
+        var failure = new IllegalStateException("batch flush");
+        stateAccess.pendingDraw = () -> { throw failure; };
+
+        assertSame(failure, assertThrows(IllegalStateException.class, glow::restore));
+        BlendModeStorage.deferBlendModeToggle(false);
+        BlendModeStorage.flushDeferredBlend();
+
+        assertFalse(stateAccess.enabled);
+        assertFalse(BlendModeStorage.isHasDeferredChanges());
+    }
+
+    @Test
     void failedGlowEntryRestoresThePassAndKeepsTheOriginalError() {
         BlendModeOverride.OFF.apply();
         BlendModeStorage.overrideBufferBlend(1, new BlendState(GL11.GL_ZERO, GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO));
@@ -360,11 +409,19 @@ final class BlendModeStorageTest {
     }
 
     private static final class FakeBlendStateAccess implements BlendModeStorage.BlendStateAccess {
+        private Runnable pendingDraw;
         private boolean enabled;
         private final Queue<RuntimeException> failures = new ArrayDeque<>();
         private final BlendState blend = new BlendState();
         private final Int2BooleanMap bufferEnabled = new Int2BooleanOpenHashMap();
         private final Int2ObjectMap<BlendState> bufferBlend = new Int2ObjectOpenHashMap<>();
+
+        @Override
+        public void beforeIndexedBlendChange() {
+            Runnable draw = pendingDraw;
+            pendingDraw = null;
+            if (draw != null) draw.run();
+        }
 
         @Override
         public boolean isBlendEnabled() {
