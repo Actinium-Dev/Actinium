@@ -26,12 +26,16 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /** Maps pack options to live uniforms while preserving preprocessor decisions. */
 public class RealtimeSettings {
 	public static final String FILE_NAME = "realtime.properties";
 	public static final String UNIFORM_PREFIX = "settingsUniform_";
+	public static final String ADJUSTING_UNIFORM = "isChangingRealtimeSetting";
 	public static final RealtimeSettings NONE = new RealtimeSettings(Map.of(), Map.of(), null);
+	private static final Pattern VOXY_UNIFORMS = Pattern.compile("\"uniforms\"\\s*:\\s*\\[(?=\\s*(\\S))");
+	private static final Pattern VOXY_SETTING = Pattern.compile("\\b" + UNIFORM_PREFIX + "(\\w+)");
 
 	private final Map<String, Type> types;
 	private final Map<String, String> macros;
@@ -41,6 +45,8 @@ public class RealtimeSettings {
 	private final Set<String> reloadRequired = new HashSet<>();
 	private ProfileSet programProfiles;
 	private Set<String> disabledPrograms = Set.of();
+	private boolean previewing;
+	private boolean changed;
 
 	private RealtimeSettings(Map<String, Type> types, Map<String, String> macros, MutableOptionValues optionValues) {
 		this.types = types;
@@ -203,7 +209,8 @@ public class RealtimeSettings {
 			return false;
 		}
 
-		values.put(name, parsed);
+		double previous = values.put(name, parsed);
+		changed |= previous != parsed;
 		if (value.equals(option(name).getDefaultValue())) {
 			optionValues.getStringValues().remove(name);
 		} else {
@@ -251,13 +258,36 @@ public class RealtimeSettings {
 		return declarations.toString();
 	}
 
+	/** Voxy declares its own uniforms from the JSON list and exposes booleans as integers. */
+	@Nullable
+	public String forVoxy(String file, @Nullable String source) {
+		if (source == null || types.isEmpty()) return source;
+		if (file.equals("voxy.json")) {
+			String uniforms = types.keySet().stream().sorted().map(name -> '"' + uniformName(name) + '"')
+				.collect(Collectors.joining(","));
+			return VOXY_UNIFORMS.matcher(source).replaceFirst(list ->
+				list.group() + uniforms + (list.group(1).equals("]") ? "" : ","));
+		}
+		return VOXY_SETTING.matcher(source).replaceAll(use ->
+			types.get(use.group(1)) == Type.BOOL ? "(" + use.group() + " != 0)" : use.group());
+	}
+
 	public List<String> signature() {
 		List<String> signature = new ArrayList<>(types.size());
 		types.forEach((name, type) -> signature.add(name + ":" + type.glsl()));
 		return signature;
 	}
 
+	public void setPreviewing(boolean previewing) {
+		this.previewing = previewing;
+	}
+
 	public void registerUniforms(UniformHolder holder) {
+		holder.uniform1b(UniformUpdateFrequency.CUSTOM, ADJUSTING_UNIFORM, () -> {
+			boolean adjusting = previewing || changed;
+			changed = false;
+			return adjusting;
+		});
 		types.forEach((name, type) -> {
 			String uniform = uniformName(name);
 			int offset = compared.containsKey(name) ? (int) compared.get(name).loaded : 0;

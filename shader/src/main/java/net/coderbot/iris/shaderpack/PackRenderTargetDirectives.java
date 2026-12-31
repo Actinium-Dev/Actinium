@@ -28,8 +28,6 @@ public class PackRenderTargetDirectives {
 		"gaux4"
 	);
 
-	// TODO: Instead of just passing this, the shader pack loader should try to figure out what color buffers are in
-	//       use.
     public static final IntSet BASELINE_SUPPORTED_RENDER_TARGETS;
 
 	static {
@@ -128,14 +126,10 @@ public class PackRenderTargetDirectives {
 			}
 		});
 
-		// TODO: Only for composite and deferred
 		directives.acceptConstBooleanDirective(bufferName + "Clear",
 				shouldClear -> settings.clear = shouldClear);
 
-		// TODO: Only for composite, deferred, and final
-
-		// Note: This is still relevant even if shouldClear is false,
-		// since this will be the initial color of the buffer.
+		// Persistent history buffers also need an initial color.
 		directives.acceptConstVec4Directive(bufferName + "ClearColor",
 				clearColor -> settings.clearColor = clearColor);
 	}
@@ -161,6 +155,16 @@ public class PackRenderTargetDirectives {
 
 		public Optional<Vector4f> getClearColor() {
 			return Optional.ofNullable(clearColor);
+		}
+
+		/** A null color makes colortex0 follow the current fog color. */
+		public Vector4f getClearColor(int index) {
+			if (clearColor != null) return clearColor;
+			return switch (index) {
+				case 0 -> null;
+				case 1 -> new Vector4f(1.0f);
+				default -> new Vector4f();
+			};
 		}
 
 		@Override

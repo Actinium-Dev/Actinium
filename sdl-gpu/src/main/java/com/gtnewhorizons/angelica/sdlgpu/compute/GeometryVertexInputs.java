@@ -9,35 +9,61 @@ import org.lwjgl.sdl.SDL_GPUBufferLocation;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.util.spvc.Spvc;
 
-import java.util.LinkedHashMap;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.lwjgl.sdl.SDLGPU.SDL_CopyGPUBufferToBuffer;
 
 /** Copies the consumed ranges of the original VAO streams into the VS compute byte buffer. */
 final class GeometryVertexInputs {
     private static final class Span {
-        long start = Long.MAX_VALUE;
+        final long handle;
+        long start;
         long end;
         int destination;
+
+        Span(long handle, long start, long end) {
+            this.handle = handle;
+            this.start = start;
+            this.end = end;
+        }
     }
 
-    private final LinkedHashMap<Long, Span> streams = new LinkedHashMap<>();
-    final int bytes;
+    private final List<Span> streams = new ArrayList<>();
+    final long bytes;
+
+    private Span span(long handle, long start, long end, int storageRange, boolean single) {
+        for (Span span : streams) {
+            if (span.handle != handle) continue;
+            long first = Math.min(start, span.start);
+            long last = Math.max(end, span.end);
+            // At the smallest draw size, copy disjoint attributes separately to skip gaps in a shared VBO.
+            if (last - first > storageRange || single && (start > span.end || end < span.start)) continue;
+            span.start = first;
+            span.end = last;
+            return span;
+        }
+        var span = new Span(handle, start, end);
+        streams.add(span);
+        return span;
+    }
 
     GeometryVertexInputs(ContextState state, ProgramObject graphics, ResourceManager resources, Metadata metadata,
-                         int[] vertexIds, int instances, int baseInstance) {
+                         int[] vertexIds, int vertexOffset, int vertices, int firstInstance, int instances,
+                         int baseInstance, int storageRange) {
         var vao = state.currentVao;
         long minVertex = Long.MAX_VALUE;
         long maxVertex = 0;
-        for (int id : vertexIds) {
+        for (int i = vertexOffset; i < vertexOffset + vertices; i++) {
+            int id = vertexIds[i];
             minVertex = Math.min(minVertex, Integer.toUnsignedLong(id));
             maxVertex = Math.max(maxVertex, Integer.toUnsignedLong(id));
         }
         int mask = graphics.vertexInputMask;
-        long[] handles = new long[ContextState.MAX_VERTEX_ATTRIBS];
-        long[] offsets = new long[handles.length];
-        int[] strides = new int[handles.length];
-        for (int loc = 0; loc < handles.length; loc++) {
+        Span[] spans = new Span[ContextState.MAX_VERTEX_ATTRIBS];
+        long[] offsets = new long[spans.length];
+        int[] strides = new int[spans.length];
+        for (int loc = 0; loc < spans.length; loc++) {
             if ((mask & (1 << loc)) == 0) continue;
             if (!vao.attribEnabled[loc]) {
                 constant(metadata, state.attribDefaults, graphics.vertexInputBaseType[loc], loc);
@@ -52,26 +78,27 @@ final class GeometryVertexInputs {
             long handle = resources.getBufferHandle(buffer);
             if (handle == 0) throw new IllegalArgumentException("No GPU buffer for geometry attribute " + loc);
             long divisor = Integer.toUnsignedLong(vao.bindingDivisor[binding]);
-            long first = divisor == 0 ? minVertex : Integer.toUnsignedLong(baseInstance);
-            long last = divisor == 0 ? maxVertex : first + (instances - 1L) / divisor;
+            long first = divisor == 0 ? minVertex : Integer.toUnsignedLong(baseInstance) + firstInstance / divisor;
+            long last = divisor == 0 ? maxVertex : Integer.toUnsignedLong(baseInstance) + (firstInstance + instances - 1L) / divisor;
             long end = Math.addExact(Math.addExact(offset, Math.multiplyExact(last, stride)), width);
             if (offset < 0 || stride < 0 || end > resources.getBufferSize(buffer))
                 throw new IllegalArgumentException("Draw exceeds geometry attribute " + loc + " in buffer " + buffer);
-            Span span = streams.computeIfAbsent(handle, ignored -> new Span());
-            span.start = Math.min(span.start, (offset + first * stride) & ~3L);
-            span.end = Math.max(span.end, end);
-            handles[loc] = handle;
+            spans[loc] = span(handle, (offset + first * stride) & ~3L, end, storageRange, vertices == 1 && instances == 1);
             offsets[loc] = offset;
             strides[loc] = stride;
         }
-        int size = 0;
-        for (Span span : streams.values()) {
-            span.destination = size;
-            size = Math.toIntExact((size + span.end - span.start + 3L) & ~3L);
+        long size = 0;
+        for (Span span : streams) {
+            span.destination = (int) size;
+            size = (size + span.end - span.start + 3L) & ~3L;
+            if (size > storageRange) {
+                bytes = size;
+                return;
+            }
         }
         bytes = Math.max(Integer.BYTES, size);
-        for (int loc = 0; loc < handles.length; loc++) {
-            Span span = streams.get(handles[loc]);
+        for (int loc = 0; loc < spans.length; loc++) {
+            Span span = spans[loc];
             if (span == null) continue;
             // GLSL adds the original vertex index times the stride using unsigned arithmetic.
             int offset = (int) (span.destination + offsets[loc] - span.start);
@@ -96,14 +123,12 @@ final class GeometryVertexInputs {
             var src = SDL_GPUBufferLocation.calloc(stack);
             var dst = SDL_GPUBufferLocation.calloc(stack).buffer(destination);
             boolean cycle = true;
-            for (var entry : streams.entrySet()) {
-                long handle = entry.getKey();
-                Span span = entry.getValue();
-                src.buffer(handle).offset((int) span.start);
+            for (Span span : streams) {
+                src.buffer(span.handle).offset((int) span.start);
                 dst.offset(span.destination);
                 SDL_CopyGPUBufferToBuffer(pass, src, dst, Math.toIntExact(span.end - span.start), cycle);
                 cycle = false;
-                st.frameUses.add(handle);
+                st.frameUses.add(span.handle);
             }
         }
     }

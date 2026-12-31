@@ -3,6 +3,7 @@ package com.gtnewhorizons.angelica.sdlgpu.shader.geometry;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL32;
+import org.lwjgl.opengl.GL40;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -14,6 +15,15 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class GeometryPrimitivesTest {
+    @Test
+    void patchBoundariesDropIncompleteControlPointsAtEachRestart() {
+        var indices = ByteBuffer.wrap(new byte[]{2, 3, 4, 5, 8, -1, 7, 6, 5, 4, 3, 2});
+        var batch = GeometryPrimitives.indexed(GL40.GL_PATCHES, indices, GL11.GL_UNSIGNED_BYTE,
+            indices.remaining(), 8, true, 255, 4);
+        assertArrayEquals(new int[]{10, 11, 12, 13, 15, 14, 13, 12}, inputs(batch));
+        assertArrayEquals(new int[]{3, 4, 5, 6, 7, 8}, inputs(GeometryPrimitives.arrays(GL40.GL_PATCHES, 3, 8, 6)));
+    }
+
     @Test
     void restartResetsStripParityAndPreservesSharedVertexIds() {
         ByteBuffer data = ByteBuffer.allocate(32).order(ByteOrder.nativeOrder());

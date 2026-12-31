@@ -12,18 +12,12 @@ import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
-import it.unimi.dsi.fastutil.ints.Int2BooleanOpenHashMap;
 import net.coderbot.iris.gbuffer_overrides.matching.RenderCondition;
 import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
 import net.coderbot.iris.gl.blending.BlendModeStorage;
 import net.coderbot.iris.gl.blending.DepthColorStorage;
-import net.coderbot.iris.postprocess.BufferFlipper;
-import net.coderbot.iris.postprocess.CompositeRenderer;
 import net.coderbot.iris.postprocess.FullScreenQuadRenderer;
-import net.coderbot.iris.postprocess.ProgramBuildContext;
-import net.coderbot.iris.shaderpack.ComputeSource;
-import net.coderbot.iris.shaderpack.ProgramSource;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -170,13 +164,7 @@ class ShaderPipelineStateIntegrationTest extends GLStateManagerIntegrationFixtur
 
     @Test
     void interruptedCompositeReleasesBothMatricesAndQuadBindings() {
-        // One compute-only pass with no work. Resolving its absent stage fails inside the
-        // actual pass loop, after the quad has acquired the projection and model-view stacks.
-        CompositeRenderer composite = new CompositeRenderer(new ProgramSource[]{null},
-            new ComputeSource[][]{new ComputeSource[0]}, new BufferFlipper(),
-            new ProgramBuildContext(null, null, null, null, null, null, null, null, null, null, null),
-            new Int2BooleanOpenHashMap(), null, "interrupted", null);
-        assertTrue(composite.hasPasses());
+        var failure = new IllegalStateException("interrupted fullscreen pass");
         GLStateManager.enableDepthTest();
         GLSMVertexInput.glBindVertexArray(0);
         int projection = GLSMQueries.glGetInteger(GL11.GL_PROJECTION_STACK_DEPTH);
@@ -184,8 +172,10 @@ class ShaderPipelineStateIntegrationTest extends GLStateManagerIntegrationFixtur
         Matrix4f projectionMatrix = new Matrix4f(GLStateManager.getProjectionMatrix());
         Matrix4f viewMatrix = new Matrix4f(GLStateManager.getModelViewMatrix());
         for (int i = 0; i < 3; i++) {
-            NullPointerException failure = assertThrows(NullPointerException.class, composite::renderAll);
-            assertEquals(CompositeRenderer.class.getName(), failure.getStackTrace()[0].getClassName());
+            assertSame(failure, assertThrows(IllegalStateException.class, () ->
+                FullScreenQuadRenderer.INSTANCE.renderPass(quad -> {
+                    throw failure;
+                })));
             assertEquals(0, failure.getSuppressed().length);
             assertAll(
                 () -> assertEquals(projection, GLSMQueries.glGetInteger(GL11.GL_PROJECTION_STACK_DEPTH), "projection"),
@@ -211,10 +201,12 @@ class ShaderPipelineStateIntegrationTest extends GLStateManagerIntegrationFixtur
             GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, white);
             GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, entity);
             conditions.setSpecialCondition(SpecialCondition.LIGHTNING, false, white);
+            assertEquals(RenderCondition.LIGHTNING, conditions.select(WorldRenderingPhase.ENTITIES, false));
             assertEquals(entity, GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
             conditions.setSpecialCondition(null, false, white);
 
             conditions.setSpecialCondition(SpecialCondition.LIGHTNING, true, white);
+            assertEquals(RenderCondition.SHADOW_LIGHTNING, conditions.select(WorldRenderingPhase.ENTITIES, true));
             assertEquals(white, GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
             BatchStateGuard.suspend();
             try {
@@ -282,7 +274,7 @@ class ShaderPipelineStateIntegrationTest extends GLStateManagerIntegrationFixtur
                 assertSame(failure, assertThrows(IllegalStateException.class, BatchStateGuard::beforeChange));
                 BatchStateGuard.flush = previous;
                 assertEquals(RenderCondition.SKY, conditions.select(WorldRenderingPhase.SKY, false));
-                assertEquals(RenderCondition.TERRAIN_OPAQUE, conditions.select(WorldRenderingPhase.TERRAIN_SOLID, false));
+                assertEquals(RenderCondition.TERRAIN_SOLID, conditions.select(WorldRenderingPhase.TERRAIN_SOLID, false));
                 GLStateManager.disableBlend();
                 assertEquals(RenderCondition.ENTITIES, conditions.select(WorldRenderingPhase.ENTITIES, false));
                 assertEquals(main, GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));

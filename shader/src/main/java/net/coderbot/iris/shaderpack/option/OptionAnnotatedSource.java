@@ -10,6 +10,7 @@ import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.coderbot.iris.shaderpack.OptionalBoolean;
+import net.coderbot.iris.shaderpack.PackShadowDirectives;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.option.values.OptionValues;
 import net.coderbot.iris.shaderpack.parsing.ParsedString;
@@ -32,38 +33,29 @@ public final class OptionAnnotatedSource {
     private final Int2ObjectMap<String> diagnostics;
 
 	// OptiFine recognizes boolean options referenced by #ifdef or #ifndef anywhere in the expanded file.
-	// TODO: Use an immutable list type
 	private final ImmutableMap<String, IntList> booleanDefineReferences;
 
-	private static final ImmutableSet<String> VALID_CONST_OPTION_NAMES = ImmutableSet.of(
+	private static final ImmutableSet<String> VALID_CONST_OPTION_NAMES;
+
+	static {
+		ImmutableSet.Builder<String> names = ImmutableSet.<String>builder().add(
 			"shadowMapResolution",
 			"shadowDistance",
+			"voxelDistance",
 			"shadowDistanceRenderMul",
 			"entityShadowDistanceMul",
 			"shadowIntervalSize",
 			"generateShadowMipmap",
 			"generateShadowColorMipmap",
 			"shadowHardwareFiltering",
-			"shadowHardwareFiltering0",
-			"shadowHardwareFiltering1",
 			"shadowtex0Mipmap",
 			"shadowtexMipmap",
 			"shadowtex1Mipmap",
-			"shadowcolor0Mipmap",
-			"shadowColor0Mipmap",
-			"shadowcolor1Mipmap",
-			"shadowColor1Mipmap",
 			"shadowtex0Nearest",
 			"shadowtexNearest",
 			"shadow0MinMagNearest",
 			"shadowtex1Nearest",
 			"shadow1MinMagNearest",
-			"shadowcolor0Nearest",
-			"shadowColor0Nearest",
-			"shadowColor0MinMagNearest",
-			"shadowcolor1Nearest",
-			"shadowColor1Nearest",
-			"shadowColor1MinMagNearest",
 			"wetnessHalflife",
 			"drynessHalflife",
 			"eyeBrightnessHalflife",
@@ -72,7 +64,16 @@ public final class OptionAnnotatedSource {
 			"ambientOcclusionLevel",
 			"superSamplingLevel",
 			"noiseTextureResolution"
-	);
+		);
+		for (int index = 0; index < PackShadowDirectives.MAX_SHADOW_COLOR_BUFFERS_IRIS; index++) {
+			names.add("shadowHardwareFiltering" + index);
+			for (String prefix : new String[]{"shadowcolor", "shadowColor"}) {
+				String buffer = prefix + index;
+				names.add(buffer + "Mipmap", buffer + "Nearest", buffer + "MinMagNearest");
+			}
+		}
+		VALID_CONST_OPTION_NAMES = names.build();
+	}
 
 	public OptionAnnotatedSource(final String source) {
 		this(ImmutableList.copyOf(source.split("\\R")));
@@ -88,9 +89,9 @@ public final class OptionAnnotatedSource {
 			parseLine(builder, index, line);
 		}
 
-        this.booleanOptions = ReadOnlyIntMaps.objectSnapshot(builder.booleanOptions);
-        this.stringOptions = ReadOnlyIntMaps.objectSnapshot(builder.stringOptions);
-        this.diagnostics = ReadOnlyIntMaps.objectSnapshot(builder.diagnostics);
+		this.booleanOptions = ReadOnlyIntMaps.objectView(builder.booleanOptions);
+		this.stringOptions = ReadOnlyIntMaps.objectView(builder.stringOptions);
+		this.diagnostics = ReadOnlyIntMaps.objectView(builder.diagnostics);
 		this.booleanDefineReferences = ImmutableMap.copyOf(builder.booleanDefineReferences);
 	}
 
@@ -355,7 +356,7 @@ public final class OptionAnnotatedSource {
         for (var iterator = FastutilIterators.fastIterator(booleanOptions); iterator.hasNext(); ) {
             var entry = iterator.next();
             BooleanOption option = entry.getValue();
-			if (booleanDefineReferences.contains(option.getName())) {
+			if (option.getType() == OptionType.CONST || booleanDefineReferences.contains(option.getName())) {
                 OptionLocation location = new OptionLocation(filePath, entry.getIntKey());
 				builder.addBooleanOption(location, option);
 			}
@@ -472,10 +473,10 @@ public final class OptionAnnotatedSource {
 		private final Map<String, IntList> booleanDefineReferences;
 
 		private AnnotationsBuilder() {
-            booleanOptions = new Int2ObjectLinkedOpenHashMap<>();
-            stringOptions = new Int2ObjectLinkedOpenHashMap<>();
-            diagnostics = new Int2ObjectLinkedOpenHashMap<>();
-            booleanDefineReferences = new Object2ObjectOpenHashMap<>();
+			booleanOptions = new Int2ObjectLinkedOpenHashMap<>(0);
+			stringOptions = new Int2ObjectLinkedOpenHashMap<>(0);
+			diagnostics = new Int2ObjectLinkedOpenHashMap<>(0);
+			booleanDefineReferences = new Object2ObjectOpenHashMap<>(0);
 		}
 	}
 }

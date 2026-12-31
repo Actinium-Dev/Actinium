@@ -2,6 +2,7 @@ package net.irisshaders.iris.compat.sodium;
 
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.config.IrisConfig;
+import net.coderbot.iris.gui.option.DisplayColorSpace;
 import net.coderbot.iris.gui.option.IrisVideoSettings;
 import net.coderbot.iris.gui.screen.PrecompileScreen;
 import net.coderbot.iris.gui.screen.ShaderPackScreen;
@@ -11,6 +12,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import dhj.embeddedt.embeddium.api.options.OptionIdentifier;
 import dhj.embeddedt.embeddium.api.options.control.ControlValueFormatter;
+import dhj.embeddedt.embeddium.api.options.control.CyclingControl;
 import dhj.embeddedt.embeddium.api.options.control.ExternalButtonControl;
 import dhj.embeddedt.embeddium.api.options.control.SliderControl;
 import dhj.embeddedt.embeddium.api.options.control.TickBoxControl;
@@ -70,6 +72,22 @@ public final class IrisConfigEntryPoint {
 
     public List<OptionPage> createPages() {
         IrisStorage shadowStorage = new IrisStorage();
+        var colorSpace = OptionImpl.createBuilder(DisplayColorSpace.class, shadowStorage)
+                .setId(OptionIdentifier.create(MOD_ID, "color_space", DisplayColorSpace.class))
+                .setName(TextComponent.translatable("options.iris.colorSpace"))
+                .setTooltip(TextComponent.translatable("options.iris.colorSpace.sodium_tooltip"))
+                .setControl(option -> new CyclingControl<>(option, DisplayColorSpace::values,
+                        space -> TextComponent.literal(space.displayName())))
+                .setBinding((ignored, value) -> IrisVideoSettings.colorSpace = value, ignored -> IrisVideoSettings.colorSpace)
+                .setDefaultValue(DisplayColorSpace.SRGB)
+                .setEnabledPredicate(() -> Iris.enabled)
+                .build();
+        var outputGroup = OptionGroup.createBuilder()
+                .setId(OptionIdentifier.create(MOD_ID, "output"))
+                .setName(TextComponent.translatable("options.iris.output"))
+                .add(colorSpace)
+                .build();
+
         OptionImpl<Object, Integer> shadow = OptionImpl.createBuilder(int.class, shadowStorage)
                 .setId(OptionIdentifier.create(MOD_ID, "shadow_distance", int.class))
                 .setName(TextComponent.translatable("options.iris.shadowDistance"))
@@ -149,7 +167,7 @@ public final class IrisConfigEntryPoint {
         OptionPage page = new OptionPage(
                 OptionIdentifier.create(MOD_ID, "video_settings"),
                 TextComponent.translatable("options.iris.title"),
-                List.of(group, cacheGroup));
+                List.of(group, outputGroup, cacheGroup));
 
         ExternalPage shaderPacks = new ExternalPage(
                 OptionIdentifier.create(MOD_ID, "shader_pack_selection"),

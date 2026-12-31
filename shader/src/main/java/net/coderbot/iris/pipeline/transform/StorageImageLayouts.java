@@ -249,8 +249,6 @@ final class StorageImageLayouts {
     }
 
     private static boolean isUnformattedImageUniform(GLSLParser.Fully_specified_typeContext type) {
-        final String imageType = type.type_specifier().getText();
-        if (!imageType.equals("image2D") && !imageType.equals("iimage2D") && !imageType.equals("uimage2D")) return false;
         for (var qualifier : type.type_qualifier().single_type_qualifier()) {
             final var layout = qualifier.layout_qualifier();
             if (layout == null) continue;
@@ -272,9 +270,9 @@ final class StorageImageLayouts {
         final InternalTextureFormat format = formats.get(name.getText());
         if (format == null) return "";
 
-        final String expectedType = !format.getPixelFormat().isInteger() ? "image2D"
-            : format.name().endsWith("UI") ? "uimage2D" : "iimage2D";
-        if (!imageType.equals(expectedType)) return "";
+        String prefix = !format.getPixelFormat().isInteger() ? "image"
+            : format.name().endsWith("UI") ? "uimage" : "iimage";
+        if (!imageType.startsWith(prefix)) return "";
 
         final String qualifier = storageFormat(format);
         return qualifier == null ? "" : "layout(" + qualifier + ") ";
@@ -284,7 +282,9 @@ final class StorageImageLayouts {
         return switch (format) {
             // SDL allocates these formats with four components.
             case RGBA, RGB8 -> "rgba8";
+            case RGB16 -> "rgba16";
             case RGB16F -> "rgba16f";
+            case RGB32F -> "rgba32f";
             case RGB8_SNORM -> "rgba8_snorm";
             case RGB16_SNORM -> "rgba16_snorm";
             case RGB8I -> "rgba8i";
@@ -293,12 +293,12 @@ final class StorageImageLayouts {
             case RGB8UI -> "rgba8ui";
             case RGB16UI -> "rgba16ui";
             case RGB32UI -> "rgba32ui";
-            case R8, RG8, RGBA8, RG16, RGBA16,
+            case R8, RG8, RGBA8, R16, RG16, RGBA16,
                 R8_SNORM, RG8_SNORM, RGBA8_SNORM, RGBA16_SNORM,
                 R16F, RG16F, RGBA16F, R32F, RG32F, RGBA32F,
                 R8I, RG8I, RGBA8I, R16I, RG16I, RGBA16I, R32I, RG32I, RGBA32I,
                 R8UI, RG8UI, RGBA8UI, R16UI, RG16UI, RGBA16UI, R32UI, RG32UI, RGBA32UI,
-                RGB10_A2, R11F_G11F_B10F -> format.name().toLowerCase(Locale.ROOT);
+                RGB10_A2, RGB10_A2UI, R11F_G11F_B10F -> format.name().toLowerCase(Locale.ROOT);
             default -> null;
         };
     }

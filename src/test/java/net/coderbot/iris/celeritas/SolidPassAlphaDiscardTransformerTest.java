@@ -1,6 +1,7 @@
 package net.coderbot.iris.celeritas;
 
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
+import net.coderbot.iris.gl.blending.AlphaTestOverride;
 import org.antlr.v4.runtime.Token;
 import org.antlr.v4.runtime.tree.ParseTree;
 import org.antlr.v4.runtime.tree.ParseTreeWalker;
@@ -62,9 +63,23 @@ class SolidPassAlphaDiscardTransformerTest {
         }
         """;
 
+    private static String transformSharedProgram(IrisTerrainPass pass, String fragment) {
+        return SolidPassAlphaDiscardTransformer.forPass(pass, pass.isShadow() ? "shadow" : "gbuffers_terrain",
+            pass.program().getDefaultAlphaTestOverride(), fragment);
+    }
+
+    @Test
+    void keepsAlphaDiscardGuardForDedicatedSolidPrograms() {
+        for (IrisTerrainPass pass : List.of(IrisTerrainPass.GBUFFER_SOLID, IrisTerrainPass.SHADOW)) {
+            String patched = SolidPassAlphaDiscardTransformer.forPass(pass, pass.getName(), AlphaTestOverride.OFF, TERRAIN_FRAGMENT);
+            assertSameTree(TERRAIN_FRAGMENT, patched);
+            assertEquals(1, discards(patched).size());
+        }
+    }
+
     @Test
     void removesDerivativeAlphaDiscardGuardFromSolidPass() {
-        String stripped = SolidPassAlphaDiscardTransformer.forPass(IrisTerrainPass.GBUFFER_SOLID, TERRAIN_FRAGMENT);
+        String stripped = transformSharedProgram(IrisTerrainPass.GBUFFER_SOLID, TERRAIN_FRAGMENT);
 
         assertSameTree(TERRAIN_FRAGMENT_WITHOUT_GUARD, stripped);
         assertEquals(0, discards(stripped).size(), stripped);
@@ -74,7 +89,7 @@ class SolidPassAlphaDiscardTransformerTest {
     void keepsAlphaDiscardGuardForCutoutPasses() {
         for (IrisTerrainPass pass : List.of(IrisTerrainPass.GBUFFER_CUTOUT, IrisTerrainPass.SHADOW_CUTOUT,
             IrisTerrainPass.GBUFFER_TRANSLUCENT, IrisTerrainPass.SHADOW_TRANSLUCENT)) {
-            String patched = SolidPassAlphaDiscardTransformer.forPass(pass, TERRAIN_FRAGMENT);
+            String patched = transformSharedProgram(pass, TERRAIN_FRAGMENT);
 
             assertSameTree(pass + " must keep the pack guard", TERRAIN_FRAGMENT, patched);
             assertEquals(1, selections(patched).size(), pass + ": " + patched);
@@ -84,7 +99,7 @@ class SolidPassAlphaDiscardTransformerTest {
 
     @Test
     void removesAlphaDiscardGuardFromShadowPass() {
-        String stripped = SolidPassAlphaDiscardTransformer.forPass(IrisTerrainPass.SHADOW, TERRAIN_FRAGMENT);
+        String stripped = transformSharedProgram(IrisTerrainPass.SHADOW, TERRAIN_FRAGMENT);
 
         assertSameTree(TERRAIN_FRAGMENT_WITHOUT_GUARD, stripped);
     }
@@ -111,7 +126,7 @@ class SolidPassAlphaDiscardTransformerTest {
             }
             """;
 
-        assertSameTree(expected, SolidPassAlphaDiscardTransformer.forPass(IrisTerrainPass.GBUFFER_SOLID, shader));
+        assertSameTree(expected, transformSharedProgram(IrisTerrainPass.GBUFFER_SOLID, shader));
     }
 
     @Test
@@ -134,7 +149,7 @@ class SolidPassAlphaDiscardTransformerTest {
             }
             """;
 
-        assertSameTree(expected, SolidPassAlphaDiscardTransformer.forPass(IrisTerrainPass.GBUFFER_SOLID, shader));
+        assertSameTree(expected, transformSharedProgram(IrisTerrainPass.GBUFFER_SOLID, shader));
     }
 
     @Test
@@ -151,7 +166,7 @@ class SolidPassAlphaDiscardTransformerTest {
             }
             """;
 
-        assertSameTree(shader, SolidPassAlphaDiscardTransformer.forPass(IrisTerrainPass.GBUFFER_SOLID, shader));
+        assertSameTree(shader, transformSharedProgram(IrisTerrainPass.GBUFFER_SOLID, shader));
     }
 
     @Test
@@ -169,7 +184,7 @@ class SolidPassAlphaDiscardTransformerTest {
             }
             """;
 
-        assertSameTree(shader, SolidPassAlphaDiscardTransformer.forPass(IrisTerrainPass.GBUFFER_SOLID, shader));
+        assertSameTree(shader, transformSharedProgram(IrisTerrainPass.GBUFFER_SOLID, shader));
     }
 
     @Test
@@ -189,7 +204,7 @@ class SolidPassAlphaDiscardTransformerTest {
             }
             """;
 
-        assertSameTree(shader, SolidPassAlphaDiscardTransformer.forPass(IrisTerrainPass.GBUFFER_SOLID, shader));
+        assertSameTree(shader, transformSharedProgram(IrisTerrainPass.GBUFFER_SOLID, shader));
     }
 
     @Test
@@ -206,7 +221,7 @@ class SolidPassAlphaDiscardTransformerTest {
             }
             """;
 
-        String stripped = SolidPassAlphaDiscardTransformer.forPass(IrisTerrainPass.GBUFFER_SOLID, shader);
+        String stripped = transformSharedProgram(IrisTerrainPass.GBUFFER_SOLID, shader);
 
         assertEquals(stripped, GlslTransformUtils.restoreReservedWords(stripped, 330),
             "emitted shader still holds renamed keywords");
@@ -215,6 +230,25 @@ class SolidPassAlphaDiscardTransformerTest {
         assertEquals(0, parsed.preParser().getNumberOfSyntaxErrors(), stripped);
         assertEquals(List.of("tex", "sample", "fragColor", "albedo"), declaredVariableNames(parsed.full()), stripped);
         assertEquals(0, discards(parsed.full()).size(), stripped);
+    }
+
+    @Test
+    void strippingTerrainDiscardsKeepsExplicitNamesAndTheirSuffixes() {
+        String shader = """
+            #version 330 core
+            uniform float actinium_renamed_sample;
+            uniform float actinium_renamed_samplerGain;
+            out vec4 fragColor;
+            void main() {
+                vec4 albedo = vec4(actinium_renamed_sample * actinium_renamed_samplerGain);
+                if (albedo.a < 0.1) { discard; return; }
+                fragColor = albedo;
+            }
+            """;
+        var tree = parse(transformSharedProgram(IrisTerrainPass.GBUFFER_SOLID, shader));
+        assertEquals(List.of("actinium_renamed_sample", "actinium_renamed_samplerGain", "fragColor", "albedo"),
+            declaredVariableNames(tree));
+        assertEquals(0, discards(tree).size());
     }
 
     @Test
@@ -229,14 +263,14 @@ class SolidPassAlphaDiscardTransformerTest {
             """;
 
         IllegalStateException thrown = assertThrows(IllegalStateException.class,
-            () -> SolidPassAlphaDiscardTransformer.forPass(IrisTerrainPass.GBUFFER_SOLID, shader));
+            () -> transformSharedProgram(IrisTerrainPass.GBUFFER_SOLID, shader));
 
         assertTrue(thrown.getMessage().contains(IrisTerrainPass.GBUFFER_SOLID.name()), thrown.getMessage());
     }
 
     @Test
     void strippedSourceKeepsVersionDeclarationsAndStaysParseable() {
-        String stripped = SolidPassAlphaDiscardTransformer.forPass(IrisTerrainPass.GBUFFER_SOLID, TERRAIN_FRAGMENT);
+        String stripped = transformSharedProgram(IrisTerrainPass.GBUFFER_SOLID, TERRAIN_FRAGMENT);
 
         ShaderParser.ParsedShader parsed = ShaderParser.parseShader(stripped);
         assertEquals(0, parsed.parser().getNumberOfSyntaxErrors(), stripped);
@@ -263,7 +297,7 @@ class SolidPassAlphaDiscardTransformerTest {
             }
             """;
 
-        String stripped = SolidPassAlphaDiscardTransformer.forPass(IrisTerrainPass.GBUFFER_SOLID, shader);
+        String stripped = transformSharedProgram(IrisTerrainPass.GBUFFER_SOLID, shader);
 
         assertEquals(1, directives(stripped, GLSLLexer.VERSION_DIRECTIVE), stripped);
         assertEquals(directives(shader, GLSLLexer.EXTENSION_DIRECTIVE), directives(stripped, GLSLLexer.EXTENSION_DIRECTIVE), stripped);
@@ -274,7 +308,7 @@ class SolidPassAlphaDiscardTransformerTest {
     void keepsGuardReadingIdentifierThatMerelyStartsWithAlpha() {
         String shader = guardFixture("alphaData < 0.5");
 
-        String patched = SolidPassAlphaDiscardTransformer.forPass(IrisTerrainPass.GBUFFER_SOLID, shader);
+        String patched = transformSharedProgram(IrisTerrainPass.GBUFFER_SOLID, shader);
 
         assertSameTree(shader, patched);
         assertEquals(1, selections(patched).size(), patched);
@@ -286,7 +320,7 @@ class SolidPassAlphaDiscardTransformerTest {
         for (String condition : List.of("alpha < 0.5", "colorAlpha < 0.5", "color_alpha < 0.5")) {
             String shader = guardFixture(condition);
 
-            String patched = SolidPassAlphaDiscardTransformer.forPass(IrisTerrainPass.GBUFFER_SOLID, shader);
+            String patched = transformSharedProgram(IrisTerrainPass.GBUFFER_SOLID, shader);
 
             assertEquals(0, selections(patched).size(), condition + "\n" + patched);
             assertEquals(0, discards(patched).size(), condition + "\n" + patched);
@@ -310,7 +344,7 @@ class SolidPassAlphaDiscardTransformerTest {
 
     @Test
     void leavesSourceWithoutAlphaGuardByteIdentical() {
-        String stripped = SolidPassAlphaDiscardTransformer.forPass(IrisTerrainPass.GBUFFER_SOLID, TERRAIN_FRAGMENT_WITHOUT_GUARD);
+        String stripped = transformSharedProgram(IrisTerrainPass.GBUFFER_SOLID, TERRAIN_FRAGMENT_WITHOUT_GUARD);
 
         assertEquals(TERRAIN_FRAGMENT_WITHOUT_GUARD, stripped);
     }

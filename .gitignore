@@ -51,3 +51,4 @@ celeritas-common/jmh-natives/
 
 # RenderDoc captures
 .rdc
+/sdl-gpu/shaderc_failures

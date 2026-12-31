@@ -18,6 +18,11 @@ public final class ChunkFadeUniform {
         this.uniform = context.bindUniformIfPresent(name, GlUniformFloat4v::new);
     }
 
+    /** Compute replays have a linked program location without a terrain shader binding context. */
+    public ChunkFadeUniform(int location) {
+        this.uniform = location < 0 ? null : new GlUniformFloat4v(location);
+    }
+
     public void set(long timestamp, long[] loadTimes, long newestLoadTime, long durationNanos) {
         if (uniform == null) {
             return;

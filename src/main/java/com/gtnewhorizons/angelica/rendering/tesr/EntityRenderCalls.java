@@ -21,6 +21,7 @@ import net.coderbot.iris.layer.PassOverride;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.coderbot.iris.uniforms.EntityIdHelper;
+import net.coderbot.iris.uniforms.GlintMode;
 import net.coderbot.iris.uniforms.ItemIdManager;
 import net.minecraft.client.renderer.entity.Render;
 import net.minecraft.client.renderer.entity.RenderEntityItem;
@@ -149,12 +150,19 @@ public final class EntityRenderCalls {
                 invoke(draw, manager, renderer, entity, x, y, z, yaw, partialTicks, outlines);
                 return;
             }
-            final int previousEntity = CapturedRenderingState.INSTANCE.getCurrentRenderedEntity();
+            final CapturedRenderingState state = CapturedRenderingState.INSTANCE;
+            final boolean nested = drawDepth > 1;
+            final int previousEntity = state.getCurrentRenderedEntity();
             final WorldRenderingPhase previousPhase = GbufferPrograms.getCurrentPhase();
             GbufferPrograms.EntityPhase phase = null;
             boolean beganPhase = false;
-            CapturedRenderingState.INSTANCE.setCurrentEntity(EntityIdHelper.getEntityId(entity));
+            if (nested) state.pushEntityState();
             try {
+                if (nested) {
+                    state.setCurrentEntityColor(0, 0, 0, 0);
+                    state.setInlineGlint(GlintMode.NONE);
+                }
+                state.setCurrentEntity(EntityIdHelper.getEntityId(entity));
                 phase = GbufferPrograms.enterEntityPhase();
                 beganPhase = phase.changedPhase();
                 ShaderRegressionDebug.logEntityPhase(draw == Draw.MULTIPASS ? "renderMultipass:before" : "renderEntity:before",
@@ -166,7 +174,8 @@ public final class EntityRenderCalls {
                 } finally {
                     ShaderRegressionDebug.logEntityPhase(draw == Draw.MULTIPASS ? "renderMultipass:after" : "renderEntity:after",
                         entity, renderer, previousPhase.name(), beganPhase);
-                    CapturedRenderingState.INSTANCE.setCurrentEntity(previousEntity);
+                    if (nested) state.popEntityState();
+                    else state.setCurrentEntity(previousEntity);
                 }
             }
         } finally {
@@ -195,8 +204,8 @@ public final class EntityRenderCalls {
 
     static void drawRenderer(Render<?> renderer, Entity entity, double x, double y, double z,
                               float yaw, float partialTicks) {
-        if (EntityIdHelper.isLightningBolt(entity) && IrisApiV0Impl.INSTANCE.isRenderingShadowPass()) {
-            // RenderLightningBolt changes lighting, texturing and additive blending even on the shadow pass.
+        if (EntityIdHelper.isLightningBolt(entity) && IrisApiV0Impl.INSTANCE.isShaderPackInUse()) {
+            // RenderLightningBolt changes lighting, texturing and additive blending in both passes.
             final int depth = GLSMAttribStack.pushState(StateSet.BATCH);
             try {
                 LIGHTNING.apply();

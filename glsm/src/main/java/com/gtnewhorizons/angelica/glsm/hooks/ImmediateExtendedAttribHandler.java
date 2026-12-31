@@ -30,7 +30,7 @@ public interface ImmediateExtendedAttribHandler {
     /** Index of the packed normal inside the raw vertex layout the capture path reads. */
     int RAW_NORMAL_INDEX = 6;
 
-    /** Rebuilt layout of the per-vertex id attribute: three packed ids plus one pad element. */
+    /** Three packed material IDs and a fourth unsigned short for per-draw flags. */
     int ENTITY_IDS_STRIDE = 8;
 
     /** Whether the program in use declares either rebuilt attribute, so the rebuild is worth its cost. */

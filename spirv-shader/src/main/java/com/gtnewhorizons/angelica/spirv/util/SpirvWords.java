@@ -8,6 +8,7 @@ public final class SpirvWords {
 
     public static final int HEADER_WORDS = 5;
     public static final int BOUND_WORD = 3;
+    public static final int MAX_ID_BOUND = 4_194_303;
 
     private SpirvWords() {}
 

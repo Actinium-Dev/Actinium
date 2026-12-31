@@ -3,10 +3,7 @@ package net.coderbot.iris.pipeline.transform;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.pipeline.transform.parameter.Parameters;
-import org.taumc.glsl.ShaderParser;
-import org.taumc.glsl.ShaderPrinter;
 import org.taumc.glsl.Transformer;
-import org.taumc.glsl.grammar.GLSLParser;
 
 import java.util.Map;
 
@@ -146,12 +143,10 @@ public class DHTerrainTransformer {
             input = "IrisDhEval";
             evaluation.injectVariable("out " + input + TEXTURE_DATA + "iris_dh;");
             evaluation.mutateTree(tree -> {
-                String domain = GlslAstHelpers.collectAll(tree, GLSLParser.Layout_qualifier_idContext.class).stream()
-                    .map(GLSLParser.Layout_qualifier_idContext::getText)
-                    .filter(id -> id.equals("triangles") || id.equals("quads") || id.equals("isolines"))
-                    .findFirst().orElseThrow(() -> new IllegalArgumentException("Missing tessellation domain"));
-                evaluation.prependMain("{ iris_dh.tile = iris_dhIn[0].tile; " + interpolate(domain, "blockPos")
-                    + interpolate(domain, "modelUv") + " }");
+                String domain = VaryingTransformer.domain(tree);
+                evaluation.prependMain("{ iris_dh.tile = iris_dhIn[0].tile;"
+                    + " iris_dh.blockPos = " + VaryingTransformer.interpolate(domain, "iris_dhIn[%d].blockPos") + ";"
+                    + " iris_dh.modelUv = " + VaryingTransformer.interpolate(domain, "iris_dhIn[%d].modelUv") + "; }");
             });
         }
         Transformer geometry = stages.get(PatchShaderType.GEOMETRY);
@@ -159,54 +154,14 @@ public class DHTerrainTransformer {
             geometry.injectVariable("in " + input + TEXTURE_DATA + "iris_dhIn[];");
             input = "IrisDhGeometry";
             geometry.injectVariable("out " + input + TEXTURE_DATA + "iris_dh;");
-            forwardGeometry(geometry);
+            VaryingTransformer.forwardGeometry(geometry, """
+                iris_dh.blockPos = iris_dhIn[iris_VaryingVertexIndex].blockPos;
+                iris_dh.modelUv = iris_dhIn[iris_VaryingVertexIndex].modelUv;
+                iris_dh.tile = iris_dhIn[iris_VaryingVertexIndex].tile;
+                """);
         }
         fragment.injectVariable("in " + input + TEXTURE_DATA + "iris_dh;");
         injectTextureFunctions(fragment);
-    }
-
-    private static String interpolate(String domain, String field) {
-        String expression = switch (domain) {
-            case "triangles" -> "iris_dhIn[0].%1$s * gl_TessCoord.x + iris_dhIn[1].%1$s * gl_TessCoord.y + iris_dhIn[2].%1$s * gl_TessCoord.z";
-            case "quads" -> "mix(mix(iris_dhIn[0].%1$s, iris_dhIn[1].%1$s, gl_TessCoord.x), mix(iris_dhIn[2].%1$s, iris_dhIn[3].%1$s, gl_TessCoord.x), gl_TessCoord.y)";
-            default -> "mix(iris_dhIn[0].%1$s, iris_dhIn[1].%1$s, gl_TessCoord.x)";
-        };
-        return "iris_dh." + field + " = " + expression.formatted(field) + ";";
-    }
-
-    private static void forwardGeometry(Transformer geometry) {
-        geometry.injectVariable("int iris_dhInputIndex = 0;");
-        geometry.injectVariable("int iris_dhVertexIndex = 0;");
-        geometry.mutateTree(tree -> {
-            for (var expression : GlslAstHelpers.collectAll(tree, GLSLParser.Postfix_expressionContext.class)) {
-                if (expression.field_selection() == null || !expression.field_selection().getText().equals("gl_Position")) continue;
-                var array = expression.postfix_expression();
-                if (array.integer_expression() == null || !array.postfix_expression().getText().equals("gl_in")) continue;
-                var index = array.integer_expression();
-                String value = ShaderPrinter.getFormattedShader(index);
-                GlslAstHelpers.replaceNode(index, ShaderParser.parseSnippet("(iris_dhInputIndex = int(" + value + "))", GLSLParser::integer_expression));
-            }
-            // EmitVertex has no index. Preserve the input selected by the last position assignment.
-            for (var assignment : GlslAstHelpers.collectAll(tree, GLSLParser.Assignment_expressionContext.class)) {
-                if (assignment.unary_expression() == null || !assignment.unary_expression().getText().equals("gl_Position")) continue;
-                String value = ShaderPrinter.getFormattedShader(assignment);
-                String tracked = "(" + value + ", iris_dhVertexIndex = iris_dhInputIndex, gl_Position)";
-                GlslAstHelpers.replaceNode(assignment, ShaderParser.parseSnippet(tracked, GLSLParser::assignment_expression));
-            }
-            for (var call : GlslAstHelpers.collectAll(tree, GLSLParser.Postfix_expressionContext.class)) {
-                String name = GlslAstHelpers.extractCallName(call);
-                if (!"EmitVertex".equals(name) && !"EmitStreamVertex".equals(name)) continue;
-                String emit = "(iris_dhForward(), " + ShaderPrinter.getFormattedShader(call) + ")";
-                GlslAstHelpers.replaceNode(call, ShaderParser.parseSnippet(emit, GLSLParser::postfix_expression));
-            }
-        });
-        geometry.injectFunction("""
-            void iris_dhForward() {
-                iris_dh.blockPos = iris_dhIn[iris_dhVertexIndex].blockPos;
-                iris_dh.modelUv = iris_dhIn[iris_dhVertexIndex].modelUv;
-                iris_dh.tile = iris_dhIn[iris_dhVertexIndex].tile;
-            }
-            """);
     }
 
     private static void injectTextureFunctions(Transformer fragment) {

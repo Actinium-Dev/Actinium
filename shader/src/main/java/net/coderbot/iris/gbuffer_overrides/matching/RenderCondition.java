@@ -3,7 +3,8 @@ package net.coderbot.iris.gbuffer_overrides.matching;
 public enum RenderCondition {
 	DEFAULT,
 	SKY,
-	TERRAIN_OPAQUE,
+	TERRAIN_SOLID,
+	TERRAIN_CUTOUT,
 	TERRAIN_TRANSLUCENT,
 	CLOUDS,
 	DESTROY,
@@ -12,6 +13,7 @@ public enum RenderCondition {
 	BEACON_BEAM,
 	ENTITIES,
 	ENTITIES_TRANSLUCENT,
+    LIGHTNING,
 	PARTICLES,
 	PARTICLES_TRANSLUCENT,
 	GLINT,
@@ -23,18 +25,17 @@ public enum RenderCondition {
 	SHADOW_ENTITIES,
 	SHADOW_LIGHTNING,
 	SHADOW_BLOCK,
+	SHADOW_SOLID,
+	SHADOW_CUTOUT,
 	SHADOW_TRANSLUCENT,
 	SHADOW;
 
 	public boolean isShadow() {
 		return switch (this) {
-			case SHADOW, SHADOW_ENTITIES, SHADOW_LIGHTNING, SHADOW_BLOCK, SHADOW_TRANSLUCENT -> true;
+			case SHADOW, SHADOW_ENTITIES, SHADOW_LIGHTNING, SHADOW_BLOCK, SHADOW_SOLID, SHADOW_CUTOUT, SHADOW_TRANSLUCENT -> true;
 			default -> false;
 		};
 	}
 
-    /**
-     * Shared declaration-order values; callers must not modify this array.
-     */
-    public static final RenderCondition[] VALUES = values();
+	public static final RenderCondition[] VALUES = values();
 }

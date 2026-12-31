@@ -262,8 +262,8 @@ class NativeSoftwareVertexTransformsTest {
             reads.flip();
             SDL_BindGPUComputePipeline(pass, program.sdlComputePipeline);
             SDL_BindGPUComputeStorageBuffers(pass, 0, reads);
-            for (int i = 0; i < map.uboSizes().length; i++) {
-                SDL_PushGPUComputeUniformData(command, i, stack.calloc(map.uboSizes()[i]));
+            for (int i = 0; i < map.ubos().blocks().length; i++) {
+                SDL_PushGPUComputeUniformData(command, i, stack.calloc(map.ubos().blocks()[i].size()));
             }
             SDL_DispatchGPUCompute(pass, tiles, 1, 1);
             SDL_EndGPUComputePass(pass);

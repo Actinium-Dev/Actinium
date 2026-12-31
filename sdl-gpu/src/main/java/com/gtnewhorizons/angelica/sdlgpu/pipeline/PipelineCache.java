@@ -187,6 +187,7 @@ public final class PipelineCache {
     public long vertexShader;
     public long fragmentShader;
     public int programId;
+    public int linkGeneration;
     private int debugFboId;
 
     public void setFboDebug(int fboId) {
@@ -201,16 +202,18 @@ public final class PipelineCache {
 
     private int[] colorTargetFormats;
     private int opaqueDrawSlots;
+    private int rgb10A2uiDrawSlots;
     public int depthTargetFormat;
     public boolean hasDepthTarget;
 
     public void setColorTargetFormats(int[] formats) {
-        setColorTargetFormats(formats, 0);
+        setColorTargetFormats(formats, 0, 0);
     }
 
-    public void setColorTargetFormats(int[] formats, int opaqueDrawSlots) {
+    public void setColorTargetFormats(int[] formats, int opaqueDrawSlots, int rgb10A2uiDrawSlots) {
         this.colorTargetFormats = formats;
         this.opaqueDrawSlots = opaqueDrawSlots;
+        this.rgb10A2uiDrawSlots = rgb10A2uiDrawSlots;
     }
 
     private int[] colorTargetFormats() {
@@ -383,6 +386,14 @@ public final class PipelineCache {
     }
     public void markShaderDirty() { shaderDirty = true; lastKey = 0L; }
 
+    private int emptyStorageSlots;
+
+    void setEmptyStorageSlots(int slots) {
+        if (emptyStorageSlots == slots) return;
+        emptyStorageSlots = slots;
+        markShaderDirty();
+    }
+
     public boolean usesBlendConstants() {
         return usesBlendConstants;
     }
@@ -405,7 +416,9 @@ public final class PipelineCache {
     public void invalidateShaderHandles() {
         vertexShader = 0;
         fragmentShader = 0;
+        emptyStorageSlots = 0;
         programId = 0;
+        linkGeneration = 0;
         markShaderDirty();
     }
 
@@ -505,7 +518,7 @@ public final class PipelineCache {
         h = Hashing.fmix64(h, Hashing.packHiLo(stencilCompareMask, stencilWriteMask));
         h = Hashing.fmix64(h, Hashing.packHiLo(getEffectiveCullMode(), effectiveFrontFace()));
         h = Hashing.fmix64(h, fillMode);
-        h = Hashing.fmix64(h, opaqueDrawSlots);
+        h = Hashing.fmix64(h, Hashing.packHiLo(rgb10A2uiDrawSlots, opaqueDrawSlots));
         if (effectiveDepthBiasEnabled()) {
             h = Hashing.fmix64(h, Hashing.packHiLo(Float.floatToRawIntBits(depthBiasConstant), Float.floatToRawIntBits(depthBiasSlopeFactor)));
             h = Hashing.fmix64(h, Float.floatToRawIntBits(depthBiasClamp));
@@ -521,7 +534,9 @@ public final class PipelineCache {
         long h = SHADER_SEED;
         h = Hashing.fmix64(h, vertexShader);
         h = Hashing.fmix64(h, fragmentShader);
-        h = Hashing.fmix64(h, programId);
+        // SDL can recycle both shader handles while the previous pipeline is still cached.
+        h = Hashing.fmix64(h, Hashing.packHiLo(programId, linkGeneration));
+        if (emptyStorageSlots != 0) h = Hashing.fmix64(h, emptyStorageSlots);
         return h;
     }
 
@@ -685,9 +700,17 @@ public final class PipelineCache {
                     .vertex_attributes(vi.attrs());
             }
 
+            long vertex = vi.vertexShaderOverride() != 0L ? vi.vertexShaderOverride() : vertexShader;
+            long fragment = rgb10A2uiDrawSlots == 0 ? fragmentShader
+                : store.packedOutputResolver().resolve(programId, cs.boundProgramObj, rgb10A2uiDrawSlots);
+            if (emptyStorageSlots != 0) {
+                var resolver = store.storageLengthResolver();
+                vertex = resolver.resolve(cs.boundProgramObj, true, vertex, emptyStorageSlots);
+                fragment = resolver.resolve(cs.boundProgramObj, false, fragment, emptyStorageSlots);
+            }
             final SDL_GPUGraphicsPipelineCreateInfo ci = SDL_GPUGraphicsPipelineCreateInfo.calloc(stack)
-                .vertex_shader(vi.vertexShaderOverride() != 0L ? vi.vertexShaderOverride() : vertexShader)
-                .fragment_shader(fragmentShader)
+                .vertex_shader(vertex)
+                .fragment_shader(fragment)
                 .primitive_type(primitiveType)
                 .rasterizer_state(rasterizer)
                 .multisample_state(multisample)

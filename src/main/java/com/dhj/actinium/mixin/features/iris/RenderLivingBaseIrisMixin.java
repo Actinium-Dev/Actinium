@@ -1,6 +1,7 @@
 package com.dhj.actinium.mixin.features.iris;
 
 import com.dhj.actinium.render.entity.EntityNames;
+import com.dhj.actinium.render.iris.LivingEntityOverlay;
 import com.dhj.actinium.render.model.PreparedModelAnimation;
 import com.dhj.actinium.resourcepack.cem.CemRenderContext;
 import com.dhj.actinium.mixinterface.features.iris.EntityTextureBinder;
@@ -8,8 +9,8 @@ import com.gtnewhorizons.angelica.rendering.tesr.ModelTextureBindings;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrBrackets;
 import com.dhj.actinium.mixinterface.features.iris.LivingEntityColorAccess;
 import com.dhj.actinium.mixinterface.features.iris.LivingEntityLayerAccess;
+import com.llamalad7.mixinextras.sugar.Local;
 import net.coderbot.iris.debug.ShaderRegressionDebug;
-import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.coderbot.iris.uniforms.ItemIdManager;
 import net.minecraft.client.model.ModelBase;
 import net.minecraft.client.renderer.entity.RenderLivingBase;
@@ -83,16 +84,17 @@ public abstract class RenderLivingBaseIrisMixin<T extends EntityLivingBase>
         RenderLivingBase<T> instance,
         T entitylivingbaseIn,
         float lightBrightness,
-        float partialTickTime
+        float partialTickTime,
+        @Local(argsOnly = true) boolean combineTextures
     ) {
         int color = ((LivingEntityColorAccess) instance).actinium$getColorMultiplier(entitylivingbaseIn, lightBrightness, partialTickTime);
-        float a = (color >> 24 & 255) / 255.0F;
-        float r = (color >> 16 & 255) / 255.0F;
-        float g = (color >> 8 & 255) / 255.0F;
-        float b = (color & 255) / 255.0F;
-        CapturedRenderingState.INSTANCE.setCurrentEntityColor(r, g, b, a);
-        ShaderRegressionDebug.logEntityColor("setBrightness-color-multiplier", entitylivingbaseIn, r, g, b, a);
+        LivingEntityOverlay.capture(instance, entitylivingbaseIn, partialTickTime, color, combineTextures);
         return color;
+    }
+
+    @Inject(method = "unsetBrightness", at = @At("RETURN"))
+    private void actinium$clearLayerOverlay(CallbackInfo ci) {
+        LivingEntityOverlay.clear();
     }
 
     @Inject(
@@ -110,7 +112,7 @@ public abstract class RenderLivingBaseIrisMixin<T extends EntityLivingBase>
         CallbackInfo ci
     ) {
         PreparedModelAnimation.clearPrepared();
-        CapturedRenderingState.INSTANCE.setCurrentEntityColor(0.0F, 0.0F, 0.0F, 0.0F);
+        LivingEntityOverlay.clear();
         ShaderRegressionDebug.logEntityColor("render-end-reset", entity, 0.0F, 0.0F, 0.0F, 0.0F);
     }
 

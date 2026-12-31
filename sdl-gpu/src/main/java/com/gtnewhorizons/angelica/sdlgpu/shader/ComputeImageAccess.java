@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader;
 
 import com.gtnewhorizons.angelica.sdlgpu.resource.TextureSamplerState;
+import com.gtnewhorizons.angelica.spirv.reflect.SpvImageFormatMap;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
@@ -12,6 +13,7 @@ import java.nio.IntBuffer;
 import java.util.List;
 
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
+import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 
 /** Resource uses in the remapped compute module. Set 1 begins with writable image descriptors. */
 public final class ComputeImageAccess {
@@ -23,11 +25,12 @@ public final class ComputeImageAccess {
     private static final int NON_FINAL_STORE = 32;
 
     /** A texel fetch and a storage descriptor currently refer to the same GL texture. */
-    public record Alias(int readBinding, int writeBinding, int writeMip) {}
+    public record Alias(int readBinding, int writeBinding, int writeMip, int format) {}
 
     private final int[] access;
     private final int[] writeVariables;
     private final int[] imageTypes;
+    private final int[] formatlessTypes;
     private final int[] root;
     private final Int2IntOpenHashMap readBindings = new Int2IntOpenHashMap();
     private final Int2IntOpenHashMap constants = new Int2IntOpenHashMap();
@@ -45,6 +48,7 @@ public final class ComputeImageAccess {
         access = new int[writers];
         writeVariables = new int[writers];
         imageTypes = new int[writers];
+        formatlessTypes = new int[writers];
         root = new int[count];
         final Int2IntOpenHashMap sets = new Int2IntOpenHashMap();
         final Int2IntOpenHashMap bindings = new Int2IntOpenHashMap();
@@ -104,6 +108,10 @@ public final class ComputeImageAccess {
                 case Spv.SpvOpConstant -> {
                     if (n == 4) constants.put(words.get(o + 2), words.get(o + 3));
                 }
+                case Spv.SpvOpTypeImage -> {
+                    if (words.get(o + 7) == 2 && words.get(o + 8) == Spv.SpvImageFormatUnknown)
+                        pointee[words.get(o + 1)] = o;
+                }
                 case Spv.SpvOpTypePointer -> pointee[words.get(o + 1)] = words.get(o + 3);
                 case Spv.SpvOpVariable -> {
                     final int id = words.get(o + 2);
@@ -114,6 +122,7 @@ public final class ComputeImageAccess {
                         writable.put(id, binding);
                         writeVariables[binding] = id;
                         imageTypes[binding] = pointee[words.get(o + 1)];
+                        formatlessTypes[binding] = pointee[imageTypes[binding]];
                     }
                     if (sets.get(id) == 0 && binding < readers) readBindings.put(id, binding);
                 }
@@ -260,15 +269,51 @@ public final class ComputeImageAccess {
         return access[writeBinding];
     }
 
+    /** Only formatless writers need an extra pipeline variant when the bound texture format changes. */
+    public Alias alias(int readBinding, int writeBinding, int writeMip, int glFormat) {
+        if (formatlessTypes[writeBinding] == 0) return new Alias(readBinding, writeBinding, writeMip, 0);
+        int format = SpvImageFormatMap.imageFormat(glFormat);
+        if (format == Spv.SpvImageFormatUnknown)
+            throw new IllegalArgumentException("Cannot read aliased image binding " + writeBinding
+                + " with GL format 0x" + Integer.toHexString(glFormat));
+        return new Alias(readBinding, writeBinding, writeMip, format);
+    }
+
     /** Reads of the writable mip go through its live storage view, including reads after a shader barrier. */
     ByteBuffer specialize(ByteBuffer module, List<Alias> aliases) {
         final IntBuffer w = module.asIntBuffer();
         final IntArrayList out = new IntArrayList(w.limit());
         for (int i = 0; i < 5; i++) out.add(w.get(i));
+        int[] formats = null;
+        boolean extended = false;
+        for (var alias : aliases) {
+            if (alias.format() == 0) continue;
+            if (formats == null) formats = new int[writeVariables.length];
+            formats[alias.writeBinding()] = alias.format();
+            extended |= SpvImageFormatMap.requiresExtendedFormats(alias.format());
+        }
+        if (extended) {
+            out.add(2 << 16 | Spv.SpvOpCapability);
+            out.add(Spv.SpvCapabilityStorageImageExtendedFormats);
+        }
+        var types = formats == null ? null : new StorageImageFormats.AliasType[formats.length];
         int next = w.get(3);
+        instruction:
         for (int o = 5; o < w.limit(); o += w.get(o) >>> 16) {
             final int op = w.get(o) & 0xffff;
             final int n = w.get(o) >>> 16;
+            if (formats != null && op == Spv.SpvOpVariable && w.get(o + 3) == Spv.SpvStorageClassUniformConstant) {
+                for (int binding = 0; binding < formats.length; binding++) {
+                    if (formats[binding] == 0 || writeVariables[binding] != w.get(o + 2)) continue;
+                    var type = StorageImageFormats.declareAlias(w, out, formatlessTypes[binding], formats[binding], next);
+                    types[binding] = type;
+                    next = type.next();
+                    out.add(w.get(o));
+                    out.add(type.pointer());
+                    for (int i = 2; i < n; i++) out.add(w.get(o + i));
+                    continue instruction;
+                }
+            }
             if (op == Spv.SpvOpDecorate && w.get(o + 2) == Spv.SpvDecorationNonReadable) {
                 final int id = w.get(o + 1);
                 if (aliases.stream().anyMatch(a -> writeVariables[a.writeBinding()] == id)) continue;
@@ -296,6 +341,10 @@ public final class ComputeImageAccess {
                         out.add(imageTypes[a.writeBinding()]);
                         out.add(next);
                         out.add(writeVariables[a.writeBinding()]);
+                        if (a.format() != 0) {
+                            next = types[a.writeBinding()].read(out, w, o, next);
+                            continue instruction;
+                        }
                         out.add(5 << 16 | Spv.SpvOpImageRead);
                         out.add(w.get(o + 1));
                         out.add(w.get(o + 2));
@@ -312,7 +361,12 @@ public final class ComputeImageAccess {
         out.set(3, next);
         final ByteBuffer result = memAlloc(out.size() * Integer.BYTES);
         result.asIntBuffer().put(out.elements(), 0, out.size());
-        return result;
+        if (formats == null) return result;
+        try {
+            return StorageImageFormats.resolveAliases(result.asIntBuffer(), formats);
+        } finally {
+            memFree(result);
+        }
     }
 
     private boolean hasAlias(List<Alias> aliases, int value) {

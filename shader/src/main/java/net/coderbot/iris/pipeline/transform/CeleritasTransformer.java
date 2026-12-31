@@ -14,22 +14,14 @@ class CeleritasTransformer {
         CommonTransformer.transform(transformer, parameters, true, glslVersion);
 
         switch (parameters.type) {
-            case FRAGMENT:
-                transformFragment(transformer, parameters);
-                break;
-            case GEOMETRY:
-                transformShared(transformer, parameters);
-                break;
-            case VERTEX:
-                transformVertex(transformer, parameters);
-                break;
-            default:
-                throw new IllegalStateException("Unexpected Celeritas terrain patching shader type: " + parameters.type);
+            case VERTEX -> transformVertex(transformer, parameters);
+            case TESSELATION_CONTROL, TESSELATION_EVAL, GEOMETRY, FRAGMENT -> CoreTransformHelper.injectMatrixUniforms(transformer);
+            default -> throw new IllegalStateException("Unexpected Celeritas terrain patching shader type: " + parameters.type);
         }
     }
 
     public static void transformVertex(Transformer transformer, Parameters parameters) {
-        transformer.injectVariable("uniform vec3 u_RegionOffset;");
+        ShaderTransformer.addIfNotExists(transformer, "u_RegionOffset", "uniform vec3 u_RegionOffset;");
         transformer.injectVariable("vec4 iris_LightTexCoord;");
         final boolean readsFade = CoreTransformHelper.takeChunkFadeInput(transformer);
         final boolean fades = readsFade && ((CeleritasTerrainParameters) parameters).chunkFade;
@@ -37,7 +29,7 @@ class CeleritasTransformer {
             transformer.injectVariable("uniform vec4 iris_ChunkFade[" + (RenderRegion.REGION_SIZE / 4) + "];");
             transformer.injectVariable("float mc_chunkFade;");
         } else if (readsFade) {
-            transformer.injectVariable("const float mc_chunkFade = 1.0;");
+            transformer.injectVariable("const float mc_chunkFade = -1.0;");
         }
         transformer.injectFunction("vec4 iris_ftransform() { return gl_ModelViewProjectionMatrix * _celeritas_getVertexPosition(); }");
         transformer.injectFunction(
@@ -49,7 +41,7 @@ class CeleritasTransformer {
             "iris_LightTexCoord = vec4(vec2(_vert_tex_light_coord), 0.0, 1.0); " +
             (fades ? "mc_chunkFade = iris_ChunkFade[_draw_id >> 2u][_draw_id & 3u]; " : "") + "}");
         if (!fades) transformer.prependMain("_celeritas_init();");
-        transformShared(transformer, parameters);
+        CoreTransformHelper.injectMatrixUniforms(transformer);
 
         final Map<String, String> vertexReplacements = new Object2ObjectOpenHashMap<>();
         vertexReplacements.put("gl_Vertex", "_celeritas_getVertexPosition()");
@@ -71,13 +63,5 @@ class CeleritasTransformer {
         transformer.rename(vertexRenames);
 
         transformer.injectVariable("in vec3 iris_Normal;");
-    }
-
-    public static void transformFragment(Transformer transformer, Parameters parameters) {
-        transformShared(transformer, parameters);
-    }
-
-    private static void transformShared(Transformer transformer, Parameters parameters) {
-        CoreTransformHelper.injectMatrixUniforms(transformer);
     }
 }

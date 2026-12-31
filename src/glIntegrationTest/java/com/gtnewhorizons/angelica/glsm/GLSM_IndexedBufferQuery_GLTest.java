@@ -43,6 +43,8 @@ class GLSM_IndexedBufferQuery_GLTest extends GLStateManagerIntegrationFixture {
     private static void assertIndexedBinding(int target, int pname, int index, int expected) {
         assertEquals(expected, GLStateManager.glGetInteger(pname, index));
         assertEquals(expected, GLStateManager.glGetIntegeri(pname, index));
+        assertEquals(expected, GLSMQueries.glGetInteger64i(pname, index));
+        assertEquals((double) expected, GLSMQueries.glGetDoublei(pname, index));
 
         final IntBuffer intParams = BufferUtils.createIntBuffer(1);
         GLStateManager.glGetIntegeri(pname, index, intParams);
@@ -149,6 +151,65 @@ class GLSM_IndexedBufferQuery_GLTest extends GLStateManagerIntegrationFixture {
 
         assertEquals(0, RenderSystem.getIndexedBufferBinding(GL43.GL_SHADER_STORAGE_BUFFER, index),
             "RenderSystem must invalidate the tracked name when deleting a buffer");
+    }
+
+    @Test
+    void rejectedUniformRangesKeepThePreviousBindingAndLeaveQueryOutputUntouched() {
+        verifyRejectedRange(GL31.GL_UNIFORM_BUFFER, GL31.GL_UNIFORM_BUFFER_BINDING, GL31.GL_UNIFORM_BUFFER_START,
+            GL31.GL_MAX_UNIFORM_BUFFER_BINDINGS, GL31.GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT);
+    }
+
+    @Test
+    void rejectedStorageRangesKeepThePreviousBindingAndLeaveQueryOutputUntouched() {
+        assumeTrue(GL.getCapabilities().OpenGL43, "no shader storage buffer objects on this context");
+        verifyRejectedRange(GL43.GL_SHADER_STORAGE_BUFFER, GL43.GL_SHADER_STORAGE_BUFFER_BINDING, GL43.GL_SHADER_STORAGE_BUFFER_START,
+            GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS, GL43.GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT);
+    }
+
+    private static void verifyRejectedRange(int target, int binding, int start, int maximum, int offsetAlignment) {
+        int limit = GL11.glGetInteger(maximum);
+        int alignment = GL11.glGetInteger(offsetAlignment);
+        int first = makeBuffer(target);
+        int second = makeBuffer(target);
+        try {
+            GLSMBuffers.glBindBufferRange(target, 0, first, alignment, 3);
+            assertEquals(GL11.GL_NO_ERROR, GLSMQueries.glGetError());
+            GLSMBuffers.glBindBufferRange(target, 0, second, 0, 0);
+            assertEquals(GL11.GL_INVALID_VALUE, GLSMQueries.glGetError());
+            assertEquals(first, GL30.glGetIntegeri(binding, 0));
+            assertEquals(first, GLSMBuffers.getIndexedBufferBinding(target, 0));
+            if (alignment > 1) {
+                GLSMBuffers.glBindBufferRange(target, 0, second, 1, 4);
+                assertEquals(GL11.GL_INVALID_VALUE, GLSMQueries.glGetError());
+                assertEquals(first, GLSMBuffers.getIndexedBufferBinding(target, 0));
+            }
+            GLSMBuffers.glBindBufferBase(target, limit, second);
+            assertEquals(GL11.GL_INVALID_VALUE, GLSMQueries.glGetError());
+            assertEquals(first, GL11.glGetInteger(binding));
+            if (target == GL43.GL_SHADER_STORAGE_BUFFER) {
+                assertEquals(first, GLStateManager.ctx().boundStorageBuffer);
+                assertEquals(alignment, GLStateManager.ctx().storageBufferOffsets[0]);
+                assertEquals(3, GLStateManager.ctx().storageBufferSizes[0]);
+            } else {
+                assertEquals(first, GLStateManager.ctx().boundOtherBuffers.get(target));
+            }
+            int[] output = {-1};
+            GLSMQueries.glGetIntegeri_v(start, limit, output);
+            assertEquals(GL11.GL_INVALID_VALUE, GLSMQueries.glGetError());
+            assertEquals(-1, output[0]);
+            GLSMBuffers.glBindBufferRange(target, 0, 0, alignment, -1);
+            assertEquals(GL11.GL_NO_ERROR, GLSMQueries.glGetError());
+            assertEquals(0, GLSMBuffers.getIndexedBufferBinding(target, 0));
+            assertEquals(0, GL11.glGetInteger(binding));
+            GLSMBuffers.glBindBufferBase(target, 0, first);
+            GLSMBuffers.glBindBufferRange(target, 0, 0, 1, 3);
+            assertEquals(GL11.GL_NO_ERROR, GLSMQueries.glGetError());
+            assertEquals(0, GL30.glGetIntegeri(binding, 0));
+            assertEquals(0, GLSMBuffers.getIndexedBufferBinding(target, 0));
+        } finally {
+            GLSMBuffers.glDeleteBuffers(second);
+            GLSMBuffers.glDeleteBuffers(first);
+        }
     }
 
     @Test

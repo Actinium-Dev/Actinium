@@ -34,7 +34,7 @@ class UnusedSamplerReflectionTest {
         final ByteBuffer spirv = compileOrFail(FRAGMENT, Shaderc.shaderc_fragment_shader, SpirvCompiler.Options.vulkanRelaxed());
         try {
             final StageReflection refl = SpirvReflector.reflect(spirv, false, 0);
-            assertEquals(Set.of("normals", "specular"), Set.copyOf(refl.unusedSamplerNames()),
+            assertEquals(Set.of("normals", "specular"), Set.copyOf(refl.unusedOpaqueNames()),
                 "declared samplers: " + refl.samplerNames());
         } finally {
             memFree(spirv);

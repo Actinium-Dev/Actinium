@@ -33,7 +33,6 @@ import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.ITessellatorData;
 import com.gtnewhorizons.angelica.glsm.StateSet;
 import com.gtnewhorizons.angelica.glsm.ffp.CubeParams;
-import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
@@ -65,6 +64,7 @@ import net.coderbot.iris.layer.PassOverride;
 import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
+import net.coderbot.iris.uniforms.GlintMode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.ModelBox;
 import net.minecraft.client.model.ModelRenderer;
@@ -871,7 +871,7 @@ public final class ModelPartBatcher {
     }
 
     private long currentEntityInfo(int item) {
-        return shaderPipeline != null ? InstancedAttribs.packEntityInfo(CapturedRenderingState.INSTANCE.getCurrentRenderedEntity(), CapturedRenderingState.INSTANCE.getCurrentRenderedBlockEntity(), item) : 0L;
+        return shaderPipeline != null ? CapturedRenderingState.INSTANCE.entityInfo(item) : 0L;
     }
 
     int currentOverlay() {
@@ -1426,6 +1426,8 @@ public final class ModelPartBatcher {
 
     private EntityTextureAtlas.Slot atlasSlotForQualified(TesrMaterial material, int textureId, GLContextState context) {
         if (!AngelicaConfig.enableEntityTextureAtlas()) return null;
+        // Atlas cubes store only the remapped UV, while the inline glint samples the source texture space.
+        if (context != null && CapturedRenderingState.INSTANCE.getInlineGlint() != GlintMode.NONE) return null;
         if (material.special() != TesrMaterial.SpecialRender.NONE || material.shader() != null
             || material.isUnfilteredAtlas() || EntityMaterials.isOverlay(material)) return null;
         final var textures = context != null ? context.textures : GLStateManager.getTextures();
@@ -1537,8 +1539,9 @@ public final class ModelPartBatcher {
         state.pushEntityState();
         try {
             state.setCurrentEntityAndItem(entry.entity, entry.item);
+            state.setInlineGlint(entry.glint);
             state.setCurrentBlockEntity(entry.blockEntity);
-            state.setCurrentEntityColor(entry.red, entry.green, entry.blue, entry.alpha);
+            state.setEntityOverlay(entry.red, entry.green, entry.blue, entry.alpha, entry.overlayUv);
             activeGroups.streamVertices(layer, entry.entityId, entry.vertices, entry.vertexCount, replayView);
         } finally {
             state.popEntityState();

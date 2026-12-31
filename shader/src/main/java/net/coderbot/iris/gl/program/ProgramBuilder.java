@@ -3,6 +3,8 @@ package net.coderbot.iris.gl.program;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
+import com.gtnewhorizons.angelica.glsm.backend.VertexWriteReplaySetup;
 import com.gtnewhorizons.angelica.glsm.recording.CommandRecorder;
 import com.gtnewhorizons.angelica.glsm.shader.ProgramBinaryCache;
 import it.unimi.dsi.fastutil.ints.IntSet;
@@ -18,6 +20,7 @@ import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.gl.state.ValueUpdateNotifier;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.gl.texture.TextureType;
+import net.coderbot.iris.gl.uniform.UniformType;
 import net.coderbot.iris.shaderpack.ComputeSource;
 import net.coderbot.iris.shaderpack.FilledIndirectPointer;
 import org.jetbrains.annotations.Nullable;
@@ -38,8 +41,8 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 
 		this.program = program;
         this.sources = sources;
-		this.samplers = ProgramSamplers.builder(program, reservedTextureUnits);
-		this.images = ProgramImages.builder(program);
+		this.samplers = ProgramSamplers.builder(getLinkedUniforms(), reservedTextureUnits);
+		this.images = ProgramImages.builder(getLinkedUniforms());
 	}
 
 	public void bindAttributeLocation(int index, String name) {
@@ -51,10 +54,29 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 		return begin(name, vertexSource, geometrySource, null, null, fragmentSource, reservedTextureUnits);
 	}
 
-	public static ProgramBuilder begin(String name, @Nullable String vertexSource, @Nullable String geometrySource,
-									   @Nullable String tessControlSource, @Nullable String tessEvalSource,
+    public static ProgramBuilder begin(String name, @Nullable String vertexSource, @Nullable String geometrySource,
+                                       @Nullable String tessControlSource, @Nullable String tessEvalSource,
                                        @Nullable String fragmentSource, IntSet reservedTextureUnits) {
-		final RetainedPrograms.Sources sources = new RetainedPrograms.Sources(vertexSource, geometrySource, tessControlSource, tessEvalSource, fragmentSource, null);
+        return begin(name, vertexSource, geometrySource, tessControlSource, tessEvalSource, fragmentSource, reservedTextureUnits, null);
+    }
+
+    /** Different image writes can produce identical stripped vertex shaders with different active uniforms. */
+    public record VertexReplay(String source, VertexWriteReplaySetup setup) {
+        private void bind(int program) {
+            BackendManager.RENDER_BACKEND.setVertexWriteReplay(program, setup);
+        }
+
+        private void beforeLink(int program) {
+            ProgramCreator.bindDefaultAttributes(program);
+            bind(program);
+        }
+    }
+
+    public static ProgramBuilder begin(String name, @Nullable String vertexSource, @Nullable String geometrySource,
+                                       @Nullable String tessControlSource, @Nullable String tessEvalSource,
+                                       @Nullable String fragmentSource, IntSet reservedTextureUnits, @Nullable VertexReplay replay) {
+        final RetainedPrograms.Sources sources = new RetainedPrograms.Sources(vertexSource, geometrySource, tessControlSource,
+            tessEvalSource, fragmentSource, replay == null ? null : replay.source());
 		final int retained = RetainedPrograms.take(sources);
 		final ProgramBinaryCache.Key cacheKey = retained != 0 && !ProgramBinaryCache.isFullCompileRunning() ? null : ProgramCreator.cacheKey();
 		if (cacheKey != null) {
@@ -63,10 +85,11 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 			if (tessControlSource != null) cacheKey.stage(ShaderType.TESSELATION_CONTROL.id, tessControlSource);
 			if (tessEvalSource != null) cacheKey.stage(ShaderType.TESSELATION_EVAL.id, tessEvalSource);
 			if (fragmentSource != null) cacheKey.stage(ShaderType.FRAGMENT.id, fragmentSource);
+            if (replay != null) cacheKey.stage(ShaderType.COMPUTE.id, replay.source());
 		}
 		if (retained != 0) {
 			if (cacheKey == null || ProgramBinaryCache.saveRetained(cacheKey, retained)) {
-                return initialize(name, retained, reservedTextureUnits, sources);
+                return initialize(name, retained, reservedTextureUnits, sources, replay);
 			}
 			GLSMPrograms.glDeleteProgram(retained);
 		}
@@ -74,12 +97,12 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 		if (cacheKey != null) {
 			final int saved = ProgramCreator.load(name, cacheKey);
 			if (saved != 0) {
-                return initialize(name, saved, reservedTextureUnits, sources);
+                return initialize(name, saved, reservedTextureUnits, sources, replay);
 			}
 		}
 
         int program = compileGraphics(name, cacheKey, vertexSource, geometrySource, tessControlSource, tessEvalSource,
-            fragmentSource, GLSMPrograms::glShaderSource, ProgramCreator::bindDefaultAttributes);
+            fragmentSource, GLSMPrograms::glShaderSource, replay == null ? ProgramCreator::bindDefaultAttributes : replay::beforeLink);
         return initialize(name, program, reservedTextureUnits, sources);
     }
 
@@ -136,48 +159,36 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 	}
 
     private static ProgramBuilder initialize(String name, int program, IntSet reserved, RetainedPrograms.Sources sources) {
+        return initialize(name, program, reserved, sources, null);
+    }
+
+    private static ProgramBuilder initialize(String name, int program, IntSet reserved, RetainedPrograms.Sources sources,
+                                             @Nullable VertexReplay retainedReplay) {
         try {
-            initializeFallbackUniforms(program);
-            return new ProgramBuilder(name, program, reserved, sources);
+            if (retainedReplay != null) retainedReplay.bind(program);
+            if (sources.tessEval() != null) GLSMPrograms.registerTrianglePatchProgram(program);
+            var builder = new ProgramBuilder(name, program, reserved, sources);
+            builder.initializeFallbackUniforms();
+            return builder;
         } catch (RuntimeException | Error failure) {
             GLSMPrograms.glDeleteProgram(program);
             throw failure;
         }
     }
 
-	/**
-	 * Seeds the uniforms that shader pack code reads before the first pass update. A program restored from the
-	 * binary cache skips linking and never receives these values, so they are set right after the program exists.
-	 */
-	private static void initializeFallbackUniforms(int programId) {
+	/** Retained programs can still hold alpha and color values from their previous pass. */
+	private void initializeFallbackUniforms() {
 		final int previous = GLSMPrograms.getActiveProgram();
 		final CommandRecorder recorder = DisplayListManager.isRecording() ? DisplayListManager.pauseRecording() : null;
 		try {
-			GLSMPrograms.glUseProgram(programId);
-			seedUniform1i(programId, "iris_currentAlphaFunc", 7);
-			seedUniform1f(programId, "iris_currentAlphaTest", -1.0f);
-			seedUniform1f(programId, "alphaTestRef", -1.0f);
-			final int modulator = GLSMPrograms.glGetUniformLocation(programId, "iris_ColorModulator");
-			if (modulator != -1) {
-				RenderSystem.uniform4f(modulator, 1.0f, 1.0f, 1.0f, 1.0f);
-			}
+			GLSMPrograms.glUseProgram(program);
+			checkedLocation("iris_currentAlphaFunc", UniformType.INT).ifPresent(id -> RenderSystem.uniform1i(id, 7));
+			checkedLocation("iris_currentAlphaTest", UniformType.FLOAT).ifPresent(id -> RenderSystem.uniform1f(id, -1.0f));
+			checkedLocation("alphaTestRef", UniformType.FLOAT).ifPresent(id -> RenderSystem.uniform1f(id, -1.0f));
+			checkedLocation("iris_ColorModulator", UniformType.VEC4).ifPresent(id -> RenderSystem.uniform4f(id, 1.0f, 1.0f, 1.0f, 1.0f));
 		} finally {
 			GLSMPrograms.glUseProgram(previous);
 			if (recorder != null) DisplayListManager.resumeRecording(recorder);
-		}
-	}
-
-	private static void seedUniform1i(int programId, String name, int value) {
-		final int location = GLSMPrograms.glGetUniformLocation(programId, name);
-		if (location != -1) {
-			RenderSystem.uniform1i(location, value);
-		}
-	}
-
-	private static void seedUniform1f(int programId, String name, float value) {
-		final int location = GLSMPrograms.glGetUniformLocation(programId, name);
-		if (location != -1) {
-			RenderSystem.uniform1f(location, value);
 		}
 	}
 
@@ -191,8 +202,10 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
     public ComputeProgram buildCompute(ComputeSource source, @Nullable ShaderStorageBufferHolder buffers) {
         try (var builder = this) {
             var pointer = FilledIndirectPointer.basedOff(buffers, source.getIndirectPointer());
+            var relative = source.getWorkGroupRelative();
+            var absolute = source.getWorkGroups();
             var compute = builder.buildCompute();
-            compute.setWorkGroupInfo(source.getWorkGroupRelative(), source.getWorkGroups(), pointer);
+            compute.setWorkGroupInfo(relative, absolute, pointer);
             return compute;
         }
     }
@@ -218,6 +231,11 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
     }
 
 	@Override
+	public int getProgramId() {
+		return program;
+	}
+
+	@Override
 	public void addExternalSampler(int textureUnit, String... names) {
 		samplers.addExternalSampler(textureUnit, names);
 	}
@@ -238,7 +256,7 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 	}
 
 	@Override
-	public boolean addDynamicSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, GlSampler sampler, String... names) {
+	public boolean addDynamicSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, IntSupplier sampler, String... names) {
 		return samplers.addDynamicSampler(type, texture, notifier, sampler, names);
 	}
 

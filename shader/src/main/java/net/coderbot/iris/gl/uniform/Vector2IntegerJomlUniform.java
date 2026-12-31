@@ -26,7 +26,7 @@ public class Vector2IntegerJomlUniform extends Uniform {
 	protected void updateValue() {
 		Vector2ic newValue = value.get();
 
-		if (!newValue.equals(cachedValue)) {
+		if (!isInitialized() || !newValue.equals(cachedValue)) {
 			cachedValue.set(newValue.x(), newValue.y());
 			RenderSystem.uniform2i(this.location, cachedValue.x, cachedValue.y);
 		}

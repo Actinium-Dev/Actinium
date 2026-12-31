@@ -9,12 +9,17 @@ import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceSet;
 import lombok.Getter;
 import lombok.Setter;
+import net.coderbot.iris.block_rendering.BlockMaterialMapping.BlockIdMaps;
+import net.coderbot.iris.shaderpack.IdMap;
 import net.coderbot.iris.shaderpack.materialmap.NamespacedId;
+import net.coderbot.iris.uniforms.ItemMaterialHelper;
 import net.minecraft.block.Block;
+import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.IBlockAccess;
 import org.jetbrains.annotations.Nullable;
 
 import java.lang.ref.WeakReference;
@@ -33,17 +38,45 @@ public class BlockRenderingSettings {
 
     private static final Long2ObjectLinkedOpenHashMap<TeNbtIdCacheEntry> TE_NBT_ID_CACHE = new Long2ObjectLinkedOpenHashMap<>(256);
 
-	@Getter
+    /** Material rules belong to a pack and are shared by the dimensions that use its IdMap. */
+    public record Materials(IdMap ids, BlockIdMaps blocks, Map<Block, BlockRenderLayer> layers,
+                            NbtConditionalIdMap<NamespacedId> entities, NbtConditionalIdMap<NamespacedId> items) {
+        private Materials(IdMap ids) {
+            this(ids, BlockMaterialMapping.createBlockIdMaps(ids.getBlockProperties(), ids.getTagEntries(), ids.hasLegacySection()),
+                BlockMaterialMapping.createBlockTypeMap(ids.getBlockRenderTypeMap()),
+                BlockMaterialMapping.createNamespacedNbtMap(ids.getEntityNbtEntries()),
+                BlockMaterialMapping.createNamespacedNbtMap(ids.getItemNbtEntries()));
+        }
+
+        /** Setup may run while a different pack still owns the global terrain and tile entity caches. */
+        public int selectedBlockId(IBlockState state, BlockPos pos, IBlockAccess world) {
+            Block block = state.getBlock();
+            int metadata = block.getMetaFromState(state);
+            var nbt = blocks.blockNbtMap();
+            if (nbt.hasConditions(block) && block.hasTileEntity(state)) {
+                TileEntity tile = world.getTileEntity(pos);
+                if (tile != null) {
+                    int id = readBlockNbt(nbt, block, metadata, tile);
+                    if (id != -1) return id;
+                }
+            }
+            Int2IntMap entries = blocks.blockMetaMap().get(block);
+            if (entries == null) return -1;
+            int resolved = BlockMaterialMapping.resolveShaderMetadata(state, pos, world, metadata, blocks.snowyBlocks().contains(block));
+            return BlockMaterialMapping.resolveId(entries, resolved);
+        }
+    }
+
+    @Getter
     private boolean reloadRequired;
+    private Materials materials;
 	private Reference2ObjectMap<Block, Int2IntMap> blockMetaMatches;
 	private NbtConditionalIdMap<Block> blockNbtMap;
 	private Map<Block, BlockRenderLayer> blockTypeIds;
-    // note: no reload needed, entities are rebuilt every frame.
     @Setter
     private Object2IntFunction<NamespacedId> entityIds;
     @Setter
     private NbtConditionalIdMap<NamespacedId> entityNbtMap;
-    // note: no reload needed, items are rendered every frame.
     @Setter
     private Object2IntFunction<NamespacedId> itemIds;
     @Setter
@@ -70,6 +103,25 @@ public class BlockRenderingSettings {
 		useExtendedVertexFormat = false;
 		hasSnowyEntries = false;
 	}
+
+    /** Precompilation and failed constructors must leave the active world's rules intact. */
+    public Materials materialsFor(IdMap ids) {
+        return materials != null && materials.ids() == ids ? materials : new Materials(ids);
+    }
+
+    public void setMaterials(@Nullable Materials next) {
+        if (materials == next) return;
+        materials = next;
+        setBlockMetaMatches(next == null ? null : next.blocks().blockMetaMap());
+        setBlockNbtMap(next == null ? null : next.blocks().blockNbtMap());
+        setSnowyBlocks(next == null ? null : next.blocks().snowyBlocks());
+        setBlockTypeIds(next == null ? null : next.layers());
+        setEntityIds(next == null ? null : next.ids().getEntityIdMap());
+        setEntityNbtMap(next == null ? null : next.entities());
+        setItemIds(next == null ? null : next.ids().getItemIdMap());
+        setItemNbtMap(next == null ? null : next.items());
+        ItemMaterialHelper.clearCache();
+    }
 
 	public void clearReloadRequired() {
 		reloadRequired = false;
@@ -128,11 +180,15 @@ public class BlockRenderingSettings {
 			return cachedId;
 		}
 
-		NBTTagCompound nbt = new NBTTagCompound();
-		tileEntity.writeToNBT(nbt);
-		int resolvedId = blockNbtMap.resolve(block, nbt, metadata);
+		int resolvedId = readBlockNbt(blockNbtMap, block, metadata, tileEntity);
 		cacheTeNbtId(packedPos, block, metadata, tileEntity, resolvedId, currentTick);
 		return resolvedId;
+	}
+
+	private static int readBlockNbt(NbtConditionalIdMap<Block> rules, Block block, int metadata, TileEntity tile) {
+		NBTTagCompound nbt = new NBTTagCompound();
+		tile.writeToNBT(nbt);
+		return rules.resolve(block, nbt, metadata);
 	}
 
 	public boolean hasSnowyEntries() {
@@ -170,8 +226,9 @@ public class BlockRenderingSettings {
 		clearTeNbtCache();
 	}
 
-	public void setSnowyBlocks(ReferenceSet<Block> snowyBlocks) {
+	public void setSnowyBlocks(@Nullable ReferenceSet<Block> snowyBlocks) {
 		this.snowyBlocks = snowyBlocks != null ? snowyBlocks : new ReferenceOpenHashSet<>();
+		this.hasSnowyEntries = !this.snowyBlocks.isEmpty();
 	}
 
 	public void setBlockTypeIds(Map<Block, BlockRenderLayer> blockTypeIds) {

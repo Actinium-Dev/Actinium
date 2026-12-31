@@ -1,21 +1,25 @@
 package net.coderbot.iris.gl.sampler;
 
+import net.coderbot.iris.gl.program.LinkedUniforms;
 import net.coderbot.iris.gl.state.ValueUpdateNotifier;
 import net.coderbot.iris.gl.texture.TextureType;
 
 import java.util.function.IntSupplier;
 
+/** Registers texture bindings for one linked graphics or compute program. */
 public interface SamplerHolder {
+	/** The linked program determines whether a depth lookup requires a comparison sampler. */
+	LinkedUniforms getLinkedUniforms();
+
+	/** Identifies this program in sampler binding diagnostics. */
+	default int getProgramId() {
+		return getLinkedUniforms().program();
+	}
+
 	void addExternalSampler(int textureUnit, String... names);
 	boolean hasSampler(String name);
 
-	/**
-	 * Like addDynamicSampler, but also ensures that any unrecognized / unbound samplers sample from this
-	 * sampler.
-	 *
-	 * Throws an exception if texture unit 0 is already allocated or reserved in some way. Do not call this
-	 * function after calls to addDynamicSampler, it must be called before any calls to addDynamicSampler.
-	 */
+	/** Supplies unassigned 2D samplers. Fullscreen programs allocate unit zero first, world programs reserve it for Minecraft. */
 	default boolean addDefaultSampler(IntSupplier texture, String... names) {
 		return addDefaultSampler(TextureType.TEXTURE_2D, texture, null, null, names);
 	}
@@ -36,5 +40,6 @@ public interface SamplerHolder {
 		return addDynamicSampler(TextureType.TEXTURE_2D, texture, notifier, null, names);
 	}
 
-	boolean addDynamicSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, GlSampler sampler, String... names);
+	/** The sampler object may change with the texture. A null supplier uses the texture's own parameters. */
+	boolean addDynamicSampler(TextureType type, IntSupplier texture, ValueUpdateNotifier notifier, IntSupplier sampler, String... names);
 }

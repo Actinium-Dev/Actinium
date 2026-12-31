@@ -5,6 +5,8 @@ import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
+import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkFadeUniform;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL42;
@@ -18,11 +20,13 @@ final class SdlShadowVoxelizationSinkImpl implements ShadowVoxelizationSink {
     private static final int RANGE_BINDING = RwImageStoreExtractor.VG_RANGES_SSBO_BINDING;
 
     private final VoxelRangeTable table = new VoxelRangeTable();
+    private final ObjectArrayList<RenderRegion> regions = new ObjectArrayList<>();
     private int rangeBuffer;
     private long rangeCapacity;
 
     @Override
     public void region(RenderRegion region, RenderRegion.GeometryPage page, float offsetX, float offsetY, float offsetZ) {
+        regions.add(region);
         this.table.beginRegion(page.getVertexBuffer().handle(), offsetX, offsetY, offsetZ);
     }
 
@@ -32,7 +36,7 @@ final class SdlShadowVoxelizationSinkImpl implements ShadowVoxelizationSink {
     }
 
     @Override
-    public void flush() {
+    public void flush(ChunkFadeUniform fade, long timestamp, long durationNanos) {
         if (this.table.entryCount() == 0) {
             return;
         }
@@ -45,13 +49,17 @@ final class SdlShadowVoxelizationSinkImpl implements ShadowVoxelizationSink {
             GLSMBuffers.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, VERTEX_BINDING, this.table.vertexBuffer(0));
             long encoder = backend.beginVoxelizationBatch(VERTEX_BINDING);
             if (encoder == 0L) {
-                throw new IllegalStateException("SDL refused the shadow terrain voxelization compute encoder");
+                throw new IllegalStateException("SDL refused the terrain compute encoder");
             }
             try {
                 for (int region = 0; region < this.table.regionCount(); region++) {
                     if (region > 0) {
                         GLSMBuffers.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, VERTEX_BINDING,
                             this.table.vertexBuffer(region));
+                    }
+                    var current = regions.get(region);
+                    if (region == 0 || current != regions.get(region - 1)) {
+                        fade.set(timestamp, current.getSectionLoadTimes(), current.getNewestSectionLoadTime(), durationNanos);
                     }
                     backend.voxelizeRegion(encoder, region > 0,
                         this.table.offsetX(region), this.table.offsetY(region), this.table.offsetZ(region),
@@ -61,7 +69,8 @@ final class SdlShadowVoxelizationSinkImpl implements ShadowVoxelizationSink {
             } finally {
                 backend.endVoxelizationBatch(encoder);
             }
-            GLSMBuffers.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
+            GLSMBuffers.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT
+                | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
         } finally {
             previousVertexBuffer.restore(VERTEX_BINDING);
             previousRangeBuffer.restore(RANGE_BINDING);
@@ -89,6 +98,7 @@ final class SdlShadowVoxelizationSinkImpl implements ShadowVoxelizationSink {
     @Override
     public void discard() {
         this.table.clear();
+        regions.clear();
     }
 
     @Override

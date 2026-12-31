@@ -12,6 +12,32 @@ import org.lwjgl.util.spvc.Spvc;
 public final class SpvImageFormatMap {
     private SpvImageFormatMap() {}
 
+    /** Storage aliases use the format of the GL texture bound at dispatch. */
+    public static int imageFormat(int glFormat) {
+        for (int format = Spv.SpvImageFormatRgba32f; format <= Spv.SpvImageFormatR8ui; format++)
+            if (glInternalFormat(format) == glFormat) return format;
+        return Spv.SpvImageFormatUnknown;
+    }
+
+    public static boolean requiresExtendedFormats(int format) {
+        return format >= Spv.SpvImageFormatRg32f && format <= Spv.SpvImageFormatR8Snorm
+            || format >= Spv.SpvImageFormatRg32i && format <= Spv.SpvImageFormatR8i
+            || format >= Spv.SpvImageFormatRgb10a2ui && format <= Spv.SpvImageFormatR8ui;
+    }
+
+    public static int components(int format) {
+        return switch (format) {
+            case Spv.SpvImageFormatR32f, Spv.SpvImageFormatR16f, Spv.SpvImageFormatR16, Spv.SpvImageFormatR8,
+                Spv.SpvImageFormatR16Snorm, Spv.SpvImageFormatR8Snorm, Spv.SpvImageFormatR32i, Spv.SpvImageFormatR16i,
+                Spv.SpvImageFormatR8i, Spv.SpvImageFormatR32ui, Spv.SpvImageFormatR16ui, Spv.SpvImageFormatR8ui -> 1;
+            case Spv.SpvImageFormatRg32f, Spv.SpvImageFormatRg16f, Spv.SpvImageFormatRg16, Spv.SpvImageFormatRg8,
+                Spv.SpvImageFormatRg16Snorm, Spv.SpvImageFormatRg8Snorm, Spv.SpvImageFormatRg32i, Spv.SpvImageFormatRg16i,
+                Spv.SpvImageFormatRg8i, Spv.SpvImageFormatRg32ui, Spv.SpvImageFormatRg16ui, Spv.SpvImageFormatRg8ui -> 2;
+            case Spv.SpvImageFormatR11fG11fB10f -> 3;
+            default -> 4;
+        };
+    }
+
     public static int glInternalFormat(int spvImageFormat) {
         return switch (spvImageFormat) {
             case Spv.SpvImageFormatRgba32f -> GL30.GL_RGBA32F;

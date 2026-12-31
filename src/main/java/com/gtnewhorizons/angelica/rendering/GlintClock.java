@@ -1,8 +1,11 @@
 package com.gtnewhorizons.angelica.rendering;
 
+import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import org.joml.Matrix4fc;
 import org.joml.Matrix4f;
+import org.joml.Vector4f;
+import org.joml.Vector4fc;
 
 public final class GlintClock {
 
@@ -16,6 +19,9 @@ public final class GlintClock {
     private static long millis;
     private static float armorU0, armorV0, armorU1, armorV1;
     private static final Matrix4f armorFirst = new Matrix4f(), armorSecond = new Matrix4f();
+    private static final Vector4f inline = new Vector4f();
+    private static final float GLINT_COS = (float) Math.cos(Math.toRadians(10));
+    private static final float GLINT_SIN = (float) Math.sin(Math.toRadians(10));
 
     public static void beginFrame(long nowMillis) {
         millis = nowMillis;
@@ -50,6 +56,15 @@ public final class GlintClock {
 
     public static long millis() {
         return millis;
+    }
+
+    public static Vector4fc inlineTransform() {
+        return inlineTransform(millis, ActiniumRuntime.options().quality.glintSpeed);
+    }
+
+    static Vector4fc inlineTransform(long time, int speed) {
+        long scaled = (long) (time * (speed / 100.0) * 8.0);
+        return inline.set(-(scaled % 110000L) / 110000.0f, (scaled % 30000L) / 30000.0f, GLINT_COS, GLINT_SIN);
     }
 
     static boolean secondArmorLayer(Matrix4fc textureMatrix) {

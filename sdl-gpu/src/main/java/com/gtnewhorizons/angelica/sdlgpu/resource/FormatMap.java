@@ -7,6 +7,7 @@ import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL40;
@@ -16,6 +17,13 @@ import org.lwjgl.util.spvc.Spvc;
 import static org.lwjgl.sdl.SDLGPU.*;
 
 public final class FormatMap {
+    // GLSL spells matrix dimensions in column, row order.
+    private static final int[][] FLOAT_MATRICES = {
+        {GL20.GL_FLOAT_MAT2, GL21.GL_FLOAT_MAT2x3, GL21.GL_FLOAT_MAT2x4},
+        {GL21.GL_FLOAT_MAT3x2, GL20.GL_FLOAT_MAT3, GL21.GL_FLOAT_MAT3x4},
+        {GL21.GL_FLOAT_MAT4x2, GL21.GL_FLOAT_MAT4x3, GL20.GL_FLOAT_MAT4}
+    };
+
     private FormatMap() {}
 
     public static int mapPrimitiveType(int glMode) {
@@ -77,17 +85,19 @@ public final class FormatMap {
     }
 
     private static final int GEOMETRY_USAGE = SDL_GPU_BUFFERUSAGE_VERTEX | SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
+    // A command buffer may be allocated through either indirect target before a shader fills it.
+    private static final int STORAGE_USAGE = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ
+        | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE
+        | SDL_GPU_BUFFERUSAGE_INDIRECT;
 
     public static int mapBufferUsage(int glTarget) {
         return switch (glTarget) {
             case GL15.GL_ARRAY_BUFFER          -> GEOMETRY_USAGE;
             case GL15.GL_ELEMENT_ARRAY_BUFFER  -> GEOMETRY_USAGE;
-            case GL40.GL_DRAW_INDIRECT_BUFFER  -> SDL_GPU_BUFFERUSAGE_INDIRECT;
+            case GL40.GL_DRAW_INDIRECT_BUFFER, GL43.GL_SHADER_STORAGE_BUFFER -> STORAGE_USAGE;
+            case GL43.GL_DISPATCH_INDIRECT_BUFFER -> GEOMETRY_USAGE | STORAGE_USAGE;
             case GL31.GL_UNIFORM_BUFFER        -> SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
-            case GL43.GL_SHADER_STORAGE_BUFFER -> SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ
-                | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ
-                | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE
-                | SDL_GPU_BUFFERUSAGE_INDIRECT;
+            case GL31.GL_TEXTURE_BUFFER -> SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
             default -> SDL_GPU_BUFFERUSAGE_VERTEX | SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_INDIRECT;
         };
     }
@@ -161,12 +171,7 @@ public final class FormatMap {
                 case 3 -> GL20.GL_FLOAT_VEC3;
                 default -> GL20.GL_FLOAT_VEC4;
             };
-            if (c == v) return switch (v) {
-                case 2 -> GL20.GL_FLOAT_MAT2;
-                case 3 -> GL20.GL_FLOAT_MAT3;
-                default -> GL20.GL_FLOAT_MAT4;
-            };
-            return GL20.GL_FLOAT_MAT4;
+            return FLOAT_MATRICES[c - 2][v - 2];
         }
         if (base == Spvc.SPVC_BASETYPE_INT32) {
             return switch (v) {
@@ -193,15 +198,5 @@ public final class FormatMap {
             };
         }
         return GL20.GL_FLOAT_VEC4;
-    }
-
-    public static int remapUnsignedIntToBool(int glType) {
-        return switch (glType) {
-            case GL11.GL_UNSIGNED_INT -> GL20.GL_BOOL;
-            case GL30.GL_UNSIGNED_INT_VEC2 -> GL20.GL_BOOL_VEC2;
-            case GL30.GL_UNSIGNED_INT_VEC3 -> GL20.GL_BOOL_VEC3;
-            case GL30.GL_UNSIGNED_INT_VEC4 -> GL20.GL_BOOL_VEC4;
-            default -> glType;
-        };
     }
 }

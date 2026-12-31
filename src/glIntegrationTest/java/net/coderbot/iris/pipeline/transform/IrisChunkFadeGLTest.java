@@ -1,13 +1,13 @@
 package net.coderbot.iris.pipeline.transform;
 
+import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
+import com.gtnewhorizons.angelica.glsm.TessellationState;
 import dhj.embeddedt.embeddium.impl.gl.arena.staging.FallbackStagingBuffer;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlBufferUsage;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlMutableBuffer;
 import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
 import dhj.embeddedt.embeddium.impl.gl.shader.GlProgram;
-import dhj.embeddedt.embeddium.impl.gl.shader.GlShader;
-import dhj.embeddedt.embeddium.impl.gl.shader.ShaderType;
 import dhj.embeddedt.embeddium.impl.render.chunk.LocalSectionIndex;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
@@ -23,6 +23,8 @@ import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchMode;
 import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
 import net.coderbot.iris.celeritas.vertices.QuadRelativeIrisVertexType;
 import net.coderbot.iris.celeritas.vertices.TerrainVertexFormatRequirements;
+import net.coderbot.iris.gl.program.ProgramBuilder;
+import net.coderbot.iris.shaderpack.ProgramSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -84,10 +86,62 @@ class IrisChunkFadeGLTest extends GLStateManagerIntegrationFixture {
             }
             """;
 
+    private static ProgramSource tessellated(String name, boolean withGeometry) {
+        String vertex = """
+            #version 400 compatibility
+            attribute float mc_chunkFade;
+            void main() {
+                gl_Position = gl_Vertex;
+                gl_FrontColor = vec4(max(mc_chunkFade, 0.0), 0.0, float(mc_chunkFade < 0.0), 1.0);
+            }
+            """;
+        String control = """
+            #version 400 compatibility
+            layout(vertices = 3) out;
+            void main() {
+                gl_out[gl_InvocationID].gl_Position = gl_in[gl_InvocationID].gl_Position;
+                if (gl_InvocationID == 0) {
+                    gl_TessLevelInner[0] = 2.0;
+                    gl_TessLevelOuter[0] = 2.0;
+                    gl_TessLevelOuter[1] = 2.0;
+                    gl_TessLevelOuter[2] = 2.0;
+                }
+            }
+            """;
+        String evaluation = """
+            #version 400 compatibility
+            layout(triangles, equal_spacing, ccw) in;
+            void main() {
+                gl_Position = gl_in[0].gl_Position * gl_TessCoord.x
+                    + gl_in[1].gl_Position * gl_TessCoord.y + gl_in[2].gl_Position * gl_TessCoord.z;
+            }
+            """;
+        String geometry = """
+            #version 400 compatibility
+            layout(triangles) in;
+            layout(triangle_strip, max_vertices = 3) out;
+            void main() {
+                for (int i = 0; i < 3; i++) {
+                    gl_Position = gl_in[i].gl_Position;
+                    EmitVertex();
+                }
+                EndPrimitive();
+            }
+            """;
+        String fragment = """
+            #version 400 compatibility
+            void main() { gl_FragColor = gl_Color; }
+            """;
+        return new ProgramSource(name, vertex, withGeometry ? geometry : null, control, evaluation, fragment, null, null, null);
+    }
+
     @ParameterizedTest
-    @CsvSource({"ATTRIBUTES,false,5", "ATTRIBUTES,true,255", "PULLED,false,255", "PULLED,true,5",
-            "PULLED_STORAGE,false,5", "PULLED_STORAGE,true,255"})
-    void readsSectionFadeAcrossDrawAndVertexFetchModes(VertexFetchMode mode, boolean indirect, int section) {
+    @CsvSource({"ATTRIBUTES,false,5,", "ATTRIBUTES,true,255,", "PULLED,false,255,", "PULLED,true,5,",
+            "PULLED_STORAGE,false,5,", "PULLED_STORAGE,true,255,",
+            "ATTRIBUTES,false,5,gbuffers_terrain_solid", "ATTRIBUTES,true,255,shadow_solid",
+            "PULLED,false,255,shadow_cutout", "PULLED,true,5,gbuffers_terrain_cutout",
+            "PULLED_STORAGE,false,5,gbuffers_water", "PULLED_STORAGE,true,255,shadow_water"})
+    void readsSectionFadeAcrossDrawAndVertexFetchModes(VertexFetchMode mode, boolean indirect, int section, String tessellatedPass) {
         assumeTrue(GL.getCapabilities().OpenGL42);
         if (mode.isPulled()) assumeTrue(VertexFetchMode.isPullingSupported());
         if (indirect || mode == VertexFetchMode.PULLED_STORAGE) assumeTrue(GL.getCapabilities().OpenGL43);
@@ -104,7 +158,9 @@ class IrisChunkFadeGLTest extends GLStateManagerIntegrationFixture {
             } else {
                 vertex = vertex.replace("attribute float mc_chunkFade;", "");
             }
-            var source = TransformPatcher.patchCeleritasTerrain(vertex, null, FRAGMENT);
+            boolean shadow = tessellatedPass != null && tessellatedPass.startsWith("shadow");
+            var source = tessellatedPass == null ? TransformPatcher.patchCeleritasTerrain(vertex, null, FRAGMENT)
+                : TransformPatcher.patchCeleritasTerrain(tessellated(tessellatedPass, indirect), !shadow);
             var attributes = TerrainVertexFormatRequirements.analyze(List.of(source.get(PatchShaderType.VERTEX)));
             ChunkVertexType type = mode.isPulled() ? new QuadRelativeIrisVertexType(attributes) : new ExtendedChunkVertexType(attributes);
             var pass = TerrainRenderPass.builder().name("iris_chunk_fade").vertexType(type)
@@ -145,12 +201,24 @@ class IrisChunkFadeGLTest extends GLStateManagerIntegrationFixture {
                 long[] loadTimes = new long[RenderRegion.REGION_SIZE];
                 loadTimes[section] = loaded;
                 loadTimes[section ^ 1] = loaded - duration;
-                drawFade(program, indirect, loadTimes, loaded, loaded - 1, duration, 0);
-                drawFade(program, indirect, loadTimes, loaded, loaded + duration / 2, duration, 128);
-                drawFade(program, indirect, loadTimes, loaded, loaded + duration / 2, 0, 255);
-                drawFade(program, indirect, loadTimes, loaded, loaded, duration, 0);
-                drawFade(program, indirect, loadTimes, loaded, loaded + duration * 2, duration, 255);
-                drawFade(program, indirect, new long[RenderRegion.REGION_SIZE], 0, loaded, duration, 255);
+                int previousVertices = GL11.glGetInteger(GL40.GL_PATCH_VERTICES);
+                GLSMDraws.glPatchParameteri(GL40.GL_PATCH_VERTICES, 4);
+                try (var tessellation = TessellationState.begin(source.get(PatchShaderType.TESS_EVAL) != null)) {
+                    int primitive = tessellation.mode(GL11.GL_TRIANGLES);
+                    assertEquals(tessellatedPass == null ? 4 : 3, GL11.glGetInteger(GL40.GL_PATCH_VERTICES));
+                    drawFade(program, primitive, indirect, shadow, loadTimes, loaded, loaded - 1, duration, 0);
+                    drawFade(program, primitive, indirect, shadow, loadTimes, loaded, loaded + duration / 2, duration, 128);
+                    drawFade(program, primitive, indirect, shadow, loadTimes, loaded, loaded + duration / 2, 0, 255);
+                    drawFade(program, primitive, indirect, shadow, loadTimes, loaded, loaded, duration, 0);
+                    drawFade(program, primitive, indirect, shadow, loadTimes, loaded, loaded + duration * 2, duration, 255);
+                    drawFade(program, primitive, indirect, shadow, new long[RenderRegion.REGION_SIZE], 0, loaded, duration, 255);
+                } finally {
+                    try {
+                        assertEquals(4, GL11.glGetInteger(GL40.GL_PATCH_VERTICES));
+                    } finally {
+                        GLSMDraws.glPatchParameteri(GL40.GL_PATCH_VERTICES, previousVertices);
+                    }
+                }
             } finally {
                 program.unbind();
                 program.delete();
@@ -168,7 +236,7 @@ class IrisChunkFadeGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
-    void readsFullyFadedInShadowAndUnavailableOutsideTerrain() {
+    void readsUnavailableFadeInShadowAndOutsideTerrain() {
         int previousGlslVersion = TransformTestSupport.pinGlslVersion(330);
         String vertex = VERTEX.replace("attribute float mc_chunkFade;", "").replace("gl_Vertex;",
                 "vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0);");
@@ -177,7 +245,7 @@ class IrisChunkFadeGLTest extends GLStateManagerIntegrationFixture {
             // Transform the same source as both terrain variants to exercise their cache keys.
             TransformPatcher.patchCeleritasTerrain(vertex, null, FRAGMENT);
             GL30.glBindVertexArray(vao);
-            checkSentinel(TransformPatcher.patchCeleritasTerrain(vertex, null, FRAGMENT, false), 255, 0);
+            checkSentinel(TransformPatcher.patchCeleritasTerrain(vertex, null, FRAGMENT, false), 0, 255);
             checkSentinel(TransformPatcher.patchAttributes(vertex, null, FRAGMENT, TransformTestSupport.TEX_LM), 0, 255);
             String withGlobal = vertex.replace("varying float fade;", "varying float fade; const float mc_chunkFade = 0.25;");
             checkSentinel(TransformPatcher.patchCeleritasTerrain(withGlobal, null, FRAGMENT), 64, 0);
@@ -212,18 +280,11 @@ class IrisChunkFadeGLTest extends GLStateManagerIntegrationFixture {
     private static GlProgram<ChunkFadeUniform> compile(Map<PatchShaderType, String> sources, ChunkVertexType type, VertexFetchMode mode) {
         String vertex = ShaderTransformer.useTerrainVertexPulling(sources.get(PatchShaderType.VERTEX),
                 type, QuadPrimitiveType.TRIANGULATED, mode);
-        var vsh = new GlShader(ShaderType.VERTEX, "iris_chunk_fade.vsh", vertex);
-        try {
-            var fsh = new GlShader(ShaderType.FRAGMENT, "iris_chunk_fade.fsh", sources.get(PatchShaderType.FRAGMENT));
-            try {
-                return GlProgram.builder("iris_chunk_fade").attachShader(vsh).attachShader(fsh)
-                        .link(context -> new ChunkFadeUniform(context, "iris_ChunkFade"));
-            } finally {
-                fsh.delete();
-            }
-        } finally {
-            vsh.delete();
-        }
+        int handle = ProgramBuilder.compileGraphics("iris_chunk_fade", null, vertex,
+                sources.get(PatchShaderType.GEOMETRY), sources.get(PatchShaderType.TESS_CONTROL),
+                sources.get(PatchShaderType.TESS_EVAL), sources.get(PatchShaderType.FRAGMENT),
+                LWJGL::glShaderSourceSafe, program -> {});
+        return new GlProgram<>(handle, context -> new ChunkFadeUniform(context, "iris_ChunkFade")) {};
     }
 
     private static void bindAttributes(int program, ChunkVertexType type) {
@@ -241,16 +302,16 @@ class IrisChunkFadeGLTest extends GLStateManagerIntegrationFixture {
         }
     }
 
-    private static void drawFade(GlProgram<ChunkFadeUniform> program, boolean indirect, long[] loadTimes,
-                                 long newest, long timestamp, long duration, int red) {
+    private static void drawFade(GlProgram<ChunkFadeUniform> program, int primitive, boolean indirect, boolean shadow,
+                                 long[] loadTimes, long newest, long timestamp, long duration, int red) {
         program.getInterface().set(timestamp, loadTimes, newest, duration);
         prepareDraw();
         if (indirect) {
-            GL43.glMultiDrawElementsIndirect(GL11.GL_TRIANGLES, GL11.GL_UNSIGNED_INT, 0L, 1, 0);
+            GL43.glMultiDrawElementsIndirect(primitive, GL11.GL_UNSIGNED_INT, 0L, 1, 0);
         } else {
-            GL32.glDrawElementsBaseVertex(GL11.GL_TRIANGLES, 6, GL11.GL_UNSIGNED_INT, 0L, 0);
+            GL32.glDrawElementsBaseVertex(primitive, 6, GL11.GL_UNSIGNED_INT, 0L, 0);
         }
-        assertColor(red, 0);
+        assertColor(shadow ? 0 : red, shadow ? 255 : 0);
     }
 
     private static void prepareDraw() {

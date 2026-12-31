@@ -556,6 +556,17 @@ public abstract class RenderBackend {
     public abstract void clearDepth(double depth);
     public abstract void clearStencil(int s);
     public abstract void clear(int mask);
+
+    /** Clear the current color targets. Backends with typed attachments may infer their types from the bound framebuffer. */
+    public void clearColorBuffers(int[] types, float red, float green, float blue, float alpha) {
+        clearColor(red, green, blue, alpha);
+        clear(GL11.GL_COLOR_BUFFER_BIT);
+    }
+
+    public static int unsignedClearValue(float value) {
+        return (int) Math.min(Math.max((long) value, 0L), 0xffffffffL);
+    }
+
     public abstract void lineWidth(float width);
     public abstract void pointSize(float size);
     public abstract void logicOp(int opcode);
@@ -614,6 +625,10 @@ public abstract class RenderBackend {
     public abstract void genTextures(IntBuffer textures);
     public abstract void deleteTextures(int texture);
     public abstract void bindTexture(int target, int texture);
+    /** Attach the buffer's storage to the bound texture, or detach it when buffer is zero. */
+    public void texBuffer(int target, int internalFormat, int buffer) {
+        throw new UnsupportedOperationException(getName() + ": texture buffers unsupported");
+    }
     public abstract void activeTexture(int texture);
     public abstract void texImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, ByteBuffer pixels);
     public abstract void texImage2D(int target, int level, int internalFormat, int width, int height, int border, int format, int type, DoubleBuffer pixels);
@@ -979,8 +994,17 @@ public abstract class RenderBackend {
     public abstract void bindBufferRange(int target, int index, int buffer, long offset, long size);
     public abstract int getUniformBlockIndex(int program, CharSequence name);
     public int getUniformBlockIndex(int program, ByteBuffer name) {
-        return getUniformBlockIndex(program, StandardCharsets.UTF_8.decode(name.slice()).toString().trim());
+        return getUniformBlockIndex(program, shaderName(name));
     }
+
+    /** Decode a shader symbol through its first NUL or the buffer limit, preserving the caller's position. */
+    public static String shaderName(ByteBuffer name) {
+        if (name.isDirect()) return MemoryUtilities.memUTF8(name, MemoryUtilities.memLengthNT1(name));
+        int end = name.position();
+        while (end < name.limit() && name.get(end) != 0) end++;
+        return StandardCharsets.UTF_8.decode(name.slice(name.position(), end - name.position())).toString();
+    }
+
     public abstract void uniformBlockBinding(int program, int blockIndex, int binding);
     public abstract int getIndexedBufferBinding(int target, int index);
     public abstract void bufferData(int target, long size, int usage);
@@ -1002,7 +1026,7 @@ public abstract class RenderBackend {
     public abstract void bufferStorage(int target, ByteBuffer data, int flags);
     public abstract void bufferStorage(int target, long size, int flags);
 
-    /** Writes the file and zero-filled tail to the bound shader storage buffer. The caller owns the input. */
+    /** Initializes the bound shader storage buffer, zeroing all bytes after the optional caller-owned stream. */
     public void initializeShaderStorage(long size, long length, DataInputStream input) throws IOException {
         final int target = GL43.GL_SHADER_STORAGE_BUFFER;
         final long filled = uploadShaderStoragePrefix(size, length, input, (bytes, offset) -> bufferSubData(target, offset, bytes));
@@ -1015,13 +1039,17 @@ public abstract class RenderBackend {
     /** Keeps copy offsets aligned and bounds staging independently of file size. */
     protected static long uploadShaderStoragePrefix(long size, long length, DataInputStream input,
                                                     ObjLongConsumer<ByteBuffer> upload) throws IOException {
-        final long paddedLength = Math.min(size, (length + 3L) & ~3L);
+        if (size <= 0 || length < 0 || length > size || (input == null && length != 0)) {
+            throw new IllegalArgumentException("Invalid SSBO initializer length " + length + " for " + size + " bytes");
+        }
+        if (input == null) return 0;
+        final long paddedLength = length + Math.min(size - length, (-length) & 3L);
         if (length > 0) {
             final int chunkSize = (int) Math.min(paddedLength, 1024 * 1024);
             final byte[] bytes = new byte[chunkSize];
             final ByteBuffer direct = MemoryUtilities.memAlloc(chunkSize);
             try {
-                for (long offset = 0; offset < length; offset += chunkSize) {
+                for (long offset = 0; offset < length; ) {
                     final int read = (int) Math.min(chunkSize, length - offset);
                     final int write = (int) Math.min(chunkSize, paddedLength - offset);
                     input.readFully(bytes, 0, read);
@@ -1030,6 +1058,7 @@ public abstract class RenderBackend {
                     while (direct.position() < write) direct.put((byte) 0);
                     direct.flip();
                     upload.accept(direct, offset);
+                    offset += read;
                 }
             } finally {
                 MemoryUtilities.memFree(direct);
@@ -1044,6 +1073,9 @@ public abstract class RenderBackend {
     public abstract void getBufferSubData(int target, long offset, FloatBuffer data);
     public abstract void getBufferSubData(int target, long offset, DoubleBuffer data);
     public abstract int getBufferParameteri(int target, int pname);
+
+    /** Returns the allocated byte count without narrowing GLsizeiptr to a signed GLint. */
+    public abstract long getBoundBufferSize(int target);
 
     /** Reads the backend binding without substituting a potentially stale GLSM cache entry. */
     public int getBoundBuffer(int target) {

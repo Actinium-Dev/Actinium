@@ -55,8 +55,6 @@ public final class DerivativeHoisting {
 
     private DerivativeHoisting() {}
 
-    private record Declared(String type, boolean global) {}
-
     private record Operand(String name, @Nullable String swizzle) {}
 
     private record DerivativeCall(GLSLParser.Postfix_expressionContext call, String callee) {}
@@ -70,7 +68,6 @@ public final class DerivativeHoisting {
         calls.sort(Comparator.comparingInt(c -> startIdx(c.call())));
 
         final String source = index.source();
-        final GLSLParser.Translation_unitContext root = index.root();
         final Functions functions = new Functions(index);
         final int earlierEditCount = edits.size();
         final Map<GLSLParser.Selection_statementContext, Effects> ifEffects = new Object2ObjectOpenHashMap<>();
@@ -92,9 +89,9 @@ public final class DerivativeHoisting {
             final Operand operand = operand(arg);
             if (operand == null) continue;
 
-            final Declared declared = declaredType(call, operand.name(), root);
-            if (declared == null) continue;
-            final String type = resultType(declared.type(), operand.swizzle());
+            final var declared = ShaderIndex.variableAt(call, operand.name());
+            if (declared == null || declared.array()) continue;
+            final String type = resultType(declared.type().getText(), operand.swizzle());
             if (type == null) continue;
 
             final GLSLParser.Selection_statementContext target = outermostSafeIf(call, operand.name(), declared.global(), functions, ifEffects);
@@ -224,65 +221,6 @@ public final class DerivativeHoisting {
             if (all) return swizzle.length() == 1 ? "float" : "vec" + swizzle.length();
         }
         return null;
-    }
-
-    private static @Nullable Declared declaredType(ParserRuleContext from, String name, GLSLParser.Translation_unitContext root) {
-        ParseTree child = from;
-        for (ParserRuleContext p = from.getParent(); p != null; child = p, p = p.getParent()) {
-            if (p instanceof GLSLParser.Statement_listContext list) {
-                for (int i = list.children.indexOf(child) - 1; i >= 0; i--) {
-                    final String type = typeOf(list.getChild(i), name);
-                    if (type != null) return new Declared(type, false);
-                }
-            } else if (p instanceof GLSLParser.Iteration_statementContext loop && loop.for_init_statement() != null && child != loop.for_init_statement()) {
-                final String type = typeOf(loop.for_init_statement(), name);
-                if (type != null) return new Declared(type, false);
-            } else if (p instanceof GLSLParser.Function_definitionContext function) {
-                for (GLSLParser.Parameter_declarationContext param : parameters(function.function_prototype())) {
-                    if (name.equals(parameterName(param))) {
-                        final GLSLParser.Parameter_declaratorContext d = param.parameter_declarator();
-                        return new Declared(d.array_specifier() == null ? baseType(d.type_specifier()) : "", false);
-                    }
-                }
-                break;
-            }
-        }
-        for (GLSLParser.External_declarationContext external : root.external_declaration()) {
-            if (external.declaration() == null) continue;
-            final String type = typeOf(external.declaration(), name);
-            if (type != null) return new Declared(type, true);
-        }
-        return null;
-    }
-
-    private static @Nullable String typeOf(ParseTree node, String name) {
-        final GLSLParser.Init_declarator_listContext list = firstDeclaratorList(node);
-        if (list == null || list.single_declaration() == null) return null;
-        for (GLSLParser.Typeless_declarationContext d : ShaderIndex.declarators(list)) {
-            if (d.IDENTIFIER() == null || !name.equals(d.IDENTIFIER().getText())) continue;
-            if (d.array_specifier() != null) return "";
-            return baseType(list.single_declaration().fully_specified_type().type_specifier());
-        }
-        return null;
-    }
-
-    private static GLSLParser.@Nullable Init_declarator_listContext firstDeclaratorList(ParseTree node) {
-        ParseTree n = node;
-        while (n != null) {
-            if (n instanceof GLSLParser.Init_declarator_listContext list) return list;
-            if (n instanceof GLSLParser.Simple_statementContext s) n = s.declaration_statement();
-            else if (n instanceof GLSLParser.StatementContext s) n = s.simple_statement();
-            else if (n instanceof GLSLParser.For_init_statementContext f) n = f.declaration_statement();
-            else if (n instanceof GLSLParser.Declaration_statementContext d) n = d.declaration();
-            else if (n instanceof GLSLParser.DeclarationContext d) n = d.init_declarator_list();
-            else return null;
-        }
-        return null;
-    }
-
-    private static String baseType(GLSLParser.Type_specifierContext type) {
-        if (type == null || type.array_specifier() != null || type.type_specifier_nonarray() == null) return "";
-        return type.type_specifier_nonarray().getText();
     }
 
     private static List<GLSLParser.Parameter_declarationContext> parameters(GLSLParser.Function_prototypeContext prototype) {

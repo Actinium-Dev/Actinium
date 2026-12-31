@@ -309,7 +309,7 @@ class SdlShaderTransformsTest {
     }
 
     @Test
-    void vertexReplayKeepsRasterLoadsOfTheWrittenVolume() {
+    void vertexExecutionSharesReadsAndWritesOfTheSameVolume() {
         SamplerToStorageImageRewriter.setActiveCandidates(Set.of(
             new SamplerToStorageImageRewriter.Candidate("voxelSampler", "voxelImage", "r16ui", 3, false)));
         Transformer vertex = parse("""
@@ -329,13 +329,9 @@ class SdlShaderTransformsTest {
         ShaderTransformer.extractRwImageStores(stages, Patch.ATTRIBUTES, image -> true);
 
         String raster = stages.get(PatchShaderType.VERTEX);
-        String replay = stages.get(PatchShaderType.COMPUTE);
-        assertReadonlyVolume(raster);
-        assertEquals(List.of("imageLoad", "imageSize"), calls(raster).stream().filter(name -> name.startsWith("image")).toList());
-        assertEquals(List.of("voxelImage"), RwImageStoreExtractor.parseVertexReplayImages(replay));
-        assertTrue(calls(replay).stream().anyMatch("imageStore"::equals));
+        assertNull(stages.get(PatchShaderType.COMPUTE));
+        assertEquals(List.of("imageLoad", "imageSize", "imageStore"), calls(raster).stream().filter(name -> name.startsWith("image")).toList());
         assertCompiles(raster, GL20.GL_VERTEX_SHADER);
-        assertCompiles(replay, GL43.GL_COMPUTE_SHADER);
     }
 
     private static void assertReadonlyVolume(String source) {
@@ -405,6 +401,29 @@ class SdlShaderTransformsTest {
     }
 
     @ParameterizedTest
+    @EnumSource(value = Patch.class, names = {"ATTRIBUTES", "CELERITAS_TERRAIN", "COMPOSITE", "DH_TERRAIN", "DH_GENERIC"})
+    void tessellatedVertexStoresRunWithTheOriginalPatchInputs(Patch patch) {
+        var stages = new EnumMap<PatchShaderType, String>(PatchShaderType.class);
+        stages.put(PatchShaderType.VERTEX, """
+            #version 460 core
+            layout(location = 0) in vec3 position;
+            layout(r32i) uniform writeonly iimage2D marks;
+            void main() {
+                imageStore(marks, ivec2(gl_VertexID, 0), ivec4(int(position.x)));
+                gl_Position = vec4(position, 1.0);
+            }
+            """);
+        stages.put(PatchShaderType.TESS_EVAL, """
+            #version 460 core
+            layout(triangles) in;
+            void main() { gl_Position = gl_in[0].gl_Position; }
+            """);
+        ShaderTransformer.extractRwImageStores(stages, patch, image -> true);
+        assertTrue(calls(stages.get(PatchShaderType.VERTEX)).contains("imageStore"));
+        assertNull(stages.get(PatchShaderType.COMPUTE));
+    }
+
+    @ParameterizedTest
     @EnumSource(value = PatchShaderType.class, names = {"VERTEX", "FRAGMENT"})
     void compositeImageWritesGetAnExecutableComputePrepass(PatchShaderType stage) {
         String input = stage == PatchShaderType.VERTEX ? "gl_VertexID" : "int(gl_FragCoord.x)";
@@ -422,6 +441,46 @@ class SdlShaderTransformsTest {
         assertTrue(calls(compute).stream().anyMatch(name -> name.equals("imageStore")));
         assertFalse(calls(stages.get(stage)).stream().anyMatch(name -> name.equals("imageStore")));
         assertCompiles(compute, GL43.GL_COMPUTE_SHADER);
+    }
+
+    @Test
+    void unformattedImageSizeRemainsAvailableDuringRasterization() {
+        var replay = RwImageStoreExtractor.tryExtractVertexReplay("""
+            #version 460 core
+            writeonly uniform image2D result[1];
+            void main() {
+                ivec2 size = imageSize((result)[0]);
+                imageStore(result[0], size - 1, vec4(1));
+                gl_Position = vec4(size, 0, 1);
+            }
+            """);
+        assertNotNull(replay);
+        assertEquals(List.of("imageSize"), calls(replay.strippedSource()).stream().filter(name -> name.startsWith("image")).toList());
+        assertCompiles(replay.strippedSource(), GL20.GL_VERTEX_SHADER);
+        assertCompiles(replay.computeSource(), GL43.GL_COMPUTE_SHADER);
+    }
+
+    @Test
+    void compositeKeepsImageSubscriptsAndTheAtomicOperation() {
+        String source = """
+            #version 460 core
+            layout(r32ui) uniform uimage2D history[1];
+            layout(location = 0) out vec4 color;
+            void main() {
+                ivec2 pixel = imageSize((history)[0]) - 1;
+                imageAtomicAdd((history[0]), ivec2(pixel.x++, 0), 1u << 1u);
+                color = vec4(imageLoad((history[0]), pixel - ivec2(1, 0)));
+            }
+            """;
+        var result = RwImageStoreExtractor.tryExtract(source, PatchShaderType.FRAGMENT, "composite");
+        assertNotNull(result);
+        assertEquals(Set.of("history"), result.writtenImages());
+        assertEquals(Set.of("history"), result.atomicImages());
+        assertEquals(List.of("imageSize", "imageLoad"), calls(result.strippedSource()).stream().filter(name -> name.startsWith("image")).toList());
+        assertEquals(List.of("imageSize", "imageAtomicAdd", "imageLoad"), calls(result.computeSource()).stream()
+            .filter(name -> name.startsWith("image")).toList());
+        assertCompiles(result.strippedSource(), GL20.GL_FRAGMENT_SHADER);
+        assertCompiles(result.computeSource(), GL43.GL_COMPUTE_SHADER);
     }
 
     @Test

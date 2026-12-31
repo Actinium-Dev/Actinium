@@ -2,6 +2,7 @@ package net.coderbot.iris.shaderpack;
 
 import com.google.common.collect.ImmutableList;
 import it.unimi.dsi.fastutil.ints.IntSets;
+import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.rendertarget.ShaderFrame.ColorSpace;
 import net.coderbot.iris.rendertarget.ShaderFrame.Coverage;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.joml.Vector2i;
+import org.mockito.MockMakers;
 
 import java.io.IOException;
 import java.io.StringReader;
@@ -25,8 +27,11 @@ import java.util.Map;
 import java.util.Properties;
 
 import static net.coderbot.iris.gl.uniform.UniformUpdateFrequency.PER_FRAME;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.withSettings;
 
 class TemporalDirectivesTest {
     @BeforeAll
@@ -119,6 +124,36 @@ class TemporalDirectivesTest {
         }
     }
 
+    @Test
+    void resolvesSparseTemporalAndCompositeTargetsAcrossTheWholeRange(@TempDir Path root) throws IOException {
+        var properties = properties(root, """
+            actinium.temporal.scene=colortex31
+            actinium.temporal.exposure=colortex17
+            size.buffer.colortex17=1 1
+            flip.composite.colortex31=true
+            """);
+        var programs = new ProgramSet(AbsolutePackPath.fromAbsolutePath("/"), path -> switch (path.getPathString()) {
+            case "/composite.vsh" -> "void main() {}";
+            case "/composite.fsh" -> """
+                /* RENDERTARGETS:31,17 */
+                const bool colortex31MipmapEnabled = true;
+                const int colortex31Format = RGBA16F;
+                void main() {}
+                """;
+            default -> null;
+        }, properties, mock(ShaderPack.class, withSettings().mockMaker(MockMakers.SUBCLASS)));
+        var pass = programs.getComposite()[0].getDirectives();
+        var pack = programs.getPackDirectives();
+        int scene = pack.getTemporalDirectives().scene();
+        int exposure = pack.getTemporalDirectives().exposure();
+        assertArrayEquals(new int[]{scene, exposure}, pass.getDrawBuffers());
+        assertEquals(IntSets.singleton(scene), pass.getMipmappedBuffers());
+        assertEquals(IntSets.singleton(scene), pass.getExplicitFlips().keySet());
+        assertEquals(InternalTextureFormat.RGBA16F,
+            pack.getRenderTargetDirectives().getRenderTargetSettings().get(scene).getInternalFormat());
+        assertEquals(new Vector2i(1, 1), pack.getTextureScaleOverride(exposure, 960, 540));
+    }
+
     private static ShaderProperties properties(Path root, String declarations) throws IOException {
         Files.writeString(root.resolve("composite.fsh"), "void main() {}\n");
         var graph = new IncludeGraph(root, ImmutableList.of(AbsolutePackPath.fromAbsolutePath("/composite.fsh")));
@@ -129,6 +164,7 @@ class TemporalDirectivesTest {
     @ValueSource(strings = {
         "scene=depthtex0",
         "motion=colortex-1",
+        "scene=colortex32",
         "scene=colortex128",
         "jitter=vec2(0,0)",
         "colour=colortex1",

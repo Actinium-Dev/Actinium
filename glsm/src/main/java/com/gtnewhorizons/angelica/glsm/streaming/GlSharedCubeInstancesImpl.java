@@ -21,8 +21,8 @@ import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
 /** Draws shared part poses and immutable cube descriptions directly in the vertex stage. */
 public final class GlSharedCubeInstancesImpl implements GpuCubeInstances {
     private static final int INPUT_BYTES = InstanceUploadBuffer.DEFAULT_CAPACITY;
-    private static final int PART_BINDING = 6;
-    private static final int DESCRIPTION_BINDING = 7;
+    private static final int PART_BINDING = InstancedAttribs.CUBE_PART_BINDING;
+    private static final int DESCRIPTION_BINDING = InstancedAttribs.CUBE_DESCRIPTION_BINDING;
     private final RenderBackend backend;
     private final GpuCubeDescriptors descriptors = new GpuCubeDescriptors();
     private final GpuCubeInputCopy copy = new GpuCubeInputCopy();

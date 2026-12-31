@@ -18,7 +18,9 @@ import net.coderbot.iris.gl.texture.DepthCopyStrategy;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.gl.texture.PixelType;
 import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
+import net.coderbot.iris.pipeline.PipelineConstruction;
 import net.coderbot.iris.uniforms.SystemTimeUniforms;
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 
@@ -35,33 +37,40 @@ public class CenterDepthSampler {
 	private boolean destroyed;
 
 	public CenterDepthSampler(IntSupplier depthSupplier, float halfLife) {
-		this.texture = GLSMTextures.glGenTextures();
-		this.altTexture = GLSMTextures.glGenTextures();
-		this.framebuffer = new GlFramebuffer();
+        var construction = new PipelineConstruction();
+        try {
+            this.texture = GLSMTextures.glGenTextures();
+            construction.onFailure(() -> GLSMTextures.glDeleteTextures(texture));
+            this.altTexture = GLSMTextures.glGenTextures();
+            construction.onFailure(() -> GLSMTextures.glDeleteTextures(altTexture));
+            this.framebuffer = new GlFramebuffer();
+            construction.onFailure(framebuffer::destroy);
 
-		// Fall back to a less precise format if the system doesn't support OpenGL 3
-		InternalTextureFormat format = GLStateManager.capabilities.OpenGL32 ? InternalTextureFormat.R32F : InternalTextureFormat.RGB16;
-		setupColorTexture(texture, format);
-		setupColorTexture(altTexture, format);
-		GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+            InternalTextureFormat format = GLStateManager.capabilities.OpenGL32 ? InternalTextureFormat.R32F : InternalTextureFormat.RGB16;
+            setupColorTexture(texture, format);
+            setupColorTexture(altTexture, format);
+            GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
 
-		this.framebuffer.addColorAttachment(0, texture);
-		String vsh = ShaderLoader.getShaderSource("angelica:centerDepth.vsh");
-		String fsh = ShaderLoader.getShaderSource("angelica:centerDepth.fsh");
-        ProgramBuilder builder = ProgramBuilder.begin("centerDepthSmooth", vsh, null, fsh, ReadOnlyIntSets.view(new IntLinkedOpenHashSet(new int[]{0, 1, 2})));
-
-		builder.addDynamicSampler(depthSupplier, "depth");
-		builder.addDynamicSampler(() -> altTexture, "altDepth");
-		builder.uniform1f(UniformUpdateFrequency.PER_FRAME, "lastFrameTime", SystemTimeUniforms.TIMER::getLastFrameTime);
-		builder.uniform1f(UniformUpdateFrequency.ONCE, "decay", () -> (1.0f / ((halfLife * 0.1) / LN2)));
-		this.program = builder.build();
-	}
+            this.framebuffer.addColorAttachment(0, texture);
+            String vsh = ShaderLoader.getShaderSource("angelica:centerDepth.vsh");
+            String fsh = ShaderLoader.getShaderSource("angelica:centerDepth.fsh");
+            var reserved = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(new int[]{0, 1, 2}));
+            try (var builder = ProgramBuilder.begin("centerDepthSmooth", vsh, null, fsh, reserved)) {
+                builder.addDynamicSampler(depthSupplier, "depth");
+                builder.addDynamicSampler(() -> altTexture, "altDepth");
+                builder.uniform1f(UniformUpdateFrequency.PER_FRAME, "lastFrameTime", SystemTimeUniforms.TIMER::getLastFrameTime);
+                builder.uniform1f(UniformUpdateFrequency.ONCE, "decay", () -> (1.0f / ((halfLife * 0.1) / LN2)));
+                this.program = builder.build();
+            }
+        } catch (RuntimeException | Error failure) {
+            construction.abort(failure);
+            throw failure;
+        }
+    }
 
 	public void sampleCenterDepth() {
         IrisGlDebug.check("center-depth:start");
 		if ((hasFirstSample && (!everRetrieved)) || destroyed) {
-			// If the shaderpack isn't reading center depth values, don't bother sampling it
-			// This improves performance with most shaderpacks
 			return;
 		}
 
@@ -84,7 +93,6 @@ public class CenterDepthSampler {
 		DepthCopyStrategy.fastest(false).copy(this.framebuffer, texture, null, altTexture, 1, 1);
         IrisGlDebug.check("center-depth:copy");
 
-		//Reset viewport
         MinecraftFramebufferHelper.bindWorldFramebuffer(true);
         IrisGlDebug.check("center-depth:restore-main");
 	}
@@ -106,11 +114,17 @@ public class CenterDepthSampler {
 		everRetrieved |= usage;
 	}
 
-	public void destroy() {
-		GLSMTextures.glDeleteTextures(texture);
-		GLSMTextures.glDeleteTextures(altTexture);
-		framebuffer.destroy();
-		program.destroy();
-		destroyed = true;
-	}
+    public void destroy() {
+        releaseResources(null);
+    }
+
+    public void releaseResources(@Nullable Throwable failure) {
+        if (destroyed) return;
+        if (failure == null) program.destroy();
+        else PipelineConstruction.cleanup(failure, program::discard);
+        PipelineConstruction.cleanup(failure, framebuffer::destroy);
+        PipelineConstruction.cleanup(failure, () -> GLSMTextures.glDeleteTextures(altTexture));
+        PipelineConstruction.cleanup(failure, () -> GLSMTextures.glDeleteTextures(texture));
+        destroyed = true;
+    }
 }

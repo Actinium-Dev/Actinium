@@ -13,8 +13,13 @@ public class AlphaTestOverride {
 		AlphaTestStorage.overrideAlphaTest(this.alphaTest);
 	}
 
+	/** Both disabled GL state and GL_ALWAYS suppress the runtime alpha comparison. */
+	public boolean isDisabled() {
+		return alphaTest == null || alphaTest.getFunction() == AlphaTestFunction.ALWAYS;
+	}
+
 	public float getReference() {
-		return alphaTest == null ? -1.0f : alphaTest.getReference();
+		return isDisabled() ? -1.0f : alphaTest.getReference();
 	}
 
 	public static void restore() {

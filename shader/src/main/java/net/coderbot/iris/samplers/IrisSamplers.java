@@ -10,6 +10,7 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import net.coderbot.iris.compat.dh.DHCompat;
 import net.coderbot.iris.gbuffer_overrides.matching.InputAvailability;
 import net.coderbot.iris.gl.image.GlImage;
+import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.sampler.GlSampler;
 import net.coderbot.iris.gl.sampler.SamplerHolder;
 import net.coderbot.iris.gl.state.StateUpdateNotifiers;
@@ -20,8 +21,11 @@ import net.coderbot.iris.rendertarget.RenderTargets;
 import net.coderbot.iris.shaderpack.PackRenderTargetDirectives;
 import net.coderbot.iris.shaderpack.PackShadowDirectives;
 import net.coderbot.iris.shadows.ShadowRenderTargets;
+import net.coderbot.iris.texture.pbr.PBRType;
 import net.minecraft.client.renderer.texture.AbstractTexture;
+import org.lwjgl.opengl.GL20;
 
+import java.util.HashSet;
 import java.util.Set;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
@@ -34,10 +38,8 @@ public class IrisSamplers {
 
     public static final IntSet COMPOSITE_RESERVED_TEXTURE_UNITS = IntSets.singleton(1);
 
-	private static GlSampler SHADOW_SAMPLER_NEAREST;
-	private static GlSampler SHADOW_SAMPLER_LINEAR;
-	private static GlSampler MIPPED_SHADOW_NEAREST;
-	private static GlSampler MIPPED_SHADOW_LINEAR;
+	private static ShadowFilters depthFilters;
+	private static ShadowFilters comparisonFilters;
 
 	private IrisSamplers() {
 	}
@@ -46,16 +48,21 @@ public class IrisSamplers {
 		if (!RenderSystem.supportsSamplerObjects()) {
 			return;
 		}
-		SHADOW_SAMPLER_NEAREST = new GlSampler(false, false, true, true);
-		SHADOW_SAMPLER_LINEAR = new GlSampler(true, false, true, true);
-		MIPPED_SHADOW_NEAREST = new GlSampler(false, true, true, true);
-		MIPPED_SHADOW_LINEAR = new GlSampler(true, true, true, true);
+		depthFilters = new ShadowFilters(false);
+		comparisonFilters = new ShadowFilters(true);
 	}
 
-	private static GlSampler hardwareShadowSampler(PackShadowDirectives.DepthSamplingSettings settings) {
-		if (!settings.getHardwareFiltering()) return null;
-		if (settings.getMipmap()) return settings.getNearest() ? MIPPED_SHADOW_NEAREST : MIPPED_SHADOW_LINEAR;
-		return settings.getNearest() ? SHADOW_SAMPLER_NEAREST : SHADOW_SAMPLER_LINEAR;
+	private record ShadowFilters(GlSampler nearest, GlSampler linear, GlSampler mippedNearest, GlSampler mippedLinear) {
+		ShadowFilters(boolean comparison) {
+			this(new GlSampler(false, false, true, comparison), new GlSampler(true, false, true, comparison),
+				new GlSampler(false, true, true, comparison), new GlSampler(true, true, true, comparison));
+		}
+
+		GlSampler select(PackShadowDirectives.DepthSamplingSettings settings, boolean forceNearest) {
+			if (forceNearest) return nearest;
+			if (settings.getMipmap()) return settings.getNearest() ? mippedNearest : mippedLinear;
+			return settings.getNearest() ? nearest : linear;
+		}
 	}
 
     public static void addRenderTargetSamplers(SamplerHolder samplers, Supplier<IntSet> flipped,
@@ -70,16 +77,12 @@ public class IrisSamplers {
 
 			final String name = "colortex" + i;
 
-			if (i < PackRenderTargetDirectives.LEGACY_RENDER_TARGETS.size()) {
-				final String legacyName = PackRenderTargetDirectives.LEGACY_RENDER_TARGETS.get(i);
-
-				if (i == 0 && isFullscreenPass) {
-					samplers.addDefaultSampler(texture, name, legacyName);
-				} else {
-					samplers.addDynamicSampler(texture, name, legacyName);
-				}
-			} else {
-				samplers.addDynamicSampler(texture, name);
+			String[] names = i < PackRenderTargetDirectives.LEGACY_RENDER_TARGETS.size()
+				? new String[]{name, PackRenderTargetDirectives.LEGACY_RENDER_TARGETS.get(i)}
+				: new String[]{name};
+			boolean used = i == 0 ? samplers.addDefaultSampler(texture, names) : samplers.addDynamicSampler(texture, names);
+			if (used && !(samplers instanceof ProgramSamplers.CustomTextureSamplerInterceptor interceptor && interceptor.hasOverride(names))) {
+				renderTargets.getOrCreate(i);
 			}
 		}
 
@@ -111,79 +114,119 @@ public class IrisSamplers {
 		return false;
 	}
 
-    public static boolean addShadowSamplers(SamplerHolder samplers, ShadowRenderTargets shadowRenderTargets, IntSet flipped, boolean separateHardwareSamplers) {
-        final IntSet flippedSnapshot = flipped == null ? null : ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flipped));
-		boolean usesShadows;
+	public static void addShadowSamplers(SamplerHolder samplers, Supplier<ShadowRenderTargets> targets,
+			boolean separateHardwareSamplers) {
+		if (hasShadowSamplers(samplers)) addShadowSamplers(samplers, targets.get(), null, separateHardwareSamplers);
+	}
 
-        // Legacy packs that sample watershadow expect shadow to select the second depth texture.
-		final boolean waterShadowEnabled = samplers.hasSampler("watershadow");
+	public static boolean addShadowSamplers(SamplerHolder samplers, ShadowRenderTargets targets, IntSet flipped, boolean separateHardwareSamplers) {
+		var comparisons = comparisonSamplers(samplers);
+		// Legacy packs that sample watershadow expect shadow to select the second depth texture.
+		boolean water = samplers.hasSampler("watershadow");
+		boolean used = addShadowDepth(samplers, comparisons, targets.getDepthTexture()::getTextureId,
+			targets.getDepthSamplingSettings(0), separateHardwareSamplers, "shadowtex0", water ? "watershadow" : "shadow");
+		if (addShadowDepth(samplers, comparisons, targets.getDepthTextureNoTranslucents()::getTextureId,
+			targets.getDepthSamplingSettings(1), separateHardwareSamplers, "shadowtex1", water ? "shadow" : null)) {
+			targets.requirePreTranslucentDepth();
+			used = true;
+		}
 
-		final GlSampler hwSampler0 = hardwareShadowSampler(shadowRenderTargets.getDepthSamplingSettings(0));
-		final GlSampler hwSampler1 = hardwareShadowSampler(shadowRenderTargets.getDepthSamplingSettings(1));
-		final GlSampler sampler0 = separateHardwareSamplers ? null : hwSampler0;
-		final GlSampler sampler1 = separateHardwareSamplers ? null : hwSampler1;
+		for (int i = 0; i < targets.getRenderTargetCount(); i++) {
+			final int index = i;
+			String name = "shadowcolor" + index;
+			if (comparisons.contains(name) || (index == 0 && comparisons.contains("shadowcolor"))) {
+				throw new IllegalArgumentException("Comparison sampler requires a depth texture: " + name);
+			}
+			// Color textures retain the pack's filtering and integer format constraints.
+			IntSupplier texture = flipped == null ? () -> targets.getColorTextureId(index)
+				: flipped.contains(index) ? () -> targets.get(index).getAltTexture() : () -> targets.get(index).getMainTexture();
+			String[] names = index == 0 ? new String[]{"shadowcolor", name} : new String[]{name};
+			if (samplers.addDynamicSampler(texture, names)
+				&& !(samplers instanceof ProgramSamplers.CustomTextureSamplerInterceptor custom && custom.hasOverride(names))) {
+				targets.createIfEmpty(index);
+			}
+		}
 
-		if (waterShadowEnabled) {
-			usesShadows = true;
-			samplers.addDynamicSampler(TextureType.TEXTURE_2D, shadowRenderTargets.getDepthTexture()::getTextureId, sampler0, "shadowtex0", "watershadow");
-			samplers.addDynamicSampler(TextureType.TEXTURE_2D, shadowRenderTargets.getDepthTextureNoTranslucents()::getTextureId, sampler1, "shadowtex1", "shadow");
+		return used;
+	}
+
+	private static Set<String> comparisonSamplers(SamplerHolder samplers) {
+		var comparisons = new HashSet<String>();
+		samplers.getLinkedUniforms().inspect((name, size, type) -> {
+			if (type == GL20.GL_SAMPLER_2D_SHADOW) comparisons.add(name);
+		});
+		return comparisons;
+	}
+
+	private static boolean addShadowDepth(SamplerHolder samplers, Set<String> comparisons, IntSupplier texture,
+			PackShadowDirectives.DepthSamplingSettings settings, boolean separate, String name, String alias) {
+		boolean compare = comparisons.contains(name);
+		boolean used;
+		if (alias == null) {
+			used = bindDepth(samplers, texture, settings, separate, compare, name);
+		} else if (compare == comparisons.contains(alias) || !samplers.hasSampler(name) || !samplers.hasSampler(alias)) {
+			used = bindDepth(samplers, texture, settings, separate, compare || comparisons.contains(alias), name, alias);
 		} else {
-			usesShadows = samplers.addDynamicSampler(TextureType.TEXTURE_2D, shadowRenderTargets.getDepthTexture()::getTextureId, sampler0, "shadowtex0", "shadow");
-			usesShadows |= samplers.addDynamicSampler(TextureType.TEXTURE_2D, shadowRenderTargets.getDepthTextureNoTranslucents()::getTextureId, sampler1, "shadowtex1");
+			// Different GLSL sampler types cannot share a texture unit, even for the same depth map.
+			used = bindDepth(samplers, texture, settings, separate, compare, name);
+			used |= bindDepth(samplers, texture, settings, separate, comparisons.contains(alias), alias);
 		}
-
-        if (flippedSnapshot == null) {
-			if (samplers.addDynamicSampler(() -> shadowRenderTargets.getColorTextureId(0), "shadowcolor")) {
-				shadowRenderTargets.createIfEmpty(0);
-			}
-			for (int i = 0; i < shadowRenderTargets.getRenderTargetCount(); i++) {
-				final int finalI = i;
-				if (samplers.addDynamicSampler(() -> shadowRenderTargets.getColorTextureId(finalI), "shadowcolor" + i)) {
-					shadowRenderTargets.createIfEmpty(finalI);
-				}
-			}
-		} else {
-            if (samplers.addDynamicSampler(() -> flippedSnapshot.contains(0) ? shadowRenderTargets.get(0).getAltTexture() : shadowRenderTargets.get(0).getMainTexture(), "shadowcolor")) {
-				shadowRenderTargets.createIfEmpty(0);
-			}
-			for (int i = 0; i < shadowRenderTargets.getRenderTargetCount(); i++) {
-				final int finalI = i;
-                if (samplers.addDynamicSampler(() -> flippedSnapshot.contains(finalI) ? shadowRenderTargets.get(finalI).getAltTexture() : shadowRenderTargets.get(finalI).getMainTexture(), "shadowcolor" + finalI)) {
-					shadowRenderTargets.createIfEmpty(finalI);
-				}
-			}
+		if (separate && settings.getHardwareFiltering()) {
+			String hardware = name + "HW";
+			used |= bindDepth(samplers, texture, settings, false, comparisons.contains(hardware), hardware);
 		}
+		return used;
+	}
 
-		if (separateHardwareSamplers && hwSampler0 != null) {
-			usesShadows |= samplers.addDynamicSampler(TextureType.TEXTURE_2D, shadowRenderTargets.getDepthTexture()::getTextureId, hwSampler0, "shadowtex0HW");
+	private static boolean bindDepth(SamplerHolder samplers, IntSupplier texture, PackShadowDirectives.DepthSamplingSettings settings,
+			boolean forceNearest, boolean comparison, String... names) {
+		GlSampler sampler = null;
+		if (samplers instanceof ProgramSamplers.CustomTextureSamplerInterceptor custom && custom.hasOverride(names)) {
+			// Pack overrides are color textures with their own filtering and wrap modes.
+			if (comparison) throw new IllegalArgumentException("Comparison sampler requires a depth texture: " + names[0]);
+			samplers.addDynamicSampler(texture, names);
+			return false;
 		}
-
-		if (separateHardwareSamplers && hwSampler1 != null) {
-			usesShadows |= samplers.addDynamicSampler(TextureType.TEXTURE_2D, shadowRenderTargets.getDepthTextureNoTranslucents()::getTextureId, hwSampler1, "shadowtex1HW");
+		if (RenderSystem.supportsSamplerObjects()) {
+			sampler = (comparison ? comparisonFilters : depthFilters).select(settings, forceNearest);
 		}
-
-		return usesShadows;
+		return samplers.addDynamicSampler(TextureType.TEXTURE_2D, texture, sampler, names);
 	}
 
 	public static boolean hasPBRSamplers(SamplerHolder samplers) {
-		return samplers.hasSampler("normals") || samplers.hasSampler("specular");
+		return requiresAlbedoMap(samplers, "normals") || requiresAlbedoMap(samplers, "specular");
+	}
+
+	private static boolean requiresAlbedoMap(SamplerHolder samplers, String name) {
+		return samplers.hasSampler(name)
+			&& !(samplers instanceof ProgramSamplers.CustomTextureSamplerInterceptor custom && custom.hasOverride(name));
 	}
 
 	public static void addLevelSamplers(SamplerHolder samplers, WorldRenderingPipeline pipeline, AbstractTexture whitePixel, InputAvailability availability) {
+		addLevelSamplers(samplers, pipeline, whitePixel, availability, whitePixel::getGlTextureId);
+	}
+
+	public static void addLevelSamplers(SamplerHolder samplers, WorldRenderingPipeline pipeline, AbstractTexture whitePixel,
+			InputAvailability availability, IntSupplier overlay) {
+		// Minecraft 1.12 has no water-mask attachment. Iris supplies white when the target is absent.
+		samplers.addDynamicSampler(whitePixel::getGlTextureId, "waterMaskSampler");
 		if (availability.texture) {
-			samplers.addExternalSampler(ALBEDO_TEXTURE_UNIT, "tex", "texture", "gtexture");
+			samplers.addExternalSampler(ALBEDO_TEXTURE_UNIT, "tex", "texture", "gtexture", "u_MainSampler", "Sampler0");
 		} else {
-			samplers.addDynamicSampler(whitePixel::getGlTextureId, "tex", "texture", "gtexture", "gcolor", "colortex0");
+			samplers.addDynamicSampler(whitePixel::getGlTextureId, "tex", "texture", "gtexture", "u_MainSampler", "Sampler0", "gcolor", "colortex0");
 		}
 
+		samplers.addDynamicSampler(overlay, "iris_overlay", "Sampler1");
 		if (availability.lightmap) {
-			samplers.addExternalSampler(LIGHTMAP_TEXTURE_UNIT, "lightmap");
+			samplers.addExternalSampler(LIGHTMAP_TEXTURE_UNIT, "lightmap", "Sampler2");
 		} else {
-			samplers.addDynamicSampler(whitePixel::getGlTextureId, "lightmap");
+			samplers.addDynamicSampler(whitePixel::getGlTextureId, "lightmap", "Sampler2");
 		}
 
-		samplers.addDynamicSampler(pipeline::getCurrentNormalTexture, StateUpdateNotifiers.normalTextureChangeNotifier, "normals");
-		samplers.addDynamicSampler(pipeline::getCurrentSpecularTexture, StateUpdateNotifiers.specularTextureChangeNotifier, "specular");
+		samplers.addDynamicSampler(TextureType.TEXTURE_2D, pipeline::getCurrentNormalTexture,
+			StateUpdateNotifiers.normalTextureChangeNotifier, () -> pipeline.getCurrentPbrSampler(PBRType.NORMAL), "normals");
+		samplers.addDynamicSampler(TextureType.TEXTURE_2D, pipeline::getCurrentSpecularTexture,
+			StateUpdateNotifiers.specularTextureChangeNotifier, () -> pipeline.getCurrentPbrSampler(PBRType.SPECULAR), "specular");
 	}
 
 	public static void addWorldDepthSamplers(SamplerHolder samplers, RenderTargets renderTargets) {
@@ -197,8 +240,13 @@ public class IrisSamplers {
 	}
 
 	private static void addDepthCopySamplers(SamplerHolder samplers, RenderTargets renderTargets) {
-		samplers.addDynamicSampler(renderTargets.getDepthTextureNoTranslucents()::getTextureId, "depthtex1");
-		samplers.addDynamicSampler(renderTargets.getDepthTextureNoHand()::getTextureId, "depthtex2");
+		boolean water = samplers.addDynamicSampler(renderTargets.getDepthTextureNoTranslucents()::getTextureId, "depthtex1");
+		boolean hand = samplers.addDynamicSampler(renderTargets.getDepthTextureNoHand()::getTextureId, "depthtex2");
+		if (samplers instanceof ProgramSamplers.CustomTextureSamplerInterceptor custom) {
+			water = water && !custom.hasOverride("depthtex1");
+			hand = hand && !custom.hasOverride("depthtex2");
+		}
+		renderTargets.requireDepthCopies(water, hand);
 	}
 
 	public static void addCustomTextures(SamplerHolder samplers, Object2ObjectMap<String, TextureAccess> irisCustomTextures) {

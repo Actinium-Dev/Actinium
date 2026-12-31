@@ -2,17 +2,21 @@ package net.coderbot.iris.shaderpack;
 
 import com.google.common.collect.ImmutableList;
 import net.coderbot.iris.gl.texture.TextureDefinition;
+import net.coderbot.iris.pipeline.WorldRenderingPhase;
+import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.include.IncludeGraph;
 import net.coderbot.iris.shaderpack.option.ShaderPackOptions;
 import net.coderbot.iris.shaderpack.texture.CustomTextureData;
 import net.minecraft.launchwrapper.Launch;
+import net.minecraft.util.BlockRenderLayer;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.MockMakers;
 
 import java.io.IOException;
 import java.nio.file.FileSystems;
@@ -28,6 +32,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
 class ShaderPropertiesTest {
     @TempDir
@@ -37,6 +44,40 @@ class ShaderPropertiesTest {
     static void initializeLaunchEnvironment() {
         Launch.blackboard = new HashMap<>();
         Launch.blackboard.put("fml.deobfuscatedEnvironment", false);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"'',false", "skipAllRendering=false,false", "skipAllRendering=0,false",
+        "skipAllRendering=true,true", "skipAllRendering=1,true"})
+    void skipAllRenderingOnlySuppressesMainViewOpaqueTerrainAndVisibleEntities(String source, boolean skip) throws IOException {
+        var targets = PackRenderTargetDirectives.BASELINE_SUPPORTED_RENDER_TARGETS;
+        var pack = new PackDirectives(targets, parse(source));
+        var dimension = new PackDirectives(targets, pack);
+        assertEquals(skip, pack.skipAllRendering());
+        assertEquals(skip, dimension.skipAllRendering());
+        var pipeline = mock(WorldRenderingPipeline.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        when(pipeline.skipAllRendering()).thenReturn(dimension.skipAllRendering());
+        for (BlockRenderLayer layer : BlockRenderLayer.values()) {
+            var phase = WorldRenderingPhase.forTerrainLayer(layer);
+            assertEquals(skip && layer != BlockRenderLayer.TRANSLUCENT, phase.shouldSkip(pipeline, false), layer.name());
+            assertFalse(phase.shouldSkip(pipeline, true), layer.name());
+            assertFalse(phase.shouldSkip(null, false), layer.name());
+        }
+        assertEquals(skip, WorldRenderingPhase.ENTITIES.shouldSkip(pipeline, false));
+        assertFalse(WorldRenderingPhase.ENTITIES.shouldSkip(pipeline, true));
+        for (var phase : List.of(WorldRenderingPhase.BLOCK_ENTITIES, WorldRenderingPhase.HAND_SOLID,
+                WorldRenderingPhase.HAND_TRANSLUCENT, WorldRenderingPhase.SKY, WorldRenderingPhase.RAIN_SNOW,
+                WorldRenderingPhase.PARTICLES, WorldRenderingPhase.OUTLINE)) {
+            assertFalse(phase.shouldSkip(pipeline, false), phase.name());
+        }
+    }
+
+    @Test
+    void keepsEndFlashShadowsWhenRestrictingRenderTargets() throws IOException {
+        var targets = PackRenderTargetDirectives.BASELINE_SUPPORTED_RENDER_TARGETS;
+        assertFalse(new PackDirectives(targets, parse("")).isEndFlashShadows());
+        var enabled = new PackDirectives(targets, parse("endFlashShadows=true"));
+        assertTrue(new PackDirectives(targets, enabled).isEndFlashShadows());
     }
 
     @Test
@@ -64,15 +105,30 @@ class ShaderPropertiesTest {
             bufferObject.5=16 true NaN 1
             bufferObject.6=16 true 1 0
             bufferObject.7=16 data/seed.bin extra
-            bufferObject.8=2147483648 data/seed.bin
+            bufferObject.8=9223372036854775808 data/seed.bin
             bufferObject.9=0 data/disabled.bin
             bufferObject.10=16 true Infinity 1
+            bufferObject.11=-1
             """).getBufferObjects();
         assertEquals(Set.of(0, 1, 2), buffers.keySet());
         assertEquals("data/seed.bin", buffers.get(0).initializerPath());
         assertFalse(buffers.get(0).relative());
         assertTrue(buffers.get(1).relative());
         assertEquals(0.25f, buffers.get(1).scaleY());
+    }
+
+    @Test
+    void preservesWideStorageDeclarationsBeforeTheDeviceLimitIsKnown() throws IOException {
+        var buffers = parse("""
+            bufferObject.0=2147483648 data/seed.bin
+            bufferObject.1=4294967296 true 0.5 0.5
+            bufferObject.2=9223372036854775807
+            """).getBufferObjects();
+        assertEquals(1L << 31, buffers.get(0).size());
+        assertEquals("data/seed.bin", buffers.get(0).initializerPath());
+        assertEquals(1L << 32, buffers.get(1).size());
+        assertTrue(buffers.get(1).relative());
+        assertEquals(Long.MAX_VALUE, buffers.get(2).size());
     }
 
     @Test

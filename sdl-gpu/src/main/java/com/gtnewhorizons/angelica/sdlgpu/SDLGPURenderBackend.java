@@ -20,6 +20,9 @@ import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.ShaderTransformPostProcessor;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.glsm.shader.ConstantInts;
+import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
+import com.gtnewhorizons.angelica.glsm.shader.OpaqueUniformTypes;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import com.gtnewhorizons.angelica.glsm.texture.ProxyTexture;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
@@ -47,6 +50,7 @@ import com.gtnewhorizons.angelica.sdlgpu.pipeline.DrawDispatch;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.SdlDrawCapture;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.FullscreenPass;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.MovedSamplerConversion;
+import com.gtnewhorizons.angelica.sdlgpu.pipeline.PackedIntegerCopy;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineApplier;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineCache;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineStore;
@@ -59,6 +63,7 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.CopyRectClip;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FBOClearTracker;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FboState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FormatMap;
+import com.gtnewhorizons.angelica.sdlgpu.resource.TextureBuffer;
 import com.gtnewhorizons.angelica.sdlgpu.resource.Image3DClear;
 import com.gtnewhorizons.angelica.sdlgpu.resource.MappedRange;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PackState;
@@ -86,6 +91,7 @@ import com.gtnewhorizons.angelica.sdlgpu.sampler.StorageBufferBinder;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.StorageTextureBinder;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.UniformEntry;
+import com.gtnewhorizons.angelica.sdlgpu.shader.UniformBlockBindings;
 import com.gtnewhorizons.angelica.sdlgpu.splash.SplashDispatcher;
 import com.gtnewhorizons.angelica.sdlgpu.util.DebugLabels;
 import com.gtnewhorizons.angelica.sdlgpu.util.DebugMessageRelay;
@@ -98,6 +104,7 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.lwjgl.opengl.ARBGeometryShader4;
 import org.lwjgl.opengl.DrawableGL;
 import org.lwjgl.opengl.EXTTextureFilterAnisotropic;
 import org.lwjgl.opengl.GL11;
@@ -152,6 +159,7 @@ import static org.lwjgl.sdl.SDLGPU.SDL_CancelGPUCommandBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_EndGPUCopyPass;
 import static org.lwjgl.sdl.SDLGPU.SDL_CopyGPUBufferToBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_CopyGPUTextureToTexture;
+import static org.lwjgl.sdl.SDLGPU.SDL_DrawGPUIndexedPrimitives;
 import static org.lwjgl.sdl.SDLGPU.SDL_DrawGPUIndexedPrimitivesIndirect;
 import static org.lwjgl.sdl.SDLGPU.SDL_DrawGPUPrimitives;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COLORCOMPONENT_A;
@@ -164,6 +172,7 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FILLMODE_FILL;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FILLMODE_LINE;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FRONTFACE_CLOCKWISE;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_INDEXELEMENTSIZE_32BIT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERSTAGE_FRAGMENT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERSTAGE_VERTEX;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_INVALID;
@@ -186,6 +195,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
 
     private static final ProfilePoint Z_SDL_INDIRECT_DRAW = new ProfilePoint("sdlIndirectDraw", 256);
+    private static final ProfilePoint Z_SDL_REPLAY_COMMANDS = new ProfilePoint("sdlReplayCommandRead", 256);
 
     private final Device device = SDLGPUGate.device();
     private final FrameManager frameManager = new FrameManager(device);
@@ -230,10 +240,12 @@ public class SDLGPURenderBackend extends RenderBackend {
         new VoxelizationDispatcher(computeBinder);
     private final VertexAttribs vertexAttribs = new VertexAttribs();
     private final TextureOps textureOps = new TextureOps(device, frameManager, resourceManager, fboClearTracker);
+    private final PackedIntegerCopy packedCopy = new PackedIntegerCopy(frameManager, resourceManager, fboClearTracker, pipelineStore, fullscreenPass);
     private final ReadbackShadows readbackShadows = new ReadbackShadows(device, resourceManager, fenceTracker);
     private final PersistentBufferSync persistentSync = new PersistentBufferSync(frameManager, resourceManager, this::writeMappedSnapshot);
     private final PipelineApplier pipelineApplier = new PipelineApplier(frameManager, resourceManager, shaderManager, pipelineStore, fboClearTracker, persistentSync, samplerBinder, storageTextureBinder, storageBufferBinder, movedSamplerCopies);
-    private final VertexWriteReplayer vertexWriteReplayer = new VertexWriteReplayer(shaderManager, resourceManager, pipelineApplier, computeBinder, SDLGPURenderBackend::s);
+    private final VertexWriteReplayer vertexWriteReplayer = new VertexWriteReplayer(shaderManager, resourceManager,
+        pipelineApplier, computeBinder, SDLGPURenderBackend::s, this::onBufferContentsWritten);
     private final AttachmentClear attachmentClear = new AttachmentClear(frameManager, pipelineStore, fullscreenPass);
     private final DepthMipmapPass depthMipmaps = new DepthMipmapPass(resourceManager, pipelineStore, fullscreenPass, depthStencilReadback);
     private final DrawDispatch drawDispatch = new DrawDispatch(device, frameManager, resourceManager, pipelineApplier, this::enqueuePreCopied);
@@ -356,7 +368,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         samplerBinder.setSampledViews(sampledViews);
         textureOps.setSampledRangeChanged(sampledViews::parametersChanged);
         geometryDispatcher.setBufferWrittenListener(this::onBufferContentsWritten);
-        geometryDispatcher.setBufferReadback(this::downloadBufferBlocking);
+        frameManager.setBufferReadback(this::downloadBufferBlocking);
         textureOps.setMipmapGenerator(this::generateTextureMipmap);
         device.setLossDiagnostics(resourceManager::describeGpuState);
         frameManager.setBeforeEndCopyPassCallback(() -> resourceManager.flushBatchedUploads(frameManager.getCopyPass()));
@@ -426,10 +438,21 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
         pipelineStore.setBufferHandleResolver(resourceManager::getBufferHandle);
         pipelineStore.setVertexVariantResolver(shaderManager::getOrBuildVertexVariant);
+        pipelineStore.setPackedOutputResolver(shaderManager::packedOutputShader);
+        pipelineStore.setStorageLengthResolver(shaderManager::storageLengthShader);
         resourceManager.setBufferLivenessListener(this::markAllPipelineInputDirty);
         shaderManager.setUniformReleaseListener(this::releaseUniformStagingAllThreads);
         fenceTracker.setUnresolvedFenceFlush(this::midFrameFenceFlush);
         frameManager.setMainThread(GLStateManager.getMainThread());
+        if (device.isVulkan() && !hasWindow()) {
+            // Without a swapchain, SDL may defragment on any submit. Seeding a binding during
+            // a draw can move an attachment referenced by the still-recording render pass.
+            resourceManager.getOrCreateDummyVertexBuffer();
+            resourceManager.getOrCreateFallbackTexture();
+            resourceManager.getOrCreateFallbackStorageBuffer();
+            resourceManager.getOrCreateFallbackStorageTexture2D();
+            resourceManager.getOrCreateFallbackStorageTexture3D();
+        }
         if (GLSMConfig.sdlGpuPresenterThread) {
             presenter = new Presenter(frameManager, SDLHostHooks.windowExecutor(), Pump.INSTANCE, SDLHostHooks::isWindowThread);
             frameManager.setPresenter(presenter);
@@ -748,8 +771,31 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override public boolean supportsGraphicsStageStorageWrites() { return false; }
     @Override public boolean supportsSeparateVertexFormat() { return true; }
     @Override public boolean supportsIntegerTextureSampling() { return false; }
-    @Override public boolean supportsTessellationShaders() { return false; }
-    @Override public List<String> shaderPackMacros() { return List.of("IS_ANGELICA_SDLGPU"); }
+    @Override public boolean supportsTessellationShaders() {
+        return device.supportsSpirv() || device.supportsDxil() || device.supportsDxbc();
+    }
+
+    // A glslang extension is usable only when SDL can also execute the resulting SPIR-V.
+    private static final List<String> VULKAN_PACK_MACROS = List.of(
+        "IS_ANGELICA_SDLGPU", "IRIS_VULKAN", "MC_GL_ARB_compute_shader", "MC_GL_ARB_draw_instanced",
+        "MC_GL_ARB_explicit_attrib_location", "MC_GL_ARB_shader_image_load_store", "MC_GL_ARB_shader_storage_buffer_object",
+        "MC_GL_ARB_uniform_buffer_object", "MC_GL_ARB_shader_bit_encoding", "MC_GL_ARB_shader_texture_lod",
+        "MC_GL_ARB_shading_language_420pack", "MC_GL_ARB_shading_language_packing", "MC_GL_ARB_derivative_control",
+        "MC_GL_ARB_texture_gather", "MC_GL_ARB_texture_query_lod", "MC_GL_ARB_shader_image_size",
+        "MC_GL_ARB_conservative_depth", "MC_GL_ARB_tessellation_shader", "MC_GL_EXT_shader_integer_mix",
+        "MC_GL_EXT_shader_explicit_arithmetic_types_int32", "MC_GL_EXT_shader_explicit_arithmetic_types_float32");
+
+    @Override
+    public List<String> shaderPackMacros() {
+        // SDL may have selected a different driver after the requested one failed.
+        if (device.getDevice() == 0 || !device.isVulkan() || !device.supportsSpirv()) return List.of("IS_ANGELICA_SDLGPU");
+        if (!device.hasShaderDrawParameters()) return VULKAN_PACK_MACROS;
+        var macros = new ObjectArrayList<>(VULKAN_PACK_MACROS);
+        macros.add("MC_GL_ARB_shader_draw_parameters");
+        if (device.hasZeroInitializeWorkgroupMemory()) macros.add("MC_GL_EXT_null_initializer");
+        return macros;
+    }
+
     @Override public boolean hidesMacOsFromShaderPacks() { return true; }
     @Override public boolean prefersUnorderedBufferWrites() { return true; }
 
@@ -1472,7 +1518,11 @@ public class SDLGPURenderBackend extends RenderBackend {
             final int coverage = attachmentClear.coverage(st, target);
             if (coverage == AttachmentClear.EMPTY) return;
             final boolean partial = coverage == AttachmentClear.PARTIAL || colorPartial || (wantStencil && (st.pipeline.stencilWriteMask & 0xFF) != 0xFF);
-            if (partial && !(wantColor && attachmentClear.hasIntegerColorTarget(target)) && clearPartial(st, fbo, target, wantColor, wantDepth, wantStencil)) {
+            // A floating-point load operation rounds INT_MAX and UINT_MAX to the next power of two.
+            final boolean needsIntegerOutput = wantColor && !device.isVulkan()
+                && (st.clearR >= 0x1p31f || st.clearG >= 0x1p31f || st.clearB >= 0x1p31f || st.clearA >= 0x1p31f)
+                && attachmentClear.hasIntegerColorTarget(target);
+            if ((partial || needsIntegerOutput) && clearPartial(st, fbo, target, wantColor, wantDepth, wantStencil)) {
                 return;
             }
         }
@@ -1515,12 +1565,28 @@ public class SDLGPURenderBackend extends RenderBackend {
                 if (db < 0 || db >= ContextState.MAX_COLOR_ATTACHMENTS) continue;
                 final long tex = fbo.colorTextures[db];
                 if (tex == 0) continue;
-                final float alpha = fbo.hasImplicitAlpha(db) ? 1.0f : st.clearA;
+                float red = st.clearR, green = st.clearG, blue = st.clearB;
+                float alpha = fbo.hasImplicitAlpha(db) ? 1.0f : st.clearA;
+                int format = fbo.colorFormats[db];
+                if (PixelOps.isSdlFormatInteger(format)) {
+                    if (fbo.colorGlFormats[db] == GL33.GL_RGB10_A2UI) {
+                        red = Math.min(red, 1023f);
+                        green = Math.min(green, 1023f);
+                        blue = Math.min(blue, 1023f);
+                        alpha = Math.min(alpha, 3f);
+                    }
+                    // SDL writes VkClearColorValue through float32 even for integer attachments.
+                    boolean unsigned = PixelOps.isSdlFormatUnsignedInteger(format);
+                    red = integerClearColor(red, unsigned);
+                    green = integerClearColor(green, unsigned);
+                    blue = integerClearColor(blue, unsigned);
+                    alpha = integerClearColor(alpha, unsigned);
+                }
                 if (fbo.colorLevels[db] != 0) {
-                    fboClearTracker.clearColorLevel(tex, fbo.colorLevels[db], st.clearR, st.clearG, st.clearB, alpha);
+                    fboClearTracker.clearColorLevel(tex, fbo.colorLevels[db], red, green, blue, alpha);
                     continue;
                 }
-                FBOClearTracker.recordPendingColorClear(st, tex, st.clearR, st.clearG, st.clearB, alpha);
+                FBOClearTracker.recordPendingColorClear(st, tex, red, green, blue, alpha);
                 if (passActive && tex == activeColor) affectsActivePass = true;
             }
         }
@@ -1551,6 +1617,12 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (affectsActivePass) {
             frameManager.endRenderPassIfActive(FrameManager.PASS_END_CLEAR);
         }
+    }
+
+    private float integerClearColor(float value, boolean unsigned) {
+        int component = unsigned ? unsignedClearValue(value) : (int) value;
+        if (device.isVulkan()) return Float.intBitsToFloat(component);
+        return unsigned ? Integer.toUnsignedLong(component) : component;
     }
 
     private boolean pendingCapturesUseCleared(FboState fbo, boolean color, boolean depthStencil) {
@@ -1614,18 +1686,35 @@ public class SDLGPURenderBackend extends RenderBackend {
         return state.boundProgramObj != null && state.boundProgramObj.geometry != null;
     }
 
+    private static boolean stageDrawParameters(ContextState st, int drawId, boolean arrays) {
+        var program = st.boundProgramObj;
+        if (program == null || program.drawParametersOffset < 0) return false;
+        int offset = program.drawParametersOffset;
+        var staging = st.uniformStaging(program);
+        var data = staging.vsUniformBuf;
+        int arrayFlag = arrays ? 1 : 0;
+        if (data.getInt(offset) == drawId && data.getInt(offset + Integer.BYTES) == arrayFlag) return false;
+        data.putInt(offset, drawId);
+        data.putInt(offset + Integer.BYTES, arrayFlag);
+        staging.vsUniformDirty = true;
+        return true;
+    }
+
     private void drawGeometry(ContextState st, int mode, int first, int count, int type, long indices,
                               int instances, int baseVertex, int baseInstance, int drawId) {
         if (count <= 0 || instances <= 0 || !frameManager.isFrameActive()) return;
         var geometry = st.boundProgramObj.geometry;
-        if (GeometryPrimitives.topology(mode) != geometry.plan().inputTopology()) {
+        boolean patches = geometry.tessellation() != null;
+        if (patches != (mode == GL40.GL_PATCHES) || !patches && !geometry.vertexOnly()
+            && GeometryPrimitives.topology(mode) != geometry.plan().inputTopology()) {
             LOG.error("Program {} expects geometry input {}, draw mode was 0x{}", st.boundProgram,
-                geometry.plan().inputTopology(), Integer.toHexString(mode));
+                patches ? "patches" : geometry.vertexOnly() ? "points, lines or triangles" : geometry.plan().inputTopology(),
+                Integer.toHexString(mode));
             return;
         }
         GeometryPrimitives.Batch batch;
         if (type == 0) {
-            batch = GeometryPrimitives.arrays(mode, first, count);
+            batch = GeometryPrimitives.arrays(mode, first, count, st.patchVertices);
         } else {
             if (st.currentVao.elementBuffer == 0) {
                 LOG.error("Indexed geometry draw has no element buffer");
@@ -1634,7 +1723,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             int bytes = Math.multiplyExact(count, FormatMap.indexElementSize(type));
             ByteBuffer data = MemoryUtilities.memAlloc(bytes);
             try {
-                readGeometryBuffer(st, GL15.GL_ELEMENT_ARRAY_BUFFER, indices, data);
+                readDrawBuffer(st, GL15.GL_ELEMENT_ARRAY_BUFFER, indices, data);
                 boolean fixed = st.fixedIndexRestart;
                 int sentinel = fixed ? switch (type) {
                     case GL11.GL_UNSIGNED_BYTE -> 0xff;
@@ -1643,35 +1732,89 @@ public class SDLGPURenderBackend extends RenderBackend {
                     default -> throw new IllegalArgumentException("Invalid index type " + type);
                 } : st.primitiveRestartSentinel;
                 batch = GeometryPrimitives.indexed(mode, data, type, count, baseVertex,
-                    fixed || st.primitiveRestartEnabled, sentinel);
+                    fixed || st.primitiveRestartEnabled, sentinel, st.patchVertices);
             } finally {
                 MemoryUtilities.memFree(data);
             }
         }
+        var topology = geometry.vertexOnly() ? GeometryPrimitives.topology(mode) : geometry.plan().outputTopology();
+        if (geometry.vertexOnly()) batch = batch.withoutAdjacency(topology);
+        int rasterMode = switch (topology) {
+            case POINTS -> GL11.GL_POINTS;
+            case LINES, LINES_ADJACENCY -> GL11.GL_LINES;
+            case TRIANGLES, TRIANGLES_ADJACENCY -> GL11.GL_TRIANGLES;
+        };
         geometryDispatcher.dispatch(st, geometry, batch, instances, baseInstance, baseVertex, drawId,
-            slots -> drawGeometryOutput(st, geometry, slots));
+            GeometryPrimitives.topology(rasterMode).vertices(),
+            (slots, elements) -> drawGeometryOutput(st, geometry, slots, elements, rasterMode));
     }
 
-    private void drawGeometryOutput(ContextState st, GeometryProgram geometry, int slots) {
+    private void drawGeometryOutput(ContextState st, GeometryProgram geometry, int slots, long elements, int mode) {
+        if (geometry.minimumProgram() != 0) drawFragmentMinimum(st, geometry, slots, elements, mode);
+        drawGeometryStage(st, geometry, geometry.rasterProgram(), slots, elements, mode);
+    }
+
+    private void drawFragmentMinimum(ContextState st, GeometryProgram geometry, int slots, long elements, int mode) {
+        int unit = st.boundProgramObj.imageTextureUnits.getOrDefault(geometry.minimumImage(), 0);
+        int image = unit >= 0 && unit < ContextState.MAX_IMAGE_UNITS ? st.boundStorageTextureByUnit[unit] : 0;
+        var meta = resourceManager.getTextureMeta(image);
+        if (image == 0 || meta == null || meta.glTarget() != GL11.GL_TEXTURE_2D || meta.glFormat() != GL30.GL_R32F
+            || st.boundStorageTextureLevel[unit] != 0 || st.boundStorageTextureAccess[unit] != GL15.GL_READ_WRITE) {
+            st.recordError(GL11.GL_INVALID_OPERATION);
+            LOG.error("Fragment depth minimum {} requires a read-write 2D R32F image at level 0, unit {} has texture {} ({})",
+                geometry.minimumImage(), unit, image, meta);
+            return;
+        }
+        if (st.minimumFbo == 0) st.minimumFbo = genFramebuffers();
+        var pipeline = st.pipeline;
+        boolean logic = st.logicOpEnabled;
+        boolean blend = pipeline.blendEnabledPerDrawBuffer[0];
+        boolean stencil = pipeline.stencilTestEnabled;
+        int rgb = pipeline.colorBlendOps[0], alpha = pipeline.alphaBlendOps[0], mask = pipeline.colorWriteMasks[0];
+        int source = st.boundFboId;
+        try {
+            // Image atomics precede late depth and stencil tests, even if those tests reject the color.
+            st.minimumSourceFbo = source;
+            bindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, st.minimumFbo);
+            framebufferTexture2D(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, image, 0);
+            st.logicOpEnabled = pipeline.logicOpEnabled = false;
+            pipeline.stencilTestEnabled = false;
+            pipeline.blendEnabledPerDrawBuffer[0] = true;
+            blendEquationSeparatei(0, GL14.GL_MIN, GL14.GL_MIN);
+            pipeline.colorWriteMasks[0] = SDL_GPU_COLORCOMPONENT_R;
+            pipeline.markOutputDirty();
+            drawGeometryStage(st, geometry, geometry.minimumProgram(), slots, elements, mode);
+        } finally {
+            frameManager.endRenderPassIfActive(FrameManager.PASS_END_TARGET);
+            st.minimumSourceFbo = -1;
+            st.logicOpEnabled = pipeline.logicOpEnabled = logic;
+            pipeline.stencilTestEnabled = stencil;
+            pipeline.blendEnabledPerDrawBuffer[0] = blend;
+            pipeline.setBlendOps(0, rgb, alpha);
+            pipeline.colorWriteMasks[0] = mask;
+            pipeline.markOutputDirty();
+            bindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, source);
+        }
+    }
+
+    private void drawGeometryStage(ContextState st, GeometryProgram geometry, int raster, int slots, long elements, int mode) {
         int owner = st.boundProgram;
         var ownerObject = st.boundProgramObj;
-        int raster = geometry.rasterProgram();
         geometry.syncUniforms(st, pipelineApplier, raster);
         try {
             st.boundProgram = raster;
             st.boundProgramObj = shaderManager.getProgram(raster);
             refreshBoundProgramShaderHandles(raster);
-            int mode = switch (geometry.plan().outputTopology()) {
-                case POINTS -> GL11.GL_POINTS;
-                case LINES -> GL11.GL_LINES;
-                case TRIANGLES -> GL11.GL_TRIANGLES;
-                default -> throw new IllegalStateException("Invalid geometry output " + geometry.plan().outputTopology());
-            };
             drawDispatch.setPrimitiveTypeForDraw(st, FormatMap.mapPrimitiveType(mode));
-            pipelineApplier.ensureDrawRenderPass(st);
-            if (!frameManager.isRenderPassActive() || !pipelineApplier.applyPipelineAndState(st))
-                throw new IllegalStateException("Could not bind raster stage for geometry program " + owner);
-            SDL_DrawGPUPrimitives(frameManager.getRenderPass(), slots, 1, 0, 0);
+            if (!pipelineApplier.ensureDrawRenderPass(st)) return;
+            if (!pipelineApplier.applyPipelineAndState(st)) return;
+            long pass = frameManager.getRenderPass();
+            if (elements == 0) {
+                SDL_DrawGPUPrimitives(pass, slots, 1, 0, 0);
+            } else {
+                drawDispatch.bindIndexBufferIfChanged(st, pass, elements, SDL_GPU_INDEXELEMENTSIZE_32BIT, 0);
+                SDL_DrawGPUIndexedPrimitives(pass, slots, 1, 0, 0, 0);
+            }
         } finally {
             st.boundProgram = owner;
             st.boundProgramObj = ownerObject;
@@ -1679,24 +1822,25 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
     }
 
-    private void readGeometryBuffer(ContextState st, int target, long offset, ByteBuffer data) {
+    private void readDrawBuffer(ContextState st, int target, long offset, ByteBuffer data) {
         int buffer = st.getBoundBuffer(target);
         int size = data.remaining();
         if (buffer == 0) {
-            if (offset == 0) throw new IllegalArgumentException("Missing geometry draw buffer or client pointer");
+            if (offset == 0) throw new IllegalArgumentException("Missing draw buffer or client pointer");
             MemoryUtilities.memCopy(offset, MemoryUtilities.memAddress(data), size);
             return;
         }
         if (offset < 0 || offset > resourceManager.getBufferSize(buffer) - size)
-            throw new IllegalArgumentException("Geometry draw reads outside buffer " + buffer);
+            throw new IllegalArgumentException("Draw reads outside buffer " + buffer);
         drainMappedWrites(st, buffer);
-        // A shader may have overwritten the indices or indirect commands since their upload.
-        if ((resourceManager.getBufferUsage(buffer) & SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE) != 0) {
+        // Indirect shadows are invalidated on SSBO binding and writes, independent of allocation flags.
+        if (target != GL40.GL_DRAW_INDIRECT_BUFFER
+            && (resourceManager.getBufferUsage(buffer) & SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE) != 0) {
             downloadBufferBlocking(resourceManager.getBufferHandle(buffer), Math.toIntExact(offset), size, data);
         } else {
             getBufferSubData(target, offset, data);
         }
-        if (data.position() != size) throw new IllegalStateException("Incomplete geometry draw buffer read for " + buffer);
+        if (data.position() != size) throw new IllegalStateException("Incomplete draw buffer read for " + buffer);
         data.flip();
     }
 
@@ -1718,10 +1862,14 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void drawArrays(int mode, int first, int count) {
+        drawArrays(mode, first, count, 0);
+    }
+
+    private void drawArrays(int mode, int first, int count, int drawId) {
         if (count <= 0) return;
         final ContextState st = s();
         if (hasGeometry(st)) {
-            drawGeometry(st, mode, first, count, 0, 0, 1, 0, 0, 0);
+            drawGeometry(st, mode, first, count, 0, 0, 1, 0, 0, drawId);
             return;
         }
         if (st.rasterizerDiscard) return;
@@ -1731,20 +1879,19 @@ public class SDLGPURenderBackend extends RenderBackend {
             return;
         }
         prepareVertexWrites(st);
+        stageDrawParameters(st, drawId, true);
         if (mode == GL11.GL_TRIANGLE_FAN && count >= 3) {
             if (!drawDispatch.drawTriangleFanAsTriangleList(st, first, count)) {
                 f.droppedDrawsThisFrame++;
                 return;
             }
             drawCapture.draw(st, "arraysFan", mode, count, 0, first, 0, 1);
-            captureVertexWrites(st, first, count, 1, 0, 0, 0);
+            captureVertexWrites(st, first, count, 1, 0, 0, 0, 0, drawId);
             return;
         }
         drawDispatch.setPrimitiveTypeForDraw(st, FormatMap.mapPrimitiveType(mode));
-        pipelineApplier.ensureDrawRenderPass(st, f);
-        if (f.renderPass == 0) {
+        if (!pipelineApplier.ensureDrawRenderPass(st, f)) {
             f.droppedDrawsThisFrame++;
-            drawDispatch.warnDrawArraysNoRenderPass(mode, st.boundFboId);
             return;
         }
         if (!pipelineApplier.applyPipelineAndState(st, f)) {
@@ -1753,7 +1900,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
         drawCapture.draw(st, "arrays", mode, count, 0, first, 0, 1);
         SDL_DrawGPUPrimitives(f.renderPass, count, 1, first, 0);
-        captureVertexWrites(st, first, count, 1, 0, 0, 0);
+        captureVertexWrites(st, first, count, 1, 0, 0, 0, 0, drawId);
     }
 
     @Override
@@ -1801,7 +1948,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         drawCapture.draw(st, "elementsInstancedBaseVertexBaseInstance", mode, count, type, firstIndex, baseVertex, instances);
         pipelineApplier.bindInstancedConstants(st, pass, Math.addExact(instances, baseInstance));
         drawDispatch.issueIndexedDraw(st, pass, st.currentVao.elementBuffer, type, count, instances, firstIndex, baseVertex, baseInstance);
-        captureVertexWrites(st, 0, count, instances, type, indices, baseVertex);
+        captureVertexWrites(st, 0, count, instances, type, indices, baseVertex, baseInstance, 0);
     }
 
     @Override
@@ -1822,6 +1969,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     private long prepareIndexedDrawBind(ContextState st, int mode, int type, String opName) {
         if (st.rasterizerDiscard) return 0;
         prepareVertexWrites(st);
+        stageDrawParameters(st, 0, false);
         if (!drawDispatch.prepareIndexedDraw(st, mode, type)) return 0;
         final int ebo = st.currentVao.elementBuffer;
         final long eboHandle = resourceManager.getBufferHandle(ebo);
@@ -1851,6 +1999,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (rp == 0) return;
         final int elementSize = FormatMap.indexElementSize(type);
         final int ebo = st.currentVao.elementBuffer;
+        final boolean replay = st.boundProgramObj != null && st.boundProgramObj.vertexWriteReplay != null;
         for (int i = 0; i < drawcount; i++) {
             final long offset = (long) i * Integer.BYTES;
             final int count = MemoryUtilities.memGetInt(pCount + offset);
@@ -1858,43 +2007,78 @@ public class SDLGPURenderBackend extends RenderBackend {
             final long indices = MemoryUtilities.memGetAddress(pIndices + (long) i * Pointer.POINTER_SIZE);
             final int firstIndex = (int) (indices / elementSize);
             final int baseVertex = MemoryUtilities.memGetInt(pBaseVertex + offset);
+            if (i > 0 && stageDrawParameters(st, i, false)) pipelineApplier.pushUniforms(rp, st);
             drawCapture.draw(st, "multiElementsBaseVertex", mode, count, type, firstIndex, baseVertex, 1);
             drawDispatch.issueIndexedDraw(st, rp, ebo, type, count, 1, firstIndex, baseVertex, 0);
-            captureVertexWrites(st, 0, count, 1, type, indices, baseVertex);
+            if (replay) vertexWriteReplayer.capture(st, 0, count, 1, type, indices, baseVertex, 0, i);
         }
+        if (replay) finishVertexWrites();
     }
 
     @Override
     public void multiDrawElementsIndirect(int mode, int type, long indirect, int drawcount, int stride) {
         final ContextState cs = s();
-        if (drawcount <= 0) return;
+        if (drawcount == 0) return;
+        if (drawcount < 0 || stride < 0 || (stride & 3) != 0 || indirect < 0 || (indirect & 3) != 0) {
+            cs.recordError(GL11.GL_INVALID_VALUE);
+            return;
+        }
         if (hasGeometry(cs)) {
             drawGeometryIndirect(cs, mode, type, indirect, drawcount, stride);
             return;
         }
         long sdlIndirectDrawToken1 = RenderProfiling.beginCpu(Z_SDL_INDIRECT_DRAW);
+        ByteBuffer replayCommands = null;
         try {
             final ContextState st = cs;
-            final long rp = prepareIndexedDrawBind(st, mode, type, "multiDrawElementsIndirect");
-            if (rp == 0) return;
             final long indirectHandle = resourceManager.getBufferHandle(st.boundIndirectBuffer);
             if (indirectHandle == 0) {
                 LOG.warn("multiDrawElementsIndirect: indirect buffer {} has no GPU handle", st.boundIndirectBuffer);
                 return;
             }
-            if (stride != 0 && stride != 20) {
-                LOG.warn("multiDrawElementsIndirect: non-standard stride {} (expected 0 or 20)", stride);
+            final int commandBytes = 5 * Integer.BYTES;
+            final int spacing = stride == 0 ? commandBytes : stride;
+            final long bytes = (long) (drawcount - 1) * spacing + commandBytes;
+            if (indirect > resourceManager.getBufferSize(st.boundIndirectBuffer) - bytes) {
+                st.recordError(GL11.GL_INVALID_OPERATION);
+                return;
             }
+            if (st.boundProgramObj != null && st.boundProgramObj.vertexWriteReplay != null
+                && !st.rasterizerDiscard && frameManager.isFrameActive()) {
+                // Resolve command writes before opening a render pass. GPU-only stores can require a copy pass.
+                long token = RenderProfiling.beginCpu(Z_SDL_REPLAY_COMMANDS);
+                try {
+                    replayCommands = MemoryUtilities.memAlloc(Math.toIntExact(bytes));
+                    readDrawBuffer(st, GL40.GL_DRAW_INDIRECT_BUFFER, indirect, replayCommands);
+                } finally {
+                    RenderProfiling.endCpu(token);
+                }
+            }
+            final long rp = prepareIndexedDrawBind(st, mode, type, "multiDrawElementsIndirect");
+            if (rp == 0) return;
             if (cs.primitiveRestartEnabled) {
                 LOG.warn("multiDrawElementsIndirect with primitive restart is not supported on the SDL backend; "
                     + "sentinel indices in the EBO will be drawn as regular indices.");
             }
-            drawCapture.indirect(st, mode, type, indirect, drawcount, stride);
-            SDL_DrawGPUIndexedPrimitivesIndirect(rp, indirectHandle, (int) indirect, drawcount);
+            final boolean drawParameters = st.boundProgramObj != null && st.boundProgramObj.drawParametersOffset >= 0;
+            final boolean split = drawcount > 1 && (spacing != commandBytes || drawParameters && !device.hasMultiDrawIndirect());
+            drawCapture.indirect(st, mode, type, indirect, drawcount, stride, split ? drawcount : 1);
+            if (!split) {
+                SDL_DrawGPUIndexedPrimitivesIndirect(rp, indirectHandle, (int) indirect, drawcount);
+            } else {
+                // SDL fixes the stride at sizeof(SDL_GPUIndexedIndirectDrawCommand). Keep commands on the GPU.
+                for (int i = 0; i < drawcount; i++) {
+                    if (i > 0 && stageDrawParameters(st, i, false)) pipelineApplier.pushUniforms(rp, st);
+                    SDL_DrawGPUIndexedPrimitivesIndirect(rp, indirectHandle, (int) (indirect + (long) i * spacing), 1);
+                }
+            }
             st.frameUses.add(indirectHandle);
-            if (st.boundProgramObj != null && st.boundProgramObj.vertexWriteReplay != null)
-                vertexWriteReplayer.noteIndirectDraw();
+            if (replayCommands != null) {
+                vertexWriteReplayer.captureIndexedIndirect(st, type, replayCommands, drawcount, spacing);
+                finishVertexWrites();
+            }
         } finally {
+            if (replayCommands != null) MemoryUtilities.memFree(replayCommands);
             RenderProfiling.endCpu(sdlIndirectDrawToken1);
         }
     }
@@ -2083,6 +2267,12 @@ public class SDLGPURenderBackend extends RenderBackend {
         resourceManager.recordTextureTarget(texture, target);
         final ContextState st = s();
         st.bindTexture(st.activeTextureUnit, target, texture);
+    }
+
+    @Override
+    public void texBuffer(int target, int internalFormat, int buffer) {
+        if (target != GL31.GL_TEXTURE_BUFFER) throw new IllegalArgumentException("Invalid glTexBuffer target " + target);
+        resourceManager.attachTextureBuffer(boundTextureFor(s(), target), internalFormat, buffer);
     }
 
     @Override
@@ -2359,7 +2549,8 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int glId = boundTextureFor(s(), GL11.GL_TEXTURE_2D);
         if (glId == 0) return null;
         final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(glId);
-        if (meta == null || level >= meta.levels() || meta.glFormat() == GL30.GL_RGB16F || meta.glFormat() == GL30.GL_RG16) return null;
+        if (meta == null || level >= meta.levels() || meta.glFormat() == GL30.GL_RGB16F
+            || meta.glFormat() == GL30.GL_RG16 || meta.glFormat() == GL33.GL_RGB10_A2UI) return null;
         final long texHandle = resourceManager.getTextureHandle(glId);
         if (texHandle == 0 || frameManager.getCommandBuffer() == 0) return null;
         return resourceManager.beginTextureStaging(glId, texHandle, PixelOps.isBgraSdlFormat(meta.sdlFormat()), level, x, y, width, height);
@@ -2392,13 +2583,15 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void copyTexSubImage2D(int target, int level, int xoffset, int yoffset, int x, int y, int width, int height) {
         final ContextState cs = s();
-        textureOps.copyTexSubImageImpl(cs, attachmentClear, boundTextureFor(cs, target), level, xoffset, yoffset, x, y, width, height);
+        textureOps.copyTexSubImageImpl(cs, attachmentClear, packedCopy, boundTextureFor(cs, target), level, xoffset, yoffset, x, y, width, height);
     }
 
     @Override
     public void copyTexImage2D(int target, int level, int internalFormat, int x, int y, int width, int height, int border) {
         final ContextState cs = s();
-        if (textureOps.colorReadBufferIndex(cs, cs.boundReadFboId) < 0 && !PixelOps.isDepthFormat(resourceManager.mapTextureFormat(internalFormat))) {
+        int format = resourceManager.mapTextureFormat(internalFormat);
+        if (!PixelOps.isDepthFormat(format) && !TextureOps.validColorCopy(resourceManager.getFbo(cs.boundReadFboId),
+                textureOps.colorReadBufferIndex(cs, cs.boundReadFboId), internalFormat, format)) {
             cs.recordError(GL11.GL_INVALID_OPERATION);
             return;
         }
@@ -2407,7 +2600,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
         if (!defineMipImage(cs, destGlId, target, level, internalFormat, width, height, 1, GL11.GL_NONE, true)) return;
 
-        textureOps.copyTexSubImageImpl(cs, attachmentClear, destGlId, level, 0, 0, x, y, width, height);
+        textureOps.copyTexSubImageImpl(cs, attachmentClear, packedCopy, destGlId, level, 0, 0, x, y, width, height);
     }
 
     @Override
@@ -3139,8 +3332,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             return colorPresent ? fbo.colorLevels[colorIdx] : depthPresent ? fbo.depthLevel : 0;
         }
         if (colorPresent) {
-            if (pname == GL30.GL_FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE && fbo.hasImplicitAlpha(colorIdx)) return 0;
-            return colorAttachmentSize(fbo.colorFormats[colorIdx], pname);
+            return colorAttachmentSize(fbo.colorGlFormats[colorIdx], fbo.colorFormats[colorIdx], pname);
         }
         if (depthPresent) return depthAttachmentSize(fbo.depthFormat, pname);
         return 0;
@@ -3158,16 +3350,16 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
         if (pname == GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE) return GL30.GL_FRAMEBUFFER_DEFAULT;
         if (pname == GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME) return 0;
-        return colorAttachmentSize(colorFormat, pname);
+        return colorAttachmentSize(0, colorFormat, pname);
     }
 
-    private static int colorAttachmentSize(int sdlFormat, int pname) {
+    private static int colorAttachmentSize(int glFormat, int sdlFormat, int pname) {
         return switch (pname) {
             case GL30.GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE -> PixelPack.colorComponentType(sdlFormat);
-            case GL30.GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE -> PixelOps.colorChannelBits(sdlFormat, 0);
-            case GL30.GL_FRAMEBUFFER_ATTACHMENT_GREEN_SIZE -> PixelOps.colorChannelBits(sdlFormat, 1);
-            case GL30.GL_FRAMEBUFFER_ATTACHMENT_BLUE_SIZE -> PixelOps.colorChannelBits(sdlFormat, 2);
-            case GL30.GL_FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE -> PixelOps.colorChannelBits(sdlFormat, 3);
+            case GL30.GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE -> PixelOps.colorChannelBits(glFormat, sdlFormat, 0);
+            case GL30.GL_FRAMEBUFFER_ATTACHMENT_GREEN_SIZE -> PixelOps.colorChannelBits(glFormat, sdlFormat, 1);
+            case GL30.GL_FRAMEBUFFER_ATTACHMENT_BLUE_SIZE -> PixelOps.colorChannelBits(glFormat, sdlFormat, 2);
+            case GL30.GL_FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE -> PixelOps.colorChannelBits(glFormat, sdlFormat, 3);
             default -> 0;
         };
     }
@@ -3261,6 +3453,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         cs.pipeline.vertexShader = prog.sdlVertexShader;
         cs.pipeline.fragmentShader = prog.sdlFragmentShader;
         cs.pipeline.programId = program;
+        cs.pipeline.linkGeneration = prog.linkGeneration();
         cs.pipeline.setVertexInputs(prog.vertexInputMask, prog.vertexInputVecSize, prog.vertexInputBaseType, prog.vertexInputName, prog.vertexInputSetId);
         cs.pipeline.markInputDirty();
         cs.pipeline.markShaderDirty();
@@ -3379,6 +3572,21 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public int getProgrami(int program, int pname) {
+        return Math.max(0, programParameter(program, pname));
+    }
+
+    // LWJGL 3.4.3 exposes the ARB tokens in GL32. Recognize the core tokens from gl.xml too.
+    private static final int CORE_GEOMETRY_VERTICES_OUT = 0x8916;
+    private static final int CORE_GEOMETRY_INPUT_TYPE = 0x8917;
+    private static final int CORE_GEOMETRY_OUTPUT_TYPE = 0x8918;
+
+    // A negative result leaves the caller's glGetProgramiv output untouched on error.
+    private int rejectStageQuery(int program, ShaderManager.ProgramObject prog) {
+        s().recordError(prog == null && !isShader(program) ? GL11.GL_INVALID_VALUE : GL11.GL_INVALID_OPERATION);
+        return -1;
+    }
+
+    private int programParameter(int program, int pname) {
         return switch (pname) {
             case GL20.GL_LINK_STATUS, GL20.GL_VALIDATE_STATUS -> shaderManager.isLinked(program) ? 1 : 0;
             case GL20.GL_INFO_LOG_LENGTH -> glStringLength(shaderManager.getProgramInfoLog(program));
@@ -3387,6 +3595,69 @@ public class SDLGPURenderBackend extends RenderBackend {
                 yield prog != null && prog.deletePending ? 1 : 0;
             }
             case GL20.GL_ATTACHED_SHADERS -> shaderManager.getAttachedShaderCount(program);
+            case CORE_GEOMETRY_VERTICES_OUT, ARBGeometryShader4.GL_GEOMETRY_VERTICES_OUT_ARB,
+                 CORE_GEOMETRY_INPUT_TYPE, ARBGeometryShader4.GL_GEOMETRY_INPUT_TYPE_ARB,
+                 CORE_GEOMETRY_OUTPUT_TYPE, ARBGeometryShader4.GL_GEOMETRY_OUTPUT_TYPE_ARB,
+                 GL40.GL_GEOMETRY_SHADER_INVOCATIONS -> {
+                var prog = shaderManager.getProgram(program);
+                // TES-only programs share the raster plan but have no geometry shader.
+                if (prog == null || !prog.linked || prog.geometry == null || prog.geometry.computeProgram() == 0) {
+                    yield rejectStageQuery(program, prog);
+                }
+                var plan = prog.geometry.plan();
+                yield switch (pname) {
+                    case CORE_GEOMETRY_VERTICES_OUT, ARBGeometryShader4.GL_GEOMETRY_VERTICES_OUT_ARB -> plan.maxVertices();
+                    case GL40.GL_GEOMETRY_SHADER_INVOCATIONS -> plan.invocations();
+                    case CORE_GEOMETRY_INPUT_TYPE, ARBGeometryShader4.GL_GEOMETRY_INPUT_TYPE_ARB -> switch (plan.inputTopology()) {
+                        case POINTS -> GL11.GL_POINTS;
+                        case LINES -> GL11.GL_LINES;
+                        case LINES_ADJACENCY -> GL32.GL_LINES_ADJACENCY;
+                        case TRIANGLES -> GL11.GL_TRIANGLES;
+                        case TRIANGLES_ADJACENCY -> GL32.GL_TRIANGLES_ADJACENCY;
+                    };
+                    case CORE_GEOMETRY_OUTPUT_TYPE, ARBGeometryShader4.GL_GEOMETRY_OUTPUT_TYPE_ARB -> switch (plan.outputTopology()) {
+                        case POINTS -> GL11.GL_POINTS;
+                        case LINES -> GL11.GL_LINE_STRIP;
+                        case TRIANGLES -> GL11.GL_TRIANGLE_STRIP;
+                        default -> throw new IllegalStateException("Invalid geometry output " + plan.outputTopology());
+                    };
+                    default -> throw new AssertionError(pname);
+                };
+            }
+            case GL40.GL_TESS_CONTROL_OUTPUT_VERTICES, GL40.GL_TESS_GEN_MODE, GL40.GL_TESS_GEN_SPACING,
+                 GL40.GL_TESS_GEN_VERTEX_ORDER, GL40.GL_TESS_GEN_POINT_MODE -> {
+                var prog = shaderManager.getProgram(program);
+                var plan = prog != null && prog.linked && prog.geometry != null ? prog.geometry.tessellation() : null;
+                if (plan == null || (pname == GL40.GL_TESS_CONTROL_OUTPUT_VERTICES && plan.controlVertices() == 0)) {
+                    yield rejectStageQuery(program, prog);
+                }
+                var domain = plan.domain();
+                yield switch (pname) {
+                    case GL40.GL_TESS_CONTROL_OUTPUT_VERTICES -> plan.controlVertices();
+                    case GL40.GL_TESS_GEN_MODE -> switch (domain.primitive()) {
+                        case TRIANGLES -> GL11.GL_TRIANGLES;
+                        case QUADS -> GL11.GL_QUADS;
+                        case ISOLINES -> GL40.GL_ISOLINES;
+                    };
+                    case GL40.GL_TESS_GEN_SPACING -> switch (domain.spacing()) {
+                        case EQUAL -> GL11.GL_EQUAL;
+                        case FRACTIONAL_EVEN -> GL40.GL_FRACTIONAL_EVEN;
+                        case FRACTIONAL_ODD -> GL40.GL_FRACTIONAL_ODD;
+                    };
+                    case GL40.GL_TESS_GEN_VERTEX_ORDER -> domain.clockwise() ? GL11.GL_CW : GL11.GL_CCW;
+                    case GL40.GL_TESS_GEN_POINT_MODE -> domain.pointMode() ? GL11.GL_TRUE : GL11.GL_FALSE;
+                    default -> throw new AssertionError(pname);
+                };
+            }
+            case GL31.GL_ACTIVE_UNIFORM_BLOCKS, GL31.GL_ACTIVE_UNIFORM_BLOCK_MAX_NAME_LENGTH -> {
+                var prog = shaderManager.getProgram(program);
+                if (prog == null) {
+                    s().recordError(isShader(program) ? GL11.GL_INVALID_OPERATION : GL11.GL_INVALID_VALUE);
+                    yield -1;
+                }
+                if (!prog.linked) yield 0;
+                yield pname == GL31.GL_ACTIVE_UNIFORM_BLOCKS ? prog.uniformBlocks.count() : prog.uniformBlocks.maxNameLength();
+            }
             case GL20.GL_ACTIVE_UNIFORMS -> {
                 final var entries = getOrBuildUniformEntries(program);
                 yield entries != null ? entries.size() : 0;
@@ -3415,16 +3686,27 @@ public class SDLGPURenderBackend extends RenderBackend {
         final ShaderManager.ProgramObject prog = shaderManager.getProgram(program);
         if (prog == null || !prog.linked) return null;
         if (prog.uniformEntries != null) return prog.uniformEntries;
+        int[] opaqueTypes = null;
+        for (var stage : prog.stages) {
+            for (var declaration : stage.reflection.declarations()) {
+                if (declaration.structure()) continue;
+                int location = prog.nameToLocation.getInt(declaration.name());
+                if (location < 0) continue;
+                if (opaqueTypes == null) opaqueTypes = new int[prog.uniformSlotCount];
+                int[] slots = prog.splitOpaqueSlots(location);
+                opaqueTypes[slots == null ? location : slots[0]] = OpaqueUniformTypes.glType(declaration.type());
+            }
+        }
         final ObjectArrayList<UniformEntry> result = new ObjectArrayList<>(prog.nameToLocation.size());
         for (var iterator = FastutilIterators.fastIterator(prog.nameToLocation); iterator.hasNext(); ) {
             var e = iterator.next();
             final String name = e.getKey();
             final int loc = e.getIntValue();
-            int glType;
-            int arrayLen = 1;
-            if (prog.allSamplerNames.contains(name)) {
-                glType = GL20.GL_SAMPLER_2D;
-            } else {
+            final int[] slots = prog.splitOpaqueSlots(loc);
+            if (slots != null && slots[0] != loc) continue;
+            int glType = opaqueTypes == null ? GL11.GL_NONE : opaqueTypes[loc];
+            int arrayLen = slots == null ? 1 : slots.length;
+            if (glType == GL11.GL_NONE) {
                 UniformMemberInfo umi = prog.anyBlockMemberInfo(loc);
                 if (umi == null) umi = prog.locationToMemberInfo.get(loc);
                 if (umi != null) {
@@ -3433,11 +3715,10 @@ public class SDLGPURenderBackend extends RenderBackend {
                 } else {
                     glType = GL20.GL_FLOAT_VEC4;
                 }
-                if (prog.boolUniforms.contains(name)) {
-                    glType = FormatMap.remapUnsignedIntToBool(glType);
-                }
             }
-            result.add(new UniformEntry(name, glType, arrayLen));
+            String sourceName = GlslVulkanPreprocess.sourceName(name);
+            if (prog.arrayLenBySlot[loc] > 0) sourceName += "[0]";
+            result.add(new UniformEntry(sourceName, glType, arrayLen));
         }
         result.sort(Comparator.comparing(UniformEntry::name));
         final List<UniformEntry> immutable = Collections.unmodifiableList(result);
@@ -3461,13 +3742,16 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (pname == GL43.GL_COMPUTE_WORK_GROUP_SIZE) {
             final ShaderManager.ProgramObject prog = shaderManager.getProgram(program);
             if (prog == null || !prog.linked || prog.compute.spirv == null) {
-                s().recordError(prog == null ? GL11.GL_INVALID_VALUE : GL11.GL_INVALID_OPERATION);
+                rejectStageQuery(program, prog);
                 return;
             }
             params.duplicate().put(SpirvPatcher.parseLocalSize(prog.compute.spirv));
             return;
         }
-        if (params.remaining() > 0) params.put(params.position(), getProgrami(program, pname));
+        if (params.hasRemaining()) {
+            int value = programParameter(program, pname);
+            if (value >= 0) params.put(params.position(), value);
+        }
     }
 
     @Override
@@ -3475,15 +3759,15 @@ public class SDLGPURenderBackend extends RenderBackend {
         final List<UniformEntry> entries = getOrBuildUniformEntries(program);
         if (entries == null || index < 0 || index >= entries.size()) {
             if (sizeType != null && sizeType.remaining() >= 2) {
-                sizeType.put(0, 1);
-                sizeType.put(1, GL20.GL_FLOAT_VEC4);
+                sizeType.put(sizeType.position(), 1);
+                sizeType.put(sizeType.position() + 1, GL20.GL_FLOAT_VEC4);
             }
             return "";
         }
         final UniformEntry e = entries.get(index);
         if (sizeType != null && sizeType.remaining() >= 2) {
-            sizeType.put(0, e.arrayLen());
-            sizeType.put(1, e.glType());
+            sizeType.put(sizeType.position(), e.arrayLen());
+            sizeType.put(sizeType.position() + 1, e.glType());
         }
         return maxLength > 0 && e.name().length() > maxLength ? e.name().substring(0, maxLength) : e.name();
     }
@@ -3492,8 +3776,8 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void getActiveUniform(int program, int index, IntBuffer length, IntBuffer size, IntBuffer type, ByteBuffer name) {
         final List<UniformEntry> entries = getOrBuildUniformEntries(program);
         final UniformEntry e = (entries != null && index >= 0 && index < entries.size()) ? entries.get(index) : null;
-        if (size != null && size.remaining() > 0) size.put(0, e != null ? e.arrayLen() : 1);
-        if (type != null && type.remaining() > 0) type.put(0, e != null ? e.glType() : GL20.GL_FLOAT_VEC4);
+        if (size != null && size.hasRemaining()) size.put(size.position(), e != null ? e.arrayLen() : 1);
+        if (type != null && type.hasRemaining()) type.put(type.position(), e != null ? e.glType() : GL20.GL_FLOAT_VEC4);
         writeUtf8(e != null ? e.name() : "", length, name);
     }
 
@@ -3515,7 +3799,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public int getAttribLocation(int program, ByteBuffer name) {
-        return getAttribLocation(program, MemoryUtilities.memASCII(name));
+        return getAttribLocation(program, shaderName(name));
     }
 
     @Override
@@ -3525,7 +3809,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public int getUniformLocation(int program, ByteBuffer name) {
-        return shaderManager.getUniformLocation(program, MemoryUtilities.memASCII(name));
+        return getUniformLocation(program, shaderName(name));
     }
 
     @Override
@@ -3555,7 +3839,6 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int base = location - index;
         final float[] data = s().uniformStaging(prog).uniformDataBySlot[base];
         final int count = Math.min(params.remaining(), info.vectorSize() * info.columns());
-        final boolean bool = prog.boolUniforms.contains(prog.locationName[base]);
         final int start = index * info.wordsPerElement();
         for (int i = 0; i < count; i++) {
             final int offset = start + (info.baseType() == Spvc.SPVC_BASETYPE_FP64 ? 2 * i : i);
@@ -3567,7 +3850,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                     final int high = data != null && offset + 1 < data.length ? Float.floatToRawIntBits(data[offset + 1]) : 0;
                     yield Double.longBitsToDouble((long) high << 32 | Integer.toUnsignedLong(bits));
                 }
-                case Spvc.SPVC_BASETYPE_UINT32 -> bool ? (bits == 0 ? 0 : 1) : Integer.toUnsignedLong(bits);
+                case Spvc.SPVC_BASETYPE_UINT32 -> Integer.toUnsignedLong(bits);
                 case Spvc.SPVC_BASETYPE_BOOLEAN -> bits == 0 ? 0 : 1;
                 default -> bits;
             };
@@ -3586,6 +3869,43 @@ public class SDLGPURenderBackend extends RenderBackend {
         writeUtf8(shaderManager.getShaderSource(shader), length, source);
     }
 
+    // Validate before borrowing staging storage. A rejected write must preserve both GL readback and GPU data.
+    private static boolean acceptsUniformWrite(ContextState st, int location, int vectorWidth, int count) {
+        final var prog = st.boundProgramObj;
+        if (prog == null || location < 0 || location >= prog.uniformSlotCount) return false;
+        final int width = prog.booleanWidth(location);
+        if (prog.locationKind[location] != ShaderManager.ProgramObject.LOCATION_KIND_PLAIN
+            || width != 0 && (width != vectorWidth || count > 1 && prog.arrayLenBySlot[location] == 0)) {
+            st.recordError(GL11.GL_INVALID_OPERATION);
+            return false;
+        }
+        return count > 0;
+    }
+
+    private float[] vectorStorage(ContextState st, int location, int width, int count) {
+        return acceptsUniformWrite(st, location, width, count) ? pipelineApplier.reuseOrAlloc(st, location, width * count) : null;
+    }
+
+    private static boolean validResourceUnit(ContextState state, byte kind, int unit) {
+        int limit = kind == ShaderManager.ProgramObject.LOCATION_KIND_SAMPLER
+            ? ContextState.MAX_TEXTURE_UNITS : ContextState.MAX_IMAGE_UNITS;
+        if (unit >= 0 && unit < limit) return true;
+        state.recordError(GL11.GL_INVALID_VALUE);
+        return false;
+    }
+
+    private static void setResourceUnit(ContextState state, ShaderManager.ProgramObject program, int location, int unit) {
+        if (program.locationKind[location] == ShaderManager.ProgramObject.LOCATION_KIND_SAMPLER) {
+            if (program.locationSamplerUnit[location] == unit) return;
+            program.locationSamplerUnit[location] = unit;
+            program.samplerTextureUnits.put(program.locationName[location], unit);
+            program.samplerUnitsDirty = true;
+        } else if (program.imageTextureUnits.put(program.locationName[location], unit) == unit) {
+            return;
+        }
+        state.samplerBindGen++;
+    }
+
     @Override
     public void uniform1i(int location, int v0) {
         if (location < 0) return;
@@ -3594,17 +3914,8 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (prog != null) {
             final boolean inBounds = location < prog.locationKind.length;
             final byte kind = inBounds ? prog.locationKind[location] : ShaderManager.ProgramObject.LOCATION_KIND_PLAIN;
-            if (kind == ShaderManager.ProgramObject.LOCATION_KIND_SAMPLER) {
-                if (prog.locationSamplerUnit[location] != v0) {
-                    prog.locationSamplerUnit[location] = v0;
-                    prog.samplerTextureUnits.put(prog.locationName[location], v0);
-                    prog.samplerUnitsDirty = true;
-                    st.samplerBindGen++;
-                }
-                return;
-            }
-            if (kind == ShaderManager.ProgramObject.LOCATION_KIND_IMAGE) {
-                if (prog.imageTextureUnits.put(prog.locationName[location], v0) != v0) st.samplerBindGen++;
+            if (kind != ShaderManager.ProgramObject.LOCATION_KIND_PLAIN) {
+                if (validResourceUnit(st, kind, v0)) setResourceUnit(st, prog, location, v0);
                 return;
             }
             if (debugLabels.isEnabled() && !inBounds && !prog.allSamplerNames.isEmpty() && v0 >= 0 && v0 <= 31) {
@@ -3613,182 +3924,231 @@ public class SDLGPURenderBackend extends RenderBackend {
         } else if (debugLabels.isEnabled() && v0 >= 0 && v0 <= 16) {
             LOG.warn("uniform1i: loc={} val={} -- NO program bound", location, v0);
         }
-        final float[] a = pipelineApplier.reuseOrAlloc(st, location, 1);
+        storeInteger(st, location, v0);
+    }
+
+    private void storeInteger(ContextState st, int location, int v0) {
+        final float[] a = vectorStorage(st, location, 1, 1);
         if (a == null) return;
         a[0] = Float.intBitsToFloat(v0);
-        pipelineApplier.putUniform(st, location, a);
+        pipelineApplier.putIntUniform(st, location, a);
     }
 
     @Override
     public void uniform1f(int location, float v0) {
         if (location < 0) return;
         final ContextState st = s();
-        final float[] a = pipelineApplier.reuseOrAlloc(st, location, 1);
+        final float[] a = vectorStorage(st, location, 1, 1);
         if (a == null) return;
         a[0] = v0;
-        pipelineApplier.putUniform(st, location, a);
+        pipelineApplier.putFloatUniform(st, location, a);
     }
 
     @Override
     public void uniform2f(int location, float v0, float v1) {
         if (location < 0) return;
         final ContextState st = s();
-        final float[] a = pipelineApplier.reuseOrAlloc(st, location, 2);
+        final float[] a = vectorStorage(st, location, 2, 1);
         if (a == null) return;
         a[0] = v0;
         a[1] = v1;
-        pipelineApplier.putUniform(st, location, a);
+        pipelineApplier.putFloatUniform(st, location, a);
     }
 
     @Override
     public void uniform2i(int location, int v0, int v1) {
         if (location < 0) return;
         final ContextState st = s();
-        final float[] a = pipelineApplier.reuseOrAlloc(st, location, 2);
+        final float[] a = vectorStorage(st, location, 2, 1);
         if (a == null) return;
         a[0] = Float.intBitsToFloat(v0);
         a[1] = Float.intBitsToFloat(v1);
-        pipelineApplier.putUniform(st, location, a);
+        pipelineApplier.putIntUniform(st, location, a);
     }
 
     @Override
     public void uniform3f(int location, float v0, float v1, float v2) {
         if (location < 0) return;
         final ContextState st = s();
-        final float[] a = pipelineApplier.reuseOrAlloc(st, location, 3);
+        final float[] a = vectorStorage(st, location, 3, 1);
         if (a == null) return;
         a[0] = v0;
         a[1] = v1;
         a[2] = v2;
-        pipelineApplier.putUniform(st, location, a);
+        pipelineApplier.putFloatUniform(st, location, a);
     }
 
     @Override
     public void uniform3i(int location, int v0, int v1, int v2) {
         if (location < 0) return;
         final ContextState st = s();
-        final float[] a = pipelineApplier.reuseOrAlloc(st, location, 3);
+        final float[] a = vectorStorage(st, location, 3, 1);
         if (a == null) return;
         a[0] = Float.intBitsToFloat(v0);
         a[1] = Float.intBitsToFloat(v1);
         a[2] = Float.intBitsToFloat(v2);
-        pipelineApplier.putUniform(st, location, a);
+        pipelineApplier.putIntUniform(st, location, a);
     }
 
     @Override
     public void uniform4f(int location, float v0, float v1, float v2, float v3) {
         if (location < 0) return;
         final ContextState st = s();
-        final float[] a = pipelineApplier.reuseOrAlloc(st, location, 4);
+        final float[] a = vectorStorage(st, location, 4, 1);
         if (a == null) return;
         a[0] = v0;
         a[1] = v1;
         a[2] = v2;
         a[3] = v3;
-        pipelineApplier.putUniform(st, location, a);
+        pipelineApplier.putFloatUniform(st, location, a);
     }
 
     @Override
     public void uniform4i(int location, int v0, int v1, int v2, int v3) {
         if (location < 0) return;
         final ContextState st = s();
-        final float[] a = pipelineApplier.reuseOrAlloc(st, location, 4);
+        final float[] a = vectorStorage(st, location, 4, 1);
         if (a == null) return;
         a[0] = Float.intBitsToFloat(v0);
         a[1] = Float.intBitsToFloat(v1);
         a[2] = Float.intBitsToFloat(v2);
         a[3] = Float.intBitsToFloat(v3);
-        pipelineApplier.putUniform(st, location, a);
+        pipelineApplier.putIntUniform(st, location, a);
     }
 
     @Override
     public void uniform1fv(int location, FloatBuffer value) {
-        pipelineApplier.putUniformFv(s(), location, value);
+        storeFloatUniform(location, value, 1);
     }
 
     @Override
     public void uniform2(int location, FloatBuffer value) {
-        pipelineApplier.putUniformFv(s(), location, value);
+        storeFloatUniform(location, value, 2);
     }
 
     @Override
     public void uniform1iv(int location, IntBuffer value) {
-        storeIntUniform(location, value);
+        if (location < 0 || !value.hasRemaining()) return;
+        final ContextState state = s();
+        final var program = state.boundProgramObj;
+        if (program != null && location < program.uniformSlotCount
+            && program.locationKind[location] != ShaderManager.ProgramObject.LOCATION_KIND_PLAIN) {
+            final int[] slots = program.splitOpaqueSlots(location);
+            final int position = value.position();
+            if (slots == null) {
+                if (value.remaining() > 1 && program.arrayLenBySlot[location] == 0) state.recordError(GL11.GL_INVALID_OPERATION);
+                else uniform1i(location, value.get(position));
+                return;
+            }
+            final int start = program.arrayIndexBySlot[location];
+            final int count = Math.min(value.remaining(), slots.length - start);
+            // A failed upload must leave every binding intact. GL ignores elements beyond the array.
+            for (int i = 0; i < count; i++) {
+                if (!validResourceUnit(state, program.locationKind[location], value.get(position + i))) return;
+            }
+            for (int i = 0; i < count; i++) setResourceUnit(state, program, slots[start + i], value.get(position + i));
+            return;
+        }
+        storeIntUniform(location, value, 1);
     }
 
     @Override
     public void uniform2iv(int location, IntBuffer value) {
-        storeIntUniform(location, value);
+        storeIntUniform(location, value, 2);
     }
 
     @Override
     public void uniform3iv(int location, IntBuffer value) {
-        storeIntUniform(location, value);
+        storeIntUniform(location, value, 3);
     }
 
     @Override
     public void uniform4iv(int location, IntBuffer value) {
-        storeIntUniform(location, value);
+        storeIntUniform(location, value, 4);
     }
 
-    private void storeIntUniform(int location, IntBuffer value) {
+    private void storeIntUniform(int location, IntBuffer value, int width) {
         if (location < 0) return;
         final ContextState st = s();
-        final int n = value.remaining();
         final int pos = value.position();
-        final float[] v = pipelineApplier.reuseOrAlloc(st, location, n);
+        final float[] v = vectorStorage(st, location, width, value.remaining() / width);
         if (v == null) return;
-        for (int i = 0; i < n; i++) v[i] = Float.intBitsToFloat(value.get(pos + i));
-        pipelineApplier.putUniform(st, location, v);
+        for (int i = 0; i < v.length; i++) v[i] = Float.intBitsToFloat(value.get(pos + i));
+        pipelineApplier.putIntUniform(st, location, v);
+    }
+
+    private void storeFloatUniform(int location, FloatBuffer value, int width) {
+        final ContextState st = s();
+        final int count = value.remaining() / width;
+        if (!acceptsUniformWrite(st, location, width, count)) return;
+        final int length = count * width;
+        pipelineApplier.putUniformFv(st, location, length == value.remaining() ? value : value.slice(value.position(), length));
     }
 
     @Override
     public void uniform3(int location, FloatBuffer value) {
-        pipelineApplier.putUniformFv(s(), location, value);
+        storeFloatUniform(location, value, 3);
     }
 
     @Override
     public void uniform4(int location, FloatBuffer value) {
-        pipelineApplier.putUniformFv(s(), location, value);
+        storeFloatUniform(location, value, 4);
     }
 
     @Override
     public void uniform1fv(int location, float[] values) {
-        storeFloatUniform(location, values);
+        storeFloatUniform(location, values, 1);
     }
 
     @Override
     public void uniform3fv(int location, float[] values) {
-        storeFloatUniform(location, values);
+        storeFloatUniform(location, values, 3);
     }
 
     @Override
     public void uniform4fv(int location, float[] values) {
-        storeFloatUniform(location, values);
+        storeFloatUniform(location, values, 4);
     }
 
-    private void storeFloatUniform(int location, float[] values) {
+    private void storeFloatUniform(int location, float[] values, int width) {
         if (location < 0) return;
         final ContextState st = s();
-        final float[] a = pipelineApplier.reuseOrAlloc(st, location, values.length);
+        final float[] a = vectorStorage(st, location, width, values.length / width);
         if (a == null) return;
-        System.arraycopy(values, 0, a, 0, values.length);
-        pipelineApplier.putUniform(st, location, a);
+        System.arraycopy(values, 0, a, 0, a.length);
+        pipelineApplier.putFloatUniform(st, location, a);
+    }
+
+    private void storeMatrix(int location, boolean transpose, FloatBuffer value, int size) {
+        final ContextState st = s();
+        if (acceptsUniformWrite(st, location, 0, value.remaining() / (size * size))) {
+            pipelineApplier.storeMatrix(st, location, transpose, value, size);
+        }
     }
 
     @Override
     public void uniformMatrix2(int location, boolean transpose, FloatBuffer value) {
-        pipelineApplier.storeMatrix(s(), location, transpose, value, 2);
+        storeMatrix(location, transpose, value, 2);
     }
 
     @Override
     public void uniformMatrix3(int location, boolean transpose, FloatBuffer value) {
-        pipelineApplier.storeMatrix(s(), location, transpose, value, 3);
+        storeMatrix(location, transpose, value, 3);
     }
 
     @Override
     public void uniformMatrix4(int location, boolean transpose, FloatBuffer value) {
-        pipelineApplier.storeMatrix(s(), location, transpose, value, 4);
+        storeMatrix(location, transpose, value, 4);
+    }
+
+    @Override
+    public void uniformMatrix3(int location, boolean transpose, float[] matrices) {
+        storeMatrix(location, transpose, FloatBuffer.wrap(matrices), 3);
+    }
+
+    @Override
+    public void uniformMatrix4(int location, boolean transpose, float[] matrices) {
+        storeMatrix(location, transpose, FloatBuffer.wrap(matrices), 4);
     }
 
     @Override
@@ -3842,6 +4202,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (buffer != 0) {
             freePlainMappingFor(buffer, false);
             unbindDeletedBuffer(s(), buffer);
+            resourceManager.detachTextureBuffers(buffer);
         }
         readbackShadows.release(buffer);
         resourceManager.deleteBuffer(buffer);
@@ -3869,6 +4230,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (st.boundCopyWriteBuffer == buffer) st.boundCopyWriteBuffer = 0;
         if (st.boundUniformBuffer == buffer) st.boundUniformBuffer = 0;
         if (st.boundSSBO == buffer) st.boundSSBO = 0;
+        if (st.boundTextureBuffer == buffer) st.boundTextureBuffer = 0;
         if (st.boundPixelPackBuffer == buffer) st.boundPixelPackBuffer = 0;
         if (st.boundPixelUnpackBuffer == buffer) st.boundPixelUnpackBuffer = 0;
         boolean uboChanged = false;
@@ -3884,6 +4246,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                 st.boundSsboByIndex[i] = 0;
                 st.ssboRangeOffset[i] = 0;
                 st.ssboRangeSize[i] = 0;
+                st.rangedStorageSlots &= ~(1 << i);
                 ssboChanged = true;
             }
         }
@@ -3903,6 +4266,7 @@ public class SDLGPURenderBackend extends RenderBackend {
                 }
             }
             case GL31.GL_UNIFORM_BUFFER -> st.boundUniformBuffer = buffer;
+            case GL31.GL_TEXTURE_BUFFER -> st.boundTextureBuffer = buffer;
             case GL30.GL_PIXEL_UNPACK_BUFFER -> st.boundPixelUnpackBuffer = buffer;
             case GL30.GL_PIXEL_PACK_BUFFER -> st.boundPixelPackBuffer = buffer;
             case GL40.GL_DRAW_INDIRECT_BUFFER -> st.boundIndirectBuffer = buffer;
@@ -3918,46 +4282,49 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void bindBufferBase(int target, int index, int buffer) {
-        final ContextState cs = s();
-        if (index >= 0 && index < ContextState.MAX_INDEXED_BUFFERS) {
-            switch (target) {
-                case GL31.GL_UNIFORM_BUFFER -> {
-                    final ContextState st = cs;
-                    st.boundUboByIndex[index] = buffer;
-                    st.uboRangeOffset[index] = 0;
-                    st.uboRangeSize[index] = 0;
-                    st.uboRangeGen++;
-                }
-                case GL43.GL_SHADER_STORAGE_BUFFER -> {
-                    cs.boundSsboByIndex[index] = buffer;
-                    cs.ssboRangeOffset[index] = 0;
-                    cs.ssboRangeSize[index] = 0;
-                    cs.ssboBindGen++;
-                }
-            }
-        }
-        bindBuffer(target, buffer);
+        bindIndexedBuffer(target, index, buffer, 0, 0, false);
     }
 
     @Override
     public void bindBufferRange(int target, int index, int buffer, long offset, long size) {
-        final ContextState cs = s();
-        if (index >= 0 && index < ContextState.MAX_INDEXED_BUFFERS) {
-            switch (target) {
-                case GL31.GL_UNIFORM_BUFFER -> {
-                    final ContextState st = cs;
-                    st.boundUboByIndex[index] = buffer;
-                    st.uboRangeOffset[index] = (int) offset;
-                    st.uboRangeSize[index] = (int) size;
-                    st.uboRangeGen++;
-                }
-                case GL43.GL_SHADER_STORAGE_BUFFER -> {
-                    cs.boundSsboByIndex[index] = buffer;
-                    cs.ssboRangeOffset[index] = buffer == 0 ? 0 : offset;
-                    cs.ssboRangeSize[index] = buffer == 0 ? 0 : size;
-                    cs.ssboBindGen++;
-                }
-            }
+        bindIndexedBuffer(target, index, buffer, offset, size, true);
+    }
+
+    private static boolean validBufferIndex(ContextState state, int index) {
+        if (index >= 0 && index < ContextState.MAX_INDEXED_BUFFERS) return true;
+        state.recordError(GL11.GL_INVALID_VALUE);
+        return false;
+    }
+
+    private void bindIndexedBuffer(int target, int index, int buffer, long offset, long size, boolean range) {
+        final ContextState state = s();
+        if (target != GL31.GL_UNIFORM_BUFFER && target != GL43.GL_SHADER_STORAGE_BUFFER) {
+            state.recordError(GL11.GL_INVALID_ENUM);
+            return;
+        }
+        if (!validBufferIndex(state, index)) return;
+        // The data store may be allocated or resized after this binding is established.
+        if (offset < 0 || (range && buffer != 0 && (size <= 0
+            || (target == GL43.GL_SHADER_STORAGE_BUFFER && offset % ContextState.STORAGE_BUFFER_OFFSET_ALIGNMENT != 0)))) {
+            state.recordError(GL11.GL_INVALID_VALUE);
+            return;
+        }
+        if (buffer == 0) {
+            offset = 0;
+            size = 0;
+        }
+        if (target == GL31.GL_UNIFORM_BUFFER) {
+            state.boundUboByIndex[index] = buffer;
+            state.uboRangeOffset[index] = offset;
+            state.uboRangeSize[index] = size;
+            state.uboRangeGen++;
+        } else {
+            state.boundSsboByIndex[index] = buffer;
+            state.ssboRangeOffset[index] = offset;
+            state.ssboRangeSize[index] = size;
+            if (size == 0) state.rangedStorageSlots &= ~(1 << index);
+            else state.rangedStorageSlots |= 1 << index;
+            state.ssboBindGen++;
         }
         bindBuffer(target, buffer);
     }
@@ -3965,24 +4332,44 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public int getUniformBlockIndex(int program, CharSequence name) {
         final ShaderManager.ProgramObject prog = shaderManager.getProgram(program);
-        if (prog == null) return -1;
-        return (prog.vertexUboSize > 0 || prog.fragmentUboSize > 0) ? 0 : -1;
+        if (prog == null) {
+            s().recordError(isShader(program) ? GL11.GL_INVALID_OPERATION : GL11.GL_INVALID_VALUE);
+            return -1;
+        }
+        return prog.linked ? prog.uniformBlocks.index(name.toString()) : -1;
     }
 
     @Override
     public void uniformBlockBinding(int program, int blockIndex, int binding) {
         final ShaderManager.ProgramObject prog = shaderManager.getProgram(program);
-        if (prog != null) prog.externalUboBinding = binding;
+        if (prog == null) {
+            s().recordError(isShader(program) ? GL11.GL_INVALID_OPERATION : GL11.GL_INVALID_VALUE);
+            return;
+        }
+        if (!prog.linked || blockIndex < 0 || blockIndex >= prog.uniformBlocks.count()
+                || binding < 0 || binding >= ContextState.MAX_INDEXED_BUFFERS) {
+            s().recordError(GL11.GL_INVALID_VALUE);
+            return;
+        }
+        if (prog.uniformBlocks.bind(blockIndex, binding)) s().uboRangeGen++;
     }
 
     @Override
     public int getIndexedBufferBinding(int target, int index) {
-        final ContextState cs = s();
-        if (index < 0 || index >= ContextState.MAX_INDEXED_BUFFERS) return 0;
-        return switch (target) {
-            case GL31.GL_UNIFORM_BUFFER -> cs.boundUboByIndex[index];
-            case GL43.GL_SHADER_STORAGE_BUFFER -> cs.boundSsboByIndex[index];
-            default -> 0;
+        final ContextState state = s();
+        if (target != GL31.GL_UNIFORM_BUFFER && target != GL43.GL_SHADER_STORAGE_BUFFER) {
+            state.recordError(GL11.GL_INVALID_ENUM);
+            return 0;
+        }
+        if (!validBufferIndex(state, index)) return 0;
+        return target == GL31.GL_UNIFORM_BUFFER ? state.boundUboByIndex[index] : state.boundSsboByIndex[index];
+    }
+
+    private static boolean isIndexedBufferQuery(int pname) {
+        return switch (pname) {
+            case GL31.GL_UNIFORM_BUFFER_BINDING, GL31.GL_UNIFORM_BUFFER_START, GL31.GL_UNIFORM_BUFFER_SIZE,
+                 GL43.GL_SHADER_STORAGE_BUFFER_BINDING, GL43.GL_SHADER_STORAGE_BUFFER_START, GL43.GL_SHADER_STORAGE_BUFFER_SIZE -> true;
+            default -> false;
         };
     }
 
@@ -3990,14 +4377,14 @@ public class SDLGPURenderBackend extends RenderBackend {
     public long getInteger64Indexed(int pname, int index) {
         final ContextState state = s();
         if (isVertexBindingQuery(pname)) return vertexBindingParam(state, pname, index);
-        if (index < 0 || index >= ContextState.MAX_INDEXED_BUFFERS) {
-            throw new IllegalArgumentException("Indexed buffer slot out of range: " + index);
-        }
+        if (isIndexedBufferQuery(pname) && !validBufferIndex(state, index)) return 0;
         return switch (pname) {
+            case GL43.GL_SHADER_STORAGE_BUFFER_BINDING -> state.boundSsboByIndex[index];
             case GL43.GL_SHADER_STORAGE_BUFFER_START -> state.ssboRangeOffset[index];
             case GL43.GL_SHADER_STORAGE_BUFFER_SIZE -> state.ssboRangeSize[index];
-            case GL31.GL_UNIFORM_BUFFER_START -> Integer.toUnsignedLong(state.uboRangeOffset[index]);
-            case GL31.GL_UNIFORM_BUFFER_SIZE -> Integer.toUnsignedLong(state.uboRangeSize[index]);
+            case GL31.GL_UNIFORM_BUFFER_BINDING -> state.boundUboByIndex[index];
+            case GL31.GL_UNIFORM_BUFFER_START -> state.uboRangeOffset[index];
+            case GL31.GL_UNIFORM_BUFFER_SIZE -> state.uboRangeSize[index];
             default -> getIntegerIndexed(pname, index);
         };
     }
@@ -4010,6 +4397,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public double getDoubleIndexed(int pname, int index) {
         if (isVertexBindingQuery(pname)) return vertexBindingParam(s(), pname, index);
+        if (isIndexedBufferQuery(pname)) return getInteger64Indexed(pname, index);
         return switch (pname) {
             case GL11.GL_VIEWPORT -> {
                 requireViewportZero(index);
@@ -4025,6 +4413,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public int getIntegerIndexed(int pname, int index) {
+        if (isIndexedBufferQuery(pname)) return (int) Math.min(Integer.MAX_VALUE, getInteger64Indexed(pname, index));
         final ContextState cs = s();
         if (isVertexBindingQuery(pname)) {
             final long value = vertexBindingParam(cs, pname, index);
@@ -4065,7 +4454,15 @@ public class SDLGPURenderBackend extends RenderBackend {
         respecifyStore(cs, target, glId, size, usage);
     }
 
+    private long createBufferStore(int glId, int sdlUsage, long size) {
+        // SDL binds the entire allocation. A pool bucket would inflate an SSBO runtime array's length.
+        if ((sdlUsage & SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE) != 0)
+            return resourceManager.createExactStorageBuffer(glId, sdlUsage, size);
+        return resourceManager.createBuffer(glId, sdlUsage, size);
+    }
+
     private void respecifyStore(ContextState cs, int target, int glId, long size, int usage) {
+        BufferParams.sdlBytes(size);
         freePlainMappingFor(glId, true);
         if (target == GL31.GL_UNIFORM_BUFFER) {
             final ByteBuffer shadow = replaceUniformStore(cs, glId, size, usage);
@@ -4076,7 +4473,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         readbackShadows.release(glId);
         final boolean trackEbo = tracksEbo(target, glId);
         resourceManager.deleteBuffer(glId);
-        resourceManager.createBuffer(glId, sdlUsage, size);
+        createBufferStore(glId, sdlUsage, size);
         resourceManager.recordBufferGlParams(glId, usage, BufferParams.MUTABLE_STORE);
         rebindReplacedStore(cs, glId);
         if (trackEbo) resourceManager.markEboShadowWanted(glId);
@@ -4160,7 +4557,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final boolean trackEbo = tracksEbo(target, glId);
         final boolean trackArray = target == GL15.GL_ARRAY_BUFFER && resourceManager.hasArrayShadow(glId);
         resourceManager.deleteBuffer(glId);
-        final long handle = resourceManager.createBuffer(glId, sdlUsage, dataSize);
+        final long handle = createBufferStore(glId, sdlUsage, dataSize);
         resourceManager.recordBufferGlParams(glId, usage, BufferParams.MUTABLE_STORE);
         rebindReplacedStore(cs, glId);
         if (trackEbo) resourceManager.markEboShadowWanted(glId);
@@ -4342,6 +4739,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final PersistentMapping mapped = resourceManager.getPersistentMapping(glId);
         if (mapped != null) {
             persistentSync.consumeDirtyRange(glId, mapped);
+            if (mapped.sharesUniformStore) cs.uboRangeGen++;
             final PersistentMapping pm = resourceManager.removePersistentMapping(glId);
             if (pm != null) resourceManager.releasePersistentStaging(pm, glId, "unmap");
             return true;
@@ -4403,7 +4801,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             final int storageFlags = resourceManager.getBufferStorageFlags(glId);
             final boolean trackEbo = tracksEbo(target, glId);
             resourceManager.deleteBuffer(glId);
-            gpuHandle = resourceManager.createBuffer(glId, sdlUsage, glSize);
+            gpuHandle = createBufferStore(glId, sdlUsage, glSize);
             resourceManager.recordBufferGlParams(glId, glUsage, storageFlags);
             rebindReplacedStore(cs, glId);
             if (trackEbo) resourceManager.markEboShadowWanted(glId);
@@ -4434,10 +4832,17 @@ public class SDLGPURenderBackend extends RenderBackend {
                 warnInvalidBufferOp("glMapBufferRange persistent without persistent storage", glId);
                 return null;
             }
-            final ByteBuffer staging = MemoryUtilities.memCalloc((int) length);
-            final PersistentMapping fresh = new PersistentMapping(staging, offset, length, access);
+            if (offset < 0 || length > Integer.MAX_VALUE || offset > resourceManager.getBufferSize(glId) - length) {
+                cs.recordError(GL11.GL_INVALID_VALUE);
+                return null;
+            }
+            // CPU-backed UBOs must expose the same bytes to coherent writes, copies and later reads after unmapping.
+            final ByteBuffer shadow = (access & GL44.GL_MAP_COHERENT_BIT) == 0 ? null : resourceManager.getUboShadow(glId);
+            final ByteBuffer staging = shadow == null ? MemoryUtilities.memCalloc((int) length)
+                : shadow.slice(Math.toIntExact(offset), (int) length).order(shadow.order());
+            final PersistentMapping fresh = new PersistentMapping(staging, offset, length, access, shadow != null);
             if (!resourceManager.putPersistentMappingIfAbsent(glId, fresh)) {
-                MemoryUtilities.memFree(staging);
+                if (shadow == null) MemoryUtilities.memFree(staging);
                 warnInvalidBufferOp("glMapBufferRange on mapped buffer", glId);
                 return null;
             }
@@ -4701,6 +5106,11 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void getBufferSubData(int target, long offset, DoubleBuffer data) {
         getBufferSubData(target, offset, MemoryUtilities.memByteBuffer(data));
+    }
+
+    @Override
+    public long getBoundBufferSize(int target) {
+        return resourceManager.getBufferSize(getBoundBuffer(target));
     }
 
     @Override
@@ -5193,6 +5603,10 @@ public class SDLGPURenderBackend extends RenderBackend {
         final boolean blitDepth = depthSrcTex != 0 && depthDstTex != 0 && (depthSrcTex != depthDstTex || depthSrcLevel != depthDstLevel);
 
         if (!blitColor && !blitDepth) return;
+        if (blitColor && !PackedIntegerCopy.validBlit(srcFbo, colorReadIndex, dstFbo, filter)) {
+            cs.recordError(GL11.GL_INVALID_OPERATION);
+            return;
+        }
 
         final int srcX = Math.min(srcX0, srcX1);
         final int dstX = Math.min(dstX0, dstX1);
@@ -5250,9 +5664,16 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     private void blitColorTarget(ContextState cs, ResourceManager.TextureMeta srcMeta, long srcTex, int srcLevel, int sx, int sy, int sw, int sh, long dstTex, int dstGlId, int dstLevel, int dx, int dy, int dw, int dh, int filter, int flipMode, boolean srcIsFbo0, boolean dstIsFbo0) {
-        if (srcTex == dstTex && srcLevel == dstLevel) return;
         final ResourceManager.TextureMeta dstMeta = resourceManager.getTextureMeta(dstGlId);
-        if (flipMode == SDL_FLIP_NONE && TextureOps.canCopyInsteadOfBlit(srcMeta, dstMeta, sw, sh, dw, dh)) {
+        final boolean direct = flipMode == SDL_FLIP_NONE && TextureOps.canCopyInsteadOfBlit(srcMeta, dstMeta, sw, sh, dw, dh);
+        if ((!direct || cs.scissorEnabled || srcTex == dstTex)
+                && (PackedIntegerCopy.packed(srcMeta) || PackedIntegerCopy.packed(dstMeta))) {
+            packedCopy.copy(cs, srcMeta, srcTex, srcLevel, sx, sy, sw, sh, dstMeta, dstGlId, dstLevel, dx, dy, dw, dh,
+                (flipMode & SDL_FLIP_HORIZONTAL) != 0, (flipMode & SDL_FLIP_VERTICAL) != 0, cs.scissorEnabled);
+            return;
+        }
+        if (srcTex == dstTex && srcLevel == dstLevel) return;
+        if (direct) {
             copyClipped(cs, srcTex, srcMeta, srcLevel, sx, sy, dstTex, dstMeta, dstLevel, dx, dy, sw, sh, true);
             TextureOps.restoreCopiedAlpha(cs, attachmentClear, srcMeta, dstMeta, dstTex, dstLevel);
             return;
@@ -5336,7 +5757,8 @@ public class SDLGPURenderBackend extends RenderBackend {
     private int storeUsage(int target, int buffer) {
         if (target != 0) return FormatMap.mapBufferUsage(target);
         final int previous = resourceManager.getBufferUsage(buffer);
-        return previous != 0 ? previous : FormatMap.mapBufferUsage(GL15.GL_ARRAY_BUFFER);
+        if (previous != 0) return previous;
+        return FormatMap.mapBufferUsage(isBoundAsSsbo(s(), buffer) ? GL43.GL_SHADER_STORAGE_BUFFER : GL15.GL_ARRAY_BUFFER);
     }
 
     @Override
@@ -5352,7 +5774,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void copyTextureSubImage2D(int texture, int target, int level, int xoffset, int yoffset, int x, int y, int width, int height) {
-        textureOps.copyTexSubImageImpl(s(), attachmentClear, texture, level, xoffset, yoffset, x, y, width, height);
+        textureOps.copyTexSubImageImpl(s(), attachmentClear, packedCopy, texture, level, xoffset, yoffset, x, y, width, height);
     }
 
 
@@ -5406,6 +5828,15 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public int getTextureLevelParameteri(int texture, int level, int pname) {
+        TextureBuffer view = resourceManager.textureBuffer(texture);
+        if (view != null && level == 0) {
+            return switch (pname) {
+                case GL11.GL_TEXTURE_WIDTH -> view.width(resourceManager.getBufferSize(view.buffer()));
+                case GL11.GL_TEXTURE_INTERNAL_FORMAT -> view.format();
+                case GL31.GL_TEXTURE_BUFFER_DATA_STORE_BINDING -> view.buffer();
+                default -> 0;
+            };
+        }
         final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(texture);
         if (meta == null || level < 0 || level >= meta.levels()) return 0;
         final TextureSamplerState params = resourceManager.getTexSamplerState(texture);
@@ -5420,10 +5851,10 @@ public class SDLGPURenderBackend extends RenderBackend {
                 CompressedTextureFormats.isCompressedSdl(meta.sdlFormat()) ? GL11.GL_TRUE : GL11.GL_FALSE;
             case GL13.GL_TEXTURE_COMPRESSED_IMAGE_SIZE -> CompressedTextureFormats.isCompressedSdl(meta.sdlFormat())
                 ? CompressedTextureFormats.byteSize(meta.glFormat(), PixelOps.mipLevelSize(meta.width(), level), TextureTransfers.mipHeight(meta, level), TextureTransfers.mipDepth(meta, level)) : 0;
-            case GL11.GL_TEXTURE_RED_SIZE -> PixelOps.colorChannelBits(meta.sdlFormat(), 0);
-            case GL11.GL_TEXTURE_GREEN_SIZE -> PixelOps.colorChannelBits(meta.sdlFormat(), 1);
-            case GL11.GL_TEXTURE_BLUE_SIZE -> PixelOps.colorChannelBits(meta.sdlFormat(), 2);
-            case GL11.GL_TEXTURE_ALPHA_SIZE -> meta.glFormat() == GL30.GL_RGB16F ? 0 : PixelOps.colorChannelBits(meta.sdlFormat(), 3);
+            case GL11.GL_TEXTURE_RED_SIZE -> PixelOps.colorChannelBits(meta.glFormat(), meta.sdlFormat(), 0);
+            case GL11.GL_TEXTURE_GREEN_SIZE -> PixelOps.colorChannelBits(meta.glFormat(), meta.sdlFormat(), 1);
+            case GL11.GL_TEXTURE_BLUE_SIZE -> PixelOps.colorChannelBits(meta.glFormat(), meta.sdlFormat(), 2);
+            case GL11.GL_TEXTURE_ALPHA_SIZE -> PixelOps.colorChannelBits(meta.glFormat(), meta.sdlFormat(), 3);
             case GL11.GL_TEXTURE_INTERNAL_FORMAT -> {
                 final int stored = meta.glFormat();
                 yield TextureInfoCache.isGenericCompressedInternalFormat(stored) ? GL11.GL_RGBA8 : stored;
@@ -5442,16 +5873,25 @@ public class SDLGPURenderBackend extends RenderBackend {
             // Iris budgets unit assignments here; only 16 can be filtered, with up to 8 float 2D fetch-only samplers.
             case GL20.GL_MAX_TEXTURE_IMAGE_UNITS, GL20.GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS ->
                 ContextState.MAX_SAMPLERS + ContextState.MAX_IMAGE_UNITS;
-            case GL20.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS -> 32;
+            case GL20.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS -> ContextState.MAX_TEXTURE_UNITS;
             case GL20.GL_MAX_VERTEX_ATTRIBS, GL43.GL_MAX_VERTEX_ATTRIB_BINDINGS -> ContextState.MAX_VERTEX_ATTRIBS;
             case GL43.GL_MAX_VERTEX_ATTRIB_RELATIVE_OFFSET -> 2047;
             case GL44.GL_MAX_VERTEX_ATTRIB_STRIDE -> 2048;
             case GL20.GL_MAX_DRAW_BUFFERS -> ContextState.MAX_COLOR_ATTACHMENTS;
+            case GL40.GL_PATCH_VERTICES -> cs.patchVertices;
+            case GL40.GL_MAX_PATCH_VERTICES -> ConstantInts.MAX_PATCH_VERTICES;
+            case GL40.GL_MAX_TESS_GEN_LEVEL -> 64;
             case GL41.GL_MAX_VIEWPORTS -> 1;
             case GL32.GL_MAX_SAMPLE_MASK_WORDS -> 1;
             case GL30.GL_MAX_COLOR_ATTACHMENTS -> 8;
             case GL15.GL_ARRAY_BUFFER_BINDING -> cs.boundArrayBuffer;
             case GL31.GL_UNIFORM_BUFFER_BINDING -> cs.boundUniformBuffer;
+            case GL31.GL_MAX_UNIFORM_BLOCK_SIZE -> UniformBlockBindings.MAX_BLOCK_BYTES;
+            case GL31.GL_MAX_VERTEX_UNIFORM_BLOCKS, GL31.GL_MAX_FRAGMENT_UNIFORM_BLOCKS, GL31.GL_MAX_GEOMETRY_UNIFORM_BLOCKS,
+                 GL40.GL_MAX_TESS_CONTROL_UNIFORM_BLOCKS, GL40.GL_MAX_TESS_EVALUATION_UNIFORM_BLOCKS,
+                 GL43.GL_MAX_COMPUTE_UNIFORM_BLOCKS -> UniformBlockBindings.MAX_PER_STAGE;
+            case GL31.GL_TEXTURE_BUFFER -> cs.boundTextureBuffer;
+            case GL31.GL_MAX_TEXTURE_BUFFER_SIZE -> 1 << 23;
             case GL43.GL_SHADER_STORAGE_BUFFER_BINDING -> cs.boundSSBO;
             case GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING -> cs.currentVao.elementBuffer;
             case GL20.GL_CURRENT_PROGRAM -> cs.boundProgram;
@@ -5459,8 +5899,10 @@ public class SDLGPURenderBackend extends RenderBackend {
             case GL30.GL_MAJOR_VERSION -> 4;
             case GL30.GL_MINOR_VERSION -> 6;
             case GL30.GL_NUM_EXTENSIONS -> ADVERTISED_EXTENSIONS.length;
-            case GL42.GL_MAX_IMAGE_UNITS -> 8;
-            case GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS -> 13;
+            case GL42.GL_MAX_IMAGE_UNITS -> ContextState.MAX_IMAGE_UNITS;
+            case GL31.GL_MAX_UNIFORM_BUFFER_BINDINGS, GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS -> ContextState.MAX_INDEXED_BUFFERS;
+            case GL31.GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT -> 1;
+            case GL43.GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT -> ContextState.STORAGE_BUFFER_OFFSET_ALIGNMENT;
             case GL43.GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS, GL43.GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS ->
                 ContextState.MAX_STORAGE_BUFFERS_PER_STAGE;
             case GL43.GL_MAX_DEBUG_GROUP_STACK_DEPTH -> 64;
@@ -5502,6 +5944,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public long getInteger64(int pname) {
+        if (pname == GL43.GL_MAX_SHADER_STORAGE_BLOCK_SIZE) return BufferParams.MAX_BUFFER_SIZE;
         return getInteger(pname);
     }
 
@@ -5526,6 +5969,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     static int deviceLimit(int pname) {
         return switch (pname) {
+            case GL43.GL_MAX_SHADER_STORAGE_BLOCK_SIZE -> Integer.MAX_VALUE;
             case GL20.GL_MAX_VERTEX_UNIFORM_COMPONENTS, GL20.GL_MAX_FRAGMENT_UNIFORM_COMPONENTS ->
                 MAX_UNIFORM_COMPONENTS_PER_STAGE;
             case GL30.GL_MAX_ARRAY_TEXTURE_LAYERS -> MAX_ARRAY_TEXTURE_LAYERS;
@@ -5587,7 +6031,9 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void getFloat(int pname, FloatBuffer params) {
         if (params == null || params.remaining() == 0) return;
-        if (pname == GL12.GL_ALIASED_LINE_WIDTH_RANGE || pname == GL11.GL_LINE_WIDTH_RANGE || pname == GL12.GL_ALIASED_POINT_SIZE_RANGE || pname == GL11.GL_POINT_SIZE_RANGE) {
+        if (pname == GL40.GL_PATCH_DEFAULT_INNER_LEVEL || pname == GL40.GL_PATCH_DEFAULT_OUTER_LEVEL) {
+            params.duplicate().put(patchLevels(pname));
+        } else if (pname == GL12.GL_ALIASED_LINE_WIDTH_RANGE || pname == GL11.GL_LINE_WIDTH_RANGE || pname == GL12.GL_ALIASED_POINT_SIZE_RANGE || pname == GL11.GL_POINT_SIZE_RANGE) {
             if (params.remaining() >= 2) {
                 params.put(params.position(), 1.0f);
                 params.put(params.position() + 1, 1.0f);
@@ -5667,12 +6113,22 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void patchParameteri(int pname, int value) {
-        throw new UnsupportedOperationException("SDL GPU does not support tessellation patches");
+        if (pname != GL40.GL_PATCH_VERTICES || value < 1 || value > ConstantInts.MAX_PATCH_VERTICES)
+            throw new IllegalArgumentException("Invalid patch parameter " + pname + " = " + value);
+        s().patchVertices = value;
     }
 
     @Override
     public void patchParameterfv(int pname, FloatBuffer values) {
-        throw new UnsupportedOperationException("SDL GPU does not support tessellation patch levels");
+        values.duplicate().get(patchLevels(pname));
+    }
+
+    private static float[] patchLevels(int pname) {
+        return switch (pname) {
+            case GL40.GL_PATCH_DEFAULT_OUTER_LEVEL -> s().patchOuter;
+            case GL40.GL_PATCH_DEFAULT_INNER_LEVEL -> s().patchInner;
+            default -> throw new IllegalArgumentException("Invalid patch level parameter " + pname);
+        };
     }
 
     @Override
@@ -6182,7 +6638,7 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void uniform1ui(int location, int value) {
-        uniform1i(location, value);
+        storeInteger(s(), location, value);
     }
 
     @Override
@@ -6203,6 +6659,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void uniform1d(int location, double value) {
         final ContextState state = s();
+        if (!acceptsUniformWrite(state, location, 0, 1)) return;
         final float[] words = pipelineApplier.reuseOrAlloc(state, location, 2);
         if (words == null) return;
         final long bits = Double.doubleToRawLongBits(value);
@@ -6359,7 +6816,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             for (int draw = 0; draw < drawcount; draw++) {
                 final int offset = draw * commandStride;
                 final int count = commands.getInt(offset), instances = commands.getInt(offset + 4), first = commands.getInt(offset + 8), baseInstance = commands.getInt(offset + 12);
-                drawArraysWithBaseInstance(mode, first, count, instances, baseInstance);
+                drawArraysWithBaseInstance(mode, first, count, instances, baseInstance, draw);
             }
         } finally {
             MemoryUtilities.memFree(commands);
@@ -6374,7 +6831,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         int size = Math.addExact(Math.multiplyExact(drawCount - 1, spacing), commandBytes);
         ByteBuffer commands = MemoryUtilities.memAlloc(size);
         try {
-            readGeometryBuffer(st, GL40.GL_DRAW_INDIRECT_BUFFER, indirect, commands);
+            readDrawBuffer(st, GL40.GL_DRAW_INDIRECT_BUFFER, indirect, commands);
             for (int i = 0; i < drawCount; i++) {
                 int offset = i * spacing;
                 int count = commands.getInt(offset);
@@ -6390,18 +6847,19 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
     }
 
-    private void drawArraysWithBaseInstance(int mode, int first, int count, int instances, int baseInstance) {
+    private void drawArraysWithBaseInstance(int mode, int first, int count, int instances, int baseInstance, int drawId) {
         if (count <= 0 || instances <= 0 || !frameManager.isFrameActive()) return;
         final ContextState state = s();
         if (state.rasterizerDiscard) return;
         prepareVertexWrites(state);
+        stageDrawParameters(state, drawId, true);
         drawDispatch.setPrimitiveTypeForDraw(state, FormatMap.mapPrimitiveType(mode));
-        pipelineApplier.ensureDrawRenderPass(state);
-        if (!frameManager.isRenderPassActive() || !pipelineApplier.applyPipelineAndState(state)) return;
+        if (!pipelineApplier.ensureDrawRenderPass(state) || !pipelineApplier.applyPipelineAndState(state)) return;
         final long pass = frameManager.getRenderPass();
         pipelineApplier.bindInstancedConstants(state, pass, Math.addExact(instances, baseInstance));
+        drawCapture.draw(state, "arraysIndirect", mode, count, 0, first, 0, instances);
         SDL_DrawGPUPrimitives(pass, count, instances, first, baseInstance);
-        captureVertexWrites(state, first, count, instances, 0, 0L, 0);
+        captureVertexWrites(state, first, count, instances, 0, 0L, 0, baseInstance, drawId);
     }
 
     @Override
@@ -6470,11 +6928,15 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void memoryBarrier(int barriers) {
-        if ((barriers & (GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT)) != 0) {
-            computeBinder.endBatchPassIfOpen(s());
+        boolean images = (barriers & (GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT)) != 0;
+        boolean buffers = (barriers & (GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_COMMAND_BARRIER_BIT)) != 0;
+        if (images || buffers) {
+            // SDL orders dependent dispatches across passes. Iris may bind the indirect buffer after the barrier.
+            var state = s();
+            if (images || state.computeBatchRwBufCount > 0) computeBinder.endBatchPassIfOpen(state);
         }
         frameManager.endCopyPassIfActive();
-        if ((barriers & (GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT)) != 0 && vertexWriteReplayer.hasPending()) {
+        if ((images && vertexWriteReplayer.hasPending()) || (buffers && vertexWriteReplayer.hasPendingStorageWrites())) {
             frameManager.endRenderPassIfActive(FrameManager.PASS_END_COMPUTE);
         }
     }
@@ -6654,6 +7116,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public void endVoxelizationBatch(long pass) {
         voxelizationDispatcher.endBatch(pass);
+        if (pass != 0) invalidateComputeBufferWrites(s());
     }
 
     @Override
@@ -6678,11 +7141,21 @@ public class SDLGPURenderBackend extends RenderBackend {
     }
 
     private void captureVertexWrites(ContextState st, int first, int count, int instances, int indexType, long indexOffset, int baseVertex) {
+        captureVertexWrites(st, first, count, instances, indexType, indexOffset, baseVertex, 0, 0);
+    }
+
+    private void captureVertexWrites(ContextState st, int first, int count, int instances, int indexType, long indexOffset,
+                                     int baseVertex, int baseInstance, int drawId) {
         final ShaderManager.ProgramObject prog = st.boundProgramObj;
         if (prog != null && prog.vertexWriteReplay != null) {
-            vertexWriteReplayer.capture(st, first, count, instances, indexType, indexOffset, baseVertex);
-            if (!frameManager.isRenderPassActive()) vertexWriteReplayer.flush();
+            vertexWriteReplayer.capture(st, first, count, instances, indexType, indexOffset, baseVertex, baseInstance, drawId);
+            finishVertexWrites();
         }
+    }
+
+    private void finishVertexWrites() {
+        if (vertexWriteReplayer.needsStorageFlush()) frameManager.endRenderPassIfActive(FrameManager.PASS_END_COMPUTE);
+        if (!frameManager.isRenderPassActive()) vertexWriteReplayer.flush();
     }
 
     @Override
@@ -6701,9 +7174,9 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (st.rasterizerDiscard) return;
         if (!frameManager.isFrameActive()) return;
         prepareVertexWrites(st);
+        stageDrawParameters(st, 0, true);
         drawDispatch.setPrimitiveTypeForDraw(st, FormatMap.mapPrimitiveType(mode));
-        pipelineApplier.ensureDrawRenderPass(st);
-        if (!frameManager.isRenderPassActive()) return;
+        if (!pipelineApplier.ensureDrawRenderPass(st)) return;
         if (!pipelineApplier.applyPipelineAndState(st)) return;
         drawCapture.draw(st, "arraysInstanced", mode, count, 0, first, 0, primcount);
         final long rp = frameManager.getRenderPass();
@@ -6716,14 +7189,8 @@ public class SDLGPURenderBackend extends RenderBackend {
     public void multiDrawArrays(int mode, IntBuffer firsts, IntBuffer counts) {
         if (firsts == null || counts == null) return;
         final int n = Math.min(firsts.remaining(), counts.remaining());
-        if (hasGeometry(s())) {
-            for (int i = 0; i < n; i++)
-                drawGeometry(s(), mode, firsts.get(firsts.position() + i), counts.get(counts.position() + i),
-                    0, 0, 1, 0, 0, i);
-            return;
-        }
         for (int i = 0; i < n; i++) {
-            drawArrays(mode, firsts.get(firsts.position() + i), counts.get(counts.position() + i));
+            drawArrays(mode, firsts.get(firsts.position() + i), counts.get(counts.position() + i), i);
         }
     }
 
@@ -6748,9 +7215,9 @@ public class SDLGPURenderBackend extends RenderBackend {
         final ShaderManager.ProgramObject prog = shaderManager.getProgram(program);
         final List<String> names = prog != null ? prog.getActiveAttribNames() : List.of();
         final String aname = (index >= 0 && index < names.size()) ? names.get(index) : "";
-        if (size != null && size.remaining() > 0) size.put(0, 1);
+        if (size != null && size.hasRemaining()) size.put(size.position(), 1);
         if (type != null && type.remaining() > 0)
-            type.put(0, prog != null ? prog.getAttribGlType(aname) : GL20.GL_FLOAT_VEC4);
+            type.put(type.position(), prog != null ? prog.getAttribGlType(aname) : GL20.GL_FLOAT_VEC4);
         writeUtf8(aname, length, name);
     }
 
@@ -6759,16 +7226,16 @@ public class SDLGPURenderBackend extends RenderBackend {
         final ShaderManager.ProgramObject prog = shaderManager.getProgram(program);
         if (prog == null) {
             if (sizeType != null && sizeType.remaining() >= 2) {
-                sizeType.put(0, 1);
-                sizeType.put(1, GL20.GL_FLOAT_VEC4);
+                sizeType.put(sizeType.position(), 1);
+                sizeType.put(sizeType.position() + 1, GL20.GL_FLOAT_VEC4);
             }
             return "";
         }
         final var names = prog.getActiveAttribNames();
         final String aname = (index >= 0 && index < names.size()) ? names.get(index) : "";
         if (sizeType != null && sizeType.remaining() >= 2) {
-            sizeType.put(0, 1);
-            sizeType.put(1, prog.getAttribGlType(aname));
+            sizeType.put(sizeType.position(), 1);
+            sizeType.put(sizeType.position() + 1, prog.getAttribGlType(aname));
         }
         if (aname.isEmpty()) return "";
         return maxLength > 0 && aname.length() > maxLength ? aname.substring(0, maxLength) : aname;

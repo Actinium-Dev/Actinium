@@ -19,9 +19,9 @@ public class VanillaVector3Uniform extends Uniform {
 
 	@Override
 	protected void updateValue() {
-        Vec3d newValue = value.get();
+		Vec3d newValue = value.get();
 
-		if (newValue.x != cachedX || newValue.y != cachedY || newValue.z != cachedZ) {
+		if (!isInitialized() || newValue.x != cachedX || newValue.y != cachedY || newValue.z != cachedZ) {
 			cachedX = newValue.x;
 			cachedY = newValue.y;
 			cachedZ = newValue.z;

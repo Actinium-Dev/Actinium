@@ -23,9 +23,11 @@ import net.coderbot.iris.gl.program.ProgramImages;
 import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.program.ProgramUniforms;
 import net.coderbot.iris.gl.state.FogMode;
+import net.coderbot.iris.layer.GbufferPrograms;
 import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
 import net.coderbot.iris.pipeline.PatchedShaderPrinter;
 import net.coderbot.iris.pipeline.ShadowRenderer;
+import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
 import net.coderbot.iris.samplers.IrisSamplers;
@@ -73,6 +75,7 @@ public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgra
     private final int va;
     private final int uBlockLight;
     private final int uSkyLight;
+    private String groupPath;
 
     private IrisGenericRenderProgram(int id, ProgramUniforms.Builder uniformBuilder, boolean isShadowPass, boolean translucent,
                                      BlendModeOverride override, BufferBlendOverride[] bufferBlendOverrides,
@@ -82,12 +85,13 @@ public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgra
         this.bufferBlendOverrides = bufferBlendOverrides;
 
         blend = override;
-        ProgramSamplers.Builder samplerBuilder = ProgramSamplers.builder(id, IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
+        ProgramSamplers.Builder samplerBuilder = ProgramSamplers.builder(uniformBuilder.getLinkedUniforms(), IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS);
         CommonUniforms.addNonDynamicUniforms(uniformBuilder, source.getParent().getPack().getIdMap(), source.getParent().getPackDirectives(), pipeline.getFrameUpdateNotifier());
-        CommonUniforms.addDynamicUniforms(uniformBuilder, FogMode.PER_VERTEX);
+        CommonUniforms.addDynamicUniforms(uniformBuilder, FogMode.PER_VERTEX,
+            () -> phaseForGroup(groupPath, GbufferPrograms.getCurrentPhase()).ordinal());
         customUniforms.assignTo(uniformBuilder);
         BuiltinReplacementUniforms.addBuiltinReplacementUniforms(uniformBuilder);
-        ProgramImages.Builder builder = ProgramImages.builder(id);
+        ProgramImages.Builder builder = ProgramImages.builder(uniformBuilder.getLinkedUniforms());
         pipeline.addGbufferOrShadowSamplers(samplerBuilder, builder,
             isShadowPass ? pipeline::getFlippedBeforeShadow : () -> translucent ? pipeline.getFlippedAfterTranslucent() : pipeline.getFlippedAfterPrepare(),
             isShadowPass, false, true, false);
@@ -175,7 +179,17 @@ public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgra
         }
     }
 
+    static WorldRenderingPhase phaseForGroup(String path, WorldRenderingPhase current) {
+        return "Clouds".equalsIgnoreCase(path) ? WorldRenderingPhase.CLOUDS : current;
+    }
+
     public void bind(DhApiRenderParam renderParam) {
+        bindGroup(null);
+    }
+
+    // DH draws after fillIndirectUniformData returns, so the stage belongs to this program.
+    private void bindGroup(String path) {
+        groupPath = path;
         GLSMVertexInput.glBindVertexArray(va);
         GLSMPrograms.glUseProgram(id);
         if (blend != null) blend.apply();
@@ -213,6 +227,7 @@ public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgra
     }
 
     public void unbind() {
+        groupPath = null;
         GLSMVertexInput.glBindVertexArray(0);
         GLSMPrograms.glUseProgram(0);
         ProgramUniforms.clearActiveUniforms();
@@ -244,7 +259,7 @@ public class IrisGenericRenderProgram implements IDhApiGenericObjectShaderProgra
 
     public void fillIndirectUniformData(DhApiRenderParam dhApiRenderParam, DhApiRenderableBoxGroupShading dhApiRenderableBoxGroupShading, IDhApiRenderableBoxGroup boxGroup, DhApiVec3d dhCameraPos) {
         var camPos = Camera.INSTANCE.getPos();
-        bind(dhApiRenderParam);
+        bindGroup(boxGroup.getResourceLocationPath());
         GLStateManager.enableDepthTest();
         GLSMDepthStencilAlpha.glDepthFunc(GL11.GL_LEQUAL);
         this.setUniform(this.instancedShaderOffsetChunkUniform,

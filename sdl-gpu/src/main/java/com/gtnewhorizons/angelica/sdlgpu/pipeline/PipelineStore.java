@@ -44,6 +44,28 @@ public final class PipelineStore {
     public void setVertexVariantResolver(VertexVariantResolver resolver) { this.vertexVariantResolver = resolver; }
     VertexVariantResolver vertexVariantResolver() { return vertexVariantResolver; }
 
+    /** Applies the logical bit widths of integer attachments when creating a graphics pipeline. */
+    public interface PackedOutputResolver {
+        /** Returns the fragment shader for the current program and RGB10_A2UI draw slots. */
+        long resolve(int program, ShaderManager.ProgramObject executable, int slots);
+    }
+
+    private volatile PackedOutputResolver packedOutputResolver;
+
+    public void setPackedOutputResolver(PackedOutputResolver resolver) { packedOutputResolver = resolver; }
+    PackedOutputResolver packedOutputResolver() { return packedOutputResolver; }
+
+    /** Resolves D3D12 shader variants for GL storage ranges shorter than a raw descriptor word. */
+    public interface StorageLengthResolver {
+        /** Keeps the selected stage's input and output conversions when specializing array lengths. */
+        long resolve(ShaderManager.ProgramObject executable, boolean vertex, long shader, int emptySlots);
+    }
+
+    private volatile StorageLengthResolver storageLengthResolver;
+
+    public void setStorageLengthResolver(StorageLengthResolver resolver) { this.storageLengthResolver = resolver; }
+    StorageLengthResolver storageLengthResolver() { return storageLengthResolver; }
+
     public long getOrBuild(long key, LongSupplier builder) {
         synchronized (this) {
             final long hit = map.get(key);

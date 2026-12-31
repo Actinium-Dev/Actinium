@@ -26,7 +26,7 @@ class SamplerAliasDeduplicatorTest {
     void keepsOneBindableSamplerAcrossStagesWithShadowedCanonicalName(String body) {
         Transformer vertex = parse("uniform sampler2D tex; void main() { gl_Position = texture(tex, vec2(0.5)); }");
         Transformer fragment = parse("uniform sampler2D gtexture; out vec4 color; " + body + " void main() { color = shade(); }");
-        SamplerAliasDeduplicator.transformGrouped(Map.of(PatchShaderType.VERTEX, vertex, PatchShaderType.FRAGMENT, fragment), null);
+        SamplerAliasDeduplicator.transformGrouped(Map.of(PatchShaderType.VERTEX, vertex, PatchShaderType.FRAGMENT, fragment), Patch.ATTRIBUTES);
         assertEquals(GLSLLexer.SAMPLER2D, vertex.findType("gtexture"));
         fragment.mutateTree(tree -> SdlShaderTransformsTest.assertCompiles(
             GlslTransformUtils.getFormattedShader(tree, "#version 460 core\n"), GL20.GL_FRAGMENT_SHADER));
@@ -36,7 +36,7 @@ class SamplerAliasDeduplicatorTest {
     void preservesDifferentSamplerTypesInTheSameGroup() {
         Transformer fragment = parse("uniform sampler2D tex; uniform usampler2D gtexture; out vec4 color;"
             + "void main() { color = texture(tex, vec2(0.0)) + vec4(texture(gtexture, vec2(0.0))); }");
-        SamplerAliasDeduplicator.transformGrouped(Map.of(PatchShaderType.FRAGMENT, fragment), null);
+        SamplerAliasDeduplicator.transformGrouped(Map.of(PatchShaderType.FRAGMENT, fragment), Patch.ATTRIBUTES);
         assertEquals(GLSLLexer.USAMPLER2D, fragment.findType("gtexture"));
         assertEquals(GLSLLexer.SAMPLER2D, fragment.findType("tex"));
     }
@@ -46,14 +46,15 @@ class SamplerAliasDeduplicatorTest {
         Transformer fragment = parse("uniform sampler2D gtexture; out vec4 color;"
             + "vec4 tint(vec4 gtexture) { return gtexture * 0.5; }"
             + "void main() { color = tint(texture(gtexture, vec2(0.0))); }");
-        SamplerAliasDeduplicator.transformGrouped(Map.of(PatchShaderType.FRAGMENT, fragment), null);
+        SamplerAliasDeduplicator.transformGrouped(Map.of(PatchShaderType.FRAGMENT, fragment), Patch.ATTRIBUTES);
         assertEquals(GLSLLexer.SAMPLER2D, fragment.findType("gtexture"));
         fragment.mutateTree(tree -> SdlShaderTransformsTest.assertCompiles(
             GlslTransformUtils.getFormattedShader(tree, "#version 460 core\n"), GL20.GL_FRAGMENT_SHADER));
     }
 
     @ParameterizedTest
-    @CsvSource({"tex,gtexture", "depthtex0,gdepthtex", "dhDepthTex0,dhDepthTex"})
+    @CsvSource({"tex,gtexture", "tex,u_MainSampler", "tex,Sampler0", "iris_overlay,Sampler1", "lightmap,Sampler2",
+        "shadowcolor,shadowcolor0", "depthtex0,gdepthtex", "dhDepthTex0,dhDepthTex"})
     void mergesAliasesAcrossStagesAndPreservesIndependentSamplers(String canonical, String alias) {
         Transformer vertex = parse("uniform sampler2D " + alias + ";\n"
             + "void main() { gl_Position = texture(" + alias + ", vec2(0.5)); }");
@@ -66,7 +67,7 @@ class SamplerAliasDeduplicatorTest {
         stages.put(PatchShaderType.VERTEX, vertex);
         stages.put(PatchShaderType.FRAGMENT, fragment);
 
-        SamplerAliasDeduplicator.transformGrouped(stages, null);
+        SamplerAliasDeduplicator.transformGrouped(stages, Patch.ATTRIBUTES);
 
         for (Transformer stage : stages.values()) {
             assertEquals(GLSLLexer.SAMPLER2D, stage.findType(canonical));
@@ -81,6 +82,18 @@ class SamplerAliasDeduplicatorTest {
         }
         assertEquals(GLSLLexer.SAMPLER2D, fragment.findType("customSampler"));
         assertTrue(fragment.hasVariable("customSampler"));
+    }
+
+    @Test
+    void compositeKeepsItsIndependentCustomSamplers() {
+        Transformer fragment = parse("""
+            uniform sampler2D Sampler2, lightmap;
+            out vec4 color;
+            void main() { color = texture(Sampler2, vec2(0.0)) + texture(lightmap, vec2(1.0)); }
+            """);
+        SamplerAliasDeduplicator.transformGrouped(Map.of(PatchShaderType.FRAGMENT, fragment), Patch.COMPOSITE);
+        assertEquals(GLSLLexer.SAMPLER2D, fragment.findType("Sampler2"));
+        assertEquals(GLSLLexer.SAMPLER2D, fragment.findType("lightmap"));
     }
 
     private static Transformer parse(String source) {

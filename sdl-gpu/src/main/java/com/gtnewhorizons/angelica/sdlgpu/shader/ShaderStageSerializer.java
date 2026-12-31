@@ -2,10 +2,12 @@ package com.gtnewhorizons.angelica.sdlgpu.shader;
 
 import com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.GraphicsBindingMap;
+import com.gtnewhorizons.angelica.sdlgpu.shader.UniformBlockBindings.Block;
 import com.gtnewhorizons.angelica.spirv.transform.ShaderTransform.Transformed;
 import com.gtnewhorizons.angelica.spirv.reflect.BlockReflection;
 import com.gtnewhorizons.angelica.spirv.reflect.ResourceCounts;
 import com.gtnewhorizons.angelica.spirv.reflect.StageReflection;
+import com.gtnewhorizons.angelica.spirv.reflect.StageReflection.UniformDeclaration;
 import com.gtnewhorizons.angelica.spirv.reflect.StageVariable;
 import com.gtnewhorizons.angelica.spirv.reflect.UboMember;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -35,7 +37,8 @@ import static com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO.writeStr;
 
 final class ShaderStageSerializer {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
-    private static final int FORMAT_VERSION = 4;
+    private static final int STAGE_VERSION = 23;
+    private static final int TRANSFORM_VERSION = 14;
 
     record Stage(byte[] spirv, StageReflection reflection, GraphicsBindingMap bindingMap, Set<String> boolUniforms,
                  Map<String, int[]> uniformDefaults, String source) {}
@@ -54,13 +57,21 @@ final class ShaderStageSerializer {
         final String source = stage.source();
         final ByteArrayOutputStream bytes = new ByteArrayOutputStream(stage.spirv().length + (source == null ? 0 : source.length()) + 4096);
         try (DataOutputStream out = new DataOutputStream(bytes)) {
-            out.writeInt(FORMAT_VERSION);
+            out.writeInt(STAGE_VERSION);
             writeBytes(out, stage.spirv());
             writeReflection(out, stage.reflection());
             final GraphicsBindingMap bindingMap = stage.bindingMap();
+            writeInts(out, bindingMap.samplerGlSlots());
             writeInts(out, bindingMap.roStorageTextureGlSlots());
             writeInts(out, bindingMap.rwStorageTextureGlSlots());
             writeInts(out, bindingMap.roSsboGlSlots());
+            out.writeInt(bindingMap.blocks().length);
+            for (Block block : bindingMap.blocks()) {
+                writeStr(out, block.name());
+                out.writeInt(block.binding());
+                out.writeInt(block.size());
+                writeStr(out, block.layout());
+            }
             writeSortedStrs(out, stage.boolUniforms());
             writeIntsByName(out, stage.uniformDefaults());
             writeStr(out, source);
@@ -73,10 +84,10 @@ final class ShaderStageSerializer {
     static Stage decode(byte[] data) {
         try {
             final ByteBuffer in = ByteBuffer.wrap(data);
-            if (in.getInt() != FORMAT_VERSION) return null;
+            if (in.getInt() != STAGE_VERSION) return null;
             final byte[] spirv = readBytes(in);
             final StageReflection reflection = readReflection(in);
-            final GraphicsBindingMap bindingMap = new GraphicsBindingMap(readInts(in), readInts(in), readInts(in));
+            final GraphicsBindingMap bindingMap = new GraphicsBindingMap(readInts(in), readInts(in), readInts(in), readInts(in), readBlocks(in));
             final Set<String> bools = readStrSet(in);
             return new Stage(spirv, reflection, bindingMap, bools, readIntsByName(in), readStr(in));
         } catch (RuntimeException e) {
@@ -85,10 +96,18 @@ final class ShaderStageSerializer {
         }
     }
 
+    private static Block[] readBlocks(ByteBuffer in) {
+        int count = readCount(in);
+        if (count == 0) return Block.EMPTY;
+        var blocks = new Block[count];
+        for (int i = 0; i < count; i++) blocks[i] = new Block(readStr(in), in.getInt(), in.getInt(), readStr(in));
+        return blocks;
+    }
+
     static byte[] encodeTransform(Transformed transform) {
         final ByteArrayOutputStream bytes = new ByteArrayOutputStream(transform.source().length() + 256);
         try (DataOutputStream out = new DataOutputStream(bytes)) {
-            out.writeInt(FORMAT_VERSION);
+            out.writeInt(TRANSFORM_VERSION);
             writeStr(out, transform.source());
             writeSortedStrs(out, transform.boolUniforms());
             writeIntsByName(out, transform.uniformDefaults());
@@ -102,7 +121,7 @@ final class ShaderStageSerializer {
     static Transformed decodeTransform(byte[] data) {
         try {
             final ByteBuffer in = ByteBuffer.wrap(data);
-            if (in.getInt() != FORMAT_VERSION) return null;
+            if (in.getInt() != TRANSFORM_VERSION) return null;
             final String source = readStr(in);
             final Set<String> bools = readStrSet(in);
             return new Transformed(source, bools, readIntsByName(in), readStrSet(in));
@@ -118,11 +137,17 @@ final class ShaderStageSerializer {
         out.writeInt(r.counts().numStorageBuffers());
         out.writeInt(r.counts().numStorageTextures());
         writeStrList(out, r.samplerNames());
-        writeStrList(out, r.unusedSamplerNames());
+        writeStrList(out, r.unusedOpaqueNames());
         writeStrList(out, r.extraUniformNames());
         writeStrList(out, r.storageImageNames());
         out.writeInt(r.uboSize());
         writeList(out, r.uboMembers(), ShaderStageSerializer::writeMember);
+        writeList(out, r.declarations(), (stream, declaration) -> {
+            writeStr(stream, declaration.name());
+            writeStr(stream, declaration.type());
+            stream.writeBoolean(declaration.structure());
+            stream.writeBoolean(declaration.singleElementArray());
+        });
         writeList(out, r.inputs(), ShaderStageSerializer::writeVariable);
         writeList(out, r.outputs(), ShaderStageSerializer::writeVariable);
         out.writeBoolean(r.hasFlatInputs());
@@ -143,11 +168,13 @@ final class ShaderStageSerializer {
     private static StageReflection readReflection(ByteBuffer in) {
         final ResourceCounts counts = new ResourceCounts(in.getInt(), in.getInt(), in.getInt(), in.getInt());
         final List<String> samplerNames = readStrList(in);
-        final List<String> unusedSamplerNames = readStrList(in);
+        final List<String> unusedOpaqueNames = readStrList(in);
         final List<String> extraNames = readStrList(in);
         final List<String> storageImageNames = readStrList(in);
         final int uboSize = in.getInt();
         final List<UboMember> uboMembers = readList(in, ShaderStageSerializer::readMember);
+        final var declarations = readList(in, data -> new UniformDeclaration(readStr(data), readStr(data),
+            data.get() != 0, data.get() != 0));
         final List<StageVariable> inputs = readList(in, ShaderStageSerializer::readVariable);
         final List<StageVariable> outputs = readList(in, ShaderStageSerializer::readVariable);
         final boolean hasFlatInputs = in.get() != 0;
@@ -161,8 +188,8 @@ final class ShaderStageSerializer {
         for (int b = 0; b < blockCount; b++) {
             blocks[b] = new BlockReflection(in.getInt(), in.getInt(), readList(in, ShaderStageSerializer::readMember), in.get() != 0);
         }
-        return new StageReflection(counts, samplerNames, unusedSamplerNames, extraNames, storageImageNames, uboSize, uboMembers, inputs, outputs,
-            maxOutputLocation, roBuf, rwBuf, roTex, rwTex, blocks, hasFlatInputs);
+        return new StageReflection(counts, samplerNames, unusedOpaqueNames, extraNames, storageImageNames, uboSize, uboMembers, inputs, outputs,
+            maxOutputLocation, roBuf, rwBuf, roTex, rwTex, blocks, hasFlatInputs, declarations);
     }
 
     private static void writeVariable(DataOutputStream out, StageVariable v) throws IOException {

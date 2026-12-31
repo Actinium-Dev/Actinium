@@ -1,9 +1,11 @@
 package net.coderbot.iris.debug;
 
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandType;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexAttribute;
 import it.unimi.dsi.fastutil.ints.IntSet;
+import net.coderbot.iris.Iris;
 import net.coderbot.iris.compat.dh.DHCompat;
 import net.coderbot.iris.debug.flight.GlFlightRecording;
 import net.coderbot.iris.rendertarget.RenderTarget;
@@ -236,6 +238,12 @@ public final class IrisGlDebug {
         if (state != null) state.logPipelineMatch(stage, phase, condition, shadow, mainBound, renderingWorld, fullscreen, postChain, program);
     }
 
+    public static void logCompositePasses(String stage, int slots, int active) {
+        if (GLSMPerfDebug.isEnabled()) {
+            Iris.logger.info("[IrisCompositePasses] stage={} slots={} active={} skipped={}", stage, slots, active, slots - active);
+        }
+    }
+
     public static void logFullscreenProgram(String stageName, String sourceName, int program, int[] drawBuffers) {
         if (state != null) state.logFullscreenProgram(stageName, sourceName, program, drawBuffers);
     }
@@ -274,9 +282,13 @@ public final class IrisGlDebug {
         pixels.captureFramebuffer(label, 1);
     }
 
+    public static boolean isCapturingPixels() {
+        return pixels != null && pixels.isEnabled();
+    }
+
     /** Copies all allocated pass textures only when pixel evidence is selected. */
     public static void capturePassPixels(String label, RenderTargets targets, int dhDepth, int dhDepthNoTranslucents) {
-        if (pixels == null || !pixels.isEnabled() || targets == null) return;
+        if (!isCapturingPixels() || targets == null) return;
         Map<String, Integer> textures = new LinkedHashMap<>();
         for (int index = 0; index < targets.getRenderTargetCount(); index++) {
             RenderTarget target = targets.get(index);

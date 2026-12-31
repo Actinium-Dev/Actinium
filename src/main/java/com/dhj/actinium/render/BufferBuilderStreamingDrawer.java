@@ -16,6 +16,7 @@ import com.gtnewhorizons.angelica.glsm.streaming.TessellatorEntityIds;
 import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.minecraft.client.renderer.BufferBuilder;
+import net.coderbot.iris.vertices.IrisTextVertexSinkImpl.GlyphAttribute;
 import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.client.renderer.vertex.VertexFormatElement;
 import org.apache.logging.log4j.LogManager;
@@ -103,7 +104,7 @@ public final class BufferBuilderStreamingDrawer {
         upload.limit(byteCount);
 
         final ImmediateExtendedAttribHandler extHandler = GLSMHooks.immediateExtendedHandler;
-        final int extPrim = extHandler == null ? 0 : ImmediateExtendedAttribHandler.extPrimVerts(drawMode, vertexCount);
+        final int extPrim = extHandler == null || state.glyph ? 0 : ImmediateExtendedAttribHandler.extPrimVerts(drawMode, vertexCount);
         final int texOffset = extPrim == 0 ? -1 : elementOffset(format, VertexFormatElement.EnumUsage.UV);
         final int normalOffset = extPrim == 0 ? -1 : elementOffset(format, VertexFormatElement.EnumUsage.NORMAL);
         final boolean doExt = extPrim != 0 && texOffset >= 0 && extHandler.wantsExtended();
@@ -208,7 +209,7 @@ public final class BufferBuilderStreamingDrawer {
                     }
                 }
             }
-            final boolean entityIdsBound = prepareEntityIds(idRuns, vertexCount);
+            final boolean entityIdsBound = !state.glyph && prepareEntityIds(idRuns, vertexCount);
             final long drawStart = perfDebugEnabled ? GLSMPerfDebug.now() : 0L;
             VanillaVertexBufferRenderer.drawPreparedArrays(drawMode, firstVertex, vertexCount);
             if (entityIdsBound) {
@@ -395,6 +396,7 @@ public final class BufferBuilderStreamingDrawer {
         }
 
         state = new DrawState();
+        state.glyph = format.getElements().stream().anyMatch(element -> element instanceof GlyphAttribute);
         state.vertexFlags = VanillaVertexBufferRenderer.vertexFlags(format);
         if (persistentBuffer != null) {
             state.persistentVao = VanillaVertexBufferRenderer.createStreamingVertexArray(format, persistentBuffer.getBufferId());
@@ -405,6 +407,7 @@ public final class BufferBuilderStreamingDrawer {
     }
 
     private static final class DrawState {
+        private boolean glyph;
         private int vertexFlags;
         private int orphanVao;
         private int persistentVao;

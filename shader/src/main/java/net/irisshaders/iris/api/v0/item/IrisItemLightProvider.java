@@ -4,9 +4,18 @@ import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemBlock;
 import net.minecraft.item.ItemPiston;
 import net.minecraft.item.ItemStack;
+import org.joml.Vector3f;
 
-/** Supplies the light emission value used for Iris shader-pack handheld lighting. */
+/** Supplies the light emitted by a held item to shader packs. */
 public interface IrisItemLightProvider {
+    /** Shared white tint for items without a custom color. Treat this vector as read-only. */
+    Vector3f DEFAULT_LIGHT_COLOR = new Vector3f(1.0f);
+
+    /** Returns the RGB tint for this particular stack, independent of its light level. */
+    default Vector3f getLightColor(EntityPlayer player, ItemStack stack) {
+        return DEFAULT_LIGHT_COLOR;
+    }
+
     /**
      * Returns the held item's block emission, or zero when the item is not a block item.
      *

@@ -201,8 +201,8 @@ public final class InstancedGlslHelpers {
     public static String[] sharedCubeStorageDecls(String prefix) {
         return new String[] {
             "uniform int actinium_CubePartBase;",
-            "layout(std430, binding = 6) readonly buffer " + prefix + "CubeParts { uint " + prefix + "cubeParts[]; };",
-            "layout(std430, binding = 7) readonly buffer " + prefix + "CubeDescriptors { uint " + prefix + "cubeDescriptors[]; };"
+            "layout(std430, binding = " + InstancedAttribs.CUBE_PART_BINDING + ") readonly buffer " + prefix + "CubeParts { uint " + prefix + "cubeParts[]; };",
+            "layout(std430, binding = " + InstancedAttribs.CUBE_DESCRIPTION_BINDING + ") readonly buffer " + prefix + "CubeDescriptors { uint " + prefix + "cubeDescriptors[]; };"
         };
     }
 

@@ -7,6 +7,7 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL33;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -44,18 +45,21 @@ final class ColorUpload {
     static ByteBuffer convert(int format, int type, int storage, int internalFormat, ByteBuffer source,
         int width, int height, int depth, boolean volume, ContextState.PixelStoreState store, IntFunction<NumericBuffer> workspace) {
         PixelPack.validate(format, type);
+        final boolean rgb10ui = internalFormat == GL33.GL_RGB10_A2UI;
+        if (rgb10ui != GLTypes.isIntegerFormat(format))
+            throw new IllegalArgumentException("Incompatible color upload format 0x" + Integer.toHexString(format));
         final int[] channels = switch (format) {
-            case GL11.GL_RED -> RED;
-            case GL11.GL_GREEN -> GREEN;
-            case GL11.GL_BLUE -> BLUE;
-            case GL11.GL_ALPHA -> ALPHA;
+            case GL11.GL_RED, GL30.GL_RED_INTEGER -> RED;
+            case GL11.GL_GREEN, GL30.GL_GREEN_INTEGER -> GREEN;
+            case GL11.GL_BLUE, GL30.GL_BLUE_INTEGER -> BLUE;
+            case GL11.GL_ALPHA, GL30.GL_ALPHA_INTEGER -> ALPHA;
             case GL11.GL_LUMINANCE -> LUMINANCE;
             case GL11.GL_LUMINANCE_ALPHA -> LUMINANCE_ALPHA;
-            case GL30.GL_RG -> RG;
-            case GL11.GL_RGB -> RGB;
-            case GL12.GL_BGR -> BGR;
-            case GL11.GL_RGBA -> RGBA;
-            case GL12.GL_BGRA -> BGRA;
+            case GL30.GL_RG, GL30.GL_RG_INTEGER -> RG;
+            case GL11.GL_RGB, GL30.GL_RGB_INTEGER -> RGB;
+            case GL12.GL_BGR, GL30.GL_BGR_INTEGER -> BGR;
+            case GL11.GL_RGBA, GL30.GL_RGBA_INTEGER -> RGBA;
+            case GL12.GL_BGRA, GL30.GL_BGRA_INTEGER -> BGRA;
             default -> throw new IllegalArgumentException("Invalid color upload format 0x" + Integer.toHexString(format));
         };
         final boolean unorm8 = PixelPack.isUnorm8x4(storage);
@@ -80,7 +84,7 @@ final class ColorUpload {
             (height - 1L) * stride + (long) width * pixelBytes)) > source.limit())
             throw new IllegalArgumentException("Pixel unpack layout exceeds source buffer");
         final boolean swapped = store != null && store.unpackSwapBytes;
-        final boolean copy = !opaque && !swapped && PixelPack.layoutMatches(storage, format, type);
+        final boolean copy = !opaque && !swapped && !rgb10ui && PixelPack.layoutMatches(storage, format, type);
         final int rowBytes = width * pixelBytes;
         if (copy && base == source.position() && bytes == source.remaining()
             && stride == rowBytes && (depth == 1 || imageHeight == height)) return source;
@@ -97,6 +101,11 @@ final class ColorUpload {
                             final int index = channels[bgra ? BGRA[c] : c];
                             final double value = component(input, pixel, type, index);
                             output.put(destination + c, (byte) Math.round(Math.max(0.0, Math.min(value, 1.0)) * 255.0));
+                        }
+                    } else if (rgb10ui) {
+                        for (int c = 0; c < 4; c++) {
+                            long value = integerComponent(input, pixel, type, channels[c]);
+                            output.putShort(destination + c * Short.BYTES, (short) Math.clamp(value, 0, c == 3 ? 3 : 1023));
                         }
                     } else if (r11) {
                         int texel = type == GL30.GL_UNSIGNED_INT_10F_11F_11F_REV ? input.getInt(pixel) : PixelPack.floatToR11G11B10(
@@ -147,6 +156,27 @@ final class ColorUpload {
         return (short) (half ? PixelPack.floatToHalf((float) value) : Math.round(Math.max(0.0, Math.min(value, 1.0)) * 65535.0));
     }
 
+    private static long integerComponent(ByteBuffer src, int pixel, int type, int index) {
+        if (index < 0) return index == ONE ? 1 : 0;
+        return switch (type) {
+            case GL11.GL_BYTE -> src.get(pixel + index);
+            case GL11.GL_UNSIGNED_BYTE -> Byte.toUnsignedInt(src.get(pixel + index));
+            case GL11.GL_SHORT -> src.getShort(pixel + index * 2);
+            case GL11.GL_UNSIGNED_SHORT -> Short.toUnsignedInt(src.getShort(pixel + index * 2));
+            case GL11.GL_INT -> src.getInt(pixel + index * 4);
+            case GL11.GL_UNSIGNED_INT -> Integer.toUnsignedLong(src.getInt(pixel + index * 4));
+            default -> {
+                final int word = switch (GLTypes.packedTexelBytes(type)) {
+                    case 1 -> Byte.toUnsignedInt(src.get(pixel));
+                    case 2 -> Short.toUnsignedInt(src.getShort(pixel));
+                    case 4 -> src.getInt(pixel);
+                    default -> throw new IllegalArgumentException("Invalid color upload type 0x" + Integer.toHexString(type));
+                };
+                yield (word >>> GLTypes.packedShift(type, index)) & ((1 << GLTypes.packedBits(type, index)) - 1);
+            }
+        };
+    }
+
     private static double component(ByteBuffer src, int pixel, int type, int index) {
         if (index < 0) return index == ONE ? 1.0 : 0.0;
         return switch (type) {
@@ -163,16 +193,7 @@ final class ColorUpload {
                 yield index == 2 ? PixelPack.uf10ToFloat(bits >>> 22) : PixelPack.uf11ToFloat((bits >>> (11 * index)) & 2047);
             }
             case GL30.GL_UNSIGNED_INT_5_9_9_9_REV -> PixelPack.rgb9e5Component(src.getInt(pixel), index);
-            default -> {
-                final int word = switch (GLTypes.packedTexelBytes(type)) {
-                    case 1 -> Byte.toUnsignedInt(src.get(pixel));
-                    case 2 -> Short.toUnsignedInt(src.getShort(pixel));
-                    case 4 -> src.getInt(pixel);
-                    default -> throw new IllegalArgumentException("Invalid color upload type 0x" + Integer.toHexString(type));
-                };
-                final int mask = (1 << GLTypes.packedBits(type, index)) - 1;
-                yield ((word >>> GLTypes.packedShift(type, index)) & mask) / (double) mask;
-            }
+            default -> integerComponent(src, pixel, type, index) / (double) ((1 << GLTypes.packedBits(type, index)) - 1);
         };
     }
 }

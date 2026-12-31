@@ -10,10 +10,7 @@ import net.minecraft.entity.player.EntityPlayer;
 import org.joml.Math;
 import org.joml.Vector3d;
 
-// These expressions are copied directly from BSL and Complementary.
-
-// TODO: Remove once custom uniforms are actually supported, this is just a temporary thing to get BSL & Complementary
-// mostly working under Iris.
+/** Legacy expressions exposed by the optional hardcoded uniform setting. */
 public class HardcodedCustomUniforms {
 	private static final Minecraft client = Minecraft.getMinecraft();
 
@@ -96,9 +93,7 @@ public class HardcodedCustomUniforms {
 	}
 
 	private static float getEyeSkyBrightness() {
-        final int eyeBrightness = client.getRenderViewEntity().getBrightnessForRender();
-        return (eyeBrightness & 0xffff);
-
+		return CommonUniforms.getEyeLight(client) >>> 16;
 	}
 
 	private static float getVelocity(CameraUniforms.CameraPositionTracker tracker) {
@@ -149,7 +144,8 @@ public class HardcodedCustomUniforms {
 	}
 
 	private static float getBlindFactor() {
-		float blindFactorSqrt = (float) Math.clamp(0.0, 1.0, CommonUniforms.getBlindness() * 2.0 - 1.0);
+		float blindness = CommonUniforms.getBlindness(client.getRenderViewEntity());
+		float blindFactorSqrt = (float) Math.clamp(0.0, 1.0, blindness * 2.0 - 1.0);
 		return blindFactorSqrt * blindFactorSqrt;
 	}
 
