@@ -180,6 +180,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 	private static final ProfilePoint VARIANT_LINK = new ProfilePoint("iris.variant-link");
 
 	private final RenderTargets renderTargets;
+    private GlFramebuffer postDeferredColor;
 
 	@Nullable
 	private ShadowRenderTargets shadowRenderTargets;
@@ -1679,6 +1680,23 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         }
         current = null;
         programMatch.clear();
+    }
+
+    /**
+     * Scene color and live world depth between deferred lighting and translucent geometry.
+     * A pack's block pass can map output zero to packed material data instead. RenderTargets
+     * owns the framebuffer and updates its attachments when the world target changes.
+     */
+    public GlFramebuffer getPostDeferredColorFramebuffer() {
+        if (postDeferredColor == null) {
+            postDeferredColor = renderTargets.createGbufferFramebuffer(flippedAfterTranslucent, new int[]{0});
+        }
+        return postDeferredColor;
+    }
+
+    /** Finish an opaque scene-color draw before translucent batches start. May rebind framebuffers. */
+    public void refreshPostDeferredDepth() {
+        renderTargets.refreshPreTranslucentDepth();
     }
 
     /** Draws a mod's single color output over the material and depth already supplied by the pack. */

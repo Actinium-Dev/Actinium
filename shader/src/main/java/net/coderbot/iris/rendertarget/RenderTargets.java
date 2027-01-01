@@ -336,6 +336,14 @@ public class RenderTargets {
 		if (preTranslucentDepthCopied) {
 			return;
 		}
+        refreshPreTranslucentDepth();
+    }
+
+    /**
+     * Include opaque draws made after deferred lighting, before any translucent geometry.
+     * The copy strategy may change the read and draw framebuffer bindings.
+     */
+    public void refreshPreTranslucentDepth() {
         copyStrategy.copy(depthSourceFb, currentDepthTexture, noTranslucentsDestFb, noTranslucents.getTextureId(), cachedWidth, cachedHeight);
         preTranslucentDepthCopied = true;
     }

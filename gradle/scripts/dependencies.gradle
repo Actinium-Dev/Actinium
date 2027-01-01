@@ -291,6 +291,8 @@ dependencies {
     modCompileOnly 'curse.maven:component-model-hider-940949:4885858'
     // Modular Machinery CE 2.3.2, the controller model renderer targeted by the #326 mixin.
     modCompileOnly 'curse.maven:modularmachinery-community-edition-817377:7372951'
+    // Thaumic Augmentation 2.1.14 queues shader tiles for a hook in vanilla renderEntities.
+    modCompileOnly 'curse.maven:thaumic-augmentation-319441:6047659'
 
     // NeverEnoughAnimation changes item alpha during GUI transitions (#145).
     modCompileOnly 'curse.maven:neverenoughanimation-1062347:7289408'

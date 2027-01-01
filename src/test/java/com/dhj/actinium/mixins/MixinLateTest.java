@@ -132,12 +132,28 @@ class MixinLateTest {
                 "mixins.actinium.libvulpes.json",
                 "mixins.actinium.embers.json",
                 "mixins.actinium.mmce.json",
+                "mixins.actinium.thaumicaugmentation.json",
                 "mixins.actinium.whimcraft.json",
                 "mixins.actinium.librarianlib.json",
                 "mixins.actinium.evilcraft.json"
             ),
             Set.copyOf(MixinLate.configsFor(modId -> true, className -> true))
         );
+    }
+
+    @Test
+    void thaumicShaderTilesRequireTheModAndItsRenderHook() {
+        String handler = "thecodex6824.thaumicaugmentation.client.event.RenderEventHandler";
+        String transformer = "thecodex6824.thaumicaugmentation.core.transformer.TransformerRenderEntities";
+        String core = "thecodex6824.thaumicaugmentation.core.ThaumicAugmentationCore";
+        Set<String> classes = Set.of(handler, transformer, core);
+        assertEquals(List.of(), MixinLate.configsFor(id -> false, classes::contains));
+        for (String missing : classes) {
+            assertEquals(List.of(), MixinLate.configsFor("thaumicaugmentation"::equals,
+                name -> classes.contains(name) && !name.equals(missing)));
+        }
+        assertEquals(List.of("mixins.actinium.thaumicaugmentation.json"),
+            MixinLate.configsFor("thaumicaugmentation"::equals, classes::contains));
     }
 
     @Test

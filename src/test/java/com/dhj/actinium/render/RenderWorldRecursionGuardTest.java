@@ -49,6 +49,43 @@ class RenderWorldRecursionGuardTest {
     }
 
     @Test
+    void nestedLayersDoNotConsumeOrResetTheOuterLightingPass() {
+        RenderWorldRecursionGuard.enter();
+        try {
+            drawNestedLayer();
+            assertTrue(RenderWorldRecursionGuard.claimTranslucentPrelude());
+            drawNestedLayer();
+            assertFalse(RenderWorldRecursionGuard.claimTranslucentPrelude());
+        } finally {
+            RenderWorldRecursionGuard.exit();
+        }
+    }
+
+    private static void drawNestedLayer() {
+        RenderWorldRecursionGuard.enter();
+        try {
+            assertTrue(RenderWorldRecursionGuard.claimTranslucentPrelude());
+        } finally {
+            RenderWorldRecursionGuard.exit();
+        }
+    }
+
+    @Test
+    void sequentialPortalAndMainViewsEachRunLightingOnce() {
+        Runnable draw = () -> {
+            RenderWorldRecursionGuard.enter();
+            try {
+                assertTrue(RenderWorldRecursionGuard.claimTranslucentPrelude());
+                assertFalse(RenderWorldRecursionGuard.claimTranslucentPrelude());
+            } finally {
+                RenderWorldRecursionGuard.exit();
+            }
+        };
+        RenderWorldRecursionGuard.renderPortalSubviews(draw);
+        draw.run();
+    }
+
+    @Test
     void onlyTheMainViewCanBypassItsOwnCameraFrustum() {
         Frustum camera = new Frustum(new ClippingHelper());
         Frustum other = new Frustum(new ClippingHelper());
