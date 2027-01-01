@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.gtnewhorizons.angelica.glsm.streaming.ExtendedVertexFormats;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.DefaultVertexFormat;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement;
@@ -16,7 +17,9 @@ import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
-import net.coderbot.batchedentityrendering.impl.BatchVertexFormats;
+import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
+import com.gtnewhorizons.angelica.glsm.hooks.ImmediateExtendedAttribHandler;
+import com.gtnewhorizons.angelica.iris.ImmediateExtendedAttribs;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -26,6 +29,7 @@ import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL42;
 
@@ -36,7 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MeshBufferGpuRangesGLTest extends GLStateManagerIntegrationFixture {
-    private static final VertexFormat CANONICAL = BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL;
+    private static final VertexFormat CANONICAL = ExtendedVertexFormats.BATCH;
     private static final int PREFIX_BYTES = 64;
     private static boolean routeFormats;
     private final MeshBuffer mesh = new MeshBuffer();
@@ -52,6 +56,11 @@ class MeshBufferGpuRangesGLTest extends GLStateManagerIntegrationFixture {
             if (!routeFormats) return false;
             long pointer = offset;
             for (VertexFormatElement element : format.getElements()) {
+                if (element.getUsage() == VertexFormatElement.Usage.GENERIC) {
+                    element.setupBufferState(pointer, format.getVertexSize());
+                    pointer += element.getByteSize();
+                    continue;
+                }
                 final VertexFormatElement.Usage usage = element.getUsage();
                 final int location = usage.getAttributeLocation(element.getIndex());
                 GLSMVertexInput.glEnableVertexAttribArray(location);
@@ -204,6 +213,50 @@ class MeshBufferGpuRangesGLTest extends GLStateManagerIntegrationFixture {
         assertPixels(rewrittenExpected, read());
         mesh.delete();
         assertTrue(GLSMBuffers.glIsBuffer(source), "retained storage owns its copy only");
+    }
+
+    @Test
+    void repeatedUploadsKeepMirroredTangentsInTheSameBufferAsPositions() {
+        final ImmediateExtendedAttribHandler previous = GLSMHooks.immediateExtendedHandler;
+        final VertexFormat format = ExtendedVertexFormats.of(CANONICAL);
+        final int stride = format.getVertexSize();
+        final ByteBuffer vertices = BufferUtils.createByteBuffer(4 * stride);
+        final ByteBuffer uploaded = BufferUtils.createByteBuffer(vertices.capacity());
+        GLSMHooks.immediateExtendedHandler = new ImmediateExtendedAttribs();
+        try {
+            for (int frame = 0; frame < 12; frame++) {
+                final boolean mirrored = (frame & 1) != 0;
+                vertices.clear();
+                for (int corner = 0; corner < 4; corner++) {
+                    final boolean right = corner == 1 || corner == 2;
+                    final boolean top = corner >= 2;
+                    vertices.putFloat(right ? 1 : -1).putFloat(top ? 1 : -1).putFloat(0).putInt(-1);
+                    vertices.putFloat(right != mirrored ? 0.125F : 0F).putFloat(top ? 0.125F : 0F);
+                    vertices.putFloat(240).putFloat(240).putInt(0x007F0000);
+                    vertices.position((corner + 1) * stride);
+                }
+                vertices.flip();
+                mesh.upload(format, GL11.GL_QUADS, vertices, 4);
+                mesh.bind();
+                try {
+                    final int slot = ImmediateExtendedAttribHandler.LOC_TANGENT;
+                    assertEquals(GLSMBuffers.getBoundVBO(), GL20.glGetVertexAttribi(slot, GL20.GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING));
+                    assertEquals(GL11.GL_TRUE, GL20.glGetVertexAttribi(slot, GL20.GL_VERTEX_ATTRIB_ARRAY_NORMALIZED));
+                    GL15.glGetBufferSubData(GL15.GL_ARRAY_BUFFER, 0L, uploaded);
+                    for (int vertex = 1; vertex <= 4; vertex++) {
+                        final int extras = vertex * stride - ImmediateExtendedAttribHandler.EXT_STRIDE;
+                        assertEquals(0.0625F, uploaded.getFloat(extras));
+                        assertEquals(0.0625F, uploaded.getFloat(extras + 4));
+                        assertEquals(mirrored ? -127 : 127, uploaded.get(extras + 8));
+                    }
+                    mesh.draw(0, 4);
+                } finally {
+                    mesh.unbind();
+                }
+            }
+        } finally {
+            GLSMHooks.immediateExtendedHandler = previous;
+        }
     }
 
     private void uploadSource(ByteBuffer vertices) {

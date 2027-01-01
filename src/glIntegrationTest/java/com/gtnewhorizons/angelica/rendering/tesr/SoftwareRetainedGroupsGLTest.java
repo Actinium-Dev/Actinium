@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.gtnewhorizons.angelica.glsm.streaming.ExtendedVertexFormats;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
@@ -25,7 +26,6 @@ import com.gtnewhorizons.angelica.glsm.hooks.ImmediateExtendedAttribHandler;
 import com.gtnewhorizons.angelica.glsm.streaming.SoftwareVertexTransforms;
 import com.gtnewhorizons.angelica.shadercompat.ShaderGlint;
 import net.coderbot.batchedentityrendering.impl.AngelicaBufferSource;
-import net.coderbot.batchedentityrendering.impl.SegmentedBufferBuilder;
 import net.coderbot.iris.layer.PassOverride;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -99,7 +99,7 @@ class SoftwareRetainedGroupsGLTest extends GLStateManagerIntegrationFixture {
         GLSMMatrices.glLoadIdentity();
         GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
         GLSMMatrices.glLoadIdentity();
-        transforms = renderer.softwareTransforms(SegmentedBufferBuilder.FORMAT);
+        transforms = renderer.softwareTransforms(ExtendedVertexFormats.BATCH);
         assumeTrue(transforms != null);
     }
 
@@ -130,7 +130,7 @@ class SoftwareRetainedGroupsGLTest extends GLStateManagerIntegrationFixture {
         groups.queue(1L, template, layer, material, pose, 0x00D00090, 0xC187A3F1, 0, 0L, 7, texture);
         final RetainedTesrGroups.Group group = groups.groupsByLayer().get(layer).getFirst();
         final ByteBuffer expected = BufferUtils.createByteBuffer(vertexCount * 36);
-        VertexTransform.writeInstance(expected, 0, SegmentedBufferBuilder.FORMAT, template,
+        VertexTransform.writeInstance(expected, 0, ExtendedVertexFormats.BATCH, template,
             new Matrix4f().set(group.templateColumns.matrices, 0), new Vector3f(), 0xC187A3F1, 0x00D00090, texture);
         source.endBatch(groups);
         assertEquals(1, groups.rebakes);
@@ -165,7 +165,7 @@ class SoftwareRetainedGroupsGLTest extends GLStateManagerIntegrationFixture {
         GLSMHooks.immediateExtendedHandler = handler;
         try {
             assertFalse(handler.wantsExtended());
-            assertNotNull(renderer.softwareTransforms(SegmentedBufferBuilder.FORMAT),
+            assertNotNull(renderer.softwareTransforms(ExtendedVertexFormats.BATCH),
                 "the same input is GPU eligible before the material layer starts");
             final TesrShader shader = TesrShaders.register("actiniumtest:late_immediate_extended", () -> {
                 hooks[0]++;
@@ -254,13 +254,13 @@ class SoftwareRetainedGroupsGLTest extends GLStateManagerIntegrationFixture {
 
         @Override
         public void build(int[] rawBuffer, int vertexCount, int vertsPerPrim, int normalIntIndex,
-                          long dstAddr, int dstStride) {
+                          long dstAddr, int dstStride, boolean reusable) {
             throw new AssertionError("the immediate mesh uses the ordinary packed CPU vertex source");
         }
 
         @Override
         public void buildPacked(long srcBase, int stride, int posOffset, int texOffset, int normalOffset,
-                                int vertexCount, int vertsPerPrim, long dstAddr, int dstStride) {
+                                int vertexCount, int vertsPerPrim, long dstAddr, int dstStride, boolean reusable) {
             for (int vertex = 0; vertex < vertexCount; vertex++) {
                 final long target = dstAddr + (long) vertex * dstStride;
                 MemoryUtilities.memPutFloat(target, 0.5F);

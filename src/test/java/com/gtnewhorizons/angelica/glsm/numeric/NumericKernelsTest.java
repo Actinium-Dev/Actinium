@@ -1,8 +1,8 @@
 package com.gtnewhorizons.angelica.glsm.numeric;
 
+import com.gtnewhorizons.angelica.glsm.streaming.ExtendedVertexFormats;
 import com.gtnewhorizons.angelica.rendering.tesr.TemplateBuffer;
 import com.gtnewhorizons.angelica.rendering.tesr.VertexTransform;
-import net.coderbot.batchedentityrendering.impl.BatchVertexFormats;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
@@ -160,10 +160,10 @@ class NumericKernelsTest {
                     final ByteBuffer expected = storage(11 + count * 36 + 9, true);
                     final ByteBuffer actual = storage(expected.capacity(), true);
                     VertexTransform.writeInstance(memAddress0(expected) + 11,
-                        BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL, template, pose,
+                        ExtendedVertexFormats.BATCH, template, pose,
                         new Vector3f(), tint, 0xABCD1234, uv);
                     assertEquals(11 + count * 36, VertexTransform.writeInstance(view(actual), 11,
-                        BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL, template, pose,
+                        ExtendedVertexFormats.BATCH, template, pose,
                         new Vector3f(), tint, 0xABCD1234, uv));
                     assertArrayEquals(bytes(expected), bytes(actual));
                     assertArrayEquals(unchanged, packed);
@@ -174,8 +174,8 @@ class NumericKernelsTest {
             final ByteBuffer expected = storage(11 + count * 36 + 9, true);
             final ByteBuffer actual = storage(expected.capacity(), true);
             VertexTransform.writePackedVertices(memAddress0(expected) + 11,
-                BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL, packed, count, pose, new Vector3f());
-            VertexTransform.writePackedVertices(view(actual), 11, BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL,
+                ExtendedVertexFormats.BATCH, packed, count, pose, new Vector3f());
+            VertexTransform.writePackedVertices(view(actual), 11, ExtendedVertexFormats.BATCH,
                 packed, count, pose, new Vector3f());
             assertArrayEquals(bytes(expected), bytes(actual));
         }

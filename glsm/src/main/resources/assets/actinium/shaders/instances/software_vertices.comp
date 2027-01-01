@@ -106,7 +106,7 @@ void main() {
         outputWords[outIndex + 5u] = floatBitsToUint(v + uintBitsToFloat(commandWords[command + 21u]));
     }
     uint light = (flags & 2u) != 0u ? commandWords[command + 23u] : values[7];
-    outputWords[outIndex + 6u] = floatBitsToUint(float(light & 65535u));
-    outputWords[outIndex + 7u] = floatBitsToUint(float(light >> 16u));
+    outputWords[outIndex + 6u] = floatBitsToUint(float(int(light << 16u) >> 16));
+    outputWords[outIndex + 7u] = floatBitsToUint(float(int(light) >> 16));
     outputWords[outIndex + 8u] = transformNormal(values[6], r0, r1, r2, fused);
 }

@@ -487,7 +487,7 @@ final class InstancedTemplateRenderer {
         final ByteBuffer ext = memCalloc(template.vertexCount, extStride);
         try {
             handler.build(template.data, template.vertexCount, extPrim,
-                ImmediateExtendedAttribHandler.RAW_NORMAL_INDEX, memAddress0(ext), extStride);
+                ImmediateExtendedAttribHandler.RAW_NORMAL_INDEX, memAddress0(ext), extStride, true);
             final int[] data = new int[template.vertexCount * extStride / Integer.BYTES];
             ext.asIntBuffer().get(data);
             return data;

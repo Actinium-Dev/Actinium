@@ -23,6 +23,7 @@ import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.client.renderer.vertex.VertexFormatElement;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30C;
 
@@ -162,6 +163,11 @@ public final class VanillaVertexBufferRenderer {
      * buffer and a second rebuild.
      */
     public static int createExtendedStreamingVertexArray(VertexFormat format, int vbo, int combinedStride) {
+        return createExtendedStreamingVertexArray(format, vbo, combinedStride, -1, true, false);
+    }
+
+    static int createExtendedStreamingVertexArray(VertexFormat format, int vbo, int combinedStride,
+                                                  int light, boolean extras, boolean ids) {
         final int savedVao = GLStateManager.getBoundVAO();
         final int savedVbo = GLStateManager.getBoundVBO();
         final int vao = GLSMVertexInput.glGenVertexArrays();
@@ -176,10 +182,18 @@ public final class VanillaVertexBufferRenderer {
                 continue;
             }
             GLSMVertexInput.glEnableVertexAttribArray(location);
-            GLSMVertexInput.glVertexAttribPointer(location, element.getElementCount(),
-                element.getType().getGlConstant(), isNormalized(element), combinedStride, format.getOffset(i));
+            final int offset = format.getOffset(i);
+            final int type = offset == light ? GL11.GL_FLOAT : element.getType().getGlConstant();
+            final int shifted = light >= 0 && offset > light ? offset + Integer.BYTES : offset;
+            GLSMVertexInput.glVertexAttribPointer(location, element.getElementCount(), type,
+                isNormalized(element), combinedStride, shifted);
         }
-        ImmediateExtendedAttribHandler.setupExtAttribPointers(format.getSize(), combinedStride);
+        int next = format.getSize() + (light >= 0 ? Integer.BYTES : 0);
+        if (extras) {
+            ImmediateExtendedAttribHandler.setupExtAttribPointers(next, combinedStride);
+            next += ImmediateExtendedAttribHandler.EXT_STRIDE;
+        }
+        if (ids) ImmediateExtendedAttribHandler.setupEntityIdsPointer(next, combinedStride);
         QuadConverter.attachSharedEboToCurrentVao();
         GLSMVertexInput.glBindVertexArray(savedVao);
         GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, savedVbo);

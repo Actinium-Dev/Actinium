@@ -9,7 +9,6 @@ import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug.FenceSource;
 import com.gtnewhorizons.angelica.rendering.tesr.TemplateBuffer;
 import com.gtnewhorizons.angelica.rendering.tesr.VertexTransform;
-import net.coderbot.batchedentityrendering.impl.BatchVertexFormats;
 import org.joml.Matrix4f;
 import org.joml.Runtime;
 import org.joml.Vector3f;
@@ -65,10 +64,10 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
             assertEquals(0, transforms.addStatic(registered, pose, 0xA47F91B3, 0x00D00090, texture, true));
             assertEquals(97, transforms.addDynamic(dynamicVertices, 0, 29, pose, -1, 0, null, false));
             final Vector3f scratch = new Vector3f();
-            VertexTransform.writeInstance(expected, 0, BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL,
+            VertexTransform.writeInstance(expected, 0, ExtendedVertexFormats.BATCH,
                 new TemplateBuffer(staticVertices, 97, GL11.GL_POINTS), pose, scratch, 0xA47F91B3, 0x00D00090, texture);
             VertexTransform.writePackedVertices(expected, 97 * SoftwareVertexBatch.OUTPUT_STRIDE,
-                BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL, dynamicVertices, 29, pose, scratch);
+                ExtendedVertexFormats.BATCH, dynamicVertices, 29, pose, scratch);
             dynamicVertices[0] = Float.floatToRawIntBits(10000f);
             transforms.prepare();
             assertEquals(savedBuffer, GLSMBuffers.getIndexedBufferBinding(GL43.GL_SHADER_STORAGE_BUFFER, 0));
@@ -100,10 +99,10 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
         final ByteBuffer records = MemoryUtilities.memAlloc(2 * SoftwareVertexCommandLayout.STRIDE);
         try {
             final int handle = transforms.register(new Object(), staticVertices, 4);
-            VertexTransform.writeInstance(expected, 0, BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL,
+            VertexTransform.writeInstance(expected, 0, ExtendedVertexFormats.BATCH,
                 new TemplateBuffer(staticVertices, 4, GL11.GL_POINTS), pose, new Vector3f(), 0xA47F91B3, 0x00D00090, texture);
             VertexTransform.writePackedVertices(expected, 4 * SoftwareVertexBatch.OUTPUT_STRIDE,
-                BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL, borrowed, 2, 3, pose, new Vector3f());
+                ExtendedVertexFormats.BATCH, borrowed, 2, 3, pose, new Vector3f());
             SoftwareVertexCommandLayout.write(MemoryUtilities.memAddress(records), handle, 0, 4, true,
                 pose, 0xA47F91B3, 0x00D00090, texture, true);
             SoftwareVertexCommandLayout.write(MemoryUtilities.memAddress(records) + SoftwareVertexCommandLayout.STRIDE,
@@ -473,7 +472,7 @@ class SoftwareVertexTransformsGLTest extends GLStateManagerIntegrationFixture {
                 if (index % 2 == 0) transforms.addStatic(handle, poses[index], -1, 0, null, true);
                 else transforms.addDynamic(source, 0, count, poses[index], -1, 0, null, true);
                 VertexTransform.writeInstance(expected, index * count * SoftwareVertexBatch.OUTPUT_STRIDE,
-                    BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL,
+                    ExtendedVertexFormats.BATCH,
                     new TemplateBuffer(source, count, GL11.GL_POINTS), poses[index], scratch, -1, 0, null);
             }
             transforms.prepare();
