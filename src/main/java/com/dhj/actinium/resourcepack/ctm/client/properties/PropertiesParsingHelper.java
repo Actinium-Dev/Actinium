@@ -30,6 +30,14 @@ import net.minecraft.init.Blocks;
 import net.minecraft.util.ResourceLocation;
 
 public final class PropertiesParsingHelper {
+	/** A zero mask denotes the absence of a metadata condition. */
+	public record BlockSelector(Block block, int mask) implements Predicate<IBlockState> {
+		@Override
+		public boolean test(IBlockState state) {
+			return state.getBlock() == block && (mask == 0 || (mask & 1 << block.getMetaFromState(state)) != 0);
+		}
+	}
+
 	public static final Predicate<IBlockState> EMPTY_BLOCK_STATE_PREDICATE = state -> false;
 	private static final Map<String, String> LEGACY_VANILLA_BLOCK_STATES = Map.ofEntries(
 			Map.entry("grass_block", "grass"),
@@ -360,7 +368,7 @@ public final class PropertiesParsingHelper {
 				if (blockSet.isEmpty()) return EMPTY_BLOCK_STATE_PREDICATE;
 				if (blockSet.size() == 1) {
 					Block block = blockSet.iterator().next();
-					return state -> state.getBlock() == block;
+					return new BlockSelector(block, 0);
 				}
 				return state -> blockSet.contains(state.getBlock());
 			}

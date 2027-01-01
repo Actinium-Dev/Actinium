@@ -1,9 +1,6 @@
 package com.dhj.actinium.resourcepack.ctm;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -20,8 +17,15 @@ import com.dhj.actinium.resourcepack.ctm.client.CtmRuleTypes;
 import com.dhj.actinium.resourcepack.ctm.client.ctm.CtmQuadProcessor;
 import com.dhj.actinium.resourcepack.ctm.client.ctm.QuadClipper;
 import com.dhj.actinium.resourcepack.ctm.client.model.OverlayBakedQuad;
+import com.dhj.actinium.resourcepack.ctm.client.util.RenderUtil;
 import com.dhj.actinium.resourcepack.ctm.impl.client.ProcessingContextImpl;
 import com.google.common.collect.MapMaker;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
+import net.minecraft.block.Block;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.block.model.IBakedModel;
@@ -29,6 +33,7 @@ import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.init.Blocks;
 import net.minecraft.util.BlockRenderLayer;
 import net.minecraft.util.EnumFacing;
+import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
 import net.minecraftforge.client.ForgeHooksClient;
@@ -37,6 +42,7 @@ import net.minecraftforge.client.MinecraftForgeClient;
 /** Applies a single resource generation to the baked quads of a terrain build. */
 public final class TerrainPackRules {
     private static final int MAX_PASSES = 4;
+    private static final ThreadLocal<FaceOutput> FACE = ThreadLocal.withInitial(FaceOutput::new);
     private static volatile ResourcePackReload.Handle<Snapshot> handle;
 
     private TerrainPackRules() {
@@ -69,7 +75,8 @@ public final class TerrainPackRules {
 
     public static BlockRenderLayer targetLayer(@Nullable Snapshot snapshot, IBlockState state, BlockRenderLayer fallback) {
         if (snapshot != null) {
-            for (var entry : snapshot.layers) {
+            for (int i = 0, count = snapshot.layers.size(); i < count; i++) {
+                var entry = snapshot.layers.get(i);
                 if (entry.matches().test(state)) {
                     return entry.layer();
                 }
@@ -97,9 +104,9 @@ public final class TerrainPackRules {
         }
         if (pane != null && side != null) return List.of();
         BlockRenderLayer previous = MinecraftForgeClient.getRenderLayer();
-        ForgeHooksClient.setRenderLayer(sourceLayer);
+        if (previous != sourceLayer) ForgeHooksClient.setRenderLayer(sourceLayer);
         try {
-            return transformQuads(snapshot, state, world, pos, targetLayer, side, seed, quads, pane);
+            return transformQuads(snapshot, state, world, pos, sourceLayer, targetLayer, side, seed, quads, pane);
         } finally {
             ForgeHooksClient.setRenderLayer(previous);
         }
@@ -111,7 +118,7 @@ public final class TerrainPackRules {
             BlockPos pos, BlockRenderLayer sourceLayer, long seed, Function<EnumFacing, List<BakedQuad>> faces) {
         if (!hasLegacyPaneRules(snapshot, state)) return null;
         BlockRenderLayer previous = MinecraftForgeClient.getRenderLayer();
-        ForgeHooksClient.setRenderLayer(sourceLayer);
+        if (previous != sourceLayer) ForgeHooksClient.setRenderLayer(sourceLayer);
         try {
             var model = LegacyGlassPane.identify(state, snapshot.paneModelOverrides, faces.apply(null), faces);
             if (model == null) return null;
@@ -177,62 +184,135 @@ public final class TerrainPackRules {
     @Nullable
     static List<OutputQuad> transformQuads(Snapshot snapshot, IBlockState state, IBlockAccess world,
             BlockPos pos, BlockRenderLayer target, long seed, List<BakedQuad> quads) {
-        return transformQuads(snapshot, state, world, pos, target, null, seed, quads, null);
+        return transformQuads(snapshot, state, world, pos, null, target, null, seed, quads, null);
     }
 
     @Nullable
     private static List<OutputQuad> transformQuads(Snapshot snapshot, IBlockState state, IBlockAccess world,
-            BlockPos pos, BlockRenderLayer target, @Nullable EnumFacing side, long seed, List<BakedQuad> quads,
+            BlockPos pos, @Nullable BlockRenderLayer source, BlockRenderLayer target, @Nullable EnumFacing side, long seed, List<BakedQuad> quads,
             @Nullable PaneReplacement pane) {
-        List<OutputQuad> output = new ArrayList<>(quads.size());
         List<BakedQuad> prepared = pane != null ? pane.quads
                 : snapshot.grass == null ? quads : snapshot.grass.transform(state, world, pos, side, quads);
-        var context = new ProcessingContextImpl(world != null && snapshot.subdivideCtmFace(prepared));
-        for (BakedQuad quad : prepared) {
-            apply(snapshot, quad, state, world, pos, target, seed, context, output,
-                    pane != null && quad.getSprite() == pane.edgeSprite);
+        int count = prepared.size();
+        int inputCount = prepared == quads ? count : quads.size();
+        boolean subdivide = world != null && snapshot.subdivideCtmFace(prepared);
+        int[] blockRules = snapshot.index.blocks(state);
+        var output = FACE.get();
+        // A processor may recursively render another face before the outer prefix is complete.
+        if (output.input != null) output = new FaceOutput();
+        output.begin(quads, inputCount, target, subdivide);
+        try {
+            for (int i = 0; i < count; i++) {
+                BakedQuad quad = prepared.get(i);
+                if (prepared == quads) {
+                    output.inputIndex = i;
+                    output.inputQuad = quad;
+                }
+                apply(snapshot, quad, state, world, pos, source, target, seed, output, blockRules,
+                        pane != null && quad.getSprite() == pane.edgeSprite);
+            }
+            return output.finish();
+        } finally {
+            output.release();
         }
-        if (output.size() == quads.size()) {
-            boolean unchanged = true;
-            for (int i = 0; i < output.size(); i++) {
-                OutputQuad result = output.get(i);
-                if (result.quad != quads.get(i) || result.layer != target || result.appended || result.light != null
-                        || result.renderPass != null || !result.tinted) {
-                    unchanged = false;
-                    break;
+    }
+
+    private static final class FaceOutput {
+        private List<BakedQuad> input;
+        private int inputCount;
+        private int inputIndex = -1;
+        private BakedQuad inputQuad;
+        private BlockRenderLayer target;
+        private boolean subdivide;
+        private int unchanged;
+        private @Nullable ObjectArrayList<OutputQuad> quads;
+        private @Nullable ProcessingContextImpl context;
+
+        void begin(List<BakedQuad> input, int inputCount, BlockRenderLayer target, boolean subdivide) {
+            this.input = input;
+            this.inputCount = inputCount;
+            this.target = target;
+            this.subdivide = subdivide;
+        }
+
+        void release() {
+            input = null;
+            inputIndex = -1;
+            inputQuad = null;
+            unchanged = 0;
+            quads = null;
+            context = null;
+        }
+
+        void resetPass() {
+            if (context != null) context.reset();
+        }
+
+        ProcessingContextImpl context() {
+            if (context == null) context = new ProcessingContextImpl(subdivide);
+            return context;
+        }
+
+        int size() {
+            return quads == null ? unchanged : quads.size();
+        }
+
+        void addBase(BakedQuad quad, BlockRenderLayer layer, @Nullable Light light) {
+            if (quads == null && layer == target && light == null && !(quad instanceof OverlayBakedQuad)
+                    && unchanged < inputCount && quad == (unchanged == inputIndex ? inputQuad : input.get(unchanged))) {
+                unchanged++;
+            } else {
+                materialize().add(result(quad, layer, false, light));
+            }
+        }
+
+        // Until the first difference the original list already contains the whole output prefix.
+        ObjectArrayList<OutputQuad> materialize() {
+            if (quads == null) {
+                quads = new ObjectArrayList<>(inputCount);
+                for (int i = 0; i < unchanged; i++) {
+                    quads.add(result(input.get(i), target, false, null));
                 }
             }
-            if (unchanged) {
-                return null;
-            }
+            return quads;
         }
-        return output;
+
+        @Nullable
+        List<OutputQuad> finish() {
+            return quads == null && unchanged == inputCount ? null : materialize();
+        }
     }
 
     private static void apply(Snapshot snapshot, BakedQuad input, IBlockState state, IBlockAccess world, BlockPos pos,
-            BlockRenderLayer target, long seed, ProcessingContextImpl context, List<OutputQuad> output, boolean paneRim) {
+            @Nullable BlockRenderLayer source, BlockRenderLayer target, long seed, FaceOutput output, int[] blockRules, boolean paneRim) {
         Pass basePass = snapshot.basePass(state);
         int start = output.size();
-        applyBase(snapshot, input, state, world, pos, target, seed, context, output, paneRim, basePass, 0, null);
-        if (basePass != null) {
-            for (int i = start; i < output.size(); i++) {
-                OutputQuad quad = output.get(i);
+        applyBase(snapshot, input, state, world, pos, source, target, seed, output, blockRules, paneRim, basePass, 0, null);
+        if (basePass != null && start < output.size()) {
+            var base = output.materialize();
+            final int size = base.size();
+            final Object[] entries = base.elements();
+            for (int i = start; i < size; i++) {
+                OutputQuad quad = (OutputQuad) entries[i];
                 if (!quad.appended) {
-                    output.set(i, new OutputQuad(quad.quad, basePass.layer(), false, quad.tintState, quad.tintIndex,
+                    base.set(i, new OutputQuad(quad.quad, basePass.layer(), false, quad.tintState, quad.tintIndex,
                             quad.light, basePass, quad.tinted));
                 }
             }
         }
-        for (Rule rule : snapshot.overlays) {
+        for (int i = 0, count = snapshot.overlays.size(); i < count; i++) {
+            Rule rule = snapshot.overlays.get(i);
             if (input.getSprite() == null || !rule.matches(state, input.getSprite(), 0) || paneRim && rule.legacyPane) continue;
-            context.reset();
+            output.resetPass();
+            var context = output.context();
             var generated = context.getExtraQuads();
             generated.clear();
             var action = rule.processor.processQuad(input, input.getSprite(), world, pos, state, state, seed, 0, context);
             if (action == QuadProcessor.ProcessingResult.DISCARD) break;
-            for (BakedQuad quad : generated) {
+            for (int q = 0, size = generated.size(); q < size; q++) {
+                BakedQuad quad = generated.get(q);
                 IBlockState tintState = quad instanceof OverlayBakedQuad overlay ? overlay.tintState() : null;
-                output.add(new OutputQuad(quad, Pass.OVERLAY.layer(), true, tintState, quad.getTintIndex(),
+                output.materialize().add(new OutputQuad(quad, Pass.OVERLAY.layer(), true, tintState, quad.getTintIndex(),
                         snapshot.glass.lightmap() ? rule.light : new Light(15, 15), Pass.OVERLAY, snapshot.glass.colormap()));
             }
             if (action != QuadProcessor.ProcessingResult.NEXT_PROCESSOR) break;
@@ -240,20 +320,35 @@ public final class TerrainPackRules {
     }
 
     private static void applyBase(Snapshot snapshot, BakedQuad input, IBlockState state, IBlockAccess world, BlockPos pos,
-            BlockRenderLayer target, long seed, ProcessingContextImpl context, List<OutputQuad> output, boolean paneRim,
+            @Nullable BlockRenderLayer source, BlockRenderLayer target, long seed, FaceOutput output, int[] blockRules, boolean paneRim,
             @Nullable Pass basePass, int firstPass, @Nullable Set<Rule> inheritedOverlays) {
         BakedQuad current = input;
-        List<OutputQuad> overlays = null;
+        ObjectArrayList<OutputQuad> overlays = null;
         Set<Rule> used = null;
-        BlockRenderLayer sourceLayer = MinecraftForgeClient.getRenderLayer();
-        if (sourceLayer == null) sourceLayer = state.getBlock().getRenderLayer();
+        BlockRenderLayer sourceLayer = source;
+        // Only a named Better Glass base pass compares the Forge layer. On that path a processor
+        // in an earlier quad can have changed the ambient layer, so keep the original lookup.
+        if (sourceLayer == null || basePass != null && basePass != Pass.BACKFACE) {
+            sourceLayer = MinecraftForgeClient.getRenderLayer();
+            if (sourceLayer == null) sourceLayer = state.getBlock().getRenderLayer();
+        }
+        var index = snapshot.index;
         for (int pass = firstPass; pass < MAX_PASSES; pass++) {
             TextureAtlasSprite sprite = current.getSprite();
             Rule modelRule = current instanceof CtmModelQuad modelQuad ? modelQuad.rule : null;
             BakedQuad next = null;
-            context.reset();
-            for (int i = 0; i < snapshot.rules.size() + (modelRule == null ? 0 : 1); i++) {
-                Rule rule = i == snapshot.rules.size() ? modelRule : snapshot.rules.get(i);
+            output.resetPass();
+            // Model overrides bypass the predicates of their own rule, even if it also occurs in the list.
+            int[] general = modelRule == null ? index.general : index.model;
+            int[] blocks = modelRule == null && sprite != null ? blockRules : RuleIndex.EMPTY;
+            int[] tiles = modelRule == null && sprite != null ? index.tiles(sprite) : RuleIndex.EMPTY;
+            for (int g = 0, b = 0, t = 0; ; ) {
+                int i = Math.min(general[g], Math.min(blocks[b], tiles[t]));
+                if (i == Integer.MAX_VALUE) break;
+                if (i == general[g]) g++;
+                else if (i == blocks[b]) b++;
+                else t++;
+                Rule rule = i == index.rules.length ? modelRule : index.rules[i];
                 if (!rule.matchesPass(basePass, sourceLayer)) continue;
                 if (modelRule != null && rule != modelRule && rule.processor instanceof CtmQuadProcessor) {
                     continue;
@@ -265,17 +360,19 @@ public final class TerrainPackRules {
                 if (rule != modelRule && !rule.matches(state, sprite, pass)) {
                     continue;
                 }
+                var context = output.context();
                 List<BakedQuad> generated = context.getExtraQuads();
                 generated.clear();
                 var action = rule.processor.processQuad(current, sprite, world, pos, state, state, seed, pass, context);
                 if (action == QuadProcessor.ProcessingResult.NEXT_PROCESSOR) {
                     if (!generated.isEmpty()) {
                         if (overlays == null) {
-                            overlays = new ArrayList<>();
-                            used = Collections.newSetFromMap(new IdentityHashMap<>());
+                            overlays = new ObjectArrayList<>();
+                            used = new ReferenceOpenHashSet<>();
                         }
                         used.add(rule);
-                        for (BakedQuad quad : generated) {
+                        for (int q = 0, size = generated.size(); q < size; q++) {
+                            BakedQuad quad = generated.get(q);
                             overlays.add(result(quad, target, true, null));
                         }
                     }
@@ -287,9 +384,10 @@ public final class TerrainPackRules {
                 if (action == QuadProcessor.ProcessingResult.NEXT_PASS_PER_QUAD && pass + 1 < MAX_PASSES) {
                     // Each pass reuses the context's output list, so retain the pieces before processing the first one.
                     for (BakedQuad piece : List.copyOf(generated)) {
-                        applyBase(snapshot, piece, state, world, pos, target, seed, context, output, paneRim, basePass, pass + 1, used);
+                        applyBase(snapshot, piece, state, world, pos, source, target, seed, output, blockRules,
+                                paneRim, basePass, pass + 1, used);
                     }
-                    if (overlays != null) output.addAll(overlays);
+                    if (overlays != null) output.materialize().addAll(overlays);
                     return;
                 }
                 if (action == QuadProcessor.ProcessingResult.NEXT_PASS && pass + 1 < MAX_PASSES
@@ -298,17 +396,18 @@ public final class TerrainPackRules {
                     break;
                 }
                 BlockRenderLayer layer = rule.layer != null ? rule.layer : target;
-                for (BakedQuad quad : generated.isEmpty() ? List.of(current) : generated) {
+                for (int q = 0, size = generated.size(); q < Math.max(1, size); q++) {
+                    BakedQuad quad = size == 0 ? current : generated.get(q);
                     if (firstPass == 0 && quad == input && snapshot.natural != null) {
                         quad = snapshot.natural.transform(quad, pos);
                     }
-                    output.add(result(quad, layer, false, rule.light));
+                    output.addBase(quad, layer, rule.light);
                     if (rule.emissiveFallback && layer != target) {
-                        output.add(result(quad, target, true, new Light(15, 15)));
+                        output.materialize().add(result(quad, target, true, new Light(15, 15)));
                     }
                 }
                 if (overlays != null) {
-                    output.addAll(overlays);
+                    output.materialize().addAll(overlays);
                 }
                 return;
             }
@@ -316,17 +415,19 @@ public final class TerrainPackRules {
                 if (firstPass == 0 && current == input && snapshot.natural != null) {
                     current = snapshot.natural.transform(current, pos);
                 }
-                if (pass == 0 && context.subdivideCtmFace() && sprite != null && modelRule == null
+                if (pass == 0 && output.subdivide && sprite != null && modelRule == null
                         && !snapshot.itemRules.containsKey(sprite.getIconName())) {
-                    var pieces = context.getExtraQuads();
+                    var pieces = output.context().getExtraQuads();
                     pieces.clear();
                     QuadClipper.subdivideMappedFace(current, pieces);
-                    for (var piece : pieces) output.add(result(piece, target, false, null));
+                    for (int q = 0, size = pieces.size(); q < size; q++) {
+                        output.addBase(pieces.get(q), target, null);
+                    }
                 } else {
-                    output.add(result(current, target, false, null));
+                    output.addBase(current, target, null);
                 }
                 if (overlays != null) {
-                    output.addAll(overlays);
+                    output.materialize().addAll(overlays);
                 }
                 return;
             }
@@ -355,7 +456,61 @@ public final class TerrainPackRules {
     public record Light(int block, int sky) {
     }
 
+    /**
+     * Merge disjoint lists of original ordinals. Only necessary conditions from the baked pack are indexed.
+     * Unknown predicates retain their order, including relative to overlays and repeated rules.
+     */
+    private static final class RuleIndex {
+        private static final int[] EMPTY = {Integer.MAX_VALUE};
+        private final Rule[] rules;
+        private final int[] model;
+        private final int[] general;
+        private final Reference2ObjectOpenHashMap<Block, IntArrayList> blocks = new Reference2ObjectOpenHashMap<>();
+        private final Object2ObjectOpenHashMap<ResourceLocation, IntArrayList> tiles = new Object2ObjectOpenHashMap<>();
+
+        RuleIndex(List<Rule> source) {
+            rules = source.toArray(new Rule[source.size()]);
+            model = new int[rules.length + 2];
+            var all = new IntArrayList();
+            for (int i = 0; i < rules.length; i++) {
+                model[i] = i;
+                if (rules[i].predicates instanceof CachingPredicates.Indexed indexed) {
+                    var block = indexed.requiredBlock();
+                    if (block != null) {
+                        blocks.computeIfAbsent(block, ignored -> new IntArrayList()).add(i);
+                        continue;
+                    }
+                    var sprites = indexed.requiredSprites();
+                    if (sprites != null) {
+                        for (var id : sprites) tiles.computeIfAbsent(id, ignored -> new IntArrayList()).add(i);
+                        continue;
+                    }
+                }
+                all.add(i);
+            }
+            model[rules.length] = rules.length;
+            model[rules.length + 1] = Integer.MAX_VALUE;
+            all.add(Integer.MAX_VALUE);
+            general = all.toIntArray();
+            for (var list : blocks.values()) list.add(Integer.MAX_VALUE);
+            for (var list : tiles.values()) list.add(Integer.MAX_VALUE);
+        }
+
+        private int[] blocks(IBlockState state) {
+            if (blocks.isEmpty()) return EMPTY;
+            var list = blocks.get(state.getBlock());
+            return list == null ? EMPTY : list.elements();
+        }
+
+        private int[] tiles(TextureAtlasSprite sprite) {
+            if (tiles.isEmpty()) return EMPTY;
+            var list = tiles.get(RenderUtil.spriteId(sprite));
+            return list == null ? EMPTY : list.elements();
+        }
+    }
+
     public static final class Snapshot {
+        private final RuleIndex index;
         private final List<Rule> rules;
         private final List<TerrainCtmModule.LayerRule> layers;
         private final BetterGrass grass;
@@ -404,6 +559,7 @@ public final class TerrainPackRules {
                 @Nullable NaturalTextures natural, Set<String> paneModelOverrides, boolean modelOverrides,
                 Map<String, CtmBakedModel.FaceOverride> itemRules, BetterGlass.Settings glass) {
             this.rules = List.copyOf(rules);
+            this.index = new RuleIndex(this.rules);
             this.layers = List.copyOf(layers);
             this.grass = grass;
             this.natural = natural;
@@ -431,7 +587,8 @@ public final class TerrainPackRules {
         private boolean subdivideCtmFace(List<BakedQuad> quads) {
             if (!modelOverrides && itemRules.isEmpty()) return false;
             int goal = 1;
-            for (BakedQuad quad : quads) {
+            for (int i = 0, count = quads.size(); i < count; i++) {
+                BakedQuad quad = quads.get(i);
                 Rule rule;
                 if (quad instanceof CtmModelQuad modelQuad) rule = modelQuad.rule;
                 else {
@@ -473,7 +630,8 @@ public final class TerrainPackRules {
 
         @Nullable
         private Pass basePass(IBlockState state) {
-            for (Rule rule : basePassRules) {
+            for (int i = 0, count = basePassRules.size(); i < count; i++) {
+                Rule rule = basePassRules.get(i);
                 if (rule.predicates.affectsBlockStates() && rule.predicates.affectsBlockState(state)) {
                     return rule.renderPass;
                 }
@@ -482,7 +640,10 @@ public final class TerrainPackRules {
         }
 
         private boolean hasOverlay(IBlockState state) {
-            return overlays.stream().anyMatch(rule -> rule.predicates.affectsBlockState(state));
+            for (int i = 0, count = overlays.size(); i < count; i++) {
+                if (overlays.get(i).predicates.affectsBlockState(state)) return true;
+            }
+            return false;
         }
     }
 
