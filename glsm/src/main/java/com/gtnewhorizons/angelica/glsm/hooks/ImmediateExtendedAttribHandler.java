@@ -1,8 +1,7 @@
 package com.gtnewhorizons.angelica.glsm.hooks;
 
-import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
-import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
+import com.gtnewhorizons.angelica.glsm.streaming.ExtendedVertexFormats;
 import org.lwjgl.opengl.GL11;
 
 /**
@@ -65,8 +64,9 @@ public interface ImmediateExtendedAttribHandler {
      * @param normalIntIndex index of the packed normal inside a vertex, or {@code -1} when absent
      * @param dstAddr address of the destination range
      * @param dstStride destination stride in bytes, at least {@link #EXT_STRIDE}
+     * @param reusable whether later programs can require tangents even if the current one does not
      */
-    void build(int[] rawBuffer, int vertexCount, int vertsPerPrim, int normalIntIndex, long dstAddr, int dstStride);
+    void build(int[] rawBuffer, int vertexCount, int vertsPerPrim, int normalIntIndex, long dstAddr, int dstStride, boolean reusable);
 
     /**
      * Fills the rebuilt attribute range for one draw.
@@ -80,9 +80,10 @@ public interface ImmediateExtendedAttribHandler {
      * @param vertsPerPrim vertices per primitive, used to keep per-primitive values constant
      * @param dstAddr address of the destination range
      * @param dstStride destination stride in bytes, at least {@link #EXT_STRIDE}
+     * @param reusable whether later programs can require tangents even if the current one does not
      */
     void buildPacked(long srcBase, int stride, int posOffset, int texOffset, int normalOffset,
-                     int vertexCount, int vertsPerPrim, long dstAddr, int dstStride);
+                     int vertexCount, int vertsPerPrim, long dstAddr, int dstStride, boolean reusable);
 
     /** Vertices per primitive for the draw modes the rebuild supports, or {@code 0} for any other mode. */
     static int extPrimVerts(int drawMode) {
@@ -97,26 +98,6 @@ public interface ImmediateExtendedAttribHandler {
         return vertsPerPrim != 0 && vertexCount > 0 && vertexCount % vertsPerPrim == 0 ? vertsPerPrim : 0;
     }
 
-    /** @return byte offset of the primary texture coordinate inside a vertex, or {@code -1} when absent */
-    static int texOffset(VertexFormat format) {
-        int offset = 0;
-        for (VertexFormatElement element : format.getElements()) {
-            if (element.getUsage() == VertexFormatElement.Usage.PRIMARY_UV) return offset;
-            offset += element.getByteSize();
-        }
-        return -1;
-    }
-
-    /** @return byte offset of the packed normal inside a vertex, or {@code -1} when absent */
-    static int normalOffset(VertexFormat format) {
-        int offset = 0;
-        for (VertexFormatElement element : format.getElements()) {
-            if (element.getUsage() == VertexFormatElement.Usage.NORMAL) return offset;
-            offset += element.getByteSize();
-        }
-        return -1;
-    }
-
     /** Points the per-vertex id attribute into a buffer whose first vertex starts at {@code offset}. */
     static void setupEntityIdsPointer(long offset, int stride) {
         GLSMVertexInput.glEnableVertexAttribArray(LOC_ENTITY_IDS);
@@ -125,9 +106,7 @@ public interface ImmediateExtendedAttribHandler {
 
     /** Points both rebuilt attributes into a buffer whose first rebuilt vertex starts at {@code baseOffset}. */
     static void setupExtAttribPointers(long baseOffset, int stride) {
-        GLSMVertexInput.glEnableVertexAttribArray(LOC_MID_TEX);
-        GLSMVertexInput.glVertexAttribPointer(LOC_MID_TEX, 2, GL11.GL_FLOAT, false, stride, baseOffset);
-        GLSMVertexInput.glEnableVertexAttribArray(LOC_TANGENT);
-        GLSMVertexInput.glVertexAttribPointer(LOC_TANGENT, 4, GL11.GL_BYTE, true, stride, baseOffset + 8);
+        ExtendedVertexFormats.MID_TEX_ELEMENT.setupBufferState(baseOffset, stride);
+        ExtendedVertexFormats.TANGENT_ELEMENT.setupBufferState(baseOffset + ExtendedVertexFormats.MID_TEX_ELEMENT.getByteSize(), stride);
     }
 }

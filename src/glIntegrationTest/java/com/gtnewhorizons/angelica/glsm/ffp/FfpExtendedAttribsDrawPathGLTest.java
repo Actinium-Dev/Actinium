@@ -203,15 +203,60 @@ class FfpExtendedAttribsDrawPathGLTest extends GLStateManagerIntegrationFixture 
     }
 
     @Test
-    void partialPrimitivesAreLeftAlone() {
+    void partialPrimitivesUseNeutralArrays() {
         vbo = uploadVertices(triangleData());
         pointTexturedArray();
 
-        assertFalse(FfpExtendedAttribs.maybeBind(GLStateManager.ctx(), GL11.GL_TRIANGLES, 0, 2),
-            "a vertex count that does not fill a primitive has no per-primitive values");
-        assertFalse(FfpExtendedAttribs.maybeBind(GLStateManager.ctx(), GL11.GL_LINES, 0, 2),
-            "a draw mode without per-primitive values is not rebuilt");
+        assertTrue(FfpExtendedAttribs.maybeBind(GLStateManager.ctx(), GL11.GL_TRIANGLES, 0, 2));
+        assertFalse(FfpExtendedAttribs.maybeBind(GLStateManager.ctx(), GL11.GL_TRIANGLES, 0, 3),
+            "an existing pair of extended arrays must be preserved");
+        FfpExtendedAttribs.unbind();
+        assertFalse(FfpExtendedAttribs.maybeBind(GLStateManager.ctx(), GL11.GL_LINES, 0, 2));
         assertEquals(0, handler.builds);
+    }
+
+    @Test
+    void streamedVerticesUseNeutralValuesUntilTheNextStaticUpload() {
+        vbo = uploadVertices(triangleData());
+        pointTexturedArray();
+        GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+        GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
+        GLSMBuffers.glBufferData(GL15.GL_ARRAY_BUFFER, triangleData(), GL15.GL_STREAM_DRAW);
+        clear();
+        GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+        final int neutral = centrePixel();
+        assertByte(unorm(0.5F), neutral & 0xFF, "neutral mid U");
+        assertByte(unorm(0.5F), neutral >> 16 & 0xFF, "neutral tangent Z");
+        assertEquals(1, handler.builds);
+        assertEquals(vbo, GLSMBuffers.getBoundVBO());
+
+        GLSMBuffers.glBufferData(GL15.GL_ARRAY_BUFFER, triangleData(), GL15.GL_STATIC_DRAW);
+        GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+        assertEquals(2, handler.builds);
+        assertByte(unorm(0.25F), centrePixel() & 0xFF, "restored mid U");
+    }
+
+    @Test
+    void aFrameOverBudgetDefersTheNextBuildAndKeepsCompletedRanges() {
+        final int vertices = FfpExtendedAttribs.MAX_BUILT_VERTS_PER_FRAME;
+        final ByteBuffer data = BufferUtils.createByteBuffer((vertices + 4) * STRIDE);
+        final ByteBuffer quad = quadData();
+        while (data.hasRemaining()) data.put(quad.rewind());
+        vbo = uploadVertices(data.flip());
+        pointTexturedArray();
+
+        assertTrue(FfpExtendedAttribs.maybeBind(GLStateManager.ctx(), GL11.GL_QUADS, 0, vertices));
+        FfpExtendedAttribs.unbind();
+        assertTrue(FfpExtendedAttribs.maybeBind(GLStateManager.ctx(), GL11.GL_QUADS, vertices, 4));
+        FfpExtendedAttribs.unbind();
+        assertEquals(1, handler.builds);
+        FfpExtendedAttribs.endFrame();
+        assertTrue(FfpExtendedAttribs.maybeBind(GLStateManager.ctx(), GL11.GL_QUADS, vertices, 4));
+        FfpExtendedAttribs.unbind();
+        assertEquals(2, handler.builds);
+        assertTrue(FfpExtendedAttribs.maybeBind(GLStateManager.ctx(), GL11.GL_QUADS, 0, vertices));
+        FfpExtendedAttribs.unbind();
+        assertEquals(2, handler.builds);
     }
 
     private void pointTexturedArray() {
@@ -387,13 +432,13 @@ class FfpExtendedAttribsDrawPathGLTest extends GLStateManagerIntegrationFixture 
         }
 
         @Override
-        public void build(int[] rawBuffer, int vertexCount, int vertsPerPrim, int normalIntIndex, long dstAddr, int dstStride) {
+        public void build(int[] rawBuffer, int vertexCount, int vertsPerPrim, int normalIntIndex, long dstAddr, int dstStride, boolean reusable) {
             throw new UnsupportedOperationException("this handler only records the packed path");
         }
 
         @Override
         public void buildPacked(long srcBase, int stride, int posOffset, int texOffset, int normalOffset,
-                                int vertexCount, int vertsPerPrim, long dstAddr, int dstStride) {
+                                int vertexCount, int vertsPerPrim, long dstAddr, int dstStride, boolean reusable) {
             builds++;
             lastVertsPerPrim = vertsPerPrim;
             lastVertexCount = vertexCount;

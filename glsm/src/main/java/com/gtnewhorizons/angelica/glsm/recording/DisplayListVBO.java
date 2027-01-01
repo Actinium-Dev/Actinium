@@ -70,7 +70,7 @@ public final class DisplayListVBO {
         }
 
         public void render() {
-            if (vao == null) return;
+            if (vao == null || count <= 0) return;
             final int callerVao = GLSMVertexInput.getBoundVAO();
             final int callerVbo = GLSMBuffers.getBoundVBO();
             try {
@@ -81,9 +81,12 @@ public final class DisplayListVBO {
                     renderLineQuads();
                 } else {
                     vao.bind();
+                    GLStateManager.getVaoManager().setVertexFlags(vao.getVBO().getVertexFormat().getVertexFlags());
+                    FfpExtendedAttribs.beginInternalDraw();
                     try {
                         vao.draw(drawMode, start, count);
                     } finally {
+                        FfpExtendedAttribs.endInternalDraw();
                         vao.unbind();
                     }
                 }

@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.gtnewhorizons.angelica.glsm.streaming.ExtendedVertexFormats;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement;
@@ -26,7 +27,6 @@ import com.gtnewhorizons.angelica.glsm.streaming.SoftwareVertexCommandLayout;
 import com.gtnewhorizons.angelica.glsm.streaming.SoftwareVertexTransforms;
 import com.gtnewhorizons.angelica.glsm.streaming.BenchmarkOptions;
 import com.gtnewhorizons.angelica.glsm.streaming.PersistentStreamingBuffer;
-import net.coderbot.batchedentityrendering.impl.BatchVertexFormats;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -56,7 +56,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** Compares complete production CPU and compute submissions with one shared ordinary mesh draw. */
 class SoftwareVertexBatchCostGLTest extends GLStateManagerIntegrationFixture {
-    private static final VertexFormat FORMAT = BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL;
+    private static final VertexFormat FORMAT = ExtendedVertexFormats.BATCH;
     private static final VertexKernel SCALAR = new ScalarVertexKernelImpl();
     private static final int[] VERTICES = {24, 216, 1024, 8192};
     private static final int[] NO_DYNAMIC = new int[0];

@@ -1,9 +1,11 @@
 package com.gtnewhorizons.angelica.glsm;
 
-import java.nio.Buffer;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureResources;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
+import com.gtnewhorizons.angelica.glsm.ffp.FfpExtendedAttribs;
+
+import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.DoubleBuffer;
 import java.nio.FloatBuffer;
@@ -15,10 +17,9 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
+import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GL44;
-
-import com.gtnewhorizons.angelica.glsm.ffp.FfpExtendedAttribs;
 
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.copyOf;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ctx;
@@ -34,6 +35,7 @@ public final class GLSMBuffers {
     public static void glDeleteBuffers(int buffer) {
         rejectExitCapture();
         if (buffer == 0) return;
+        BufferContents.onDelete(buffer);
         ProvokingVertexEmulation.onDelete(buffer);
         FfpExtendedAttribs.onDeleteBuffer(ctx(), buffer);
         invalidateDeletedBuffer(buffer);
@@ -46,6 +48,7 @@ public final class GLSMBuffers {
         for (int i = buffers.position(); i < buffers.limit(); i++) {
             final int buffer = buffers.get(i);
             if (buffer == 0) continue;
+            BufferContents.onDelete(buffer);
             ProvokingVertexEmulation.onDelete(buffer);
             FfpExtendedAttribs.onDeleteBuffer(ctx(), buffer);
             invalidateDeletedBuffer(buffer);
@@ -119,102 +122,104 @@ public final class GLSMBuffers {
     public static void glBufferData(int target, long size, int usage) {
         onBufferRespec(target);
         RENDER_BACKEND.bufferData(target, size, usage);
-        onIndexStore(target, 0, size);
+        respecified(target, usage, 0L, size);
         CaptureResources.bufferData(target, size, usage);
     }
 
     public static void glBufferData(int target, int[] data, int usage) {
-        if (ProvokingVertexEmulation.ENABLED) {
-            final ByteBuffer copy = copyOf(data);
-            try { glBufferData(target, copy, usage); } finally { MemoryUtilities.memFree(copy); }
-            return;
-        }
-        onBufferRespec(target);
-        RENDER_BACKEND.bufferData(target, data, usage);
-        CaptureResources.bufferData(target, (long) data.length * Integer.BYTES, usage);
+        glBufferDataCopied(target, copyOf(data), usage);
     }
 
     public static void glBufferData(int target, float[] data, int usage) {
-        if (ProvokingVertexEmulation.ENABLED) {
-            final ByteBuffer copy = copyOf(data);
-            try { glBufferData(target, copy, usage); } finally { MemoryUtilities.memFree(copy); }
-            return;
+        glBufferDataCopied(target, copyOf(data), usage);
+    }
+
+    private static void glBufferDataCopied(int target, ByteBuffer data, int usage) {
+        try {
+            glBufferData(target, data, usage);
+        } finally {
+            MemoryUtilities.memFree(data);
         }
-        onBufferRespec(target);
-        RENDER_BACKEND.bufferData(target, data, usage);
-        CaptureResources.bufferData(target, (long) data.length * Float.BYTES, usage);
     }
 
     public static void glBufferData(int target, ByteBuffer data, int usage) {
         onBufferRespec(target);
         RENDER_BACKEND.bufferData(target, data, usage);
-        if (ProvokingVertexEmulation.ENABLED) onIndexStore(target, MemoryUtilities.memAddress(data), data.remaining());
+        respecified(target, usage, address(data), data.remaining());
         CaptureResources.bufferData(target, data.remaining(), usage);
     }
 
     public static void glBufferData(int target, ShortBuffer data, int usage) {
         onBufferRespec(target);
         RENDER_BACKEND.bufferData(target, data, usage);
-        if (ProvokingVertexEmulation.ENABLED) onIndexStore(target, MemoryUtilities.memAddress(data), (long) data.remaining() * Short.BYTES);
+        respecified(target, usage, address(data), (long) data.remaining() * Short.BYTES);
         CaptureResources.bufferData(target, (long) data.remaining() * Short.BYTES, usage);
     }
 
     public static void glBufferData(int target, IntBuffer data, int usage) {
         onBufferRespec(target);
         RENDER_BACKEND.bufferData(target, data, usage);
-        if (ProvokingVertexEmulation.ENABLED) onIndexStore(target, MemoryUtilities.memAddress(data), (long) data.remaining() * Integer.BYTES);
+        respecified(target, usage, address(data), (long) data.remaining() * Integer.BYTES);
         CaptureResources.bufferData(target, (long) data.remaining() * Integer.BYTES, usage);
     }
 
     public static void glBufferData(int target, FloatBuffer data, int usage) {
         onBufferRespec(target);
         RENDER_BACKEND.bufferData(target, data, usage);
-        if (ProvokingVertexEmulation.ENABLED) onIndexStore(target, MemoryUtilities.memAddress(data), (long) data.remaining() * Float.BYTES);
+        respecified(target, usage, address(data), (long) data.remaining() * Float.BYTES);
         CaptureResources.bufferData(target, (long) data.remaining() * Float.BYTES, usage);
     }
 
     public static void glBufferData(int target, DoubleBuffer data, int usage) {
         onBufferRespec(target);
         RENDER_BACKEND.bufferData(target, data, usage);
-        if (ProvokingVertexEmulation.ENABLED) onIndexStore(target, MemoryUtilities.memAddress(data), (long) data.remaining() * Double.BYTES);
+        respecified(target, usage, address(data), (long) data.remaining() * Double.BYTES);
         CaptureResources.bufferData(target, (long) data.remaining() * Double.BYTES, usage);
     }
 
-    public static void glBufferData(int target, LongBuffer data, int usage) { onBufferRespec(target); glBufferData(target, MemoryUtilities.memByteBuffer(data), usage); }
+    public static void glBufferData(int target, LongBuffer data, int usage) { glBufferData(target, MemoryUtilities.memByteBuffer(data), usage); }
 
     public static void glBufferData(int target, short[] data, int usage) {
-        final ByteBuffer copy = GLStateManager.copyOf(data);
-        GLSMBuffers.glBufferData(target, copy, usage);
-        MemoryUtilities.memFree(copy);
+        glBufferDataCopied(target, copyOf(data), usage);
     }
 
     public static void glBufferData(int target, long[] data, int usage) {
-        final ByteBuffer copy = GLStateManager.copyOf(data);
-        GLSMBuffers.glBufferData(target, copy, usage);
-        MemoryUtilities.memFree(copy);
+        glBufferDataCopied(target, copyOf(data), usage);
     }
 
     public static void glBufferData(int target, double[] data, int usage) {
-        final ByteBuffer copy = GLStateManager.copyOf(data);
-        GLSMBuffers.glBufferData(target, copy, usage);
-        MemoryUtilities.memFree(copy);
+        glBufferDataCopied(target, copyOf(data), usage);
     }
 
     public static void glBufferSubData(int target, long offset, ByteBuffer data) {
         onBufferRespec(target);
         RENDER_BACKEND.bufferSubData(target, offset, data);
-        if (ProvokingVertexEmulation.ENABLED) {
-            ProvokingVertexEmulation.onWrite(bufferForTarget(ctx(), target), offset, MemoryUtilities.memAddress(data), data.remaining());
-        }
+        wroteNamed(bufferForTarget(ctx(), target), offset, data, data.remaining());
     }
 
-    public static void glBufferSubData(int target, long offset, ShortBuffer data) { onBufferRespec(target); RENDER_BACKEND.bufferSubData(target, offset, data); onIndexWrite(target); }
+    public static void glBufferSubData(int target, long offset, ShortBuffer data) {
+        onBufferRespec(target);
+        RENDER_BACKEND.bufferSubData(target, offset, data);
+        wroteNamed(bufferForTarget(ctx(), target), offset, data, (long) data.remaining() * Short.BYTES);
+    }
 
-    public static void glBufferSubData(int target, long offset, IntBuffer data) { onBufferRespec(target); RENDER_BACKEND.bufferSubData(target, offset, data); onIndexWrite(target); }
+    public static void glBufferSubData(int target, long offset, IntBuffer data) {
+        onBufferRespec(target);
+        RENDER_BACKEND.bufferSubData(target, offset, data);
+        wroteNamed(bufferForTarget(ctx(), target), offset, data, (long) data.remaining() * Integer.BYTES);
+    }
 
-    public static void glBufferSubData(int target, long offset, FloatBuffer data) { onBufferRespec(target); RENDER_BACKEND.bufferSubData(target, offset, data); onIndexWrite(target); }
+    public static void glBufferSubData(int target, long offset, FloatBuffer data) {
+        onBufferRespec(target);
+        RENDER_BACKEND.bufferSubData(target, offset, data);
+        wroteNamed(bufferForTarget(ctx(), target), offset, data, (long) data.remaining() * Float.BYTES);
+    }
 
-    public static void glBufferSubData(int target, long offset, DoubleBuffer data) { onBufferRespec(target); RENDER_BACKEND.bufferSubData(target, offset, data); onIndexWrite(target); }
+    public static void glBufferSubData(int target, long offset, DoubleBuffer data) {
+        onBufferRespec(target);
+        RENDER_BACKEND.bufferSubData(target, offset, data);
+        wroteNamed(bufferForTarget(ctx(), target), offset, data, (long) data.remaining() * Double.BYTES);
+    }
 
     public static void glBufferSubData(int target, long offset, LongBuffer data) { glBufferSubData(target, offset, MemoryUtilities.memByteBuffer(data)); }
 
@@ -248,15 +253,18 @@ public final class GLSMBuffers {
         MemoryUtilities.memFree(copy);
     }
 
-    public static void glGetBufferSubData(int target, long offset, java.nio.ByteBuffer data) { rejectExitCapture(); RENDER_BACKEND.getBufferSubData(target, offset, data); }
+    public static void glGetBufferSubData(int target, long offset, ByteBuffer data) {
+        rejectExitCapture();
+        RENDER_BACKEND.getBufferSubData(target, offset, data);
+    }
 
-    public static void glGetBufferSubData(int target, long offset, java.nio.ShortBuffer data) { rejectExitCapture(); RENDER_BACKEND.getBufferSubData(target, offset, data); }
+    public static void glGetBufferSubData(int target, long offset, ShortBuffer data) { rejectExitCapture(); RENDER_BACKEND.getBufferSubData(target, offset, data); }
 
-    public static void glGetBufferSubData(int target, long offset, java.nio.IntBuffer data) { rejectExitCapture(); RENDER_BACKEND.getBufferSubData(target, offset, data); }
+    public static void glGetBufferSubData(int target, long offset, IntBuffer data) { rejectExitCapture(); RENDER_BACKEND.getBufferSubData(target, offset, data); }
 
-    public static void glGetBufferSubData(int target, long offset, java.nio.FloatBuffer data) { rejectExitCapture(); RENDER_BACKEND.getBufferSubData(target, offset, data); }
+    public static void glGetBufferSubData(int target, long offset, FloatBuffer data) { rejectExitCapture(); RENDER_BACKEND.getBufferSubData(target, offset, data); }
 
-    public static void glGetBufferSubData(int target, long offset, java.nio.DoubleBuffer data) { rejectExitCapture(); RENDER_BACKEND.getBufferSubData(target, offset, data); }
+    public static void glGetBufferSubData(int target, long offset, DoubleBuffer data) { rejectExitCapture(); RENDER_BACKEND.getBufferSubData(target, offset, data); }
 
     public static void glGetBufferSubData(int target, long offset, LongBuffer data) { glGetBufferSubData(target, offset, MemoryUtilities.memByteBuffer(data)); }
 
@@ -295,7 +303,14 @@ public final class GLSMBuffers {
         MemoryUtilities.memFree(copy);
     }
 
-    public static int glGetBufferParameteri(int target, int pname) { rejectExitCapture(); return RENDER_BACKEND.getBufferParameteri(target, pname); }
+    public static int glGetBufferParameteri(int target, int pname) {
+        rejectExitCapture();
+        if (pname == GL15.GL_BUFFER_SIZE) {
+            final long size = BufferContents.size(bufferForTarget(ctx(), target));
+            if (size >= 0L) return (int) Math.min(size, Integer.MAX_VALUE);
+        }
+        return RENDER_BACKEND.getBufferParameteri(target, pname);
+    }
 
     public static void glDeleteSync(long sync) {
         rejectExitCapture();
@@ -348,12 +363,72 @@ public final class GLSMBuffers {
         if (buffer != 0) onNamedBufferRespec(buffer);
     }
 
-    private static void onIndexStore(int target, long source, long size) {
-        if (ProvokingVertexEmulation.ENABLED) ProvokingVertexEmulation.onRespecify(bufferForTarget(ctx(), target), target, source, size);
+    private static long address(Buffer data) {
+        return data.isDirect() ? MemoryUtilities.memAddress(data) : 0L;
     }
 
-    private static void onIndexWrite(int target) {
-        if (ProvokingVertexEmulation.ENABLED) ProvokingVertexEmulation.onWrite(bufferForTarget(ctx(), target));
+    static void wrote(int target) {
+        final int buffer = bufferForTarget(ctx(), target);
+        if (buffer == 0) return;
+        BufferContents.forget(buffer);
+        onNamedBufferRespec(buffer);
+        ProvokingVertexEmulation.onWrite(buffer);
+    }
+
+    static void gpuWritable(int buffer) {
+        if (buffer == 0) return;
+        BufferContents.onGpuWritable(buffer);
+        onNamedBufferRespec(buffer);
+        ProvokingVertexEmulation.onGpuWritable(buffer);
+    }
+
+    private static void wroteNamed(int buffer, long offset, Buffer data, long size) {
+        if (!data.isDirect()) {
+            BufferContents.forget(buffer);
+            ProvokingVertexEmulation.onWrite(buffer);
+            return;
+        }
+        final long src = MemoryUtilities.memAddress(data);
+        BufferContents.write(buffer, offset, src, size);
+        ProvokingVertexEmulation.onWrite(buffer, offset, src, size);
+    }
+
+    private static void respecified(int target, int usage, long src, long size) {
+        respecified(bufferForTarget(ctx(), target), target, usage, src, size);
+    }
+
+    private static void respecified(int buffer, int target, int usage, long src, long size) {
+        final boolean copy = usage == GL15.GL_STATIC_DRAW || usage == GL15.GL_DYNAMIC_DRAW;
+        BufferContents.specify(buffer, isUsage(usage) ? size : -1L, false, copy ? vertexSource(target, src) : 0L, true);
+        ProvokingVertexEmulation.onRespecify(buffer, target, src, size);
+    }
+
+    private static void storageSpecified(int target, int flags, long src, long size) {
+        final int buffer = bufferForTarget(ctx(), target);
+        final boolean legal = size > 0 && isStorageFlags(flags);
+        final boolean persistent = (flags & GL44.GL_MAP_PERSISTENT_BIT) != 0;
+        // GLES implements buffer storage with a mutable glBufferData allocation.
+        final boolean immutable = !RenderSystem.isGLES();
+        BufferContents.specify(buffer, legal ? size : -1L, immutable, persistent ? 0L : vertexSource(target, src),
+            !immutable || (flags & GL44.GL_DYNAMIC_STORAGE_BIT) != 0);
+        ProvokingVertexEmulation.onRespecify(buffer, target, src, size);
+    }
+
+    private static long vertexSource(int target, long src) {
+        final boolean vertices = target == GL15.GL_ARRAY_BUFFER || target == GL15.GL_ELEMENT_ARRAY_BUFFER || target == 0;
+        return vertices && ctx().internalGlDepth == 0 ? src : 0L;
+    }
+
+    private static boolean isUsage(int usage) {
+        final int index = usage - GL15.GL_STREAM_DRAW;
+        return index >= 0 && index <= GL15.GL_DYNAMIC_COPY - GL15.GL_STREAM_DRAW && (index & 3) != 3;
+    }
+
+    private static boolean isStorageFlags(int flags) {
+        final int access = GL30.GL_MAP_READ_BIT | GL30.GL_MAP_WRITE_BIT;
+        if ((flags & ~(access | GL44.GL_MAP_PERSISTENT_BIT | GL44.GL_MAP_COHERENT_BIT | GL44.GL_DYNAMIC_STORAGE_BIT | GL44.GL_CLIENT_STORAGE_BIT)) != 0) return false;
+        if ((flags & GL44.GL_MAP_PERSISTENT_BIT) == 0) return (flags & GL44.GL_MAP_COHERENT_BIT) == 0;
+        return (flags & access) != 0;
     }
 
     private static void onNamedBufferRespec(int buffer) {
@@ -363,52 +438,11 @@ public final class GLSMBuffers {
         }
     }
 
-    /** A map that can write changes the contents without a respecification call, so derived data goes stale. */
-    private static void onBufferMap(int target, int access) {
-        if (access == GL15.GL_READ_ONLY) return;
-        onBufferWriteMap(target);
-    }
-
-    private static void onBufferMapRange(int target, int access) {
-        if ((access & GL30.GL_MAP_WRITE_BIT) == 0) return;
-        if ((access & GL44.GL_MAP_PERSISTENT_BIT) != 0) {
-            markPersistentlyMapped(target);
-            return;
-        }
-        onBufferWriteMap(target);
-    }
-
-    private static void onBufferWriteMap(int target) {
-        final GLContextState glCtx = ctx();
-        final int buffer = bufferForTarget(glCtx, target);
-        if (buffer == 0) return;
-        glCtx.writeMappedBuffers.add(buffer);
-        if (!FfpExtendedAttribs.isEmpty()) FfpExtendedAttribs.onBufferRespecified(glCtx, buffer);
-    }
-
-    private static void onBufferUnmap(int target) {
-        final GLContextState glCtx = ctx();
-        final int buffer = bufferForTarget(glCtx, target);
-        if (buffer == 0) return;
-        if (glCtx.writeMappedBuffers.remove(buffer) && !FfpExtendedAttribs.isEmpty()) {
-            FfpExtendedAttribs.onBufferRespecified(glCtx, buffer);
-        }
-    }
-
-    /** Immutable storage handed to a persistent map is rewritten without any further buffer call. */
-    private static void markPersistentlyMapped(int target) {
-        final GLContextState glCtx = ctx();
-        final int buffer = bufferForTarget(glCtx, target);
-        if (buffer != 0) FfpExtendedAttribs.markPersistent(glCtx, buffer);
-    }
-
     private static void onBufferStorage(int target, int flags) {
-        rejectExitCapture();
-        if ((flags & GL44.GL_MAP_PERSISTENT_BIT) != 0) {
-            if (!RENDER_BACKEND.isBufferImmutable(bufferForTarget(ctx(), target))) markPersistentlyMapped(target);
-            return;
-        }
         onBufferRespec(target);
+        if ((flags & GL44.GL_MAP_PERSISTENT_BIT) == 0) return;
+        final int buffer = bufferForTarget(ctx(), target);
+        if (!RENDER_BACKEND.isBufferImmutable(buffer)) gpuWritable(buffer);
     }
 
     static int checkedSize(long size) {            if (size < 0 || size > Integer.MAX_VALUE) {
@@ -419,7 +453,6 @@ public final class GLSMBuffers {
 
     public static ByteBuffer glMapBuffer(int target, int access) {
         rejectExitCapture();
-        onBufferMap(target, access);
         final ByteBuffer mapped = RENDER_BACKEND.mapBuffer(target, access);
         trackLegacyMap(target, access, mapped);
         return mapped;
@@ -429,23 +462,20 @@ public final class GLSMBuffers {
 
     public static ByteBuffer glMapBuffer(int target, int access, long length, ByteBuffer old_buffer) {
         rejectExitCapture();
-        onBufferMap(target, access);
         final ByteBuffer mapped = RENDER_BACKEND.mapBuffer(target, access, length, old_buffer);
         trackLegacyMap(target, access, mapped);
         return mapped;
     }
 
     private static void trackLegacyMap(int target, int access, ByteBuffer mapped) {
-        if (!ProvokingVertexEmulation.ENABLED || mapped == null || access == GL15.GL_READ_ONLY) return;
-        ProvokingVertexEmulation.onWriteMap(bufferForTarget(ctx(), target), MemoryUtilities.memAddress(mapped), 0,
-            mapped.remaining(), GL30.GL_MAP_WRITE_BIT);
+        if (mapped == null || access == GL15.GL_READ_ONLY) return;
+        trackMapRange(target, 0L, mapped.remaining(), GL30.GL_MAP_WRITE_BIT, MemoryUtilities.memAddress(mapped));
     }
 
     public static ByteBuffer glMapBufferRange(int target, long offset, long length, int access) {
         rejectExitCapture();
-        onBufferMapRange(target, access);
         final ByteBuffer mapped = RENDER_BACKEND.mapBufferRange(target, offset, length, access);
-        if (ProvokingVertexEmulation.ENABLED && mapped != null) trackMapRange(target, offset, length, access, MemoryUtilities.memAddress(mapped));
+        if (mapped != null) trackMapRange(target, offset, length, access, MemoryUtilities.memAddress(mapped));
         return mapped;
     }
 
@@ -453,17 +483,21 @@ public final class GLSMBuffers {
 
     public static long glMapBufferRangeAddress(int target, long offset, long length, int access) {
         rejectExitCapture();
-        onBufferMapRange(target, access);
         final long address = RENDER_BACKEND.mapBufferRangeAddress(target, offset, length, access);
-        if (ProvokingVertexEmulation.ENABLED && address != 0L) trackMapRange(target, offset, length, access, address);
+        if (address != 0L) trackMapRange(target, offset, length, access, address);
         return address;
     }
 
     private static void trackMapRange(int target, long offset, long length, int access, long address) {
         if ((access & GL30.GL_MAP_WRITE_BIT) == 0) return;
         final int buffer = bufferForTarget(ctx(), target);
-        if ((access & GL44.GL_MAP_PERSISTENT_BIT) != 0) ProvokingVertexEmulation.onGpuWritable(buffer);
-        else ProvokingVertexEmulation.onWriteMap(buffer, address, offset, length, access);
+        if ((access & GL44.GL_MAP_PERSISTENT_BIT) != 0) {
+            gpuWritable(buffer);
+            return;
+        }
+        BufferContents.forget(buffer);
+        onNamedBufferRespec(buffer);
+        if (ProvokingVertexEmulation.ENABLED) ProvokingVertexEmulation.onWriteMap(buffer, address, offset, length, access);
     }
 
     public static void glFlushMappedBufferRange(int target, long offset, long length) {
@@ -475,7 +509,6 @@ public final class GLSMBuffers {
     public static boolean glUnmapBuffer(int target) {
         rejectExitCapture();
         if (ProvokingVertexEmulation.ENABLED) ProvokingVertexEmulation.onUnmap(bufferForTarget(ctx(), target));
-        onBufferUnmap(target);
         return RENDER_BACKEND.unmapBuffer(target);
     }
 
@@ -490,14 +523,14 @@ public final class GLSMBuffers {
     public static void glBufferStorage(int target, ByteBuffer data, int flags) {
         onBufferStorage(target, flags);
         RENDER_BACKEND.bufferStorage(target, data, flags);
-        if (ProvokingVertexEmulation.ENABLED) onIndexStore(target, MemoryUtilities.memAddress(data), data.remaining());
+        storageSpecified(target, flags, address(data), data.remaining());
         CaptureResources.bufferStorage(target, data.remaining(), flags);
     }
 
     public static void glBufferStorage(int target, long size, int flags) {
         onBufferStorage(target, flags);
         RENDER_BACKEND.bufferStorage(target, size, flags);
-        onIndexStore(target, 0, size);
+        storageSpecified(target, flags, 0L, size);
         CaptureResources.bufferStorage(target, size, flags);
     }
 
@@ -536,21 +569,21 @@ public final class GLSMBuffers {
     public static void glNamedBufferData(int buffer, long size, int usage) {
         onNamedBufferRespec(buffer);
         RENDER_BACKEND.namedBufferData(buffer, size, usage);
-        ProvokingVertexEmulation.onRespecify(buffer, 0, 0, size);
+        respecified(buffer, 0, usage, 0L, size);
         CaptureResources.namedBufferData(buffer, size, usage);
     }
 
     public static void glNamedBufferData(int buffer, ByteBuffer data, int usage) {
         onNamedBufferRespec(buffer);
         RENDER_BACKEND.namedBufferData(buffer, data, usage);
-        if (ProvokingVertexEmulation.ENABLED) ProvokingVertexEmulation.onRespecify(buffer, 0, MemoryUtilities.memAddress(data), data.remaining());
+        respecified(buffer, 0, usage, address(data), data.remaining());
         CaptureResources.namedBufferData(buffer, data.remaining(), usage);
     }
 
     public static void glNamedBufferData(int buffer, FloatBuffer data, int usage) {
         onNamedBufferRespec(buffer);
         RENDER_BACKEND.namedBufferData(buffer, data, usage);
-        if (ProvokingVertexEmulation.ENABLED) ProvokingVertexEmulation.onRespecify(buffer, 0, MemoryUtilities.memAddress(data), (long) data.remaining() * Float.BYTES);
+        respecified(buffer, 0, usage, address(data), (long) data.remaining() * Float.BYTES);
         CaptureResources.namedBufferData(buffer, (long) data.remaining() * Float.BYTES, usage);
     }
 
@@ -595,7 +628,7 @@ public final class GLSMBuffers {
     public static void glNamedBufferSubData(int buffer, long offset, ByteBuffer data) {
         onNamedBufferRespec(buffer);
         RENDER_BACKEND.namedBufferSubData(buffer, offset, data);
-        if (ProvokingVertexEmulation.ENABLED) ProvokingVertexEmulation.onWrite(buffer, offset, MemoryUtilities.memAddress(data), data.remaining());
+        wroteNamed(buffer, offset, data, data.remaining());
     }
 
     public static void glNamedBufferSubData(int buffer, long offset, ShortBuffer data) { glNamedBufferSubData(buffer, offset, MemoryUtilities.memByteBuffer(data)); }
@@ -708,8 +741,15 @@ public final class GLSMBuffers {
             } else {
                 trackOtherBuffer(glCtx, target, buffer);
             }
+            if (target == GL43.GL_SHADER_STORAGE_BUFFER) gpuWritable(buffer);
+        } else if (target == GL30.GL_TRANSFORM_FEEDBACK_BUFFER || target == GL42.GL_ATOMIC_COUNTER_BUFFER) {
+            // A rejected indexed bind leaves the previous generic binding intact.
+            final int query = target == GL30.GL_TRANSFORM_FEEDBACK_BUFFER
+                ? GL30.GL_TRANSFORM_FEEDBACK_BUFFER_BINDING : GL42.GL_ATOMIC_COUNTER_BUFFER_BINDING;
+            final int bound = RENDER_BACKEND.isOpenGL() ? RENDER_BACKEND.getInteger(query) : buffer;
+            trackOtherBuffer(glCtx, target, bound);
+            if (bound == buffer) gpuWritable(buffer);
         }
-        ProvokingVertexEmulation.onIndexedBind(target, buffer);
     }
 
     public static int getIndexedBufferBinding(int target, int index) {
@@ -722,23 +762,25 @@ public final class GLSMBuffers {
     }
 
     public static void glClearBufferData(int target, int internalformat, int format, int type, ByteBuffer data) {
-        onBufferRespec(target);
+        rejectExitCapture();
         RENDER_BACKEND.clearBufferData(target, internalformat, format, type, data);
-        onIndexWrite(target);
+        wrote(target);
     }
 
     public static void glClearBufferSubData(int target, int internalFormat, long offset, long size, int format, int type, ByteBuffer data) {
-        onBufferRespec(target);
+        rejectExitCapture();
         RENDER_BACKEND.clearBufferSubData(target, internalFormat, offset, size, format, type, data);
-        onIndexWrite(target);
+        wrote(target);
     }
 
     public static void glCopyBufferSubData(int readTarget, int writeTarget, long readOffset, long writeOffset, long size) {
         onBufferRespec(writeTarget);
         RENDER_BACKEND.copyBufferSubData(readTarget, writeTarget, readOffset, writeOffset, size);
+        final GLContextState glCtx = ctx();
+        final int written = bufferForTarget(glCtx, writeTarget);
+        BufferContents.forget(written);
         if (ProvokingVertexEmulation.ENABLED) {
-            final GLContextState glCtx = ctx();
-            ProvokingVertexEmulation.onCopy(glCtx, bufferForTarget(glCtx, readTarget), readOffset, bufferForTarget(glCtx, writeTarget), writeOffset, size);
+            ProvokingVertexEmulation.onCopy(glCtx, bufferForTarget(glCtx, readTarget), readOffset, written, writeOffset, size);
         }
     }
 

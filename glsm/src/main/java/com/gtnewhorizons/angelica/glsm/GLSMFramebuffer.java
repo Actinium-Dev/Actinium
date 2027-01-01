@@ -11,6 +11,7 @@ import com.gtnewhorizons.angelica.glsm.hooks.GpuCommandType;
 import com.gtnewhorizons.angelica.glsm.stacks.DrawBuffersStack;
 import com.gtnewhorizons.angelica.glsm.states.FramebufferState;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 
 import java.nio.ByteBuffer;
@@ -841,6 +842,7 @@ public final class GLSMFramebuffer {
         BatchStateGuard.beforeTextureOrFramebufferAccess();
         type = remapPixelTypeForGLES(format, type);
         RENDER_BACKEND.readPixels(x, y, width, height, format, type, pixelBufferOffset);
+        GLSMBuffers.wrote(GL21.GL_PIXEL_PACK_BUFFER);
     }
 
     public static void glFramebufferTexture(int target, int attachment, int texture, int level) {

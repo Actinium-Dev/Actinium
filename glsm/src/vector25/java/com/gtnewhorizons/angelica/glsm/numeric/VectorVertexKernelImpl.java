@@ -70,8 +70,8 @@ final class VectorVertexKernelImpl implements VertexKernel {
                     .intoMemorySegment(output, out + 16, ByteOrder.nativeOrder());
             }
             final int light = instance ? packedLight : source[index + 7];
-            memPutFloat(pointer + 24, light & 65535);
-            memPutFloat(pointer + 28, light >>> 16);
+            memPutFloat(pointer + 24, (short) light);
+            memPutFloat(pointer + 28, (short) (light >>> 16));
             final int normal = source[index + 6] & 0xFFFFFF;
             if (normal != previousNormal) {
                 transformedNormal = PackedVertexMath.transformNormal(normal, pose, scratch);
@@ -139,8 +139,8 @@ final class VectorVertexKernelImpl implements VertexKernel {
                     .intoMemorySegment(output, out + 16, ByteOrder.nativeOrder());
             }
             final int light = instance ? packedLight : source[index + 7];
-            memPutFloat(pointer + 24, light & 65535);
-            memPutFloat(pointer + 28, light >>> 16);
+            memPutFloat(pointer + 24, (short) light);
+            memPutFloat(pointer + 28, (short) (light >>> 16));
             final int normal = source[index + 6] & 0xFFFFFF;
             if (normal != previousNormal) {
                 switch (normal) {

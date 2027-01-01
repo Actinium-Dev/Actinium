@@ -134,13 +134,13 @@ class FfpExtendedAttribsGLTest extends GLStateManagerIntegrationFixture {
         }
 
         @Override
-        public void build(int[] rawBuffer, int vertexCount, int vertsPerPrim, int normalIntIndex, long dstAddr, int dstStride) {
+        public void build(int[] rawBuffer, int vertexCount, int vertsPerPrim, int normalIntIndex, long dstAddr, int dstStride, boolean reusable) {
             throw new UnsupportedOperationException("this handler only records the packed path");
         }
 
         @Override
         public void buildPacked(long srcBase, int stride, int posOffset, int texOffset, int normalOffset,
-                                int vertexCount, int vertsPerPrim, long dstAddr, int dstStride) {
+                                int vertexCount, int vertsPerPrim, long dstAddr, int dstStride, boolean reusable) {
             for (int vertex = 0; vertex < vertexCount; vertex++) {
                 final long dst = dstAddr + (long) vertex * dstStride;
                 MemoryUtilities.memPutFloat(dst, MID_U);

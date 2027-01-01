@@ -1,11 +1,11 @@
 package com.dhj.actinium.benchmark;
 
+import com.gtnewhorizons.angelica.glsm.streaming.ExtendedVertexFormats;
 import com.gtnewhorizons.angelica.glsm.numeric.NumericKernels;
 import com.gtnewhorizons.angelica.glsm.numeric.NumericBuffer;
 import com.gtnewhorizons.angelica.glsm.numeric.VertexKernel;
 import com.gtnewhorizons.angelica.rendering.tesr.TemplateBuffer;
 import com.gtnewhorizons.angelica.rendering.tesr.VertexTransform;
-import net.coderbot.batchedentityrendering.impl.BatchVertexFormats;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.lwjgl.opengl.GL11;
@@ -106,7 +106,7 @@ public class VertexKernelBenchmark {
 
     @Benchmark
     public long legacyTransformAndWrite() {
-        VertexTransform.writeInstance(destinationAddress, BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL,
+        VertexTransform.writeInstance(destinationAddress, ExtendedVertexFormats.BATCH,
             template, pose, scratch, color, 0x00E000B0, texture);
         return destination.getLong(16) ^ destination.getLong(outputEnd - Long.BYTES);
     }
@@ -114,7 +114,7 @@ public class VertexKernelBenchmark {
     @Benchmark
     public long productionTransformAndWrite() {
         destinationView.bind(destination);
-        VertexTransform.writeInstance(destinationView, 16, BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL,
+        VertexTransform.writeInstance(destinationView, 16, ExtendedVertexFormats.BATCH,
             template, pose, scratch, color, 0x00E000B0, texture);
         return destination.getLong(16) ^ destination.getLong(outputEnd - Long.BYTES);
     }
