@@ -1,6 +1,7 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.lists;
 
 import dhj.embeddedt.embeddium.api.render.chunk.TerrainOrder;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainPipeline;
 import dhj.embeddedt.embeddium.impl.render.chunk.ChunkUpdateType;
 import dhj.embeddedt.embeddium.impl.render.chunk.PackedSectionMetadata;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
@@ -27,6 +28,8 @@ public class VisibleChunkCollector implements OcclusionCuller.Visitor {
     private final int[] rebuildQueueOverflowCounts;
 
     private final LongArrayList[] rebuildCandidates;
+    // Keep only the actual selected prefix until the render-thread publication.
+    private final @Nullable RenderSection[][] observedQueues;
 
     private final int targetQueueSize;
 
@@ -40,12 +43,19 @@ public class VisibleChunkCollector implements OcclusionCuller.Visitor {
     private boolean rebuildListsFinished;
 
     public VisibleChunkCollector(SectionLattice lattice, RenderListPool.Slot renderLists, int frame, int targetQueueSize, Vector3ic cameraBlockPos) {
-        this(lattice, renderLists, targetQueueSize, cameraBlockPos, false, null);
+        this(lattice, renderLists, targetQueueSize, cameraBlockPos, false, null, false);
     }
 
     VisibleChunkCollector(SectionLattice lattice, RenderListPool.Slot renderLists, int targetQueueSize, Vector3ic cameraBlockPos,
                           boolean captureTerrain, @Nullable TerrainOrder terrainOrder) {
+        this(lattice, renderLists, targetQueueSize, cameraBlockPos, captureTerrain, terrainOrder, false);
+    }
+
+    VisibleChunkCollector(SectionLattice lattice, RenderListPool.Slot renderLists, int targetQueueSize,
+                          Vector3ic cameraBlockPos, boolean captureTerrain, @Nullable TerrainOrder terrainOrder,
+                          boolean observeRequests) {
         this.lattice = lattice;
+        this.observedQueues = observeRequests ? new RenderSection[ChunkUpdateType.VALUES.length][] : null;
         this.captureTerrain = captureTerrain;
         this.terrainOrder = terrainOrder;
 
@@ -165,10 +175,15 @@ public class VisibleChunkCollector implements OcclusionCuller.Visitor {
             }
 
             var queue = this.sortedRebuildLists.get(type);
+            var observed = this.observedQueues == null ? null : new RenderSection[limit];
 
             for (int j = 0; j < limit; j++) {
-                queue.enqueue(Objects.requireNonNull(this.lattice.sectionAt((int) keys[j])));
+                var section = Objects.requireNonNull(this.lattice.sectionAt((int) keys[j]));
+                queue.enqueue(section);
+                if (observed != null) observed[j] = section;
             }
+
+            if (observed != null) this.observedQueues[i] = observed;
 
             if (limit < count) {
                 this.rebuildQueueOverflowCounts[i] += count - limit;
@@ -204,6 +219,16 @@ public class VisibleChunkCollector implements OcclusionCuller.Visitor {
         Arrays.sort(heap);
 
         return heap;
+    }
+
+    void notifyQueued(TerrainPipeline pipeline) {
+        if (this.observedQueues == null) return;
+        var types = ChunkUpdateType.VALUES;
+        for (int i = 0; i < types.length; i++) {
+            var selected = this.observedQueues[i];
+            if (selected == null) continue;
+            for (var section : selected) pipeline.requestQueued(section, types[i]);
+        }
     }
 
     public SortedRenderLists createRenderLists() {

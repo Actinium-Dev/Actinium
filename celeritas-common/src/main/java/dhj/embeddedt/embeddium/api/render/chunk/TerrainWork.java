@@ -55,6 +55,14 @@ public interface TerrainWork {
         return true;
     }
 
+    /** Observe a job's publication to the executor or deferred capture queue, on its submitting thread. */
+    default void queued(Phase phase) {
+    }
+
+    /** Observe an actual valid claim, including targeted steals, on the thread claiming the job. */
+    default void claimed(Phase phase) {
+    }
+
     /** Bind phase-local client state until the returned scope closes. Null requires no cleanup. */
     default @Nullable TerrainScope enter(Phase phase) {
         return null;

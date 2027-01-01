@@ -53,6 +53,7 @@ public class RenderRegionManager {
 
     private final StagingBuffer stagingBuffer;
     private TerrainRetirement retirement;
+    private TerrainCleanup retirementCleanup;
     private @Nullable TerrainViewIndices viewIndices;
     private long nextViewIndex;
     private TerrainPublication publication;
@@ -69,6 +70,9 @@ public class RenderRegionManager {
     /** A subscribed renderer publishes section data inside the same transaction as its storage rows. */
     public void enableTerrainTransactions(TerrainPublication publication) {
         this.publication = Objects.requireNonNull(publication);
+        // Link the cleanup path when the renderer subscribes, before workers can contend
+        // with the render thread over class loading during the first region retirement.
+        this.retirementCleanup = new TerrainCleanup();
         this.retirement = new TerrainRetirement();
     }
 
@@ -347,7 +351,7 @@ public class RenderRegionManager {
 
     public void delete(CommandList commandList) {
         if (retirement != null) {
-            try (var cleanup = new TerrainCleanup()) {
+            try (var cleanup = this.retirementCleanup) {
                 cleanup.run(this::clearViewIndices);
                 for (var region : this.regions.values()) cleanup.run(() -> region.delete(commandList));
                 this.regions.clear();

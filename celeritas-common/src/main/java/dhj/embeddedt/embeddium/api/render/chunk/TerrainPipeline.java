@@ -57,6 +57,15 @@ public interface TerrainPipeline extends AutoCloseable {
         return null;
     }
 
+    /** Enable optional notifications of actual dispatch candidates. Read on the render thread. */
+    default boolean observesRequests() {
+        return false;
+    }
+
+    /** A selected request has entered a dispatch queue accessible to the render thread. */
+    default void requestQueued(RenderSection section, ChunkUpdateType type) {
+    }
+
     /** Acquire optional per-job state before the executor publishes the job to its queue. */
     default @Nullable TerrainJob job(TerrainWork work, TerrainWork.Phase phase) {
         return null;

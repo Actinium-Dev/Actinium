@@ -44,6 +44,7 @@ import java.util.Map;
 import java.util.HashMap;
 import java.util.List;
 import java.util.ArrayList;
+import java.util.Set;
 import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
@@ -76,6 +77,8 @@ public final class GpuTerrainCuller {
 
     private static final long[] EMPTY_RANGES = new long[0];
     private static final int[] EMPTY_STAMPS = new int[0];
+    private static final Comparator<TerrainRenderPass> PASS_ORDER =
+            Comparator.comparing(TerrainRenderPass::isSorted).thenComparing(TerrainRenderPass::name);
 
     private final GpuDrivenChunkCuller culler;
     private final SectionMetaBuffer sectionMeta;
@@ -84,6 +87,8 @@ public final class GpuTerrainCuller {
     private final Reference2ObjectOpenHashMap<TerrainRenderPass, PassState> states = new Reference2ObjectOpenHashMap<>();
     private final ObjectArrayList<PassState> preparedStates = new ObjectArrayList<>();
     private final GpuCulledMultiDrawBatch batch = new GpuCulledMultiDrawBatch(this);
+    private @Nullable Set<TerrainRenderPass> orderedPassSource;
+    private @Nullable ObjectArrayList<TerrainRenderPass> orderedPassCache;
 
     private ByteBuffer visibleStaging;
     private ByteBuffer visibleStagingView;
@@ -247,9 +252,17 @@ public final class GpuTerrainCuller {
      * {@return the passes of the render lists, unsorted first so a solid pass's shared index buffer is walked before
      * the passes that keep their own index ranges}
      */
-    private static ObjectArrayList<TerrainRenderPass> orderedPasses(ChunkRenderListIterable renderLists) {
-        final ObjectArrayList<TerrainRenderPass> passes = new ObjectArrayList<>(renderLists.getPasses());
-        passes.sort(Comparator.comparing(TerrainRenderPass::isSorted).thenComparing(TerrainRenderPass::name));
+    private ObjectArrayList<TerrainRenderPass> orderedPasses(ChunkRenderListIterable renderLists) {
+        var passSet = renderLists.getPasses();
+        boolean managed = renderLists instanceof SortedRenderLists lists && lists.terrainPipeline() != null;
+        if (managed && passSet == orderedPassSource && orderedPassCache != null) return orderedPassCache;
+        final ObjectArrayList<TerrainRenderPass> passes = new ObjectArrayList<>(passSet);
+        passes.sort(PASS_ORDER);
+        if (managed) {
+            // The derived view publishes an immutable pass set, shared when its region pass revisions match.
+            orderedPassSource = passSet;
+            orderedPassCache = passes;
+        }
         return passes;
     }
 
@@ -1109,6 +1122,8 @@ public final class GpuTerrainCuller {
             state.releaseRanges();
         }
         this.states.clear();
+        this.orderedPassSource = null;
+        this.orderedPassCache = null;
         invalidatePreparedPasses();
         this.current = null;
         this.buildPass = null;

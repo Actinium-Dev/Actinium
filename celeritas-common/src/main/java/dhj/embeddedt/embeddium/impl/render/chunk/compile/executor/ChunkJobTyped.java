@@ -43,12 +43,15 @@ public class ChunkJobTyped<TASK extends ChunkBuilderTask<OUTPUT>, OUTPUT>
     // Ordering keys are assigned once before the queue publishes this job.
     long priority;
     long sequence;
+    @Nullable ChunkJobTyped<?, ?> nextSubmission;
     /** A blocking finish can share the important priority with builds and sorts. */
     final boolean deferredFinish;
     /** A concurrent ranker can still hold a snapshot of a job another thread already removed. */
     volatile boolean claimed;
-    /** Queue ownership and the optional blocking collector's registration, guarded by the queue lock. */
+    /** Published ownership includes jobs waiting for the worker to accept their submission. */
     volatile @Nullable TerrainClaimIndex queuedIn;
+    boolean indexed;
+    /** The optional blocking collector's registration is guarded by the queue lock. */
     @Nullable TerrainClaimIndex submittedTo;
     int submittedPosition;
 
@@ -73,6 +76,16 @@ public class ChunkJobTyped<TASK extends ChunkBuilderTask<OUTPUT>, OUTPUT>
     @Nullable
     public TerrainTask terrainTask() {
         return this.task.terrainTask();
+    }
+
+    void notifyQueued() {
+        var admission = task.terrainTask();
+        if (admission != null) admission.work().queued(task.terrainPhase());
+    }
+
+    void notifyClaimed() {
+        var admission = task.terrainTask();
+        if (admission != null) admission.work().claimed(task.terrainPhase());
     }
 
     boolean delivered() {

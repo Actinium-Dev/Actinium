@@ -16,7 +16,9 @@ public final class TerrainCleanup implements AutoCloseable {
 
     @Override
     public void close() {
-        if (first instanceof RuntimeException runtime) throw runtime;
-        if (first instanceof Error error) throw error;
+        var failure = first;
+        first = null;
+        if (failure instanceof RuntimeException runtime) throw runtime;
+        if (failure instanceof Error error) throw error;
     }
 }

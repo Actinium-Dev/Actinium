@@ -78,6 +78,10 @@ final class DrawCount implements TerrainPipeline {
 | `DEFERRED` | 已交给主线程的捕获任务。普通队列裁减也使用该阶段的顺序。阻塞队列中连续的重要重建和普通立即更新分别排序。 |
 | `UPLOAD` | 已完成且身份有效的输出，在传输到 GPU 前排序。 |
 
+`observesRequests()` 默认关闭。启用时，`requestQueued(section,type)` 在渲染线程接收已经进入可提交队列的真实选中需求，包括搜索完成后发布的前 N 个候选、显式提供和普通重建队列；它不读取或改变排序。搜索刷新可再次报告同一需求，观察者按区段身份与需求版本去重。
+
+`TerrainWork.queued(phase)` 在执行器或延迟捕获队列即将发布已接受的任务时调用，`claimed(phase)` 在实际取出且通过有效性检查时调用，包括主线程对已提交任务的定向领取。二者分别在提交或领取线程执行，不属于 `rank`，默认无操作。回调不得抛异常或修改调度。一个 admission 可依次经过 BUILD、CAPTURE、FINISH，每阶段具有自己的队列时间，SORT 也独立记录。
+
 `rank` 必须无副作用。`claimed` 只在实际取出且仍有效的任务上调用。任务失效时，Actinium 归还未启动的快照，完成原收集器的计数。扩展不得自行执行、取消、释放队列成员或补发完成计数。
 
 `CLAIM` 和 `DEFERRED` 只需要领取通知时，返回 `reorders()` 为 `false` 的 `TerrainOrder`。此时工作线程按优先级和入队序号取队首，等待中的收集器按登记顺序取任务，延迟捕获保留各自的原生顺序。三条路径都跳过 `rank`，选中有效任务后仍调用当前快照的 `claimed`。

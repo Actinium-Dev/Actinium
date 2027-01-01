@@ -854,6 +854,7 @@ public abstract class RenderSectionManager {
 
             section.setPendingUpdate(update);
             rebuildLists.get(update).enqueue(section);
+            if (this.terrain != null) this.terrain.requestQueued(section, update);
 
             section.lastCameraX = cameraPosition.x;
             section.lastCameraY = cameraPosition.y;
@@ -1049,6 +1050,7 @@ public abstract class RenderSectionManager {
         // Sorts order geometry for the player camera, so they go to the terrain queue even when build results are
         // processed during the shadow pass.
         this.renderListManager.getRebuildLists().byUpdateType().get(update).enqueue(Objects.requireNonNull(section));
+        if (this.terrain != null) this.terrain.requestQueued(section, update);
     }
 
     /**
@@ -1069,6 +1071,7 @@ public abstract class RenderSectionManager {
             }
             if (!graphUpdatePending || updateType.isImportant()) {
                 rebuildLists.get(updateType).enqueue(Objects.requireNonNull(section));
+                if (this.terrain != null) this.terrain.requestQueued(section, updateType);
             }
         }
 

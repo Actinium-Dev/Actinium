@@ -8,6 +8,7 @@ import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Collection;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
  * Native order with a tournament over the leading run of interchangeable jobs. Writers edit the tree
@@ -16,7 +17,7 @@ import java.util.Collection;
  */
 final class TerrainClaimIndex {
     private final TerrainPipeline pipeline;
-    private final Object lock;
+    private final ConcurrentLinkedQueue<ChunkJobTyped<?, ?>> pendingCancellations = new ConcurrentLinkedQueue<>();
     private int readers;
     private long checkedPosition, checkedSequence;
     private boolean checked;
@@ -25,20 +26,26 @@ final class TerrainClaimIndex {
     private Object recentKey, otherKey;
     private Token recent, other;
 
-    TerrainClaimIndex(TerrainPipeline pipeline, Object lock) {
+    TerrainClaimIndex(TerrainPipeline pipeline) {
         this.pipeline = pipeline;
-        this.lock = lock;
     }
 
     void add(ChunkJobTyped<?, ?> job, long position) {
         this.root = insert(this.root, entry(job, position));
-        job.queuedIn = this;
-        if (job.isCancelled()) markCancelled(job);
+        job.indexed = true;
     }
 
     void cancelled(ChunkJobTyped<?, ?> job) {
-        synchronized (lock) {
-            if (job.queuedIn != this) return;
+        pendingCancellations.add(job);
+    }
+
+    void acceptCancellations() {
+        ChunkJobTyped<?, ?> job;
+        while ((job = pendingCancellations.peek()) != null) {
+            // A cancellation may arrive before its submission has been absorbed into the tree.
+            if (job.queuedIn == this && !job.indexed) break;
+            pendingCancellations.poll();
+            if (job.queuedIn != this) continue;
             markCancelled(job);
             if (job.submittedTo != null) job.submittedTo.markCancelled(job);
         }
@@ -107,7 +114,7 @@ final class TerrainClaimIndex {
     void register(ObjectArrayList<ChunkJob> jobs, int start, TerrainClaimIndex owner) {
         int size = 0;
         for (int i = start; i < jobs.size(); i++) {
-            if (jobs.get(i) instanceof ChunkJobTyped<?, ?> job && job.queuedIn == owner) {
+            if (jobs.get(i) instanceof ChunkJobTyped<?, ?> job && job.queuedIn == owner && job.indexed) {
                 if (job.submittedTo != null) throw new IllegalStateException("A terrain job has two waiting collectors");
                 size++;
             }
@@ -120,7 +127,7 @@ final class TerrainClaimIndex {
                 Node left = build(count / 2);
                 while (cursor < jobs.size()) {
                     int position = cursor++;
-                    if (!(jobs.get(position) instanceof ChunkJobTyped<?, ?> job) || job.queuedIn != owner) continue;
+                    if (!(jobs.get(position) instanceof ChunkJobTyped<?, ?> job) || job.queuedIn != owner || !job.indexed) continue;
                     job.submittedTo = TerrainClaimIndex.this;
                     job.submittedPosition = position;
                     if (job.isCancelled()) markCancelled(job);
@@ -135,6 +142,7 @@ final class TerrainClaimIndex {
     void drain(Collection<ChunkJob> jobs) {
         if (root != null) root.drain(jobs);
         root = null;
+        pendingCancellations.clear();
         cancelled = null;
         recentKey = otherKey = null;
     }
@@ -309,6 +317,7 @@ final class TerrainClaimIndex {
 
         void drain(Collection<ChunkJob> jobs) {
             if (left != null) left.drain(jobs);
+            entry.job.indexed = false;
             entry.job.queuedIn = null;
             if (entry.job.submittedTo != null) {
                 entry.job.submittedTo.root = null;

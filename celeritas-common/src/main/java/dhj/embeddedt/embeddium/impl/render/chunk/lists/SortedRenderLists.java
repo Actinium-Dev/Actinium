@@ -22,7 +22,7 @@ public class SortedRenderLists implements ChunkRenderListIterable {
     private final @Nullable TerrainView terrainView;
     private final @Nullable TerrainPipeline terrainPipeline;
     private final long terrainEpoch;
-    private final @Nullable Object drawIdentity;
+    private @Nullable Object drawIdentity;
     private @Nullable TerrainDerivation lastDerived;
 
     SortedRenderLists(ObjectArrayList<ChunkRenderList> lists) {
@@ -49,7 +49,6 @@ public class SortedRenderLists implements ChunkRenderListIterable {
         this.terrainView = terrainView;
         this.terrainPipeline = terrainPipeline;
         this.terrainEpoch = terrainEpoch;
-        this.drawIdentity = terrainView == null ? null : new Object();
     }
 
     private static Set<TerrainRenderPass> collectPasses(ObjectArrayList<ChunkRenderList> lists, int @Nullable [] revisions) {
@@ -154,7 +153,9 @@ public class SortedRenderLists implements ChunkRenderListIterable {
     }
 
     /** Identifies a specific view publication without retaining any camera or search references. */
-    public @Nullable Object drawIdentity() {
+    public synchronized @Nullable Object drawIdentity() {
+        if (this.terrainView == null) return null;
+        if (this.drawIdentity == null) this.drawIdentity = new Object();
         return this.drawIdentity;
     }
 

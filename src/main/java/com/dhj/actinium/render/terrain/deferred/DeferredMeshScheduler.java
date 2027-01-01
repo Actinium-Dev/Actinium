@@ -4,6 +4,7 @@ import com.dhj.actinium.render.terrain.deferred.DeferredSectionMesh.DeferredCapt
 import com.dhj.actinium.world.cloned.DeferredSlice;
 import dhj.embeddedt.embeddium.api.render.chunk.TerrainOrder;
 import dhj.embeddedt.embeddium.api.render.chunk.TerrainPipeline;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainWork;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderPassConfiguration;
 import dhj.embeddedt.embeddium.impl.render.chunk.TerrainCleanup;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildBuffers;
@@ -197,6 +198,7 @@ public final class DeferredMeshScheduler {
         }
 
         try {
+            if (mesh.terrainTask != null) mesh.terrainTask.work().queued(TerrainWork.Phase.CAPTURE);
             if (mesh.important) {
                 this.important.add(mesh);
             } else {
@@ -716,7 +718,10 @@ public final class DeferredMeshScheduler {
 
         try {
             if (!this.destroyed && !mesh.isObsolete()) {
-                if (order != null && mesh.terrainTask != null) order.claimed(mesh.terrainTask.work());
+                if (mesh.terrainTask != null) {
+                    mesh.terrainTask.work().claimed(TerrainWork.Phase.CAPTURE);
+                    if (order != null) order.claimed(mesh.terrainTask.work());
+                }
                 mesh.capture = this.captures.acquire();
                 if (firstProgress) this.terrainPipeline.captureProgress(overdue);
                 mesh.captureAttempted = true;

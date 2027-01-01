@@ -133,6 +133,8 @@ class TerrainHandoffTest {
             assertEquals(List.of("scheduled BUILD", "enter BUILD", "leave BUILD", "no output", "released BUILD",
                 "handoff", "enter CAPTURE", "captured", "leave CAPTURE", "scheduled FINISH", "enter FINISH",
                 "encoded", "leave FINISH", "delivered", "PUBLISHED", "released FINISH"), task.events);
+            assertEquals(List.of("queued BUILD", "claimed BUILD", "queued CAPTURE", "claimed CAPTURE",
+                "queued FINISH", "claimed FINISH"), task.queueEvents);
         }
         assertTrue(abandoned.isEmpty());
     }
@@ -455,6 +457,7 @@ class TerrainHandoffTest {
     private final class Build extends ChunkBuilderTask<ChunkBuildOutput> implements DeferredSectionMesh.Handler, TerrainWork {
         final RenderSection section;
         final List<String> events = new ArrayList<>();
+        final List<String> queueEvents = new ArrayList<>();
         final Fault fault;
         final RuntimeException problem = new IllegalStateException("handoff failure");
         RecordingDeferredSlice slice;
@@ -476,6 +479,16 @@ class TerrainHandoffTest {
 
         void failAt(Fault point) {
             if (point == fault) throw problem;
+        }
+
+        @Override
+        public void queued(Phase phase) {
+            queueEvents.add("queued " + phase);
+        }
+
+        @Override
+        public void claimed(Phase phase) {
+            queueEvents.add("claimed " + phase);
         }
 
         @Override

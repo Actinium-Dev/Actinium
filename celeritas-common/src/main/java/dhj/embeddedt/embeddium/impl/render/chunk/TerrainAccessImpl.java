@@ -138,6 +138,10 @@ final class TerrainAccessImpl implements TerrainAccess {
         pipeline.dirty(section, important, renderOnly);
     }
 
+    void requestQueued(RenderSection section, ChunkUpdateType type) {
+        if (pipeline.observesRequests()) pipeline.requestQueued(section, type);
+    }
+
     void beforeUpdate(RenderListManager manager, boolean shadow) {
         completeAbandoned();
         pipeline.beforeUpdate(shadow);
@@ -154,6 +158,7 @@ final class TerrainAccessImpl implements TerrainAccess {
                 it.remove();
             } else if (replaced || entry.getValue() != pending) {
                 lists.byUpdateType().get(pending).enqueue(section);
+                requestQueued(section, pending);
                 entry.setValue(pending);
             }
         }
@@ -297,6 +302,7 @@ final class TerrainAccessImpl implements TerrainAccess {
                     if (type == null || section.terrainSuspended() || !attached(section)) continue;
                     if (type != candidate.type() || !collector.canOffer()) {
                         lists.byUpdateType().get(type).enqueue(section);
+                        requestQueued(section, type);
                     } else if (section.getBuildCancellationToken() != null) {
                         offered.put(section, null);
                     } else {

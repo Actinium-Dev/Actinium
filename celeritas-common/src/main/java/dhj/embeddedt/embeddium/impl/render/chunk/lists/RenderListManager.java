@@ -345,7 +345,8 @@ public class RenderListManager {
         var order = captureTerrain ? pipeline.order(TerrainOrder.Stage.VISIBLE, false) : null;
         var slot = captureTerrain ? this.renderListPool.beginCapturedSearch(regionIdsLength)
                 : this.renderListPool.beginSearch(regionIdsLength);
-        var visitor = new VisibleChunkCollector(this.lattice, slot, targetQueueSize, viewport.getBlockCoord(), captureTerrain, order);
+        var visitor = new VisibleChunkCollector(this.lattice, slot, targetQueueSize, viewport.getBlockCoord(),
+                captureTerrain, order, captureTerrain && pipeline.observesRequests());
 
         final long submittedFrame = RenderFrames.current();
         final boolean timed = RenderProfiling.isEnabled();
@@ -392,6 +393,7 @@ public class RenderListManager {
                 }
                 this.rebuildLists = visitor.getRebuildLists();
                 this.rebuildGeneration++;
+                if (this.terrainPipeline != null) visitor.notifyQueued(this.terrainPipeline);
                 this.terrainLists = null;
                 this.visibilitySnapshot = this.pendingVisibilitySnapshot;
                 this.publishedTerrainFrustumBypass = this.submittedTerrainFrustumBypass;
