@@ -1,5 +1,6 @@
 package com.dhj.actinium.render.terrain.compile.pipeline;
 
+import com.dhj.actinium.resourcepack.ctm.BetterGlass.Pass;
 import com.dhj.actinium.resourcepack.ctm.TerrainPackRules;
 import com.dhj.actinium.resourcepack.ctm.TerrainPackRules.Light;
 import com.dhj.actinium.resourcepack.ctm.TerrainPackRules.OutputQuad;
@@ -85,8 +86,12 @@ public record TerrainPackGeometry(TerrainPackRules.Snapshot rules, AtlasEmissive
             }
             mapped.add(sourceQuad);
             if (copy != null) {
-                mapped.add(new OutputQuad(copy, sourceQuad.layer(), true, sourceQuad.tintState(),
-                        sourceQuad.tintIndex(), new Light(15, 15), sourceQuad.renderPass(), sourceQuad.tinted()));
+                // Solid terrain skips alpha testing, but an emissive sprite can mask most of the face.
+                var layer = sourceQuad.layer() == BlockRenderLayer.SOLID
+                        ? BlockRenderLayer.CUTOUT_MIPPED : sourceQuad.layer();
+                var pass = sourceQuad.renderPass() == Pass.SOLID ? Pass.CUTOUT_MIPPED : sourceQuad.renderPass();
+                mapped.add(new OutputQuad(copy, layer, true, sourceQuad.tintState(),
+                        sourceQuad.tintIndex(), new Light(15, 15), pass, sourceQuad.tinted()));
             }
         }
         return mapped == null ? output : mapped;
