@@ -136,6 +136,8 @@ final class DrawCount implements TerrainPipeline {
 
 同一搜索结果和 epoch 下，`canReuseVisibility(previous, current)` 返回 `true` 时，新视图复用上一次的区段选择。仅当两次调用 `visible` 对全部区段的结果相同才可开启。默认每个视图重新筛选。新的视图仍独立准备命令、排序、检查实际绘制范围和发送提交回调。
 
+重新筛选得到相同的区段、标志及几何代次时，Actinium 可复用同一搜索内的区域列表。即使个别区段变化，只要入选区域的实例、顺序与各区域的 pass 版本仍然一致，就可以复用只读 pass 集合。所有可见性回调结束后才核对这些版本。每次视图发布仍有独立的绘制身份，列表复用不延长已准备 GPU 范围的有效期。
+
 `enterView(view, pass, camera)` 包绕计算剔除准备或单个 pass 的绘制。准备全部 pass 时 `pass` 为 `null`。副视图的 `sortForView` 返回 `true` 时，只为最终列表中可重新排序的几何生成临时索引。准备和绘制按同一列表与相机复用这些范围。离开作用域时恢复主视图索引，发生异常时同样恢复。
 
 嵌套世界渲染退出时恢复外层相机、`ActiveRenderInfo` 的位置、旋转及缓冲区、`RenderingState` 的矩阵和相机参数、Iris 的投影和帧内插值，以及区段高度窗口、可见性和列表。若区段已经被替换，旧列表无法向该槽位提交绘制。启用[时序超分](world-rendering-extension.md)时，`WorldFrameHistory` 在递归视图外保存主视图的投影抖动，`TranslucencyLayers` 在递归视图退出时恢复绘制目标和视口。扩展仍须恢复自行修改的图形状态。

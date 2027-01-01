@@ -30,7 +30,12 @@ public class SortedRenderLists implements ChunkRenderListIterable {
     }
 
     SortedRenderLists(ObjectArrayList<ChunkRenderList> lists, boolean captureTerrain) {
-        this(lists, getAllPassesInLists(lists, captureTerrain), captureTerrain, null, null, null, 0);
+        this(lists, captureTerrain ? new int[lists.size()] : null);
+    }
+
+    private SortedRenderLists(ObjectArrayList<ChunkRenderList> lists, int @Nullable [] revisions) {
+        this(lists, collectPasses(lists, revisions), revisions != null, null, null, null, 0);
+        if (revisions != null) this.lastDerived = new TerrainDerivation(lists, this.passes, revisions);
     }
 
     private SortedRenderLists(ObjectArrayList<ChunkRenderList> lists, Set<TerrainRenderPass> passes,
@@ -47,20 +52,24 @@ public class SortedRenderLists implements ChunkRenderListIterable {
         this.drawIdentity = terrainView == null ? null : new Object();
     }
 
-    private static Set<TerrainRenderPass> getAllPassesInLists(ObjectArrayList<ChunkRenderList> lists, boolean captureTerrain) {
+    private static Set<TerrainRenderPass> collectPasses(ObjectArrayList<ChunkRenderList> lists, int @Nullable [] revisions) {
         ReferenceOpenHashSet<TerrainRenderPass> usedPasses = new ReferenceOpenHashSet<>();
 
         final var listCount = lists.size();
         final Object[] listArray = lists.elements();
         for (int i = 0; i < listCount; i++) {
-            ChunkRenderList list = (ChunkRenderList) listArray[i];
-            list.getRegion().collectPasses(usedPasses);
+            var region = ((ChunkRenderList) listArray[i]).getRegion();
+            if (revisions != null) revisions[i] = region.getPassSetUpdateCount();
+            region.collectPasses(usedPasses);
         }
 
-        return captureTerrain ? Collections.unmodifiableSet(usedPasses) : usedPasses;
+        return revisions != null ? Collections.unmodifiableSet(usedPasses) : usedPasses;
     }
 
     SortedRenderLists deriveTerrain(RenderListManager owner, TerrainView view, TerrainPipeline pipeline, long epoch) {
+        if (this == EMPTY) {
+            return new SortedRenderLists(lists, Collections.emptySet(), false, owner, view, pipeline, epoch);
+        }
         var previous = this.lastDerived;
         var previousLists = previous == null ? this.lists : previous.lists;
         final Object[] previousRegions = previousLists.elements();
@@ -87,17 +96,12 @@ public class SortedRenderLists implements ChunkRenderListIterable {
             derived = copyPrefix(previousRegions, selected, selected);
         }
         var current = derived == null ? previousLists : derived;
-        if (previous == null || current != previous.lists || !previous.passesCurrent()) {
+        // Visibility callbacks may change earlier regions. Recheck pass revisions only after the last callback.
+        if (previous == null || !previous.passesCurrent(current)) {
             int[] passRevisions = new int[current.size()];
-            final Object[] selectedRegions = current.elements();
-            ReferenceOpenHashSet<TerrainRenderPass> usedPasses = new ReferenceOpenHashSet<>();
-            // Capture these after the visibility callbacks, which can change another region's pass set.
-            for (int i = 0; i < passRevisions.length; i++) {
-                var region = ((ChunkRenderList) selectedRegions[i]).getRegion();
-                passRevisions[i] = region.getPassSetUpdateCount();
-                region.collectPasses(usedPasses);
-            }
-            previous = new TerrainDerivation(current, Collections.unmodifiableSet(usedPasses), passRevisions);
+            previous = new TerrainDerivation(current, collectPasses(current, passRevisions), passRevisions);
+        } else if (current != previous.lists) {
+            previous = new TerrainDerivation(current, previous.passes, previous.passRevisions);
         }
         this.lastDerived = previous;
         return new SortedRenderLists(current, previous.passes,
@@ -112,10 +116,13 @@ public class SortedRenderLists implements ChunkRenderListIterable {
 
     private record TerrainDerivation(ObjectArrayList<ChunkRenderList> lists, Set<TerrainRenderPass> passes,
                                      int[] passRevisions) {
-        private boolean passesCurrent() {
+        private boolean passesCurrent(ObjectArrayList<ChunkRenderList> current) {
+            if (current.size() != passRevisions.length) return false;
             final Object[] regions = lists.elements();
+            final Object[] selected = current.elements();
             for (int i = 0; i < passRevisions.length; i++) {
                 var region = ((ChunkRenderList) regions[i]).getRegion();
+                if (current != lists && ((ChunkRenderList) selected[i]).getRegion() != region) return false;
                 // Only managed regions publish a read-only pass set with versioned changes.
                 if (region.terrainRetirement() == null || region.getPassSetUpdateCount() != passRevisions[i]) return false;
             }
