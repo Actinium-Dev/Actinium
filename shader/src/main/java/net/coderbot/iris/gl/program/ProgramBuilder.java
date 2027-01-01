@@ -66,7 +66,7 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
             BackendManager.RENDER_BACKEND.setVertexWriteReplay(program, setup);
         }
 
-        private void beforeLink(int program) {
+        void beforeLink(int program) {
             ProgramCreator.bindDefaultAttributes(program);
             bind(program);
         }
@@ -75,35 +75,16 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
     public static ProgramBuilder begin(String name, @Nullable String vertexSource, @Nullable String geometrySource,
                                        @Nullable String tessControlSource, @Nullable String tessEvalSource,
                                        @Nullable String fragmentSource, IntSet reservedTextureUnits, @Nullable VertexReplay replay) {
-        final RetainedPrograms.Sources sources = new RetainedPrograms.Sources(vertexSource, geometrySource, tessControlSource,
+        return begin(name, vertexSource, geometrySource, tessControlSource, tessEvalSource, fragmentSource, reservedTextureUnits, replay, null);
+    }
+
+    public static ProgramBuilder begin(String name, @Nullable String vertexSource, @Nullable String geometrySource,
+                                       @Nullable String tessControlSource, @Nullable String tessEvalSource,
+                                       @Nullable String fragmentSource, IntSet reservedTextureUnits, @Nullable VertexReplay replay,
+                                       @Nullable ProgramRequests requests) {
+        var sources = new RetainedPrograms.Sources(vertexSource, geometrySource, tessControlSource,
             tessEvalSource, fragmentSource, replay == null ? null : replay.source());
-		final int retained = RetainedPrograms.take(sources);
-		final ProgramBinaryCache.Key cacheKey = retained != 0 && !ProgramBinaryCache.isFullCompileRunning() ? null : ProgramCreator.cacheKey();
-		if (cacheKey != null) {
-			if (vertexSource != null) cacheKey.stage(ShaderType.VERTEX.id, vertexSource);
-			if (geometrySource != null) cacheKey.stage(ShaderType.GEOMETRY.id, geometrySource);
-			if (tessControlSource != null) cacheKey.stage(ShaderType.TESSELATION_CONTROL.id, tessControlSource);
-			if (tessEvalSource != null) cacheKey.stage(ShaderType.TESSELATION_EVAL.id, tessEvalSource);
-			if (fragmentSource != null) cacheKey.stage(ShaderType.FRAGMENT.id, fragmentSource);
-            if (replay != null) cacheKey.stage(ShaderType.COMPUTE.id, replay.source());
-		}
-		if (retained != 0) {
-			if (cacheKey == null || ProgramBinaryCache.saveRetained(cacheKey, retained)) {
-                return initialize(name, retained, reservedTextureUnits, sources, replay);
-			}
-			GLSMPrograms.glDeleteProgram(retained);
-		}
-
-		if (cacheKey != null) {
-			final int saved = ProgramCreator.load(name, cacheKey);
-			if (saved != 0) {
-                return initialize(name, saved, reservedTextureUnits, sources, replay);
-			}
-		}
-
-        int program = compileGraphics(name, cacheKey, vertexSource, geometrySource, tessControlSource, tessEvalSource,
-            fragmentSource, GLSMPrograms::glShaderSource, replay == null ? ProgramCreator::bindDefaultAttributes : replay::beforeLink);
-        return initialize(name, program, reservedTextureUnits, sources);
+        return begin(name, reservedTextureUnits, replay, requests, sources);
     }
 
     /** Terrain and DH use their own vertex layouts and own the linked program. */
@@ -111,6 +92,17 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
                                       @Nullable String geometrySource, @Nullable String tessControlSource,
                                       @Nullable String tessEvalSource, String fragmentSource,
                                       BiConsumer<Integer, String> uploadSource, IntConsumer bindAttributes) {
+        var shaders = compileShaders(name, vertexSource, geometrySource, tessControlSource, tessEvalSource, fragmentSource, uploadSource);
+        try {
+            return ProgramCreator.createWithBindings(name, cacheKey, bindAttributes, shaders);
+        } finally {
+            for (GlShader shader : shaders) shader.destroy();
+        }
+    }
+
+    static GlShader[] compileShaders(String name, String vertexSource, @Nullable String geometrySource,
+                                     @Nullable String tessControlSource, @Nullable String tessEvalSource,
+                                     String fragmentSource, BiConsumer<Integer, String> uploadSource) {
         var shaders = new ObjectArrayList<GlShader>(5);
         try {
             shaders.add(buildShader(ShaderType.VERTEX, name, vertexSource, uploadSource));
@@ -118,9 +110,10 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
             if (tessControlSource != null) shaders.add(buildShader(ShaderType.TESSELATION_CONTROL, name, tessControlSource, uploadSource));
             if (tessEvalSource != null) shaders.add(buildShader(ShaderType.TESSELATION_EVAL, name, tessEvalSource, uploadSource));
             shaders.add(buildShader(ShaderType.FRAGMENT, name, fragmentSource, uploadSource));
-            return ProgramCreator.createWithBindings(name, cacheKey, bindAttributes, shaders.toArray(new GlShader[0]));
-        } finally {
+            return shaders.toArray(new GlShader[0]);
+        } catch (RuntimeException | Error failure) {
             for (GlShader shader : shaders) shader.destroy();
+            throw failure;
         }
 	}
 
@@ -130,36 +123,14 @@ public class ProgramBuilder extends ProgramUniforms.Builder implements SamplerHo
 		}
 
 		final RetainedPrograms.Sources sources = new RetainedPrograms.Sources(null, null, null, null, null, source);
-		final int retained = RetainedPrograms.take(sources);
-		final ProgramBinaryCache.Key cacheKey = retained != 0 && !ProgramBinaryCache.isFullCompileRunning() ? null : ProgramCreator.cacheKey();
-		if (cacheKey != null) {
-			if (source != null) cacheKey.stage(ShaderType.COMPUTE.id, source);
-		}
-		if (retained != 0) {
-			if (cacheKey == null || ProgramBinaryCache.saveRetained(cacheKey, retained)) {
-                return initialize(name, retained, reservedTextureUnits, sources);
-			}
-			GLSMPrograms.glDeleteProgram(retained);
-		}
+        return begin(name, reservedTextureUnits, null, null, sources);
+    }
 
-		if (cacheKey != null) {
-			final int saved = ProgramCreator.load(name, cacheKey);
-			if (saved != 0) {
-                return initialize(name, saved, reservedTextureUnits, sources);
-			}
-		}
-
-		GlShader compute = new GlShader(ShaderType.COMPUTE, ShaderType.COMPUTE.fileName(name), source);
-        try {
-            int program = ProgramCreator.create(name, cacheKey, compute);
-            return initialize(name, program, reservedTextureUnits, sources);
-        } finally {
-            compute.destroy();
-        }
-	}
-
-    private static ProgramBuilder initialize(String name, int program, IntSet reserved, RetainedPrograms.Sources sources) {
-        return initialize(name, program, reserved, sources, null);
+    private static ProgramBuilder begin(String name, IntSet reserved, @Nullable VertexReplay replay,
+                                        @Nullable ProgramRequests requests, RetainedPrograms.Sources sources) {
+        var request = requests == null ? null : requests.take(sources);
+        if (request == null) request = ProgramRequests.start(name, sources, replay);
+        return initialize(name, request.finish(name), reserved, sources, request.link() == null ? replay : null);
     }
 
     private static ProgramBuilder initialize(String name, int program, IntSet reserved, RetainedPrograms.Sources sources,

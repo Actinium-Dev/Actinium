@@ -136,7 +136,9 @@ public final class IrisGLSMBridge {
         GlintUniforms.install(ShaderGlint::inlineTexture, GlintClock::inlineTransform, ShaderGlint::strength);
         GLSMHooks.immediateExtendedHandler = new ImmediateExtendedAttribs();
         GLSMHooks.shaderPackReloaded = ImmediateExtendedAttribs::onShaderPackChanged;
-        GLSMHooks.PROGRAM_DELETE.addListener(event -> ImmediateExtendedAttribs.onProgramDeleted(event.program));
+        GLSMHooks.PROGRAM_DELETE.addListener(event -> {
+            if (GLStateManager.isMainThread()) ImmediateExtendedAttribs.onProgramDeleted(event.program);
+        });
 
         GLSMHooks.lineDrawHandler = new LineDrawHandler() {
             private DeferredWorldRenderingPipeline boundPipeline;
@@ -362,7 +364,7 @@ public final class IrisGLSMBridge {
         });
 
         GLSMHooks.PROGRAM_CHANGE.addListener(event -> {
-            if (!Iris.enabled) return;
+            if (!GLStateManager.isMainThread() || !Iris.enabled) return;
             if (event.postBind) {
                 ImmediateExtendedAttribs.onProgramBound(event.newProgram);
             } else {
@@ -371,7 +373,7 @@ public final class IrisGLSMBridge {
         });
 
         GLSMHooks.PROGRAM_CHANGE.addListener(event -> {
-            if (!Iris.enabled) {
+            if (!GLStateManager.isMainThread() || !Iris.enabled) {
                 return;
             }
             if (event.postBind) {
@@ -433,7 +435,7 @@ public final class IrisGLSMBridge {
         });
 
         GLSMHooks.PROGRAM_CHANGE.addListener(event -> {
-            if (!Iris.enabled || !event.postBind) {
+            if (!GLStateManager.isMainThread() || !Iris.enabled || !event.postBind) {
                 return;
             }
 

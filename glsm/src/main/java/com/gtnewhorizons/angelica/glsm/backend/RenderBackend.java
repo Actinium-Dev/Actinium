@@ -882,6 +882,8 @@ public abstract class RenderBackend {
     public abstract void attachShader(int program, int shader);
     public abstract void detachShader(int program, int shader);
     public abstract void linkProgram(int program);
+    /** Whether the driver accepts links concurrently without an immediate status query. */
+    public boolean useCompilerThreads(int count) { return false; }
     public abstract void useProgram(int program);
 
     /** Validates a program bind before GLSM updates its state cache. */

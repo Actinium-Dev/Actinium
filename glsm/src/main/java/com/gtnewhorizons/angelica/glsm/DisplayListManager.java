@@ -11,6 +11,7 @@ import com.gtnewhorizons.angelica.glsm.recording.AccumulatedDraw;
 import com.gtnewhorizons.angelica.glsm.recording.CommandBuffer;
 import com.gtnewhorizons.angelica.glsm.recording.CommandRecorder;
 import com.gtnewhorizons.angelica.glsm.recording.CompiledDisplayList;
+import com.gtnewhorizons.angelica.glsm.ffp.FfpExtendedAttribs;
 import com.gtnewhorizons.angelica.glsm.recording.DisplayListVBO;
 import com.gtnewhorizons.angelica.glsm.recording.DisplayListVBOBuilder;
 import com.gtnewhorizons.angelica.glsm.recording.GLCommand;
@@ -505,7 +506,6 @@ public class DisplayListManager {
         flushMatrix();
         final boolean isNested = !compilationStack.isEmpty();
 
-        // Works for both root and nested lists
         TessellatorManager.stopCapturingDirect();
 
         boolean unbalancedStatePush = false;
@@ -523,7 +523,15 @@ public class DisplayListManager {
         final boolean hasDraws = accumulatedDraws != null && !accumulatedDraws.isEmpty();
 
         if (hasCommands || hasDraws) {
-            final DisplayListVBO compiledBuffers = new DisplayListVBOBuilder().addDraws(accumulatedDraws).build();
+            final DisplayListVBO compiledBuffers;
+            final CommandRecorder pausedVbo = pauseRecording();
+            FfpExtendedAttribs.beginInternalGl();
+            try {
+                compiledBuffers = new DisplayListVBOBuilder().addDraws(accumulatedDraws).build();
+            } finally {
+                FfpExtendedAttribs.endInternalGl();
+                resumeRecording(pausedVbo);
+            }
 
             final CommandBuffer finalBuffer = new CommandBuffer();
             CommandBufferBuilder.buildFromRawBuffer(rawCommandBuffer, accumulatedDraws, finalBuffer);

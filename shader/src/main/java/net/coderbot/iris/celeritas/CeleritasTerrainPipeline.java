@@ -225,7 +225,7 @@ public class CeleritasTerrainPipeline {
 
     public void discardPreparedGbuffers() {
         var prepared = takePreparedGbuffers();
-        if (prepared != null) prepared.delete();
+        if (prepared != null) prepared.discard();
     }
 
     public void attachShadowFramebuffers(Function<IrisTerrainPass, GlFramebuffer> framebuffers) {

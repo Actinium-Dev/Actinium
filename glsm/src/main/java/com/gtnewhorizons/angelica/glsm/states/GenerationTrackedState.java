@@ -18,6 +18,11 @@ public abstract class GenerationTrackedState {
         this.generations = new int[categoryCount];
     }
 
+    /** A shared program can move between contexts with independent generation counters. */
+    public final void invalidateUploads() {
+        initialized = 0;
+    }
+
     protected final boolean needsUpload(int category, int generation) {
         return !isInitialized(category) || generations[category] != generation;
     }

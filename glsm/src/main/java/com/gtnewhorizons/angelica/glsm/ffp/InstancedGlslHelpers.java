@@ -236,8 +236,8 @@ public final class InstancedGlslHelpers {
         out.append(prefix).append("InstColor = unpackUnorm4x8(").append(p).append('[').append(prefix).append("part + 12u]);").append(sep);
         out.append(prefix).append("InstOverlay = unpackUnorm4x8(").append(p).append('[').append(prefix).append("part + 13u]);").append(sep);
         out.append("uint ").append(prefix).append("light = ").append(p).append('[').append(prefix).append("part + 16u];").append(sep);
-        out.append(prefix).append("InstLightmapScale = vec4(float(").append(prefix).append("light & 65535u), float(")
-            .append(prefix).append("light >> 16u), uintBitsToFloat(").append(d).append('[').append(prefix).append("cube + 12u]), uintBitsToFloat(")
+        out.append(prefix).append("InstLightmapScale = vec4(float(int(").append(prefix).append("light << 16u) >> 16), float(int(")
+            .append(prefix).append("light) >> 16), uintBitsToFloat(").append(d).append('[').append(prefix).append("cube + 12u]), uintBitsToFloat(")
             .append(d).append('[').append(prefix).append("cube + 13u]));").append(sep);
         out.append(prefix).append("CubeTex = uintBitsToFloat(uvec4(");
         appendWords(out, d, prefix + "cube", 8, 4);

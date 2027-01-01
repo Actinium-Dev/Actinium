@@ -133,10 +133,7 @@ public class IrisCeleritasShaderProvider implements ShaderProvider {
                 .vertexType(types.current()).primitiveType(QuadPrimitiveType.triangulatedForBackend()).build();
     }
 
-    /**
-     * Compiles every terrain program of {@code pipeline} and throws the results away. A separate overrides instance
-     * keeps the programs the renderer is actually using untouched.
-     */
+    /** Keep the linked programs but release this temporary pipeline's uniform bindings. */
     public void compileTerrainPrograms(CeleritasTerrainPipeline pipeline) {
         if (pipeline == null) return;
         final IrisCeleritasChunkProgramOverrides scratch = new IrisCeleritasChunkProgramOverrides();

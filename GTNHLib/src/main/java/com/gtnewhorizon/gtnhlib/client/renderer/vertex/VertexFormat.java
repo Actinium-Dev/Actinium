@@ -42,6 +42,15 @@ public class VertexFormat {
     }
 
     public VertexFormat(VertexFormatElement... elements) {
+        this(true, elements);
+    }
+
+    /** Alternate strides must not replace the default layout for the same vertex flags. */
+    public static VertexFormat unregistered(VertexFormatElement... elements) {
+        return new VertexFormat(false, elements);
+    }
+
+    private VertexFormat(boolean register, VertexFormatElement[] elements) {
         final int length = elements.length;
         this.offsets = new int[length];
 
@@ -59,7 +68,7 @@ public class VertexFormat {
         this.elements = Collections.unmodifiableList(Arrays.asList(elements.clone()));
         this.vertexSize = offset;
 
-        DefaultVertexFormat.ALL_FORMATS[this.vertexFlags] = this;
+        if (register) DefaultVertexFormat.ALL_FORMATS[this.vertexFlags] = this;
     }
 
     public void setupBufferState(long l) {

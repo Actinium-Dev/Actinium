@@ -907,18 +907,18 @@ public class ShaderPack {
 		return programSet;
     }
 
-    /**
-     * Every ProgramSet a full compile has to cover, keyed by folder name in sorted order; the base shaders are
-     * under the null key and are only included when some dimension can still fall back to them.
-     */
+    /** Lists folders before parsing their programs so startup can skip cached dimensions. */
+    public List<String> programFolders() {
+        List<String> folders = new ObjectArrayList<>(new TreeSet<>(foldersWithShaderFiles));
+        if (canFallBackToBase(dimensionMap, foldersWithShaderFiles, legacyDefaultFolder)) folders.add(null);
+        return folders;
+    }
+
     public Map<String, ProgramSet> getEveryProgramSet() {
         final Map<String, ProgramSet> sets = new Object2ObjectLinkedOpenHashMap<>();
-        for (String folderName : new TreeSet<>(foldersWithShaderFiles)) {
-            final ProgramSet programSet = getFolderProgramSet(folderName);
-            if (programSet != null) sets.put(folderName, programSet);
-        }
-        if (canFallBackToBase(dimensionMap, foldersWithShaderFiles, legacyDefaultFolder)) {
-            sets.put(null, base);
+        for (String folder : programFolders()) {
+            final ProgramSet programs = getProgramSetForFolder(folder);
+            if (programs != null) sets.put(folder, programs);
         }
         return sets;
     }

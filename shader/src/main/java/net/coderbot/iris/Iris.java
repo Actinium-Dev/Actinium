@@ -2,6 +2,9 @@ package net.coderbot.iris;
 
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.Tags;
+import com.gtnewhorizons.angelica.glsm.GLSMDraws;
+import com.gtnewhorizons.angelica.glsm.GLSMTextureLifetime;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.ShaderTransformPostProcessor;
@@ -11,7 +14,6 @@ import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
 import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
 import com.gtnewhorizons.angelica.glsm.threading.AngelicaWorkers;
 import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
-import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
@@ -514,19 +516,53 @@ public class Iris {
             return;
         }
         renderSystemInitialized = true;
+        if (DHCompat.isDistantHorizonsLoaded()) loadShaderPackWhenPossible = true;
+    }
 
-        boolean isDHLoaded = DHCompat.isDistantHorizonsLoaded();
+    /** Forge closes the splash before finishMinecraftLoading returns on 1.12.2. */
+    public static void compileDuringSplash() {
+        if (!renderSystemInitialized || !irisConfig.areShadersEnabled() || irisConfig.getShaderPackName().isEmpty()
+            || GLStateManager.isSplashComplete() || GLStateManager.isPrimaryContext()) return;
 
-        // Defer shaderpack loading until the first loading-complete stage so the window, splash,
-        // and default framebuffer are fully settled before heavy shader initialization starts.
-        if (isDHLoaded) {
-            loadShaderPackWhenPossible = true;
+        final long start = System.nanoTime();
+        try (StartupShaderProgress ignored = new StartupShaderProgress(configuredPackName())) {
+            loadShaderpack();
+            if (currentPack == null) return;
+
+            final String dimension = DimensionId.OVERWORLD.getCanonicalId();
+            final String overworld = currentPack.folderForDimension(dimension);
+            if (currentPackSettings != null && ProgramBinaryCache.isEnabled()) {
+                for (String folder : currentPack.programFolders()) {
+                    if (Objects.equals(folder, overworld) || isFolderCompiled(folder)) continue;
+                    try {
+                        final ProgramSet programs = currentPack.getProgramSetForFolder(folder);
+                        if (programs != null) compileStartupFolder(folder, programs);
+                    } catch (RuntimeException e) {
+                        logger.warn("Could not precompile shader folder '{}' in '{}'", folder, currentPackName, e);
+                    }
+                }
+            }
+            // Leave the first world's linked programs in the most recent retention pool.
+            compileStartupFolder(overworld, currentPack.getProgramSet(dimension));
+            GLSMDraws.glFlush();
+            logger.info("Compiled '{}' during splash in {} ms", currentPackName, (System.nanoTime() - start) / 1_000_000L);
+        } catch (Exception | LinkageError e) {
+            logger.warn("Shader precompilation failed during splash, retrying when the world loads", e);
         }
     }
 
-    /**
-     * Called when the title screen is initialized for the first time.
-     */
+    private static void compileStartupFolder(@Nullable String folder, ProgramSet programs) {
+        final boolean track = currentPackSettings != null && ProgramBinaryCache.isEnabled() && !isFolderCompiled(folder);
+        if (track) ProgramBinaryCache.beginFolderCompile(currentPackSettings, folderKey(folder));
+        try {
+            compileShaderFolder(programs);
+            if (track) ProgramBinaryCache.endFolderCompile();
+        } catch (RuntimeException | Error e) {
+            if (track) ProgramBinaryCache.abortFolderCompile();
+            throw e;
+        }
+    }
+
     public static void onLoadingComplete() {
         if (!initialized) {
             Iris.logger.warn("Iris::onLoadingComplete was called, but Iris::onEarlyInitialize was not called."
@@ -534,7 +570,7 @@ public class Iris {
             return;
         }
         loadShaderPackWhenPossible = true;
-        logger.info("Deferring shaderpack load until world rendering begins");
+        logger.info("Deferring world pipeline selection until the world provider is ready");
     }
 
     public static void toggleShaders(Minecraft minecraft, boolean enabled) throws IOException {
@@ -725,7 +761,8 @@ public class Iris {
         if (prepared.fileSystem() != null && prepared.fileSystem() != zipFileSystem) {
             closeQuietly(prepared.fileSystem());
         }
-        if (!prepared.settings().equals(packState)) return null;
+        // A server can remap biome IDs after splash compilation but before the first frame.
+        if (!prepared.settings().equals(packState) || !prepared.pack().getIdMap().getBiomeIds().matchesRegistry()) return null;
         logger.info("Reusing shaderpack \"{}\" read earlier, nothing it was read from has changed", name);
         return prepared;
     }
@@ -1332,17 +1369,7 @@ public class Iris {
         RetainedPrograms.useConfiguration(preview.settings);
         ProgramBinaryCache.beginFolderCompile(preview.settings, folderKey(folder));
         try {
-            shaderPackLoadId++;
-            final DeferredWorldRenderingPipeline pipeline = new DeferredWorldRenderingPipeline(programSet);
-            try {
-                final ShaderProvider provider = ShaderProviderHolder.getProvider();
-                if (provider instanceof IrisCeleritasShaderProvider terrain) {
-                    terrain.compileTerrainPrograms(pipeline.getCeleritasTerrainPipeline());
-                }
-            } finally {
-                getPipelineManager().discardPipeline(pipeline);
-                RetainedPrograms.afterPipelineBuilt();
-            }
+            compileShaderFolder(programSet);
             ProgramBinaryCache.endFolderCompile();
             logger.info("Compiled folder '{}' of pack '{}'", describeFolderName(folder), packName);
             return true;
@@ -1352,6 +1379,27 @@ public class Iris {
             return false;
         } finally {
             ProgramBinaryCache.usePack(previousPack);
+        }
+    }
+
+    private static void compileShaderFolder(ProgramSet programs) {
+        GLSMTextureLifetime.captureDeletes();
+        try {
+            shaderPackLoadId++;
+            final DeferredWorldRenderingPipeline pipeline = new DeferredWorldRenderingPipeline(programs);
+            try {
+                if (ShaderProviderHolder.getProvider() instanceof IrisCeleritasShaderProvider terrain) {
+                    terrain.compileTerrainPrograms(pipeline.getCeleritasTerrainPipeline());
+                }
+            } finally {
+                getPipelineManager().discardPipeline(pipeline);
+            }
+        } finally {
+            try {
+                GLSMTextureLifetime.releaseCapturedDeletes();
+            } finally {
+                RetainedPrograms.afterPipelineBuilt();
+            }
         }
     }
 
@@ -1578,7 +1626,7 @@ public class Iris {
      */
     public static void beginFolderTracking(String dimensionName) {
         if (folderTrackingDepth++ > 0) return;
-        if (ProgramBinaryCache.isFolderCompileRunning()) return;
+        if (StartupShaderProgress.isOpen() || ProgramBinaryCache.isFolderCompileRunning()) return;
         final ShaderPack pack = currentPack;
         final String settings = currentPackSettings;
         if (pack == null || settings == null) return;
@@ -1648,12 +1696,7 @@ public class Iris {
             final ProgramSet programs = currentPack.getProgramSet(dimensionName);
             shaderPackLoadId++;
             long startTime = System.nanoTime();
-            final WorldRenderingPipeline pipeline;
-            try {
-                pipeline = new DeferredWorldRenderingPipeline(programs);
-            } finally {
-                RetainedPrograms.afterPipelineBuilt();
-            }
+            final WorldRenderingPipeline pipeline = new DeferredWorldRenderingPipeline(programs);
             long endTime = System.nanoTime();
             logger.info("[Load #{}] Total shaderpack load time for '{}' in dimension '{}': {} ms", shaderPackLoadId, currentPackName, dimensionName, String.format("%.1f", (endTime - startTime) / 1_000_000.0));
             if (fallback) {

@@ -145,7 +145,7 @@ public final class ProgramBinaryCache {
             if (rejectWarned.compareAndSet(false, true)) LOGGER.error("Driver rejected a saved shader program!! Recompiling rejected programs from source");
             return 0;
         }
-        if (programsInUse != null) credit(diskKey, CompletableFuture.completedFuture(true));
+        if (programsInUse != null || folderSession != null) credit(diskKey, CompletableFuture.completedFuture(true));
         return program;
     }
 
