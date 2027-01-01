@@ -1,6 +1,7 @@
 package com.dhj.actinium.mixin.vintage.features.textures;
 
 import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.dhj.actinium.texture.SpriteGrid;
 import com.dhj.actinium.texture.TextureMapExtension;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.mixins.interfaces.IPatchedTextureAtlasSprite;
@@ -35,6 +36,7 @@ public class MixinTextureAtlas implements TextureMapExtension, SpriteAnimationGa
     private int mipmapLevels;
 
     private QuadTree<TextureAtlasSprite> celeritas$quadTree;
+    private SpriteGrid celeritas$spriteGrid;
 
     private int celeritas$width, celeritas$height, celeritas$mipLevel;
 
@@ -52,8 +54,9 @@ public class MixinTextureAtlas implements TextureMapExtension, SpriteAnimationGa
         this.celeritas$height = stitcher.getCurrentHeight();
         this.celeritas$mipLevel = this.mipmapLevels;
         Rect2i treeRect = new Rect2i(0, 0, celeritas$width, celeritas$height);
-        int minSize = this.mapUploadedSprites.values().stream().mapToInt(sprite -> Math.max(sprite.getIconWidth(), sprite.getIconHeight())).min().getAsInt();
+        int minSize = this.mapUploadedSprites.values().stream().mapToInt(sprite -> Math.max(sprite.getIconWidth(), sprite.getIconHeight())).min().orElse(1);
         this.celeritas$quadTree = new QuadTree<>(treeRect, minSize, this.mapUploadedSprites.values(), sprite -> new Rect2i(sprite.getOriginX(), sprite.getOriginY(), sprite.getIconWidth(), sprite.getIconHeight()));
+        this.celeritas$spriteGrid = new SpriteGrid(celeritas$width, celeritas$height, this.mapUploadedSprites.values());
         // Sprites are padded by 2^mipmapLevels texels, which is the area the supersampling snippet keeps its
         // samples inside; without mipmaps there is no gutter and the shader stays on plain sampling.
         GLStateManager.markTextureAsAtlas(((TextureMap) (Object) this).getGlTextureId(),
@@ -69,7 +72,7 @@ public class MixinTextureAtlas implements TextureMapExtension, SpriteAnimationGa
     public TextureAtlasSprite celeritas$findFromUV(float u, float v) {
         int x = Math.round(u * this.celeritas$width), y = Math.round(v * this.celeritas$height);
 
-        return this.celeritas$quadTree.find(x, y);
+        return this.celeritas$spriteGrid.find(x, y);
     }
 
     @Override
