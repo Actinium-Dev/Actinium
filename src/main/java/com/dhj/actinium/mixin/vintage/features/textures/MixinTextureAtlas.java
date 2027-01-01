@@ -54,7 +54,7 @@ public class MixinTextureAtlas implements TextureMapExtension, SpriteAnimationGa
         this.celeritas$height = stitcher.getCurrentHeight();
         this.celeritas$mipLevel = this.mipmapLevels;
         Rect2i treeRect = new Rect2i(0, 0, celeritas$width, celeritas$height);
-        int minSize = this.mapUploadedSprites.values().stream().mapToInt(sprite -> Math.max(sprite.getIconWidth(), sprite.getIconHeight())).min().orElse(1);
+        int minSize = this.mapUploadedSprites.values().stream().mapToInt(sprite -> Math.max(sprite.getIconWidth(), sprite.getIconHeight())).min().getAsInt();
         this.celeritas$quadTree = new QuadTree<>(treeRect, minSize, this.mapUploadedSprites.values(), sprite -> new Rect2i(sprite.getOriginX(), sprite.getOriginY(), sprite.getIconWidth(), sprite.getIconHeight()));
         this.celeritas$spriteGrid = new SpriteGrid(celeritas$width, celeritas$height, this.mapUploadedSprites.values());
         // Sprites are padded by 2^mipmapLevels texels, which is the area the supersampling snippet keeps its
