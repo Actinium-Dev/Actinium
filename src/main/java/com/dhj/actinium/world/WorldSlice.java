@@ -35,6 +35,7 @@ import com.dhj.actinium.world.cloned.ClonedChunkSectionCache;
 import com.dhj.actinium.world.cloned.DeferredSlice;
 
 import java.util.Arrays;
+import java.util.function.IntPredicate;
 
 /**
  * Takes a slice of world state (block states, biome and light data arrays) and copies the data for use in off-thread
@@ -68,6 +69,7 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
     private static final IBlockState EMPTY_BLOCK_STATE = Blocks.AIR.getDefaultState();
 
     private static final int SECTION_TABLE_ARRAY_SIZE = TABLE_LENGTH * TABLE_LENGTH * TABLE_LENGTH;
+    private static final int CENTER_SECTION_INDEX = getLocalSectionIndex(NEIGHBOR_CHUNK_RADIUS, NEIGHBOR_CHUNK_RADIUS, NEIGHBOR_CHUNK_RADIUS);
 
     private final World world;
     private WorldHeight height;
@@ -78,6 +80,7 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
     private final IBlockState[][] blockStatesArrays;
 
     private final Object[][] fluidStatesArrays;
+    private final IntPredicate confirmedBaseAir = this::isConfirmedBaseAir;
 
     // Local section copies. Read-only. The array itself belongs to this slice and is reused across
     // chunk build tasks: copyData refills it from the task-owned snapshot array, and reset clears
@@ -382,6 +385,17 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
         // NOTE: Not bounds checked. We assume ChunkRenderRebuildTask is the only function using this
         return this.blockStatesArrays[getLocalSectionIndex(x >> 4, y >> 4, z >> 4)]
                 [getLocalBlockIndex(x & 15, y & 15, z & 15)];
+    }
+
+    /** The deferred-mask callback borrows the already unpacked center snapshot. */
+    public IntPredicate confirmedBaseAir() {
+        return this.confirmedBaseAir;
+    }
+
+    private boolean isConfirmedBaseAir(int bit) {
+        return this.blockStatesArrays[CENTER_SECTION_INDEX][bit] == EMPTY_BLOCK_STATE
+                && (this.fluidStatesArrays == null
+                || this.fluidStatesArrays[CENTER_SECTION_INDEX][bit] == FluidloggedCompat.getEmptyFluidState());
     }
 
     @Override

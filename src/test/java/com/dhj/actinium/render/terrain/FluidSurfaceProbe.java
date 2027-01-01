@@ -55,9 +55,14 @@ public final class FluidSurfaceProbe {
             ChunkPool pool = new ChunkPool(state, direction);
             ActiniumRuntime.options().performance.useHiddenFluidCulling = false;
             assertTrue(state.shouldSideBeRendered(pool, pool.center, side));
+            assertFalse(state.shouldSideBeRendered(pool, pool.center, EnumFacing.EAST));
             ActiniumRuntime.options().performance.useHiddenFluidCulling = true;
             assertFalse(state.shouldSideBeRendered(pool, pool.center, side));
+            assertFalse(state.shouldSideBeRendered(pool, pool.center, EnumFacing.EAST));
             assertTrue(state.shouldSideBeRendered(pool, pool.center, side.getOpposite()));
+            pool.set(9, 0, 8, Blocks.AIR.getDefaultState());
+            assertTrue(state.shouldSideBeRendered(pool, pool.center, EnumFacing.EAST));
+            pool.set(9, 0, 8, state);
             pool.set(10, direction, 8, Blocks.AIR.getDefaultState());
             assertTrue(state.shouldSideBeRendered(pool, pool.center, side));
             var ordinaryWorld = new HiddenFluidTopsTest.Pool(state, direction);

@@ -29,6 +29,14 @@ public final class VanillaQuadContext {
         this(localPosX, localPosY, localPosZ, -1, renderType, (byte) 0, deferredBlockState, false, true, null);
     }
 
+    /** Captures metadata already evaluated at block render entry in one immutable context. */
+    public VanillaQuadContext(int localPosX, int localPosY, int localPosZ, int blockStateId, short renderType,
+                              byte lightValue, @Nullable IBlockState deferredBlockState,
+                              boolean allowRenderPassOptimization, @Nullable Material renderMaterial) {
+        this(localPosX, localPosY, localPosZ, blockStateId, renderType, lightValue, deferredBlockState,
+                false, allowRenderPassOptimization && renderMaterial == null, renderMaterial);
+    }
+
     private VanillaQuadContext(
             int localPosX,
             int localPosY,

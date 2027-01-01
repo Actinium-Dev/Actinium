@@ -20,6 +20,7 @@ import net.coderbot.iris.shaderpack.materialmap.NamespacedId;
 import net.coderbot.iris.shaderpack.materialmap.TagEntry;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockDoublePlant;
+import net.minecraft.block.state.BlockStateContainer;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.init.Blocks;
 import net.minecraft.util.ResourceLocation;
@@ -267,6 +268,27 @@ public class BlockMaterialMapping {
 		int id = metaMap.get(metaKey);
 		return id != -1 ? id : metaMap.get(WILDCARD_META_KEY | (metaKey & SNOWY_META_BIT));
 	}
+
+    /** Only the ordinary immutable container state can share a raw metadata calculation. */
+    public static boolean isStandardState(IBlockState state) {
+        return state.getClass() == BlockStateContainer.StateImplementation.class;
+    }
+
+    /** A scratch lookup for one conversion phase; position-dependent shader bits stay outside it. */
+    public static final class RawMetadata {
+        private IBlockState previous;
+        private int metadata;
+
+        public int get(IBlockState state) {
+            if (this.previous != null && state == this.previous) {
+                return this.metadata;
+            }
+            int metadata = state.getBlock().getMetaFromState(state);
+            this.previous = isStandardState(state) ? state : null;
+            this.metadata = metadata;
+            return metadata;
+        }
+    }
 
 	/**
 	 * Applies the metadata bits that the shader material map keys on but that vanilla metadata

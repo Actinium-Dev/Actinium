@@ -96,6 +96,10 @@ public final class TranslucentSorter {
      * </ol>
      */
     public static SortState analyze(QuadSet quads) {
+        return analyzeInput(quads);
+    }
+
+    static SortState analyzeInput(QuadInput quads) {
         int quadCount = quads.count();
 
         if (quadCount == 0) {
@@ -147,23 +151,23 @@ public final class TranslucentSorter {
         }
 
         if (quadCount <= MAX_TOPO_QUADS) {
-            int[] order = topologicalOrder(quads);
+            int[] order = topologicalOrderAll(quads);
 
             if (order != null) {
                 return new SortState.Static(order);
             }
         }
 
-        PartitionTree tree = PartitionTree.build(quads);
+        PartitionTree tree = PartitionTree.build(quads, PartitionTree.STATIC_LEAF_QUADS);
         if (tree != null) return tree;
 
-        return new SortState.Dynamic(quads.centers());
+        return new SortState.Dynamic(quads.retainedCenters());
     }
 
     /**
      * The first quad with a non-zero normal, or -1 if every quad is degenerate
      */
-    private static int firstNonDegenerateQuad(QuadSet quads) {
+    private static int firstNonDegenerateQuad(QuadInput quads) {
         float[] normals = quads.normals();
 
         for (int quadIdx = 0; quadIdx < quads.count(); quadIdx++) {
@@ -177,7 +181,7 @@ public final class TranslucentSorter {
         return -1;
     }
 
-    private static boolean allCoplanarWith(QuadSet quads, int reference) {
+    private static boolean allCoplanarWith(QuadInput quads, int reference) {
         for (int quadIdx = 0; quadIdx < quads.count(); quadIdx++) {
             if (!quads.isDegenerate(quadIdx) && !quads.isCoplanar(reference, quadIdx)) {
                 return false;
@@ -192,7 +196,7 @@ public final class TranslucentSorter {
      * missing (a block against an opaque neighbour), but an inward or interior face fails, because it can be seen
      * through the others.
      */
-    private static boolean allOutwardOnBoundingBox(QuadSet quads) {
+    private static boolean allOutwardOnBoundingBox(QuadInput quads) {
         QuadSet.Bounds box = quads.union();
 
         for (int quadIdx = 0; quadIdx < quads.count(); quadIdx++) {
@@ -227,6 +231,10 @@ public final class TranslucentSorter {
 
     /** returns null if the relation has a cycle */
     public static int @Nullable [] topologicalOrder(QuadSet quads) {
+        return topologicalOrderAll(quads);
+    }
+
+    private static int @Nullable [] topologicalOrderAll(QuadInput quads) {
         int[] all = new int[quads.count()];
         for (int i = 0; i < all.length; i++) all[i] = i;
         return topologicalOrder(quads, all);
@@ -237,7 +245,7 @@ public final class TranslucentSorter {
      * A depth-first search over implicit edges: an acyclic group costs every pair, a cyclic one only until the first
      * back edge, which dense cyclic geometry produces almost immediately.
      */
-    static int @Nullable [] topologicalOrder(QuadSet quads, int[] group) {
+    static int @Nullable [] topologicalOrder(QuadInput quads, int[] group) {
         int n = group.length;
 
         // 0 = unvisited, 1 = on the stack, 2 = finished

@@ -28,6 +28,11 @@ public interface ShaderProvider {
         return Block.getIdFromBlock(block);
     }
 
+    /** Whether the block ID supplied by this provider can depend on the metadata argument. */
+    default boolean requiresBlockMetadata(Block block) {
+        return true;
+    }
+
     @Nullable
     Map<Block, BlockRenderLayer> getBlockTypeIds();
 

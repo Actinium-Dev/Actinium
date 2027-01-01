@@ -83,6 +83,12 @@ public class IrisCeleritasShaderProvider implements ShaderProvider {
     }
 
     @Override
+    public boolean requiresBlockMetadata(Block block) {
+        var matches = BlockRenderingSettings.INSTANCE.getBlockMetaMatches();
+        return matches != null && matches.containsKey(block);
+    }
+
+    @Override
     @Nullable
     public Map<Block, BlockRenderLayer> getBlockTypeIds() {
         return BlockRenderingSettings.INSTANCE.getBlockTypeIds();

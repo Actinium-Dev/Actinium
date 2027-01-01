@@ -3,6 +3,7 @@ package dhj.embeddedt.embeddium.impl.render.chunk.sorting;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexEncoder;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -66,6 +67,43 @@ class TranslucentQuadRecorderTest {
         captureQuad(recorder, corners(Float.NaN, 0, 0, Float.NaN, 0, 1, Float.NaN, 1, 1, Float.NaN, 1, 0));
 
         assertEquals(SortState.NONE, recorder.getSortState());
+    }
+
+    @Test
+    void overlappingSlopesRetainOnlyTheirOwnCentersAcrossRecorderReuse() {
+        var recorder = new TranslucentQuadRecorder();
+        var slope = corners(0, 0, 0, 1, 0, 0, 1, 1, 1, 0, 1, 1);
+        var opposite = corners(0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 0, 1);
+        for (int i = 0; i <= TranslucentSorter.MAX_TOPO_QUADS; i++) {
+            captureQuad(recorder, (i & 1) == 0 ? slope : opposite);
+        }
+        var snapshot = recorder.toQuadSet();
+        var dynamic = assertInstanceOf(SortState.Dynamic.class, recorder.getSortState());
+        assertEquals(snapshot.count(), dynamic.quadCount());
+        assertArrayEquals(snapshot.centers(), dynamic.centers());
+
+        recorder.clear();
+        assertEquals(SortState.NONE, recorder.getSortState());
+        captureQuad(recorder, corners(5, 1, 0, 6, 1, 0, 6, 1, 1, 5, 1, 1));
+        assertEquals(SortState.NONE, recorder.getSortState());
+        assertArrayEquals(snapshot.centers(), dynamic.centers());
+    }
+
+    @Test
+    void cameraDependentOrderMatchesDetachedAnalysisAfterScratchReuse() {
+        var recorder = new TranslucentQuadRecorder();
+        captureQuad(recorder, corners(0, -1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1));
+        captureQuad(recorder, corners(-1, 0, -1, -1, 0, 1, 1, 0, 1, 1, 0, -1));
+        var snapshot = recorder.toQuadSet();
+        var captured = recorder.getSortState();
+        var expected = TranslucentSorter.analyze(snapshot);
+        assertInstanceOf(PartitionTree.class, captured);
+        recorder.clear();
+        captureQuad(recorder, corners(7, 0, 0, 7, 1, 0, 7, 1, 1, 7, 0, 1));
+        for (int i = -1; i <= 1; i++) {
+            assertArrayEquals(TranslucentSorter.order(expected, i, -i, 2),
+                    TranslucentSorter.order(captured, i, -i, 2));
+        }
     }
 
     private static void assertAllFinite(float[] values) {

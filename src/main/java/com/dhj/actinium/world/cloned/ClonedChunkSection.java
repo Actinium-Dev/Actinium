@@ -22,6 +22,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Arrays;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 
 /**
  * An immutable snapshot of one chunk section for use off the main thread.
@@ -29,7 +30,7 @@ import java.util.Map;
  * <p>The snapshot owns an independent {@link ExtendedBlockStorage} copy rather than keeping the
  * live section's storage, so a block change made on the main thread while a chunk build is running
  * cannot alter the geometry the worker produces. Light arrays, the biome table and the tile entity
- * map are copied for the same reason. A section recycled through the cache's free queue is fully
+ * map are copied for the same reason. A section recycled through the cache's free pool is fully
  * re-initialized: {@link #init} refuses a section that is still referenced by a task or
  * still cached, and overwrites every copied array, so no data of a previous position survives.
  */
@@ -63,14 +64,53 @@ public class ClonedChunkSection {
 
     private SectionPos sectionPos;
 
-    /** Number of tasks that currently hold this section; maintained by {@link ClonedChunkSectionCache}. */
-    int refs;
+    private static final int CACHE_REFERENCE = 1;
+    private static final int TASK_REFERENCE = 2;
+    private static final AtomicIntegerFieldUpdater<ClonedChunkSection> OWNERSHIP =
+            AtomicIntegerFieldUpdater.newUpdater(ClonedChunkSection.class, "ownership");
 
-    /** Whether the section is still registered in the cache's position map. */
-    boolean cached;
+    // The low bit is the cache's reference; the other bits count task references.
+    // Only the thread that changes the combined state to zero can recycle this section.
+    private volatile int ownership;
 
     ClonedChunkSection(World world) {
         this.world = world;
+    }
+
+    public final boolean isUnowned() {
+        return this.ownership == 0;
+    }
+
+    void retainForCache() {
+        if (!OWNERSHIP.compareAndSet(this, 0, CACHE_REFERENCE)) {
+            throw new IllegalStateException("Caching a live ClonedChunkSection: " + this.sectionPos);
+        }
+    }
+
+    // The caller holds the cache's position-map lock, so the cache reference cannot be removed here.
+    void retainForTask() {
+        if ((this.ownership & CACHE_REFERENCE) == 0) {
+            throw new IllegalStateException("Acquiring an uncached ClonedChunkSection: " + this.sectionPos);
+        }
+        OWNERSHIP.addAndGet(this, TASK_REFERENCE);
+    }
+
+    boolean releaseFromCache() {
+        if ((this.ownership & CACHE_REFERENCE) == 0) {
+            throw new IllegalStateException("Evicting an uncached ClonedChunkSection: " + this.sectionPos);
+        }
+        return OWNERSHIP.decrementAndGet(this) == 0;
+    }
+
+    boolean releaseFromTask() {
+        int state;
+        do {
+            state = this.ownership;
+            if (state < TASK_REFERENCE) {
+                throw new IllegalStateException("Released a ClonedChunkSection more often than acquired: " + this.sectionPos);
+            }
+        } while (!OWNERSHIP.compareAndSet(this, state, state - TASK_REFERENCE));
+        return state == TASK_REFERENCE;
     }
 
     /** One prepare call can create several snapshots of the same column at the same sea-level sample plane. */
@@ -108,9 +148,8 @@ public class ClonedChunkSection {
      *                               because overwriting it would corrupt an in-flight build
      */
     void init(SectionPos pos, WorldHeight height) {
-        if (this.refs != 0 || this.cached) {
-            throw new IllegalStateException("Reusing a live ClonedChunkSection (refs=" + this.refs
-                    + ", cached=" + this.cached + ")");
+        if (!this.isUnowned()) {
+            throw new IllegalStateException("Reusing a live ClonedChunkSection: " + this.sectionPos);
         }
 
         Chunk chunk = this.world.getChunk(pos.x(), pos.z());
@@ -148,7 +187,7 @@ public class ClonedChunkSection {
 
     /**
      * Drops every reference this section holds into the live world and clears the copied data, so a
-     * section waiting in the cache's free queue cannot keep a chunk's tile entities, biomes or light
+     * section waiting in the cache's free pool cannot keep a chunk's tile entities, biomes or light
      * arrays alive. The block state copy is kept: it holds immutable block state objects only and is
      * overwritten in full by the next {@link #init}.
      */
@@ -186,8 +225,8 @@ public class ClonedChunkSection {
     private ExtendedBlockStorage copyIntoOwnedStorage(ExtendedBlockStorage live) {
         ExtendedBlockStorage target = this.data;
 
+        // Only local block coordinates address this private copy. sectionPos carries the absolute height.
         if (target == null || target == EMPTY_SECTION
-                || target.getYLocation() != live.getYLocation()
                 || (target.getSkyLight() != null) != (live.getSkyLight() != null)) {
             target = new ExtendedBlockStorage(live.getYLocation(), live.getSkyLight() != null);
         }

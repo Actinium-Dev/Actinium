@@ -31,14 +31,17 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Verifies that a cloned section owns its snapshot: the block states, light arrays, biome table and
@@ -67,7 +70,10 @@ class ClonedChunkSectionSnapshotTest {
         var world = new FixtureWorld();
         var cache = new ClonedChunkSectionCache(world, WorldHeight.detect(world));
         var snapshot = new ClonedChunkSection(world);
-        snapshot.refs = 2;
+        snapshot.retainForCache();
+        snapshot.retainForTask();
+        snapshot.retainForTask();
+        assertFalse(snapshot.releaseFromCache());
         snapshot.getBiomeData()[0] = Biomes.FOREST;
         var slice = new ClonedChunkSection[]{null, snapshot};
         var release = new FutureTask<>(() -> cache.release(slice), null);
@@ -79,7 +85,52 @@ class ClonedChunkSectionSnapshotTest {
         cache.release(slice);
         assertNull(snapshot.getBiomeData()[0]);
         assertThrows(IllegalStateException.class, () -> cache.release(slice));
-        assertEquals(0, snapshot.refs);
+        assertTrue(snapshot.isUnowned());
+    }
+
+    @Test
+    void cachedSnapshotRetainsItsDataAfterLastTaskReleases() {
+        var world = new FixtureWorld();
+        var cache = new ClonedChunkSectionCache(world, WorldHeight.detect(world));
+        var snapshot = new ClonedChunkSection(world);
+        snapshot.retainForCache();
+        snapshot.retainForTask();
+        snapshot.getBiomeData()[0] = Biomes.FOREST;
+
+        cache.release(new ClonedChunkSection[]{snapshot});
+        assertFalse(snapshot.isUnowned());
+        assertSame(Biomes.FOREST, snapshot.getBiomeData()[0]);
+        assertThrows(IllegalStateException.class, snapshot::releaseFromTask);
+
+        snapshot.retainForTask();
+        assertFalse(snapshot.releaseFromCache());
+        cache.release(new ClonedChunkSection[]{snapshot});
+        assertTrue(snapshot.isUnowned());
+        assertNull(snapshot.getBiomeData()[0]);
+    }
+
+    @Test
+    void concurrentEvictionAndLastTaskReleaseGrantExactlyOneRecycleOwner() throws Exception {
+        var snapshot = new ClonedChunkSection(new FixtureWorld());
+        snapshot.retainForCache();
+        snapshot.retainForTask();
+
+        CountDownLatch ready = new CountDownLatch(1);
+        CountDownLatch start = new CountDownLatch(1);
+        var release = new FutureTask<>(() -> {
+            ready.countDown();
+            start.await();
+            return snapshot.releaseFromTask();
+        });
+        new Thread(release, "snapshot-final-release").start();
+        assertTrue(ready.await(5, TimeUnit.SECONDS));
+        start.countDown();
+        boolean evictionRecycles = snapshot.releaseFromCache();
+        boolean workerRecycles = release.get(5, TimeUnit.SECONDS);
+        assertTrue(evictionRecycles ^ workerRecycles);
+        assertTrue(snapshot.isUnowned());
+        assertThrows(IllegalStateException.class, snapshot::releaseFromCache);
+        assertThrows(IllegalStateException.class, snapshot::releaseFromTask);
     }
 
     @Test
