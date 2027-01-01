@@ -23,7 +23,8 @@ public class MixinTextureUtil {
         return ImagePixels.uploadLimit(capacity, image.getWidth(), image.getHeight());
     }
 
-    @WrapOperation(method = "uploadTextureImageSubImpl", at = @At(value = "INVOKE",
+    // Outlands uses ImagePixels.of and arraycopy instead of the vanilla getRGB call.
+    @WrapOperation(method = "uploadTextureImageSubImpl", require = 0, expect = 0, at = @At(value = "INVOKE",
             target = "Ljava/awt/image/BufferedImage;getRGB(IIII[III)[I", remap = false))
     private static int[] actinium$readImageRows(BufferedImage image, int x, int y, int width, int height,
                                                int[] pixels, int offset, int stride, Operation<int[]> original) {
