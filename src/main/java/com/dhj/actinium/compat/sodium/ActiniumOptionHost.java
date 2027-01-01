@@ -172,7 +172,7 @@ public final class ActiniumOptionHost {
 
     private void applyFlagSideEffects(Set<OptionFlag> flags) {
         if (flags.contains(OptionFlag.REQUIRES_RENDERER_RELOAD)) {
-            this.applyActions.reloadRenderer();
+            this.applyActions.reloadRenderer(flags.contains(OptionFlag.REQUIRES_SHADER_PIPELINE_RELOAD));
         } else if (flags.contains(OptionFlag.REQUIRES_RENDERER_UPDATE)) {
             this.applyActions.updateRenderer();
         }

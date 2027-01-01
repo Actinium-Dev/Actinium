@@ -43,7 +43,11 @@ public class ProgramSamplers {
         return new Builder(linked, reservedTextureUnits);
     }
 
-    /** Reserves the geometry texture only for terrain programs that fetch vertices from a buffer texture. */
+    /** A storage-backed buffer can share the atlas unit because its binding uses a separate target. */
+    public static int vertexDataTextureUnit() {
+        return RenderSystem.bufferTexturesAreStorageBuffers() ? 0 : VertexFetchGenerator.VERTEX_DATA_TEXTURE_UNIT;
+    }
+
     public static Builder terrainBuilder(int program, IntSet reservedTextureUnits) {
         return terrainBuilder(new LinkedUniforms(program), reservedTextureUnits);
     }
@@ -55,7 +59,7 @@ public class ProgramSamplers {
         }
 
         var reserved = new IntLinkedOpenHashSet(reservedTextureUnits);
-        int vertexDataUnit = VertexFetchGenerator.VERTEX_DATA_TEXTURE_UNIT;
+        int vertexDataUnit = vertexDataTextureUnit();
         reserved.add(vertexDataUnit);
         var builder = builder(linked, reserved);
         builder.addExternalSampler(vertexDataUnit, vertexData);

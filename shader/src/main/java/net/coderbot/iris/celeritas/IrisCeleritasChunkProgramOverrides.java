@@ -85,7 +85,7 @@ public class IrisCeleritasChunkProgramOverrides {
         final String name = passInfo.sourceName();
         final String vertexSource;
         try {
-            vertexSource = ShaderTransformer.useTerrainVertexPulling(vertex, terrainPass);
+            vertexSource = pipeline.getReplayLayout() == null ? ShaderTransformer.useTerrainVertexPulling(vertex, terrainPass) : vertex;
         } catch (RuntimeException e) {
             throw ShaderCompileException.wrap(ShaderType.VERTEX.fileName(name), e);
         }

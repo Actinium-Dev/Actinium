@@ -459,6 +459,8 @@ public class RenderSystem {
     public static boolean requiresClipDistanceMask() { return RENDER_BACKEND.requiresClipDistanceMask(); }
     public static boolean supportsGraphicsStageStorageWrites() { return RENDER_BACKEND.supportsGraphicsStageStorageWrites(); }
     public static boolean supportsIntegerTextureSampling() { return RENDER_BACKEND.supportsIntegerTextureSampling(); }
+    public static boolean bufferTexturesAreStorageBuffers() { return RENDER_BACKEND.bufferTexturesAreStorageBuffers(); }
+    public static boolean vertexIdIncludesBaseVertex() { return RENDER_BACKEND.vertexIdIncludesBaseVertex(); }
     public static List<String> shaderPackMacros() { return RENDER_BACKEND.shaderPackMacros(); }
     public static boolean hidesMacOsFromShaderPacks() { return RENDER_BACKEND.hidesMacOsFromShaderPacks(); }
     public static boolean prefersUnorderedBufferWrites() { return RENDER_BACKEND.prefersUnorderedBufferWrites(); }

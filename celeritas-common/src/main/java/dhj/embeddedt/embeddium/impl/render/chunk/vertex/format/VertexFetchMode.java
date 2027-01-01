@@ -3,7 +3,7 @@ package dhj.embeddedt.embeddium.impl.render.chunk.vertex.format;
 import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
-import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
+import dhj.embeddedt.embeddium.impl.gl.functions.TextureBufferFunctions;
 import org.lwjgl.opengl.GL43;
 
 import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
@@ -48,9 +48,8 @@ public enum VertexFetchMode {
     public long maxGeometryBufferBytes() {
         return switch (this) {
             case ATTRIBUTES -> Long.MAX_VALUE;
-            case PULLED -> RenderSystem.supportsIntegerTextureSampling() && LWJGL.isOpenGLVersionSupported(3, 3)
-                    ? Math.min(Integer.MAX_VALUE, (long) RenderDevice.INSTANCE.getDeviceFunctions()
-                            .textureBufferFunctions().queryMaxTexels() * Integer.BYTES)
+            case PULLED -> supportsBufferSampler()
+                    ? Math.min(Integer.MAX_VALUE, (long) TextureBufferFunctions.pickBest().queryMaxTexels() * Integer.BYTES)
                     : 0;
             case PULLED_STORAGE -> RenderSystem.isOpenGL() && LWJGL.isOpenGLVersionSupported(4, 3)
                     && GLSMQueries.glGetInteger(GL43.GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS) > 0
@@ -60,7 +59,15 @@ public enum VertexFetchMode {
         };
     }
 
+    private static boolean supportsBufferSampler() {
+        if (RenderSystem.bufferTexturesAreStorageBuffers()) {
+            return GLSMQueries.glGetInteger(GL43.GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS) > 0;
+        }
+        return RenderSystem.supportsIntegerTextureSampling() && LWJGL.isOpenGLVersionSupported(3, 3);
+    }
+
     private static VertexFetchMode supportedPullingMode() {
+        if (!RenderSystem.vertexIdIncludesBaseVertex()) return ATTRIBUTES;
         if (PULLED_STORAGE.maxGeometryBufferBytes() >= MINIMUM_PULLING_BUFFER_BYTES) {
             return PULLED_STORAGE;
         }

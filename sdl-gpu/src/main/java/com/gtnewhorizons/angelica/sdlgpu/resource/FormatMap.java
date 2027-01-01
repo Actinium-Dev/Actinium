@@ -92,7 +92,8 @@ public final class FormatMap {
 
     public static int mapBufferUsage(int glTarget) {
         return switch (glTarget) {
-            case GL15.GL_ARRAY_BUFFER          -> GEOMETRY_USAGE;
+            // Terrain pages are allocated as VBOs before a buffer texture exposes them to the vertex shader.
+            case GL15.GL_ARRAY_BUFFER          -> GEOMETRY_USAGE | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
             case GL15.GL_ELEMENT_ARRAY_BUFFER  -> GEOMETRY_USAGE;
             case GL40.GL_DRAW_INDIRECT_BUFFER, GL43.GL_SHADER_STORAGE_BUFFER -> STORAGE_USAGE;
             case GL43.GL_DISPATCH_INDIRECT_BUFFER -> GEOMETRY_USAGE | STORAGE_USAGE;

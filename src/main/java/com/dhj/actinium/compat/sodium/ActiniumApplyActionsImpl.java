@@ -1,6 +1,7 @@
 package com.dhj.actinium.compat.sodium;
 
 import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.debug.IrisDebugOptions;
 import net.minecraft.client.Minecraft;
@@ -22,14 +23,16 @@ public final class ActiniumApplyActionsImpl implements ActiniumApplyActions {
     }
 
     @Override
-    public void reloadRenderer() {
-        if (Iris.enabled && IrisDebugOptions.defineIsIris()) {
+    public void reloadRenderer(boolean terrainLayoutChanged) {
+        if (Iris.enabled) {
             boolean sorting = ActiniumRuntime.options().performance.translucencyMode.sorts();
-            if (Iris.getCurrentPack().filter(pack -> pack.isTranslucencySorting() != sorting).isPresent()) {
+            boolean rebuildReplay = terrainLayoutChanged && !RenderSystem.supportsGraphicsStageStorageWrites();
+            if (Iris.getCurrentPack().filter(pack -> rebuildReplay
+                    || (IrisDebugOptions.defineIsIris() && pack.isTranslucencySorting() != sorting)).isPresent()) {
                 try {
                     Iris.reload();
                 } catch (IOException | RuntimeException e) {
-                    Iris.logger.error("Failed to reload shaders after changing translucency sorting", e);
+                    Iris.logger.error("Failed to reload shaders after changing terrain options", e);
                 }
             }
         }
@@ -48,9 +51,7 @@ public final class ActiniumApplyActionsImpl implements ActiniumApplyActions {
     @Override
     public void reloadAssets() {
         this.client.getTextureMapBlocks().setMipmapLevels(this.client.gameSettings.mipmapLevels);
-        // Keep the atlas filter state in sync with the new mip level count, matching vanilla
-        // GameSettings#setOptionFloatValue for MIPMAP_LEVELS. Without this the texture keeps the
-        // previous mipmap filter while the rebuilt atlas has a different number of mip levels.
+        // Refreshing the atlas alone leaves the previous mipmap filter active.
         this.client.getTextureManager().bindTexture(TextureMap.LOCATION_BLOCKS_TEXTURE);
         this.client.getTextureMapBlocks().setBlurMipmapDirect(false, this.client.gameSettings.mipmapLevels > 0);
         this.client.refreshResources();
