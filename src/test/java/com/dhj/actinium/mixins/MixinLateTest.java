@@ -132,6 +132,7 @@ class MixinLateTest {
                 "mixins.actinium.libvulpes.json",
                 "mixins.actinium.embers.json",
                 "mixins.actinium.mmce.json",
+                "mixins.actinium.thaumicaugmentation.json",
                 "mixins.actinium.whimcraft.json",
                 "mixins.actinium.librarianlib.json",
                 "mixins.actinium.evilcraft.json"

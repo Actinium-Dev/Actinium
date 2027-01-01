@@ -3,6 +3,7 @@ package com.dhj.actinium.mixin.vintage.core.terrain;
 import com.dhj.actinium.compat.ichunutil.PortalViewportProvider;
 import com.dhj.actinium.compat.mmce.MmceControllerRenderCompat;
 import com.dhj.actinium.compat.replaymod.ReplayCapture;
+import com.dhj.actinium.compat.thaumicaugmentation.ShaderTiles;
 import com.dhj.actinium.debug.TerrainPassCapture;
 import com.dhj.actinium.mixinterface.features.iris.RenderManagerRendererAccess;
 import com.dhj.actinium.render.BoundingBoxOutline;
@@ -387,6 +388,7 @@ public abstract class MixinRenderGlobal implements SimpleWorldRenderer.Provider<
         }
 
         MmceControllerRenderCompat.finishBlockEntityPass(pass);
+        ShaderTiles.finishBlockEntityPass(pass, shadow);
         this.mc.entityRenderer.disableLightmap();
         this.mc.profiler.endSection();
         ci.cancel();
