@@ -23,6 +23,8 @@ import com.dhj.actinium.resourcepack.ctm.client.ctm.CtmSubmap;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.google.common.collect.ImmutableMap;
 import com.google.gson.JsonParser;
+import net.minecraft.block.properties.PropertyBool;
+import net.minecraft.block.state.BlockStateContainer;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.block.model.BlockPart;
@@ -47,11 +49,14 @@ import net.minecraft.util.BlockRenderLayer;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.IBlockAccess;
 import net.minecraftforge.client.model.BakedModelWrapper;
 import net.minecraftforge.client.model.IModel;
 import net.minecraftforge.client.model.pipeline.LightUtil;
 import net.minecraftforge.client.model.pipeline.VertexBufferConsumer;
 import net.minecraftforge.common.model.IModelState;
+import net.minecraftforge.common.property.IExtendedBlockState;
+import net.minecraftforge.common.property.Properties;
 import org.apache.commons.lang3.tuple.Pair;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -67,6 +72,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class CtmModelsTest {
     private static final ResourceLocation MODEL = new ResourceLocation("test:models/block/ctm");
@@ -474,6 +482,37 @@ class CtmModelsTest {
         assertUvBounds(quads.get(0), 2, 6, 1, 7);
         assertUvBounds(quads.get(1), 6, 8, 2, 6);
         assertUvBounds(quads.get(2), 8, 14, 2, 6);
+    }
+
+    @Test
+    void glassConnectsByWorldVariantDespiteUnlistedRenderSides() throws Exception {
+        var variant = PropertyBool.create("rift");
+        var sides = Properties.toUnlisted(PropertyBool.create("render_side"));
+        var states = new BlockStateContainer.Builder(Blocks.GLASS).add(variant).add(sides).build();
+        var source = (IExtendedBlockState) states.getBaseState().withProperty(variant, true);
+        var modelState = source.withProperty(sides, true);
+        var world = mock(IBlockAccess.class);
+        when(world.getBlockState(any())).thenReturn(source);
+
+        var sprites = sprites();
+        var quad = new TestModel(sourceModel()).bake(ModelRotation.X0_Y0, DefaultVertexFormats.BLOCK, sprites::get)
+                .getQuads(null, null, 0).getFirst();
+        var snapshot = globalMetadata("""
+                {"ctm_version":1,"type":"CTM","textures":["test:blocks/replacement"],
+                 "extra":{"ignore_states":false,"connect_inside":true}}
+                """, sprites);
+        var connected = TerrainPackRules.transform(snapshot, modelState, world, BlockPos.ORIGIN,
+                BlockRenderLayer.SOLID, BlockRenderLayer.SOLID, null, 0, List.of(quad));
+        assertFalse(connected.isEmpty());
+        connected.forEach(face -> assertSame(sprites.get(REPLACEMENT), face.quad().getSprite()));
+
+        var other = source.withProperty(variant, false);
+        when(world.getBlockState(any())).thenReturn(other);
+        when(world.getBlockState(BlockPos.ORIGIN)).thenReturn(source);
+        var isolated = TerrainPackRules.transform(snapshot, modelState, world, BlockPos.ORIGIN,
+                BlockRenderLayer.SOLID, BlockRenderLayer.SOLID, null, 0, List.of(quad));
+        assertFalse(isolated.isEmpty());
+        isolated.forEach(face -> assertSame(sprites.get(SOURCE), face.quad().getSprite()));
     }
 
     @Test
