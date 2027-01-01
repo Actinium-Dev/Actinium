@@ -1036,7 +1036,7 @@ public final class ModelPartBatcher {
             submission.register();
             return;
         }
-        if (shaderPipeline != null && ctx.activeProgram != shaderPipeline.getActivePassProgramId()) {
+        if (!passProgramBound()) {
             rejectModelSubmission(submission, ctx, BailReason.FOREIGN_PROGRAM, false);
             return;
         }
@@ -1271,7 +1271,7 @@ public final class ModelPartBatcher {
     public boolean acceptsGeometry() {
         return active && activeGroups.acceptsRegisteredGeometry() && GLStateManager.isMainThread()
             && BatchEligibility.batchingAllowed() && !DisplayListManager.isRecording()
-            && (shaderPipeline == null || GLStateManager.ctx().activeProgram == shaderPipeline.getActivePassProgramId());
+            && passProgramBound();
     }
 
     private boolean canCullModelFaces(EntityRenderCommands.DrawInputs inputs, boolean textureMatrix) {
@@ -1332,7 +1332,7 @@ public final class ModelPartBatcher {
         }
         finishEntityStream();
         final GLContextState ctx = GLStateManager.ctx();
-        if (shaderPipeline != null && ctx.activeProgram != shaderPipeline.getActivePassProgramId()) {
+        if (!passProgramBound()) {
             bail(BailReason.FOREIGN_PROGRAM);
             return false;
         }
