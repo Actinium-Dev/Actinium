@@ -17,6 +17,7 @@ import net.coderbot.iris.block_rendering.BlockRenderingSettings;
 import net.coderbot.iris.celeritas.IrisCeleritasShaderProvider;
 import net.coderbot.iris.debug.flight.GlFlightRecording;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
+import net.coderbot.iris.gl.program.RetainedPrograms;
 import net.coderbot.iris.gl.sampler.SamplerLimits;
 import net.coderbot.iris.texture.pbr.PBRTextureManager;
 import net.coderbot.iris.uniforms.SystemTimeUniforms;
@@ -92,6 +93,7 @@ public class PipelineManager {
 				}
 			} finally {
 				Iris.endFolderTracking();
+				if (Iris.getCurrentPack().isPresent()) RetainedPrograms.afterPipelineBuilt();
 			}
 			MinecraftFramebufferHelper.restoreMainFramebuffer(true);
 			pipelinesPerDimension.put(currentDimension, pipeline);

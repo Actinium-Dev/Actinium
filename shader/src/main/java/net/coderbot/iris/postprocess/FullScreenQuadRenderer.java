@@ -24,15 +24,17 @@ import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
  * Renders a full-screen textured quad to the screen. Used in composite / deferred rendering.
  */
 public class FullScreenQuadRenderer {
-	private final int quadBuffer;
-	private final int vao;
+	private int vao;
 
 	public static final FullScreenQuadRenderer INSTANCE = new FullScreenQuadRenderer();
 
-	private FullScreenQuadRenderer() {
+	private FullScreenQuadRenderer() {}
+
+    // Pipeline teardown can initialize this class on the splash drawable, which owns a different VAO namespace.
+    private void createVertexArray() {
 		this.vao = GLSMVertexInput.glGenVertexArrays();
 		GLSMVertexInput.glBindVertexArray(vao);
-		this.quadBuffer = createQuad();
+		final int quadBuffer = createQuad();
 		GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, quadBuffer);
 		GLSMVertexInput.glVertexAttribPointer(0, 3, GL11.GL_FLOAT, false, 20, 0L);
 		GLSMVertexInput.glEnableVertexAttribArray(0);
@@ -61,6 +63,7 @@ public class FullScreenQuadRenderer {
     }
 
     public void begin() {
+        if (vao == 0) createVertexArray();
         boolean projection = false;
         boolean modelView = false;
         try {
@@ -177,13 +180,13 @@ public class FullScreenQuadRenderer {
 	private static int createQuad() {
         final FloatBuffer vertices = BufferUtils.createFloatBuffer(20);
         vertices.put(new float[] {
-                // Vertex 0: Top right corner
+
                 1.0F, 1.0F, 0.0F, 1.0F, 1.0F,
-                // Vertex 1: Top left corner
+
                 0.0F, 1.0F, 0.0F, 0.0F, 1.0F,
-                // Vertex 2: Bottom right corner
+
                 1.0F, 0.0F, 0.0F, 1.0F, 0.0F,
-                // Vertex 3: Bottom left corner
+
                 0.0F, 0.0F, 0.0F, 0.0F, 0.0F }).rewind();
 
 		return RenderSystem.bufferStorage(GL15.GL_ARRAY_BUFFER, vertices, GL15.GL_STATIC_DRAW);

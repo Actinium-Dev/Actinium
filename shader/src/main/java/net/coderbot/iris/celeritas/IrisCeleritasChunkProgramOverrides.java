@@ -14,7 +14,7 @@ import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.gl.program.ProgramBuilder;
-import net.coderbot.iris.gl.shader.ProgramCreator;
+import net.coderbot.iris.gl.program.RetainedPrograms;
 import net.coderbot.iris.gl.shader.ShaderCompileException;
 import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
@@ -35,7 +35,7 @@ public class IrisCeleritasChunkProgramOverrides {
     private final Reference2ObjectOpenHashMap<WorldRenderingPipeline, TerrainPrograms> programsPerPipeline = new Reference2ObjectOpenHashMap<>();
     private int versionCounterForShaderReload = -1;
 
-    record TerrainPrograms(TerrainRenderPass layout, EnumMap<IrisTerrainPass, GlProgram<IrisCeleritasChunkShaderInterface>> programs) {
+    record TerrainPrograms(TerrainRenderPass layout, EnumMap<IrisTerrainPass, TerrainProgram> programs) {
         boolean matches(TerrainRenderPass pass) {
             return layout.vertexType() == pass.vertexType() && layout.primitiveType() == pass.primitiveType()
                     && layout.vertexFetchMode() == pass.vertexFetchMode();
@@ -43,6 +43,10 @@ public class IrisCeleritasChunkProgramOverrides {
 
         void delete() {
             deletePrograms(programs);
+        }
+
+        void discard() {
+            discardPrograms(programs);
         }
     }
 
@@ -65,14 +69,29 @@ public class IrisCeleritasChunkProgramOverrides {
         return key;
     }
 
-    private static final class TerrainProgram extends GlProgram<IrisCeleritasChunkShaderInterface> {
-        TerrainProgram(int program, Function<ShaderBindingContext, IrisCeleritasChunkShaderInterface> factory) {
+    static final class TerrainProgram extends GlProgram<IrisCeleritasChunkShaderInterface> {
+        private RetainedPrograms.Sources sources;
+
+        TerrainProgram(int program, RetainedPrograms.Sources sources, Function<ShaderBindingContext, IrisCeleritasChunkShaderInterface> factory) {
             super(program, factory);
+            this.sources = sources;
+        }
+
+        void discard() {
+            sources = null;
+            delete();
+        }
+
+        @Override
+        protected void destroyInternal() {
+            getInterface().deleteUniformBindings();
+            if (sources == null) GLSMPrograms.glDeleteProgram(handle());
+            else RetainedPrograms.retain(sources, handle());
         }
     }
 
     @Nullable
-    private GlProgram<IrisCeleritasChunkShaderInterface> createShader(IrisTerrainPass pass, CeleritasTerrainPipeline pipeline, TerrainRenderPass terrainPass) {
+    private TerrainProgram createShader(IrisTerrainPass pass, CeleritasTerrainPipeline pipeline, TerrainRenderPass terrainPass) {
         final CeleritasTerrainPipeline.PassInfo passInfo = pipeline.getPassInfo(pass);
         final String vertex = passInfo.sources().get(PatchShaderType.VERTEX).orElse(null);
         final String geometry = passInfo.sources().get(PatchShaderType.GEOMETRY).orElse(null);
@@ -94,11 +113,12 @@ public class IrisCeleritasChunkProgramOverrides {
             return new IrisCeleritasChunkShaderInterface(((GlObject) context).handle(), context, pipeline, passInfo);
         };
 
-        final ProgramBinaryCache.Key cacheKey = cacheKey(vertexSource, passInfo, terrainPass);
-        int program = cacheKey == null ? 0 : ProgramCreator.load(name, cacheKey);
+        var sources = new RetainedPrograms.Sources(vertexSource, geometry, control, evaluation, fragment, null, vertexType.getLayout());
+        var lookup = RetainedPrograms.lookup(name, sources, () -> cacheKey(vertexSource, passInfo, terrainPass));
+        int program = lookup.program();
         if (program == 0) {
             // Desktop AMD drivers need Celeritas' NUL-terminated source upload.
-            program = ProgramBuilder.compileGraphics(name, cacheKey, vertexSource, geometry, control, evaluation, fragment, LWJGL::glShaderSourceSafe, id -> {
+            program = ProgramBuilder.compileGraphics(name, lookup.key(), vertexSource, geometry, control, evaluation, fragment, LWJGL::glShaderSourceSafe, id -> {
                 if (terrainPass.vertexFetchMode().isPulled()) return;
                 int index = 0;
                 for (var attr : vertexType.getVertexFormat().getAttributes()) {
@@ -107,24 +127,24 @@ public class IrisCeleritasChunkProgramOverrides {
             });
         }
         try {
-            return new TerrainProgram(program, factory);
+            return new TerrainProgram(program, sources, factory);
         } catch (RuntimeException | Error failure) {
             GLSMPrograms.glDeleteProgram(program);
             throw failure;
         }
     }
 
-    EnumMap<IrisTerrainPass, GlProgram<IrisCeleritasChunkShaderInterface>> createShaders(CeleritasTerrainPipeline pipeline, RenderPassConfiguration<?> configuration) {
+    EnumMap<IrisTerrainPass, TerrainProgram> createShaders(CeleritasTerrainPipeline pipeline, RenderPassConfiguration<?> configuration) {
         return createShaders(pipeline, pass -> pass.toTerrainPass(configuration));
     }
 
-    EnumMap<IrisTerrainPass, GlProgram<IrisCeleritasChunkShaderInterface>> createShaders(CeleritasTerrainPipeline pipeline, TerrainRenderPass terrainPass) {
+    EnumMap<IrisTerrainPass, TerrainProgram> createShaders(CeleritasTerrainPipeline pipeline, TerrainRenderPass terrainPass) {
         return createShaders(pipeline, pass -> terrainPass);
     }
 
-    private EnumMap<IrisTerrainPass, GlProgram<IrisCeleritasChunkShaderInterface>> createShaders(CeleritasTerrainPipeline pipeline,
-                                                                                                 Function<IrisTerrainPass, TerrainRenderPass> terrainPassOf) {
-        final EnumMap<IrisTerrainPass, GlProgram<IrisCeleritasChunkShaderInterface>> programs = new EnumMap<>(IrisTerrainPass.class);
+    private EnumMap<IrisTerrainPass, TerrainProgram> createShaders(CeleritasTerrainPipeline pipeline,
+                                                                            Function<IrisTerrainPass, TerrainRenderPass> terrainPassOf) {
+        final EnumMap<IrisTerrainPass, TerrainProgram> programs = new EnumMap<>(IrisTerrainPass.class);
         Iris.beginFolderTracking(Iris.getCurrentDimensionName());
         try {
             if (pipeline != null) {
@@ -165,7 +185,7 @@ public class IrisCeleritasChunkProgramOverrides {
             return programs;
         } catch (RuntimeException | Error failure) {
             ProgramBinaryCache.abortFolderCompile();
-            deletePrograms(programs);
+            discardPrograms(programs);
             throw failure;
         } finally {
             Iris.endFolderTracking();
@@ -231,12 +251,15 @@ public class IrisCeleritasChunkProgramOverrides {
         programsPerPipeline.clear();
     }
 
-    static void deletePrograms(EnumMap<IrisTerrainPass, GlProgram<IrisCeleritasChunkShaderInterface>> programs) {
-        for (GlProgram<IrisCeleritasChunkShaderInterface> program : programs.values()) {
-            if (program != null) {
-                program.getInterface().deleteUniformBindings();
-                program.delete();
-            }
+    static void deletePrograms(EnumMap<IrisTerrainPass, TerrainProgram> programs) {
+        for (TerrainProgram program : programs.values()) {
+            if (program != null) program.delete();
+        }
+    }
+
+    private static void discardPrograms(EnumMap<IrisTerrainPass, TerrainProgram> programs) {
+        for (TerrainProgram program : programs.values()) {
+            if (program != null) program.discard();
         }
     }
 }

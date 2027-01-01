@@ -248,12 +248,7 @@ GL 的普通 FFP 实体模型可在原纹理虚调用期间记录已加载静态
 异常只清理当前调用尚未提交的几何，世界卸载时释放复用缓冲。具体机制与验证场景见
 `docs/compat/thebetweenlands.md`。
 
-变体程序与基程序走同一条 `ProgramBuilder`/`ProgramCreator` 路径，因此
-`ProgramBinaryCache` 会缓存它们。`Iris.compilePackFolder` 为每个 folder 构建一次性
-pipeline 时先调用 `compileInstancedVariants()` 再编译地形程序，使这些二进制在预编译阶段
-写入缓存；`compileInstancedVariants()` 只执行一次，之后由各 pass 惰性查询。
-`TesrBatchRenderer.beginPass` 也调用它以便批次记录前完成链接；主视图批次与阴影批次都从该入口
-进入，两条生产路径均已接线。
+管线构造时，`DeferredWorldRenderingPipeline.compileVariants()` 预热实例化变体和阴影宽线程序。变体与基础程序都通过 `ProgramBuilder` 编译。支持 KHR 或 ARB 并行编译的 OpenGL 驱动会先收到一批链接请求，创建各个 pass 时再检查结果。管线构造结束时释放未使用的程序和着色器。
 
 粒子实例化同样不新增 pass：`Instancing.PARTICLE` 只变换 `gbuffers_particles` 与
 `gbuffers_particles_translucent` 的顶点阶段，可用性恒为尝试状态，链接失败时自动退回。
@@ -568,6 +563,10 @@ HUD 在 `RenderTickEvent.END` 绘制，此时 StellarCore/Gnetum 的 HUD 缓存�
 
 ## shader/ 子项目（Iris 风格光影管线）
 
+Forge 1.12.2 在 `finishMinecraftLoading()` 返回前关闭启动画面。Actinium 在 `FMLLoadCompleteEvent` 中用客户端线程持有的共享上下文预编译已启用的光影包，通过 Forge 进度条显示当前程序。启用程序二进制缓存且后端支持时，先编译缺少缓存的其他维度目录，最后编译主世界。启动画面关闭、缺少共享上下文或预编译失败时，首次进入世界仍会按实际维度创建管线。复用解析结果前检查 Forge 生物群系 ID 和光影包配置。
+
+临时管线销毁后，`RetainedPrograms` 按着色器源码和地形顶点布局保存已链接的程序。新管线重新建立 uniform 和采样器绑定，首次上传时使用当前上下文的颜色与矩阵。启动画面与主窗口分别拥有自己的 framebuffer 和 VAO。预编译阶段仅提前释放当前线程删除且已解除附件引用的纹理存储，其他纹理沿用正常的帧延迟。
+
 光影包接口、Minecraft 1.12.2 的版本差异与性能日志见 [Iris 1.12.5 兼容记录](iris-capabilities.md)。
 
 主场景和阴影各自选择不透明、镂空、水面与闪电程序。颜色目标编号为 0 至 31，`RenderTargets` 按采样、图像读写和 framebuffer 附件的实际需求分配主、副纹理。清除列表只包含已分配的目标。首次清除后才创建的目标在首次使用前单独初始化，保留其他目标的跨帧内容。
@@ -809,6 +808,8 @@ inFlight mesh 并关闭三个池，manager 持有的捕获 context 最后 `destr
 shader 覆盖层捕获的材质先映射到 vanilla 层，再交给 finish；Fluidlogged 仍使用实际捕获层的材质。
 
 ## glsm/ 子项目（GL 状态跟踪与渲染后端抽象）
+
+`ExtendedVertexFormats` 将中点纹理坐标和切线写入顶点数据。显示列表、流式绘制和方块实体批处理按当前布局绑定属性。对于只提供普通 VBO 或 EBO 的绘制，`FfpExtendedAttribs` 从上传时保存的 CPU 副本重建属性。单个副本最多 4 MiB，总计最多 64 MiB，优先淘汰最久未读取的副本。局部上传更新相应字节，写映射、GPU 写入和删除使副本失效。缺少可用副本或当帧重建量达到上限时使用中性属性。
 
 核心原则：所有 GL 调用不直接调用 OpenGL，而是路由到 `BackendManager.RENDER_BACKEND`
 （ServiceLoader 加载的后端）。
