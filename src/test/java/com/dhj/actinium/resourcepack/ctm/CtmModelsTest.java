@@ -61,6 +61,7 @@ import org.apache.commons.lang3.tuple.Pair;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.MockMakers;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -75,6 +76,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
 class CtmModelsTest {
     private static final ResourceLocation MODEL = new ResourceLocation("test:models/block/ctm");
@@ -491,7 +493,7 @@ class CtmModelsTest {
         var states = new BlockStateContainer.Builder(Blocks.GLASS).add(variant).add(sides).build();
         var source = (IExtendedBlockState) states.getBaseState().withProperty(variant, true);
         var modelState = source.withProperty(sides, true);
-        var world = mock(IBlockAccess.class);
+        var world = mock(IBlockAccess.class, withSettings().mockMaker(MockMakers.PROXY));
         when(world.getBlockState(any())).thenReturn(source);
 
         var sprites = sprites();
