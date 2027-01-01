@@ -1,6 +1,6 @@
 # Actinium 兼容性矩阵
 
-最后更新于 2026-12-30。
+最后更新于 2027-01-01。
 
 状态定义：`已验证` 表示在记录的版本和场景中通过；`部分` 表示能运行但存在已知缺口；
 `无法启用` 表示光影包不能成功开启；`未验证` 不代表不兼容。更新记录时必须填写 Actinium commit、
@@ -8,6 +8,22 @@
 
 本轮验证环境：Actinium `30c7ffb`、Java 25.0.3、Cleanroom 0.5.12-alpha、Distant Horizons 3.1.2-b、
 Windows 10、NVIDIA GeForce RTX 5070 Laptop GPU（驱动 610.74）。
+
+> 2027-01-01，Actinium `24d884c5`（基于 `c6eec951`），Minecraft 1.12.2、Windows、Java 25、LWJGL 3 OpenGL。
+> `check` 和五组 OpenGL 集成测试通过。以下场景待游戏内复测。
+>
+> - [#564](https://github.com/Actinium-Dev/Actinium/issues/564) RLTweaker 0.5.3 的 Less Collisions 将原版碰撞查询替换为静态调用。
+>   现在仅在原版调用存在时重定向。发行包字节码测试分别验证了原版注入和模拟改写后保留 `HookWorld`。
+> - [#601](https://github.com/Actinium-Dev/Actinium/issues/601) 末地传送门在近距离预合成时会清零方块实体 ID。
+>   现在光影包已映射的传送门在所有距离都逐层绘制。测试覆盖了近距离各档层数及未映射材质的预合成。
+> - [#602](https://github.com/Actinium-Dev/Actinium/issues/602) GreedyCraft2 渲染星辉魔法 1.10.27 水晶透镜时，
+>   刷新批次可能切换渲染阶段，清空正在遍历的混合状态表。重放混合状态期间暂停批次刷新。
+>   OpenGL 测试使用 fastutil 8.5.18 复现了原异常，修复后通过。此项和 #601 的复测使用
+>   Complementary Unbound r5.10.1 与 Euphoria Patches 1.11.5。
+> - [#557](https://github.com/Actinium-Dev/Actinium/issues/557) 神秘进阶 2.1.14 的星域玻璃绘制回调位于被跳过的原版渲染段。
+>   现在主场景绘制完方块实体后执行该回调。CTM 比较两侧的世界方块状态，排除模型附加的可见面属性。
+>   Thaumic Concilium Kedition 1.2.3 的溶解之物在模组着色器生效期间立即绘制，避免延迟到程序解绑后。
+>   已验证神秘进阶 JAR 的回调注入、同变体连接、不同变体分隔和外部着色器绘制。复测时关闭光影包。
 
 > 2026-12-27，Actinium 基于 `1bfb6f61`（分支 `fix/minatexel-texture-clip-distance`），Minecraft 1.12.2、
 > Outlands 0.13.2（LWJGL3 后端）、Windows 10、Azul Zulu Java 25.0.5.1、Intel Arc A310（驱动 32.0.101.9261，
