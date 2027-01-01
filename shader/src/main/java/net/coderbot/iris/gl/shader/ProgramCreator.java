@@ -76,12 +76,30 @@ public class ProgramCreator {
 
     public static int createWithBindings(String name, @Nullable ProgramBinaryCache.Key cacheKey,
                                          IntConsumer bindAttributes, GlShader... shaders) {
+        Link link = request(name, bindAttributes, shaders);
+        return finish(name, cacheKey, link, shaders);
+    }
+
+    public record Link(int program, long epoch) {}
+
+    public static Link request(String name, IntConsumer bindAttributes, GlShader[] shaders) {
         int program = 0;
         try {
             program = GLSMPrograms.glCreateProgram();
             bindAttributes.accept(program);
             for (GlShader shader : shaders) GLSMPrograms.glAttachShader(program, shader.getHandle());
-            GLSMPrograms.glLinkProgram(program);
+            return new Link(program, GLSMPrograms.requestLink(program));
+        } catch (RuntimeException | Error failure) {
+            if (program != 0) GLSMPrograms.glDeleteProgram(program);
+            if (failure instanceof RuntimeException error) throw ShaderCompileException.wrap(name, error);
+            throw failure;
+        }
+    }
+
+    public static int finish(String name, @Nullable ProgramBinaryCache.Key cacheKey, Link link, GlShader[] shaders) {
+        final int program = link.program();
+        try {
+            GLSMPrograms.finishLink(program, link.epoch());
             GLDebug.nameObject(KHRDebug.GL_PROGRAM, program, name);
             for (GlShader shader : shaders) RenderSystem.detachShader(program, shader.getHandle());
             String log = RenderSystem.getProgramInfoLog(program);

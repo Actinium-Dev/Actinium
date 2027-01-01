@@ -335,6 +335,10 @@ public class GLStateManager {
         return current != null ? current : primaryContext();
     }
 
+    public static boolean isPrimaryContext() {
+        return ctx() == primaryContext();
+    }
+
     static GLContextState primaryContext() {
         GLContextState primary = primaryContext;
         if (primary != null) return primary;
@@ -516,7 +520,15 @@ public class GLStateManager {
     private static Thread CurrentThread = Thread.currentThread();
     @Setter @Getter private static boolean runningSplash = true;
 
-    private static volatile boolean splashComplete = false;
+    // Texture bookkeeping can run before a GL context is current.
+    static final class SplashState {
+        private static volatile boolean complete;
+
+        static boolean isSplashComplete() {
+            return complete;
+        }
+    }
+
     // Set by markSplashComplete(): the next frame on the owning context must re-seed the
     // driver with the full cached state (see RenderBackend.onFrameBegin / replayStateToBackend).
     private static volatile boolean stateSeedPending = false;
@@ -534,7 +546,7 @@ public class GLStateManager {
     private static long boundDisplayContextHandle;
 
     public static boolean isCachingEnabled() {
-        if (splashComplete) return true;
+        if (SplashState.complete) return true;
         return Thread.currentThread() == drawableGLHolder || tlWorkerContext.get() != null;
     }
 
@@ -551,7 +563,7 @@ public class GLStateManager {
      * Check if splash screen is complete. After splash, there's only one GL context and no locking is needed.
      */
     public static boolean isSplashComplete() {
-        return splashComplete;
+        return SplashState.complete;
     }
 
     /**
@@ -2037,7 +2049,7 @@ public class GLStateManager {
         CurrentThread = Thread.currentThread();
         final long nativeHandle = RENDER_BACKEND.getContextHandle();
         if (display) {
-            if (!splashComplete) GLStateManager.drawableGL = drawable;
+            if (!SplashState.complete) GLStateManager.drawableGL = drawable;
             bindDisplayContext(drawable, nativeHandle);
         } else {
             bindDrawableContext(drawable, nativeHandle);
@@ -2070,7 +2082,7 @@ public class GLStateManager {
             primary.bindClipDistanceContext(nativeHandle);
             drawableContexts.put(contextToken, primary);
         }
-        if (!splashComplete) drawableGLHolder = Thread.currentThread();
+        if (!SplashState.complete) drawableGLHolder = Thread.currentThread();
         tlBoundContextHandle.set(nativeHandle);
         boundContextToken.set(RENDER_BACKEND.contextIdentity(contextToken));
         if (bindThreadContext(null)) replayStateToBackend();
@@ -2176,8 +2188,8 @@ public class GLStateManager {
      * Mark splash as complete - enables fast path that always caches. Called when finish() permanently switches to DrawableGL for the main game loop.
      */
     public static void markSplashComplete() {
-        if (splashComplete) return;
-        splashComplete = true;
+        if (SplashState.complete) return;
+        SplashState.complete = true;
         stateSeedPending = true;
         drawableGLHolder = null;
         drawableGL = null;
@@ -2189,7 +2201,7 @@ public class GLStateManager {
     }
 
     public static void markSplashComplete(String source) {
-        if (splashComplete) return;
+        if (SplashState.complete) return;
         LOGGER.info("Splash complete (source={}, thread={})", source, Thread.currentThread().getName());
         markSplashComplete();
     }

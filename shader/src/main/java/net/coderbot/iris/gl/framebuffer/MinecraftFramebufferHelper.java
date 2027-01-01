@@ -42,7 +42,9 @@ public final class MinecraftFramebufferHelper {
     }
 
     public static void restoreMainFramebuffer(boolean setViewport) {
-        bindMainFramebuffer(setViewport);
+        // The splash drawable shares textures and programs, but not Minecraft's framebuffer.
+        if (GLStateManager.isPrimaryContext()) bindMainFramebuffer(setViewport);
+        else GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
         resetDrawState();
     }
 

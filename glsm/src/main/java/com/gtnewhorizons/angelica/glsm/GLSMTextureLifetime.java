@@ -14,6 +14,7 @@ import com.gtnewhorizons.angelica.glsm.texture.TextureTargets;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2LongMap;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.EXTTextureFilterAnisotropic;
@@ -37,7 +38,7 @@ import static com.gtnewhorizons.angelica.glsm.GLStateManager.MAX_ACTIVE_TEXTURE_
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ctx;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.isCachingEnabled;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.mod;
-import static com.gtnewhorizons.angelica.glsm.GLStateManager.isSplashComplete;
+import static com.gtnewhorizons.angelica.glsm.GLStateManager.SplashState.isSplashComplete;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.registeredContexts;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.restorePixelUnpackBuffer;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.suspendPixelUnpackBuffer;
@@ -49,7 +50,7 @@ import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACK
  * <p>Compat-profile drivers silently recreate a texture when it is bound after deletion, while core-profile drivers
  * raise {@code GL_INVALID_OPERATION}. Vanilla and mods bind deleted names often enough that the error path is not
  * viable, so a deleted texture keeps its name valid until {@code glGenTextures} has a reason to recycle it. Until then
- * the name is either attached to a framebuffer, which keeps its storage, or released to a 1x1 placeholder after
+ * the name is either attached to a framebuffer, which keeps its storage, or released to empty levels after
  * {@link #RELEASE_DELAY_FRAMES} frames so the GPU memory is returned without invalidating the name.
  *
  * <p>Rebinding a deferred name rescues it: the name is dropped from the state machine and its storage and parameters
@@ -59,11 +60,14 @@ public final class GLSMTextureLifetime {
 
     private GLSMTextureLifetime() {}
 
+    // Both drawables use the same texture names while Forge renders the splash.
+    private static final Object SPLASH_LOCK = new Object();
     private static final Int2LongOpenHashMap deferredDeleteTextures = new Int2LongOpenHashMap();
     static final long DEFERRED_ABSENT = Long.MIN_VALUE;
     static final long DEFERRED_ATTACHED = -1;
     static final long DEFERRED_RELEASED = -2;
     static final int RELEASE_DELAY_FRAMES = 3;
+    private static final ThreadLocal<IntArrayList> capturedDeletes = new ThreadLocal<>();
     private static long frameIndex;
     private static long nextReleaseFrame = Long.MAX_VALUE;
     private static final int GENERATED = -1;
@@ -143,8 +147,39 @@ public final class GLSMTextureLifetime {
      * release is only scheduled once the last framebuffer slot drops it.
      */
     static void markDeferred(int id) {
+        if (isSplashComplete()) {
+            defer(id);
+        } else {
+            synchronized (SPLASH_LOCK) {
+                defer(id);
+            }
+        }
+    }
+
+    private static void defer(int id) {
         if (textureFramebufferRefs.get(id) > 0) deferredDeleteTextures.put(id, DEFERRED_ATTACHED);
         else scheduleRelease(id);
+        final IntArrayList capture = capturedDeletes.get();
+        if (capture != null) capture.add(id);
+    }
+
+    /** No frames elapse between temporary pipelines. Other threads still need the usual delay. */
+    public static void captureDeletes() {
+        if (capturedDeletes.get() != null) throw new IllegalStateException("Nested texture delete capture");
+        capturedDeletes.set(new IntArrayList());
+    }
+
+    public static void releaseCapturedDeletes() {
+        final IntArrayList capture = capturedDeletes.get();
+        capturedDeletes.remove();
+        for (int i = 0; i < capture.size(); i++) {
+            final int id = capture.getInt(i);
+            synchronized (SPLASH_LOCK) {
+                if (deferredDeleteTextures.get(id) < 0) continue;
+                releaseStorage(id);
+                deferredDeleteTextures.put(id, DEFERRED_RELEASED);
+            }
+        }
     }
 
     private static void scheduleRelease(int id) {
@@ -160,6 +195,13 @@ public final class GLSMTextureLifetime {
      */
     static long claimForBind(int texture, int target) {
         if (texture <= 0) return DEFERRED_ABSENT;
+        if (isSplashComplete()) return claim(texture, target);
+        synchronized (SPLASH_LOCK) {
+            return claim(texture, target);
+        }
+    }
+
+    private static long claim(int texture, int target) {
         final long state = deferredDeleteTextures.isEmpty() ? DEFERRED_ABSENT : deferredDeleteTextures.get(texture);
         final int known = textureTargets.get(texture);
         if (state != DEFERRED_ABSENT) return targetOf(texture) == target ? deferredDeleteTextures.remove(texture) : BIND_REJECTED;
@@ -182,17 +224,27 @@ public final class GLSMTextureLifetime {
     }
 
     static int knownTargetOf(int texture) {
+        if (isSplashComplete()) return knownTarget(texture);
+        synchronized (SPLASH_LOCK) {
+            return knownTarget(texture);
+        }
+    }
+
+    private static int knownTarget(int texture) {
         final int target = Math.abs(textureTargets.get(texture));
         return target > 1 ? target : 0;
     }
 
     static void markGenerated(int texture) {
-        if (texture > 0) textureTargets.put(texture, GENERATED);
+        recordTarget(texture, GENERATED);
     }
 
     static boolean isDeferredDelete(int texture) {
-        if (texture == 0 || deferredDeleteTextures.isEmpty()) return false;
-        return deferredDeleteTextures.containsKey(texture);
+        if (texture == 0) return false;
+        if (isSplashComplete()) return deferredDeleteTextures.containsKey(texture);
+        synchronized (SPLASH_LOCK) {
+            return deferredDeleteTextures.containsKey(texture);
+        }
     }
 
     /**
@@ -201,17 +253,11 @@ public final class GLSMTextureLifetime {
      * working, while flushing hands the name back to the driver.
      */
     public static void onFrameEnd() {
-        frameIndex++;
         if (!isSplashComplete()) return;
-        releaseDueTextures(GLSMTextureLifetime::releaseStorage2D);
+        frameIndex++;
+        releaseDueTextures(GLSMTextureLifetime::releaseStorage);
     }
 
-    /**
-     * Runs one release pass over the deferred names at the current {@code frameIndex}, handing each due 2D name to
-     * {@code releaseStorage}. Split out of {@link #onFrameEnd()} so the transition logic can be driven without a GL
-     * context; the caller owns the frame counter, and {@code nextReleaseFrame} skips the scan on frames where no name
-     * can become due.
-     */
     static void releaseDueTextures(IntConsumer releaseStorage) {
         if (frameIndex < nextReleaseFrame) return;
         nextReleaseFrame = Long.MAX_VALUE;
@@ -224,13 +270,19 @@ public final class GLSMTextureLifetime {
                 continue;
             }
             final int id = entry.getIntKey();
-            if (targetOf(id) == GL11.GL_TEXTURE_2D) releaseStorage.accept(id);
+            releaseStorage.accept(id);
             entry.setValue(DEFERRED_RELEASED);
         }
     }
 
     /** Counts deferred names whose storage has not been released yet, for tests and diagnostics. */
     public static int deferredTexturesAwaitingRelease() {
+        synchronized (SPLASH_LOCK) {
+            return countUnreleased();
+        }
+    }
+
+    private static int countUnreleased() {
         int count = 0;
         final LongIterator it = deferredDeleteTextures.values().iterator();
         while (it.hasNext()) {
@@ -271,36 +323,63 @@ public final class GLSMTextureLifetime {
         return flushed;
     }
 
-    private static void releaseStorage2D(int id) {
-        long texReleaseStorageToken = RenderProfiling.beginCpu(Z_TEX_RELEASE_STORAGE);
+    private static boolean hasReleasableStorage(int target) {
+        return target == GL11.GL_TEXTURE_1D || target == GL11.GL_TEXTURE_2D || target == GL12.GL_TEXTURE_3D
+            || target == GL31.GL_TEXTURE_RECTANGLE || target == GL31.GL_TEXTURE_BUFFER;
+    }
+
+    private static void releaseStorage(int id) {
+        final int target = targetOf(id);
+        if (!hasReleasableStorage(target)) return;
+
+        final long token = RenderProfiling.beginCpu(Z_TEX_RELEASE_STORAGE);
         try {
-            final int previous = GLSMTextures.getBoundTextureForServerState();
-            RENDER_BACKEND.bindTexture(GL11.GL_TEXTURE_2D, id);
+            final int previous = RENDER_BACKEND.getInteger(TextureTargets.bindingQuery(target));
+            RENDER_BACKEND.bindTexture(target, id);
             try {
-                if (bindTook(GL11.GL_TEXTURE_2D, id)) releaseBoundStorage2D();
+                if (bindTook(target, id)) releaseBoundStorage(target);
             } finally {
-                RENDER_BACKEND.bindTexture(GL11.GL_TEXTURE_2D, previous == id ? 0 : previous);
+                RENDER_BACKEND.bindTexture(target, previous == id ? 0 : previous);
             }
         } finally {
-            RenderProfiling.endCpu(texReleaseStorageToken);
+            RenderProfiling.endCpu(token);
         }
     }
 
     static void recordTarget(int texture, int target) {
-        if (texture > 0) textureTargets.put(texture, target);
+        if (texture <= 0) return;
+        if (isSplashComplete()) {
+            textureTargets.put(texture, target);
+        } else {
+            synchronized (SPLASH_LOCK) {
+                textureTargets.put(texture, target);
+            }
+        }
     }
 
-    private static void releaseBoundStorage2D() {
-        // Immutable storage cannot be reallocated, so a texture that owns it keeps its levels until the name is freed.
-        if (RenderSystem.supportsTextureStorage() && RENDER_BACKEND.getTexParameteri(GL11.GL_TEXTURE_2D, GL42.GL_TEXTURE_IMMUTABLE_FORMAT) != 0) return;
-        final int size = Math.max(RENDER_BACKEND.getTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH), RENDER_BACKEND.getTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT));
-        final int levels = Math.max(1, 32 - Integer.numberOfLeadingZeros(size));
-        suspendPixelUnpackBuffer();
-        for (int level = 0; level < levels; level++) {
-            RENDER_BACKEND.texImage2D(GL11.GL_TEXTURE_2D, level, GL11.GL_RGBA8, 0, 0, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
-            TextureAllocations.boundImage("release_texture_storage", GL11.GL_TEXTURE_2D, level, GL11.GL_RGBA8, 0, 0, 1);
+    private static void releaseBoundStorage(int target) {
+        if (target == GL31.GL_TEXTURE_BUFFER) {
+            RENDER_BACKEND.texBuffer(target, GL30.GL_R32UI, 0);
+            return;
         }
-        restorePixelUnpackBuffer();
+        if (RenderSystem.supportsTextureStorage() && RENDER_BACKEND.getTexParameteri(target, GL42.GL_TEXTURE_IMMUTABLE_FORMAT) != 0) return;
+        int size = RENDER_BACKEND.getTexLevelParameteri(target, 0, GL11.GL_TEXTURE_WIDTH);
+        if (target != GL11.GL_TEXTURE_1D) size = Math.max(size, RENDER_BACKEND.getTexLevelParameteri(target, 0, GL11.GL_TEXTURE_HEIGHT));
+        if (target == GL12.GL_TEXTURE_3D) size = Math.max(size, RENDER_BACKEND.getTexLevelParameteri(target, 0, GL12.GL_TEXTURE_DEPTH));
+        final int levels = target == GL31.GL_TEXTURE_RECTANGLE ? 1 : Math.max(1, 32 - Integer.numberOfLeadingZeros(size));
+        suspendPixelUnpackBuffer();
+        try {
+            for (int level = 0; level < levels; level++) {
+                switch (target) {
+                    case GL11.GL_TEXTURE_1D -> RENDER_BACKEND.texImage1D(target, level, GL11.GL_RGBA8, 0, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
+                    case GL12.GL_TEXTURE_3D -> RENDER_BACKEND.texImage3D(target, level, GL11.GL_RGBA8, 0, 0, 0, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
+                    default -> RENDER_BACKEND.texImage2D(target, level, GL11.GL_RGBA8, 0, 0, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, (ByteBuffer) null);
+                }
+                TextureAllocations.boundImage("release_texture_storage", target, level, GL11.GL_RGBA8, 0, 0, target == GL12.GL_TEXTURE_3D ? 0 : 1);
+            }
+        } finally {
+            restorePixelUnpackBuffer();
+        }
     }
 
     private static boolean bindTook(int target, int texture) {
@@ -311,7 +390,7 @@ public final class GLSMTextureLifetime {
         long texRescueResetToken = RenderProfiling.beginCpu(Z_TEX_RESCUE_RESET);
         try {
             if (!bindTook(target, texture)) return;
-            if (target == GL11.GL_TEXTURE_2D && state >= 0) releaseBoundStorage2D();
+            if (state >= 0 && hasReleasableStorage(target)) releaseBoundStorage(target);
             if (target == GL31.GL_TEXTURE_BUFFER || target == GL32.GL_TEXTURE_2D_MULTISAMPLE || target == GL32.GL_TEXTURE_2D_MULTISAMPLE_ARRAY) return;
             final boolean rectangle = target == GL31.GL_TEXTURE_RECTANGLE;
             final int wrap = rectangle ? GL12.GL_CLAMP_TO_EDGE : GL11.GL_REPEAT;
@@ -418,6 +497,16 @@ public final class GLSMTextureLifetime {
         final int previous = slots[slot];
         if (previous == texture) return;
         slots[slot] = texture;
+        if (isSplashComplete()) {
+            changeAttachment(previous, texture);
+        } else {
+            synchronized (SPLASH_LOCK) {
+                changeAttachment(previous, texture);
+            }
+        }
+    }
+
+    private static void changeAttachment(int previous, int texture) {
         if (texture != 0) textureFramebufferRefs.addTo(texture, 1);
         if (previous != 0 && textureFramebufferRefs.addTo(previous, -1) == 1) {
             textureFramebufferRefs.remove(previous);

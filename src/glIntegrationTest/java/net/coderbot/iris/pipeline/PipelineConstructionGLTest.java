@@ -99,6 +99,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -114,6 +115,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -647,7 +649,14 @@ class PipelineConstructionGLTest extends GLStateManagerIntegrationFixture.WithDi
                     if (stage.equals("terrain") || stage.equals("fade")) expected.add("gbuffers_terrain_solid");
                     if (enabled) expected.add("shadow_solid");
                     assertEquals(expected, links.stream().map(TerrainLink::source).sorted().toList());
-                    for (var link : links) assertFalse(GL20.glIsProgram(link.id()));
+                    for (var link : links) assertTrue(GL20.glIsProgram(link.id()));
+                    RetainedPrograms.afterPipelineBuilt();
+                    // Initial shadow detection can link terrain before the shadow pass.
+                    var bySource = Comparator.comparing(TerrainLink::source);
+                    var precompiled = links.stream().sorted(bySource).toList();
+                    links.clear();
+                    provider.compileTerrainPrograms(chunks);
+                    assertEquals(precompiled, links.stream().sorted(bySource).toList());
                 } finally {
                     pipeline.destroy();
                     RetainedPrograms.useConfiguration(null);
@@ -821,6 +830,9 @@ class PipelineConstructionGLTest extends GLStateManagerIntegrationFixture.WithDi
                         pipeline.destroy();
                     }
                 }
+                for (var link : links) assertEquals(path.equals("live"), GL20.glIsProgram(link.id()));
+                RetainedPrograms.afterPipelineBuilt();
+                RetainedPrograms.afterPipelineBuilt();
                 for (var link : links) assertFalse(GL20.glIsProgram(link.id()));
                 assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
                 System.out.printf("[IrisShadowLink] path=%s released=%s%n", path, links);
@@ -909,6 +921,23 @@ class PipelineConstructionGLTest extends GLStateManagerIntegrationFixture.WithDi
             settings.clearReloadRequired();
             assertSame(first, manager.preparePipeline("world0"));
             assertFalse(settings.isReloadRequired());
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void reloadingTerrainKeepsTheLinkAndRebuildsUniformBindings(boolean pulling, @TempDir Path root) throws IOException {
+        writeTerrain(root.resolve("world0"), true, 0.25f);
+        withDimensions(new ShaderPack(root, List.of()), pulling, (manager, provider) -> {
+            manager.preparePipeline("world0");
+            var first = solidProgram(provider);
+            int handle = first.handle();
+            manager.destroyPipeline();
+            assertTrue(GL20.glIsProgram(handle));
+            manager.preparePipeline("world0");
+            var second = solidProgram(provider);
+            assertEquals(handle, second.handle());
+            assertNotSame(first.getInterface(), second.getInterface());
         });
     }
 

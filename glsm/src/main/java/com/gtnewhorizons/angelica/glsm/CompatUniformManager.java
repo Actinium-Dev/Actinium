@@ -134,6 +134,11 @@ public class CompatUniformManager {
         onLinkProgram(program, linkEpoch, 0);
     }
 
+    public static void invalidateUploads(int program) {
+        var state = programStates.get(program);
+        if (state != null) state.invalidateUploads();
+    }
+
     static int uniformAliases(int program) {
         return programStates.uniformAliases(program);
     }

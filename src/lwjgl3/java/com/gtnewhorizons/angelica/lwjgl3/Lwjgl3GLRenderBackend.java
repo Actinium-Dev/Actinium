@@ -19,6 +19,7 @@ import com.gtnewhorizons.angelica.glsm.streaming.GpuCubeInstances;
 import com.gtnewhorizons.angelica.glsm.texture.ProxyTexture;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import org.lwjgl.opengl.ARBClearTexture;
+import org.lwjgl.opengl.ARBParallelShaderCompile;
 import org.lwjgl.opengl.ARBPolygonOffsetClamp;
 import org.lwjgl.opengl.ARBTextureBufferObject;
 import org.lwjgl.opengl.DrawableGL;
@@ -48,6 +49,7 @@ import org.lwjgl.opengl.GL45C;
 import org.lwjgl.opengl.GL46C;
 import org.lwjgl.opengl.GLCapabilities;
 import org.lwjgl.opengl.GLDebugMessageCallback;
+import org.lwjgl.opengl.KHRParallelShaderCompile;
 import org.lwjgl.opengl.ARBBaseInstance;
 import org.lwjgl.system.JNI;
 import org.lwjgl.system.MemoryStack;
@@ -1145,6 +1147,20 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     public void linkProgram(int program) {
         if (gles != null) gles.uniformDefaults.link(program);
         else GL20C.glLinkProgram(program);
+    }
+
+    @Override
+    public boolean useCompilerThreads(int count) {
+        if (RenderSystem.isGLES()) return false;
+        GLCapabilities current = GL.getCapabilities();
+        if (current.GL_KHR_parallel_shader_compile) {
+            KHRParallelShaderCompile.glMaxShaderCompilerThreadsKHR(count);
+        } else if (current.GL_ARB_parallel_shader_compile) {
+            ARBParallelShaderCompile.glMaxShaderCompilerThreadsARB(count);
+        } else {
+            return false;
+        }
+        return true;
     }
 
     @Override
