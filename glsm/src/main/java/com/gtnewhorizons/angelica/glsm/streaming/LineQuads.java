@@ -38,11 +38,7 @@ public final class LineQuads {
             for (int i = 0; i < elements.length; i++) {
                 if (elements[i] == DefaultVertexFormat.NORMAL_ELEMENT) elements[i] = NORMAL_SLOT;
             }
-            // The local VertexFormat constructor publishes itself into ALL_FORMATS; the quad layout must not
-            // replace the canonical packed-normal format every other draw resolves through that table.
-            final VertexFormat canonical = DefaultVertexFormat.ALL_FORMATS[flags];
-            QUAD_FORMATS[flags] = new VertexFormat(elements);
-            DefaultVertexFormat.ALL_FORMATS[flags] = canonical;
+            QUAD_FORMATS[flags] = VertexFormat.unregistered(elements);
             QUAD_ELEMENTS[flags] = elements;
         }
         for (int flags = 0; flags < SOURCE_OFFSETS.length; flags++) {
@@ -129,7 +125,6 @@ public final class LineQuads {
             final int b = drawMode == GL11.GL_LINE_LOOP && s == vertexCount - 1 ? 0 : a + 1;
             final long srcA = src + (long) a * srcStride;
             final long srcB = src + (long) b * srcStride;
-            // What A's and B's corners carry in the normal slot
             final float ax, ay, az, bx, by, bz;
             if (otherEnd) {
                 ax = memGetFloat(srcB); ay = memGetFloat(srcB + 4); az = memGetFloat(srcB + 8);
@@ -172,7 +167,7 @@ public final class LineQuads {
         return out;
     }
 
-    private static int offsetOf(VertexFormat format, VertexFormatElement element) {
+    static int offsetOf(VertexFormat format, VertexFormatElement element) {
         int offset = 0;
         for (VertexFormatElement candidate : format.getElements()) {
             if (candidate == element) {

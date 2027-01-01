@@ -509,7 +509,7 @@ public final class ParticleInstancer {
             final float u1 = list.getFloat(base + ParticleInstancedAttribs.OFFSET_UV + 8);
             final float v1 = list.getFloat(base + ParticleInstancedAttribs.OFFSET_UV + 12);
             final int color = list.getInt(base + ParticleInstancedAttribs.OFFSET_COLOR);
-            final int light = (int) list.getFloat(base + ParticleInstancedAttribs.OFFSET_LIGHTMAP)
+            final int light = ((int) list.getFloat(base + ParticleInstancedAttribs.OFFSET_LIGHTMAP) & 0xFFFF)
                 | ((int) list.getFloat(base + ParticleInstancedAttribs.OFFSET_LIGHTMAP + 4) << 16);
 
             for (int corner = 0; corner < ParticleQuadMesh.VERTEX_COUNT; corner++) {

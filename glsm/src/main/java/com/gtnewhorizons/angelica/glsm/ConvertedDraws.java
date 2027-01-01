@@ -221,7 +221,7 @@ final class ConvertedDraws {
             final Scratch s = glCtx.convertedDraws;
             final int bytes = count * GLTypes.sizeBytes(type);
             s.src = scratch(s.src, bytes);
-            if (!ProvokingVertexEmulation.copyElements(glCtx.vaos.boundEBO, offset, s.src)
+            if (!BufferContents.read(glCtx.vaos.boundEBO, offset, s.src) && !ProvokingVertexEmulation.copyElements(glCtx.vaos.boundEBO, offset, s.src)
                 && !readRange(GL15.GL_ELEMENT_ARRAY_BUFFER, offset, bytes, s.src)) return;
             drawClientElements(glCtx, kind, mode, count, type, memAddress0(s.src), baseVertex, primcount);
         } finally {
@@ -287,7 +287,7 @@ final class ConvertedDraws {
         final int outMode = expands ? PrimitiveConverter.outputMode(mode) : mode;
         final int indexSize = GLTypes.sizeBytes(type);
         final boolean hasEbo = glCtx.vaos.boundEBO != 0;
-        final long size = hasEbo ? RENDER_BACKEND.getBufferParameteri(GL15.GL_ELEMENT_ARRAY_BUFFER, GL15.GL_BUFFER_SIZE) : 0L;
+        final long size = hasEbo ? GLSMBuffers.glGetBufferParameteri(GL15.GL_ELEMENT_ARRAY_BUFFER, GL15.GL_BUFFER_SIZE) : 0L;
         long outputIndices = 0L;
         for (int i = 0; i < drawcount; i++) {
             final int count = memGetInt(pCount + (long) i * Integer.BYTES);
@@ -490,7 +490,7 @@ final class ConvertedDraws {
         final boolean restart = indexed && glCtx.restartActive(type);
         final boolean expands = !indexed || convertsMode(glCtx, mode) || restart && PrimitiveConverter.canExpand(mode);
         final int outMode = expands ? PrimitiveConverter.outputMode(mode) : mode;
-        final long indexBufferSize = indexed ? RENDER_BACKEND.getBufferParameteri(GL15.GL_ELEMENT_ARRAY_BUFFER, GL15.GL_BUFFER_SIZE) : 0;
+        final long indexBufferSize = indexed ? GLSMBuffers.glGetBufferParameteri(GL15.GL_ELEMENT_ARRAY_BUFFER, GL15.GL_BUFFER_SIZE) : 0;
         long outputIndices = 0;
         for (int i = 0; i < drawcount; i++) {
             final long command = commands + (long) i * step;
@@ -570,7 +570,7 @@ final class ConvertedDraws {
         final Scratch s = glCtx.convertedDraws;
         final int bytes = Math.multiplyExact(count, GLTypes.sizeBytes(type));
         s.src = scratch(s.src, bytes);
-        if (!ProvokingVertexEmulation.copyElements(glCtx.vaos.boundEBO, offset, s.src)) {
+        if (!BufferContents.read(glCtx.vaos.boundEBO, offset, s.src) && !ProvokingVertexEmulation.copyElements(glCtx.vaos.boundEBO, offset, s.src)) {
             RENDER_BACKEND.getBufferSubData(GL15.GL_ELEMENT_ARRAY_BUFFER, offset, s.src);
             GLSMDraws.convertReadbackBytes += bytes;
         }

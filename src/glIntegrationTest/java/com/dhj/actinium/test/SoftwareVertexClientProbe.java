@@ -1,5 +1,6 @@
 package com.dhj.actinium.test;
 
+import com.gtnewhorizons.angelica.glsm.streaming.ExtendedVertexFormats;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
@@ -22,7 +23,6 @@ import com.gtnewhorizons.angelica.glsm.streaming.SoftwareVertexTransforms;
 import com.gtnewhorizons.angelica.rendering.tesr.MeshBuffer;
 import com.gtnewhorizons.angelica.rendering.tesr.TemplateBuffer;
 import com.gtnewhorizons.angelica.rendering.tesr.VertexTransform;
-import net.coderbot.batchedentityrendering.impl.BatchVertexFormats;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraftforge.client.event.RenderWorldLastEvent;
 import net.minecraftforge.common.MinecraftForge;
@@ -52,7 +52,7 @@ import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACK
 public final class SoftwareVertexClientProbe {
     private static final Logger LOG = LogManager.getLogger("ActiniumSoftwareProbe");
     private static final String PROPERTY = "actinium.benchmark.softwareProbe";
-    private static final VertexFormat FORMAT = BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL;
+    private static final VertexFormat FORMAT = ExtendedVertexFormats.BATCH;
     private static final int SIZE = 64;
     private final StateBoundary boundary = new StateBoundary();
     private Settings settings;

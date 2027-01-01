@@ -192,7 +192,7 @@ class GpuCubeInputsTest {
                 expanded.putInt(output + 48, input.getInt(part + 48)).putInt(output + 52, input.getInt(part + 52));
                 expanded.putLong(output + 56, input.getLong(part + 56));
                 final int light = input.getInt(part + GpuCubeLayout.PART_LIGHT);
-                expanded.putFloat(output + 64, light & 0xFFFF).putFloat(output + 68, light >>> 16);
+                expanded.putFloat(output + 64, (short) light).putFloat(output + 68, (short) (light >>> 16));
                 expanded.putFloat(output + 72, descriptions.getFloat(descriptor + 48)).putFloat(output + 76, descriptions.getFloat(descriptor + 52));
                 for (int uv = 0; uv < 16; uv += 4) expanded.putFloat(output + 80 + uv, descriptions.getFloat(descriptor + 32 + uv));
             }

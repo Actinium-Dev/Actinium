@@ -28,6 +28,7 @@ import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL32;
@@ -840,6 +841,7 @@ public final class GLSMTextures {
     public static void glGetTexImage(int target, int level, int format, int type, long pixelBufferOffset) {
         beforeTextureAccess();
         RENDER_BACKEND.getTexImage(target, level, format, type, pixelBufferOffset);
+        GLSMBuffers.wrote(GL21.GL_PIXEL_PACK_BUFFER);
     }
 
     public static int getMaxBoundTextureUnit() {
@@ -1092,6 +1094,7 @@ public final class GLSMTextures {
     public static void glTexBuffer(int target, int internalFormat, int buffer) {
         beforeTextureAccess();
         RENDER_BACKEND.texBuffer(target, internalFormat, buffer);
+        GLSMBuffers.gpuWritable(buffer);
     }
 
     public static void glTexStorage2D(int target, int levels, int internalFormat, int width, int height) {

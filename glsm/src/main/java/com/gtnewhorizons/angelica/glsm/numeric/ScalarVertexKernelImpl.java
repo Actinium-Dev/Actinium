@@ -34,8 +34,8 @@ public final class ScalarVertexKernelImpl implements VertexKernel {
                 destination.putFloat(out + 20, textureMatrix.m01() * u + textureMatrix.m11() * v + textureMatrix.m31());
             }
             final int light = instance ? packedLight : source[index + 7];
-            destination.putFloat(out + 24, light & 65535);
-            destination.putFloat(out + 28, light >>> 16);
+            destination.putFloat(out + 24, (short) light);
+            destination.putFloat(out + 28, (short) (light >>> 16));
             final int normal = source[index + 6] & 0xFFFFFF;
             if (normal != previousNormal) {
                 transformedNormal = PackedVertexMath.transformNormal(normal, pose, scratch);

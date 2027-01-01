@@ -10,6 +10,7 @@ import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFlags;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
+import com.gtnewhorizons.angelica.glsm.streaming.ExtendedVertexFormats;
 import com.gtnewhorizons.angelica.glsm.streaming.LineQuads;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -138,8 +139,11 @@ public final class DisplayListVBOBuilder {
             ObjectArrayList<FormatData> formatData = formats[i];
             if (formatData == null) continue;
             final VertexFormat format = DefaultVertexFormat.ALL_FORMATS[i];
+            // Lists may outlive the pack that was active when they were recorded.
+            final VertexFormat stored = format.hasTexture() && GLSMHooks.immediateExtendedHandler != null
+                ? ExtendedVertexFormats.of(format) : format;
             int start = 0;
-            final IVertexArrayObject vao = VAOManager.createStorageVAO(format, -1, 0); // drawMode will be ignored
+            final IVertexArrayObject vao = VAOManager.createStorageVAO(stored, -1, 0);
             final IVertexBuffer vbo = vao.getVBO();
             // drawIndex, start, vertexCount, drawMode for each line draw
             final boolean fixedFunctionLines = GLStateManager.wideLineEmulationEnabled;
@@ -167,6 +171,7 @@ public final class DisplayListVBOBuilder {
                     }
                     vertexCount = format.getVertexCount(size);
                 }
+                data.vertexCount = vertexCount;
                 if (data.drawMode == GL11.GL_QUADS) {
                     final IVertexArrayObject indexedVAO = new IndexedVAO(vbo, IndexBuffer.convertQuadsToTrigs(start, start + vertexCount));
                     vbos[data.drawIndex] = new DisplayListVBO.SubVBO(indexedVAO, GL11.GL_TRIANGLES, 0, vertexCount / 4 * 6);
@@ -185,20 +190,42 @@ public final class DisplayListVBOBuilder {
                         lineDraws.add(data.drawMode);
                     }
                 }
-
-
                 start += vertexCount;
             }
-            MergedBuffer bigBuffer = mergeAndDelete(allBuffers);
-            vbo.allocate(bigBuffer.buffer, start);
-            if (lineDraws != null && !lineDraws.isEmpty()) {
-                attachLineQuads(vbos, format, bigBuffer.buffer, lineDraws, fixedFunctionLines, shaderPackLines);
+            final MergedBuffer packed = mergeAndDelete(allBuffers);
+            try {
+                if (stored == format) {
+                    vbo.allocate(packed.buffer, start);
+                } else {
+                    uploadExtended(vbo, format, stored, packed.address, start, formatData);
+                }
+                if (lineDraws != null && !lineDraws.isEmpty()) {
+                    attachLineQuads(vbos, format, packed.buffer, lineDraws, fixedFunctionLines, shaderPackLines);
+                }
+            } finally {
+                nmemFree(packed.address);
             }
-            nmemFree(bigBuffer.address);
 
             allBuffers.clear();
         }
         return new DisplayListVBO(vbos);
+    }
+
+    private static void uploadExtended(IVertexBuffer vbo, VertexFormat base, VertexFormat extended, long src,
+                                       int count, List<FormatData> draws) {
+        final int stride = extended.getVertexSize();
+        final ByteBuffer buffer = memAlloc(Math.multiplyExact(count, stride));
+        try {
+            long address = memAddress0(buffer);
+            ExtendedVertexFormats.widen(base, src, address, count);
+            for (FormatData draw : draws) {
+                ExtendedVertexFormats.writeExtras(extended, address, draw.vertexCount, draw.drawMode, true);
+                address += (long) draw.vertexCount * stride;
+            }
+            vbo.allocate(buffer, count);
+        } finally {
+            memFree(buffer);
+        }
     }
 
     private static final class MergedBuffer {
@@ -216,6 +243,7 @@ public final class DisplayListVBOBuilder {
         private final List<ByteBuffer> buffers;
         private final int drawMode;
         private final int drawIndex;
+        private int vertexCount;
 
         public FormatData(List<ByteBuffer> buffers, int drawMode, int drawIndex) {
             this.buffers = buffers;
