@@ -7,6 +7,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import com.gtnewhorizons.angelica.glsm.StateSet;
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.hooks.DeferredBlendHandler;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.stacks.RetainedState;
@@ -77,6 +78,35 @@ class BlendModeStorageGLTest extends GLStateManagerIntegrationFixture {
         GLStateManager.getBlendMode().setVanillaLayer(null);
         GLStateManager.getBlendState().setVanillaLayer(null);
         GLSMHooks.blendHandler = previousHandler;
+    }
+
+    @Test
+    void indexedBlendReplayKeepsThePassUntilAnExternalStateChange() {
+        BlendState initial = GLStateManager.getBlendState().copy();
+        BlendModeStorage.overrideBufferBlend(1, initial);
+        BlendModeStorage.overrideBufferBlend(2, initial);
+        GLSMBlend.disableBlend();
+
+        Runnable previous = BatchStateGuard.flush;
+        try {
+            BatchStateGuard.flush = BlendModeStorage::restoreBlend;
+            BlendModeStorage.flushDeferredBlend();
+            assertTrue(BlendModeStorage.isBlendLocked());
+            assertFalse(GL30.glIsEnabledi(GL11.GL_BLEND, 0));
+            assertTrue(GL30.glIsEnabledi(GL11.GL_BLEND, 1));
+            assertTrue(GL30.glIsEnabledi(GL11.GL_BLEND, 2));
+
+            GLSMEnable.glDisablei(GL11.GL_BLEND, 1);
+        } finally {
+            BatchStateGuard.flush = previous;
+        }
+
+        assertFalse(BlendModeStorage.isOverrideHeld());
+        assertFalse(BlendModeStorage.isBlendLocked());
+        assertFalse(BatchStateGuard.isSuspended());
+        for (int index = 0; index < 3; index++) {
+            assertFalse(GL30.glIsEnabledi(GL11.GL_BLEND, index));
+        }
     }
 
     @Test
