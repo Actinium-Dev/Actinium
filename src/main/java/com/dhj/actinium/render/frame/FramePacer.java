@@ -66,16 +66,10 @@ public final class FramePacer {
     private static int lastDisplayGeneration;
 
     private static VSyncMode currentMode = VSyncMode.ON;
-    private static int currentRefreshHz;
+    // -1 ensures the first frame with an unknown refresh rate is logged.
+    private static int currentRefreshHz = -1;
     private static int currentCapHz;
     private static int currentEffectiveCapHz;
-
-    private static VSyncMode loggedMode;
-    private static int loggedRefreshHz;
-    private static int loggedCapHz;
-    private static int loggedEffectiveCapHz;
-    private static boolean loggedLocked;
-    private static boolean loggedProbing;
 
     private FramePacer() {}
 
@@ -150,15 +144,7 @@ public final class FramePacer {
         core.beginFrame(renderAheadWait, () -> BACKEND.pumpDisplayMessages());
 
         final int effectiveCapHz = core.effectiveCapHz();
-        final boolean locked = core.locked();
-        final boolean probing = core.probing();
-
-        currentMode = mode;
-        currentRefreshHz = refreshHz;
-        currentCapHz = cap;
-        currentEffectiveCapHz = effectiveCapHz;
-
-        maybeLog(mode, refreshHz, cap, effectiveCapHz, locked, probing);
+        noteConfig(mode, refreshHz, cap, effectiveCapHz);
 
         return core.lastPresentIntervalNanos();
     }
@@ -178,25 +164,21 @@ public final class FramePacer {
         core.beforePresent(nanoTime(), GLSMFramebuffer.takeFirstClearBlockNanos());
     }
 
-    private static void maybeLog(VSyncMode mode, int refreshHz, int capHz, int effectiveCapHz, boolean locked, boolean probing) {
-        if (mode == loggedMode && refreshHz == loggedRefreshHz && capHz == loggedCapHz
-            && effectiveCapHz == loggedEffectiveCapHz && locked == loggedLocked && probing == loggedProbing) {
+    private static void noteConfig(VSyncMode mode, int refreshHz, int capHz, int effectiveCapHz) {
+        if (mode == currentMode && refreshHz == currentRefreshHz && capHz == currentCapHz
+            && effectiveCapHz == currentEffectiveCapHz) {
             return;
         }
-        loggedMode = mode;
-        loggedRefreshHz = refreshHz;
-        loggedCapHz = capHz;
-        loggedEffectiveCapHz = effectiveCapHz;
-        loggedLocked = locked;
-        loggedProbing = probing;
 
-        final String line = pacingLine(mode, refreshHz, capHz, effectiveCapHz, locked, probing);
-        final boolean wallClock = mode == VSyncMode.ON && !locked && !probing;
-        if (wallClock) LOGGER.warn(line);
-        else LOGGER.info(line);
+        currentMode = mode;
+        currentRefreshHz = refreshHz;
+        currentCapHz = capHz;
+        currentEffectiveCapHz = effectiveCapHz;
+
+        LOGGER.info(pacingLine(mode, refreshHz, capHz, effectiveCapHz));
     }
 
-    static String pacingLine(VSyncMode mode, int refreshHz, int capHz, int effectiveCapHz, boolean locked, boolean probing) {
+    static String pacingLine(VSyncMode mode, int refreshHz, int capHz, int effectiveCapHz) {
         final StringBuilder sb = new StringBuilder("Frame pacing: ");
         sb.append(switch (mode) {
             case OFF -> "vsync off";
@@ -204,10 +186,8 @@ public final class FramePacer {
             case ON -> "vsync";
         });
         if (mode.tearFree() && refreshHz > 0) sb.append(' ').append(refreshHz).append("Hz");
-        if (mode == VSyncMode.ON) {
-            if (locked) sb.append(", hardware paced");
-            else if (probing) sb.append(", probing");
-            else sb.append(", driver not blocking, paced by wall clock");
+        if (mode.tearFree() && refreshHz <= 0) {
+            sb.append(", refresh rate unknown");
         }
         if (capHz > 0) {
             sb.append(", cap ").append(capHz);
