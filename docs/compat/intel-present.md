@@ -20,27 +20,28 @@ Intel 驱动还有第二个等待点：帧首对默认帧缓冲的第一次 `glC
 - **probing**：vsync 开启但尚未确认驱动节流。每帧把提交时刻提前 `1/8` 个周期，最多提前两个周期，用来寻找 vblank 边界。找到后转入 hardware paced。
 - **paced by wall clock**：探测耗尽说明驱动没有阻塞，此时由 `PacerSleeper` 的自适应 park 加 spin 补齐节奏，精度在几十微秒量级。
 
-三种状态各输出一条日志：
+`FramePacer` 在首帧以 `INFO` 级别记录配置。后续只有同步模式、刷新率、传入的帧率上限或实际采用的上限发生变化时才写入新记录。配置保持不变时，探测、锁定和失锁都不会重复输出日志。
+
+在 144 Hz 显示器上将上限设为 50 FPS 时，`vsync` 模式把每帧的时长对齐到三个刷新周期，实际采用 48 FPS 的上限。`mailbox` 模式保留 50 FPS 的上限。两种配置分别显示为
 
 ```
-Frame pacing: vsync 60Hz, hardware paced
-Frame pacing: vsync 60Hz, probing
-Frame pacing: vsync 60Hz, driver not blocking, paced by wall clock
+Frame pacing: vsync 144Hz, cap 50 -> 48
+Frame pacing: mailbox 144Hz, cap 50
 ```
 
-开启 vsync 但驱动没有阻塞时，第三条是 `warn` 级别。刷新率读不到时另有一条提示，要求用户设置 Max Framerate 作为上限。
+窗口系统未报告刷新率时，`vsync` 和 `mailbox` 的日志显示 `refresh rate unknown`。如果此时使用 `vsync` 且没有帧率上限，`FramePacer` 还会发出一次 `WARN` 提示，建议设置 Max Framerate。
 
 原版帧率限制器 `Display.sync` 被置空。lwjglx 的实现是一毫秒 sleep 加 yield 循环，与驱动的 vblank 等待叠加后只会放大抖动。
 
 ## 用户侧排查
 
-1. 先看 `logs/latest.log` 里的 `Frame pacing:` 行，确认当前是三种状态中的哪一种。
-2. 出现 `paced by wall clock` 且用户没有关闭 vsync 时，检查 Intel 显卡控制中心的垂直同步设置。该设置会覆盖应用请求的 swap interval，应用侧无法关闭。
-3. 出现 `hardware paced` 但帧率低于刷新率时，瓶颈在 GPU 渲染时间，不在呈现路径，需要降低渲染距离、阴影或光影包配置。
-4. 刷新率日志显示 0Hz 时，说明窗口系统没有报告刷新率。此时设置 Max Framerate 可以给 pacer 一个上限。
+1. 在 `logs/latest.log` 中查找最近一条 `Frame pacing:` 记录，核对同步模式和帧率上限。`cap` 已计入 `FpsReducer` 的限制，箭头右侧是对齐刷新周期后的上限。
+2. 出现 `refresh rate unknown` 时，设置 Max Framerate，给软件计时器指定帧率上限。
+3. 开启垂直同步后仍有卡顿时，检查 Intel 显卡控制中心是否覆盖了应用的垂直同步设置。在同一场景分别开启和关闭垂直同步，对比帧时间与 `glfwSwapBuffers` 的采样占比。
 
 ## 验证
 
 - `PacerCoreTest`、`PacerSleeperTest` 覆盖锁定、探测、探测耗尽后的时钟节流、睡眠精度与统计窗口。
+- `FramePacerLogTest` 验证驱动状态切换时日志去重、修改帧率上限后重新记录，以及 `vsync` 和 `mailbox` 两种模式下的限帧日志。
 - `BackendPolicyTest` 覆盖 vsync 模式解析。
-- 实机验证待补：Intel 核显、60Hz、vsync 开启与关闭各一次采样，记录 `Frame pacing` 日志与 `swapBuffers` 占比。
+- Intel 核显的实机验证待补。在 60 Hz 显示器上分别开启和关闭垂直同步，记录 `Frame pacing:` 日志与 `swapBuffers` 采样占比。保持配置不变时检查日志是否重复，再修改帧率上限，确认新配置只记录一次。
