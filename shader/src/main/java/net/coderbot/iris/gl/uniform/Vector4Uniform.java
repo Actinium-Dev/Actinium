@@ -26,7 +26,7 @@ public class Vector4Uniform extends Uniform {
 	protected void updateValue() {
 		Vector4fc newValue = value.get();
 
-		if (!newValue.equals(cachedValue)) {
+		if (!isInitialized() || !newValue.equals(cachedValue)) {
 			cachedValue.set(newValue.x(), newValue.y(), newValue.z(), newValue.w());
 			RenderSystem.uniform4f(location, cachedValue.x(), cachedValue.y(), cachedValue.z(), cachedValue.w());
 		}

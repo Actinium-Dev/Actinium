@@ -205,7 +205,7 @@ SDL 3.4.18 之前的 Metal 驱动在释放 fence 时会清除命令缓冲。`Fra
    shader program；无光影时使用 `FixedFunctionWorldRenderingPipeline`。
 3. `ActiniumWorldRenderer`（根项目 `render/terrain/`）作为区块渲染主入口，实现 Iris 的
    `WorldRendererCompat`，通过 `WorldRendererCompatBridge` 注册给 shader 侧。
-4. pipeline 在维度切换或光影重载时销毁 GL 资源并重建，最后恢复 Minecraft 主 framebuffer。
+4. `PipelineManager` 在维度切换时复用已缓存的管线，并恢复对应的地形设置和上一帧矩阵。光影包重载时销毁管线及其资源，恢复 Minecraft 主 framebuffer。
 5. `AdaptiveShadowBoundsTransformer` 在可识别的 PCF helper 入口加入 shadow-map bounds
    early return；仅当 GLSM 性能调试开启且 SSBO/GLSL 4.30 可用时，
    `DeferredWorldRenderingPipeline` 才分配独立 SSBO 并注入运行期 `atomicAdd` 统计。
@@ -570,37 +570,44 @@ HUD 在 `RenderTickEvent.END` 绘制，此时 StellarCore/Gnetum 的 HUD 缓存�
 
 ## shader/ 子项目（Iris 风格光影管线）
 
+光影包接口、Minecraft 1.12.2 的版本差异与性能日志见 [Iris 1.12.5 兼容记录](iris-capabilities.md)。
+
+主场景和阴影各自选择不透明、镂空、水面与闪电程序。颜色目标编号为 0 至 31，`RenderTargets` 按采样、图像读写和 framebuffer 附件的实际需求分配主、副纹理。清除列表只包含已分配的目标。首次清除后才创建的目标在首次使用前单独初始化，保留其他目标的跨帧内容。
+
+SDL GPU 的 `FullscreenReplay` 处理全屏阶段的存储写入。独立的片元写入安排在绘制之后，原程序可先读取旧值。颜色、深度或丢弃条件依赖写入结果时，计算程序在绘制前执行一次片元逻辑，光栅化程序读取结果。顶点写入会影响片元计算，或顶点需要读取片元将修改的数据时，先派发四个顶点并插入存储屏障。同一渲染器的各阶段共用 `PassPrograms` 持有的结果缓冲，按视口和目标的交集分配。绘制结束或异常退出时恢复 SSBO 绑定点 16 的原缓冲、范围和通用绑定。
+
+原合成阶段负责 framebuffer、视口和混合设置，`FullScreenQuadRenderer` 负责 VAO、矩阵栈和深度测试。每次重放开始时由 `ComputeProgram` 绑定程序、采样器与图像，派发结束后解除程序绑定。合成阶段在绘制时重新绑定光栅化程序和对应的纹理单元。
+
 源码含多个命名空间：`net.coderbot.iris`（主体）、`net.irisshaders.iris.api.v0`（对外公共 API）、
 `kroppeb.stareval`（自带表达式解析器，供 `#define` 常量表达式与自定义 uniform 解析）、
 `com.github.bsideup.jabel`（Jabel 降级工具）与少量 `com.gtnewhorizons.angelica.*` 补充类。
 主体按职责分组：
 
 - **顶层**：`Iris`（模组入口与启动）、`IrisLogging`、`JomlConversions`。
-- **`apiimpl/`**：`IrisApiV0` 接口实现（`IrisApiV0Impl`、`IrisApiV0ConfigImpl`）。
-- **`shaderpack/`**（30 类）：光影包解析核心 —— 目录发现、ProgramSet、指令（directives）、
+- **`apiimpl/`** 实现 `IrisApi` v0.4 和配置接口（`IrisApiV0Impl`、`IrisApiV0ConfigImpl`）。
+- **`shaderpack/`** 负责目录发现、ProgramSet、指令（directives）、
   材质 ID 映射、include 处理、C 预处理器（jcpp）、选项系统与选项菜单、纹理定义、
   字符串变换（`ShaderPack`、`ProgramSource`、`PackDirectives`、`ShaderProperties`、
   `OptionSet`、`IncludeGraph`、`JcppProcessor`、`FlatteningMap`）。
 - **`parsing/`**：Iris 自定义函数/向量类型解析（`IrisFunctions`、`VectorConstructor`、
   `SmoothFloat`）。
-- **`pipeline/`**（15 类）：渲染管线主体 —— 世界渲染、天空、手持物品、阴影、clear pass
+- **`pipeline/`** 负责世界渲染、天空、手持物品、阴影、clear pass
   调度（`DeferredWorldRenderingPipeline`、`FixedFunctionWorldRenderingPipeline`、
   `PipelineManager`、`ShadowRenderer`、`HandRenderer`）。
-- **`pipeline/transform/`**（22+ 类）：GLSL 着色器源变换（属性、顶点格式、计算、DH、
-  Celeritas 通道）—— `ShaderTransformer`、`AttributeTransformer`、`CeleritasTransformer`、
-  `CommonTransformer`、`EntityPatcher`。
-- **`postprocess/`**：后处理合成（composite/final pass）—— `CompositeRenderer`、
-  `FinalPassRenderer`、`FullScreenQuadRenderer`、`CenterDepthSampler`。
-- **`rendertarget/`**（10 类）：render target 管理与帧缓冲（`RenderTargets`、`ColorTexture`、
+- **`pipeline/transform/`** 负责属性、顶点布局、计算、DH 和 Celeritas 程序的 GLSL 源码变换
+  （`ShaderTransformer`、`AttributeTransformer`、`CeleritasTransformer`、`CommonTransformer`、`EntityPatcher`）。
+- **`postprocess/`** 负责后处理合成与色域转换（`CompositeRenderer`、
+  `FinalPassRenderer`、`FullScreenQuadRenderer`、`ColorSpaceConverter`）。
+- **`rendertarget/`** 管理渲染目标与帧缓冲（`RenderTargets`、`ColorTexture`、
   `DepthTexture`、`NoiseTexture`）。
-- **`shadows/` + `shadow/`**：阴影 pass —— frustum 裁剪、阴影 target、合成
+- **`shadows/` + `shadow/`** 负责阴影视锥裁剪、渲染目标和合成
   （`ShadowCompositeRenderer`、`ShadowRenderTargets`、`AdvancedShadowCullingFrustum`、
   `ShadowMatrices`）。
-- **`uniforms/`**（20 类）：内置 uniform 更新（相机、时间、雾、ID 映射）与自定义 uniform
+- **`uniforms/`** 负责内置 uniform 更新（相机、时间、雾、ID 映射）与自定义 uniform
   求值/缓存（`CameraUniforms`、`WorldTimeUniforms`、`IdMapUniforms`、`CustomUniforms`、
   `FloatCachedUniform`）。
-- **`gl.*/`**（约 70 类）：GL 抽象层 —— program/shader/sampler/texture/framebuffer/buffer/
-  image/blending/uniform（`GlProgram`、`GlTexture`、`GlFramebuffer`、`BlendModeStorage`、
+- **`gl.*/`** 封装 program/shader/sampler/texture/framebuffer/buffer/
+  image/blending/uniform（`Program`、`ComputeProgram`、`GlTexture`、`GlFramebuffer`、`BlendModeStorage`、
   `UniformHolder`）。
 - **`gbuffer_overrides.*/`**：gbuffer 程序匹配与渲染状态跟踪（`ProgramTable`、
   `RenderCondition`、`StateTracker`）。
@@ -617,9 +624,9 @@ HUD 在 `RenderTickEvent.END` 绘制，此时 StellarCore/Gnetum 的 HUD 缓存�
 - **`config/`**：本地配置持久化（`IrisConfig`）。
 - **`gui.*/`**：光影包选择/选项 GUI（`ShaderPackScreen`、`IrisVideoSettings`、
   `ShaderPackOptionList`）。
-- **`debug/` + `debug/flight/`**（20 类）：调试 —— GL 错误检查、着色器回归测试、GL 调用
-  飞行记录器（录制/回放 GL 命令流：`IrisDebugOptions`、`GlFlightRecorder`、
-  `GlFlightGpuCommandRecorder`）。
+- **`debug/`** 负责 GL 错误检查、着色器回归测试和渲染现场抓取（`IrisDebugOptions`、
+  `IrisGlDebug`、`ShaderRegressionDebug`、`ShaderRenderCaptures`）。`debugger/` 中的
+  `GlFlightRecorder` 通过 `glsm/` 的 `GlFlightGpuCommandRecorder` 和 `GlFlightRecording` 记录 GL 命令。
 - **`compat/dh/`、`compat/rfp2/`**：Distant Horizons 与 Rfp2 兼容（`DHCompat`、
   `IrisLodRenderProgram`、`Rfp2Compat`）。
 - **`samplers/`**：全局 sampler/image 绑定（`IrisSamplers`、`IrisImages`）。
@@ -699,7 +706,7 @@ Iris 先分析主视图和阴影程序实际使用的属性，再按共享布局
 
 OpenGL 优先使用 SSBO 读取顶点，其次使用 buffer texture。两种方式的可用容量均低于 32 MiB 时使用逐顶点属性，SDL GPU 始终使用逐顶点属性。内置地形还需开启紧凑顶点格式选项，Iris 根据光影包的属性需求选择布局。
 
-地形淡入时长由 `TerrainRenderPass` 提供。CPU 与 GPU 剔除共用 `DefaultChunkRenderer` 的区域绘制入口，传入各 section 首次建网时间及区域最近的加载时间。内置地形程序将时间转换为 0 到 1 的进度，着色器据此混合雾色与地形 RGB，保留 alpha。每个 program 独立记录当前 uniform 是否全为 1，连续绘制已完成淡入的区域时跳过数组上传。关闭雾效或淡入时，着色器省略该 uniform。Iris 通过 `FADE_VARIABLE` 声明区块淡入支持。光影包的顶点程序读取 `mc_chunkFade` 时，主地形程序根据顶点中的区段编号从同一份区域进度数据读取 `0..1`。逐顶点属性、纹理缓冲拉取与 SSBO 拉取使用同一区段编号。阴影地形固定为 `1.0`，常规非地形属性程序固定为 `-1.0`。淡入时长为 `0` 时主地形读取 `1.0`。
+地形淡入时长由 `TerrainRenderPass` 提供。CPU 与 GPU 剔除共用 `DefaultChunkRenderer` 的区域绘制入口，传入各 section 首次建网时间及区域最近的加载时间。内置地形程序将时间转换为 0 到 1 的进度，着色器据此混合雾色与地形 RGB，保留 alpha。每个 program 独立记录当前 uniform 是否全为 1，连续绘制已完成淡入的区域时跳过数组上传。关闭雾效或淡入时，着色器省略该 uniform。Iris 通过 `FADE_VARIABLE` 声明区块淡入支持。光影包的顶点程序读取 `mc_chunkFade` 时，主地形程序根据顶点中的区段编号从同一份区域进度数据读取 `0..1`。逐顶点属性、纹理缓冲拉取与 SSBO 拉取使用同一区段编号。阴影地形和常规非地形属性程序固定为 `-1.0`。淡入时长为 `0` 时主地形读取 `1.0`。
 
 `celeritas_ChunkFade` 和 `iris_ChunkFade` 必须用 `glUniform4fv` 按区块段编号顺序上传，每个 `vec4` 保存同一列自下而上的四个进度值。禁止改用 `float[256]`，否则 `std140` 的数组对齐会使顶点 uniform 块超出 [SDL Vulkan 的绑定范围](compat/sdl-gpu.md#地形淡入)。
 

@@ -83,6 +83,73 @@ class NativeIndexedRasterStateTest extends MipSamplingFixture {
         assertPixel(secondSlot, 0, .375f, .5f, .125f, .25f);
     }
 
+    @Test
+    void mixedIntegerClearsFollowDrawSlots() {
+        attachTexture(GL30.GL_COLOR_ATTACHMENT0, GL30.GL_RGBA32UI);
+        attachTexture(GL30.GL_COLOR_ATTACHMENT1, GL30.GL_RGBA32I);
+        attachTexture(GL30.GL_COLOR_ATTACHMENT2, GL11.GL_RGBA8);
+        backend.drawBuffers(new int[]{GL30.GL_COLOR_ATTACHMENT1, GL30.GL_COLOR_ATTACHMENT0, GL30.GL_COLOR_ATTACHMENT2});
+        backend.disable(GL11.GL_SCISSOR_TEST);
+        backend.colorMask(true, true, true, true);
+        backend.clearColorBuffers(new int[]{GL11.GL_INT, GL11.GL_UNSIGNED_INT, GL11.GL_FLOAT}, -2.75f, 17.5f, 0.25f, 1f);
+        assertInteger(GL30.GL_COLOR_ATTACHMENT1, 1, GL11.GL_INT, -2, 17, 0, 1);
+        assertInteger(GL30.GL_COLOR_ATTACHMENT0, 1, GL11.GL_UNSIGNED_INT, 0, 17, 0, 1);
+        assertPixel(GL30.GL_COLOR_ATTACHMENT2, 1, 0, 1, 0.25f, 1);
+    }
+
+    @Test
+    void mixedClearHonorsScissorAndIndexedColorMasks() {
+        attachTexture(GL30.GL_COLOR_ATTACHMENT0, GL30.GL_RGBA32I);
+        attachTexture(GL30.GL_COLOR_ATTACHMENT1, GL30.GL_RGBA32UI);
+        attachTexture(GL30.GL_COLOR_ATTACHMENT2, GL11.GL_RGBA8);
+        backend.drawBuffers(new int[]{GL30.GL_COLOR_ATTACHMENT1, GL30.GL_COLOR_ATTACHMENT0, GL30.GL_COLOR_ATTACHMENT2});
+        backend.disable(GL11.GL_SCISSOR_TEST);
+        backend.colorMask(true, true, true, true);
+        backend.clearColor(3, 4, 5, 0);
+        backend.clear(GL11.GL_COLOR_BUFFER_BIT);
+
+        backend.scissor(1, 0, 1, 1);
+        backend.enable(GL11.GL_SCISSOR_TEST);
+        backend.colorMaski(0, false, true, true, true);
+        backend.colorMaski(1, true, false, true, false);
+        try {
+            backend.clearColor(-2.75f, 4294967296f, 0.25f, 1);
+            backend.clear(GL11.GL_COLOR_BUFFER_BIT);
+            assertInteger(GL30.GL_COLOR_ATTACHMENT0, 0, GL11.GL_INT, 3, 4, 5, 0);
+            assertInteger(GL30.GL_COLOR_ATTACHMENT1, 0, GL11.GL_UNSIGNED_INT, 3, 4, 5, 0);
+            assertPixel(GL30.GL_COLOR_ATTACHMENT2, 0, 1, 1, 1, 0);
+            assertInteger(GL30.GL_COLOR_ATTACHMENT0, 1, GL11.GL_INT, -2, 4, 0, 0);
+            assertInteger(GL30.GL_COLOR_ATTACHMENT1, 1, GL11.GL_UNSIGNED_INT, 3, 0xffffffff, 0, 1);
+            assertPixel(GL30.GL_COLOR_ATTACHMENT2, 1, 0, 1, 0.25f, 1);
+        } finally {
+            backend.disable(GL11.GL_SCISSOR_TEST);
+            backend.colorMask(true, true, true, true);
+        }
+    }
+
+    @Test
+    void integerClearsClampToAttachmentRange() {
+        attachTexture(GL30.GL_COLOR_ATTACHMENT0, GL30.GL_RGBA32UI);
+        attachTexture(GL30.GL_COLOR_ATTACHMENT1, GL30.GL_RGBA8I);
+        attachTexture(GL30.GL_COLOR_ATTACHMENT2, GL30.GL_RGBA32I);
+        backend.drawBuffers(new int[]{GL30.GL_COLOR_ATTACHMENT0, GL30.GL_COLOR_ATTACHMENT1, GL30.GL_COLOR_ATTACHMENT2});
+        backend.disable(GL11.GL_SCISSOR_TEST);
+        backend.colorMask(true, true, true, true);
+        backend.clearColor(2147483648f, 4294967296f, -255f, 1.5f);
+        backend.clear(GL11.GL_COLOR_BUFFER_BIT);
+        assertInteger(GL30.GL_COLOR_ATTACHMENT0, 0, GL11.GL_UNSIGNED_INT, 0x80000000, 0xffffffff, 0, 1);
+        assertInteger(GL30.GL_COLOR_ATTACHMENT1, 0, GL11.GL_INT, 127, 127, -128, 1);
+        assertInteger(GL30.GL_COLOR_ATTACHMENT2, 0, GL11.GL_INT, Integer.MAX_VALUE, Integer.MAX_VALUE, -255, 1);
+    }
+
+    private void assertInteger(int attachment, int x, int type, int... expected) {
+        var pixel = BufferUtils.createIntBuffer(4);
+        backend.readBuffer(attachment);
+        backend.readPixels(x, 0, 1, 1, GL30.GL_RGBA_INTEGER, type, pixel);
+        assertEquals(GL11.GL_NO_ERROR, backend.getError());
+        for (int i = 0; i < 4; i++) assertEquals(expected[i], pixel.get(i), "channel " + i);
+    }
+
     private void attachTexture(int attachment, int format) {
         final int texture = texture(TARGET);
         backend.texStorage2D(TARGET, 1, format, 2, 1);

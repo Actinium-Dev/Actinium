@@ -7,6 +7,7 @@ import com.dhj.actinium.command.ShaderSettingsCommand;
 import com.dhj.actinium.command.UniformReadout;
 import com.dhj.actinium.command.TogglePassCommand;
 import com.dhj.actinium.compat.MissingModelCompat;
+import com.dhj.actinium.compat.aquaacrobatics.AquaAcrobaticsCompat;
 import com.dhj.actinium.compat.chunkanimator.ChunkAnimatorCompat;
 import com.dhj.actinium.compat.fluidlogged.FluidloggedCompat;
 import com.dhj.actinium.compat.glsm.VanillaTextureMirrorCompat;
@@ -89,6 +90,7 @@ import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.Mod.EventHandler;
 import net.minecraftforge.fml.common.event.FMLConstructionEvent;
 import net.minecraftforge.fml.common.event.FMLInitializationEvent;
+import net.minecraftforge.fml.common.event.FMLModIdMappingEvent;
 import net.minecraftforge.fml.common.eventhandler.EventPriority;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import net.minecraftforge.fml.common.gameevent.TickEvent;
@@ -116,6 +118,7 @@ public class Actinium {
         }
         ResourcePackOptions.importContinuityOptions(Loader.instance().getConfigDir().toPath());
         StandardMacros.setConnectedTexturesEnabledProvider(() -> ResourcePackOptions.enabled("connectedTextures"));
+        StandardMacros.setTranslucencySortingProvider(() -> ActiniumRuntime.options().performance.translucencyMode.sorts());
         TerrainPackRules.register();
         ResourcePackItemFeatures.register();
         ResourcePackColors.register();
@@ -163,6 +166,9 @@ public class Actinium {
         CloudAnimationCycle.setTicks(CloudRenderer::cloudCycleTicks);
         if (Mods.FLUIDLOGGED_API) {
             IrisExclusiveUniforms.setBoatFluidLookup(FluidloggedCompat::getFluidOrReal);
+        }
+        if (Loader.isModLoaded("aquaacrobatics")) {
+            IrisExclusiveUniforms.setSwimmingLookup(AquaAcrobaticsCompat::isSwimming);
         }
         DebugEntrypoint.initialize();
         IrisDebugOptions.setBridge(new IrisDebugOptions.Bridge() {
@@ -273,10 +279,12 @@ public class Actinium {
 
     }
 
-    /**
-     * Drops every cache keyed by world or pass state when a world is left: batched TESR meshes,
-     * the entity atlas pages and the interned layers all belong to the world that produced them.
-     */
+    @EventHandler
+    public void onRegistryRemap(FMLModIdMappingEvent event) {
+        // Restoring the client registry also changes IDs, even when Forge reports no individual remaps.
+        if (Iris.enabled) Iris.onRegistryRemap();
+    }
+
     @SubscribeEvent
     public void onWorldUnload(WorldEvent.Unload event) {
         if (!event.getWorld().isRemote) return;

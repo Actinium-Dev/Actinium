@@ -1,6 +1,7 @@
 package net.coderbot.iris.celeritas;
 
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.shader.ProgramBinaryCache;
 import dhj.embeddedt.embeddium.impl.gl.GlObject;
 import dhj.embeddedt.embeddium.impl.gl.shader.GlProgram;
@@ -12,8 +13,6 @@ import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexType;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.debug.IrisGlDebug;
-import net.coderbot.iris.gl.blending.BlendModeOverride;
-import net.coderbot.iris.gl.blending.BufferBlendOverride;
 import net.coderbot.iris.gl.program.ProgramBuilder;
 import net.coderbot.iris.gl.shader.ProgramCreator;
 import net.coderbot.iris.gl.shader.ShaderCompileException;
@@ -25,7 +24,6 @@ import net.coderbot.iris.shadows.ShadowRenderingState;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.EnumMap;
-import java.util.List;
 import java.util.function.Function;
 
 import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
@@ -37,7 +35,7 @@ public class IrisCeleritasChunkProgramOverrides {
     private final Reference2ObjectOpenHashMap<WorldRenderingPipeline, TerrainPrograms> programsPerPipeline = new Reference2ObjectOpenHashMap<>();
     private int versionCounterForShaderReload = -1;
 
-    private record TerrainPrograms(TerrainRenderPass layout, EnumMap<IrisTerrainPass, GlProgram<IrisCeleritasChunkShaderInterface>> programs) {
+    record TerrainPrograms(TerrainRenderPass layout, EnumMap<IrisTerrainPass, GlProgram<IrisCeleritasChunkShaderInterface>> programs) {
         boolean matches(TerrainRenderPass pass) {
             return layout.vertexType() == pass.vertexType() && layout.primitiveType() == pass.primitiveType()
                     && layout.vertexFetchMode() == pass.vertexFetchMode();
@@ -49,7 +47,7 @@ public class IrisCeleritasChunkProgramOverrides {
     }
 
     @Nullable
-    private static ProgramBinaryCache.Key cacheKey(String vertex, @Nullable String geometry, String fragment,
+    private static ProgramBinaryCache.Key cacheKey(String vertex, CeleritasTerrainPipeline.PassInfo info,
                                                    TerrainRenderPass terrainPass) {
         if (!ProgramBinaryCache.isEnabled()) return null;
         final ProgramBinaryCache.Key key = ProgramBinaryCache.key();
@@ -60,8 +58,10 @@ public class IrisCeleritasChunkProgramOverrides {
             }
         }
         key.stage(ShaderType.VERTEX.id, vertex);
-        if (geometry != null) key.stage(ShaderType.GEOMETRY.id, geometry);
-        key.stage(ShaderType.FRAGMENT.id, fragment);
+        for (PatchShaderType stage : PatchShaderType.VALUES) {
+            if (stage == PatchShaderType.VERTEX || stage == PatchShaderType.COMPUTE) continue;
+            info.sources().get(stage).ifPresent(source -> key.stage(stage.glShaderType.id, source));
+        }
         return key;
     }
 
@@ -76,6 +76,8 @@ public class IrisCeleritasChunkProgramOverrides {
         final CeleritasTerrainPipeline.PassInfo passInfo = pipeline.getPassInfo(pass);
         final String vertex = passInfo.sources().get(PatchShaderType.VERTEX).orElse(null);
         final String geometry = passInfo.sources().get(PatchShaderType.GEOMETRY).orElse(null);
+        final String control = passInfo.sources().get(PatchShaderType.TESS_CONTROL).orElse(null);
+        final String evaluation = passInfo.sources().get(PatchShaderType.TESS_EVAL).orElse(null);
         final String fragment = passInfo.sources().get(PatchShaderType.FRAGMENT).orElse(null);
         if (vertex == null || fragment == null) return null;
 
@@ -87,18 +89,16 @@ public class IrisCeleritasChunkProgramOverrides {
         } catch (RuntimeException e) {
             throw ShaderCompileException.wrap(ShaderType.VERTEX.fileName(name), e);
         }
-        final BlendModeOverride blendOverride = passInfo.blendModeOverride();
-        final List<BufferBlendOverride> bufferOverrides = passInfo.bufferBlendOverrides();
         final Function<ShaderBindingContext, IrisCeleritasChunkShaderInterface> factory = context -> {
-            IrisGlDebug.logCeleritasProgram(pass.getName(), ((GlObject) context).handle(), vertexType.getVertexFormat().getAttributes());
-            return new IrisCeleritasChunkShaderInterface(((GlObject) context).handle(), context, pipeline, pass.isShadow(), passInfo.alphaTestOverride(), passInfo.alphaReference(), blendOverride, bufferOverrides, pipeline.getCustomUniforms());
+            IrisGlDebug.logCeleritasProgram(name, ((GlObject) context).handle(), vertexType.getVertexFormat().getAttributes());
+            return new IrisCeleritasChunkShaderInterface(((GlObject) context).handle(), context, pipeline, passInfo);
         };
 
-        final ProgramBinaryCache.Key cacheKey = cacheKey(vertexSource, geometry, fragment, terrainPass);
+        final ProgramBinaryCache.Key cacheKey = cacheKey(vertexSource, passInfo, terrainPass);
         int program = cacheKey == null ? 0 : ProgramCreator.load(name, cacheKey);
         if (program == 0) {
             // Desktop AMD drivers need Celeritas' NUL-terminated source upload.
-            program = ProgramBuilder.compileGraphics(name, cacheKey, vertexSource, geometry, null, null, fragment, LWJGL::glShaderSourceSafe, id -> {
+            program = ProgramBuilder.compileGraphics(name, cacheKey, vertexSource, geometry, control, evaluation, fragment, LWJGL::glShaderSourceSafe, id -> {
                 if (terrainPass.vertexFetchMode().isPulled()) return;
                 int index = 0;
                 for (var attr : vertexType.getVertexFormat().getAttributes()) {
@@ -114,9 +114,6 @@ public class IrisCeleritasChunkProgramOverrides {
         }
     }
 
-    /**
-     * Create shaders for all Iris terrain passes of one pipeline.
-     */
     EnumMap<IrisTerrainPass, GlProgram<IrisCeleritasChunkShaderInterface>> createShaders(CeleritasTerrainPipeline pipeline, RenderPassConfiguration<?> configuration) {
         return createShaders(pipeline, pass -> pass.toTerrainPass(configuration));
     }
@@ -131,16 +128,38 @@ public class IrisCeleritasChunkProgramOverrides {
         Iris.beginFolderTracking(Iris.getCurrentDimensionName());
         try {
             if (pipeline != null) {
+                boolean profile = GLSMPerfDebug.isEnabled();
+                long start = profile ? System.nanoTime() : 0L;
+                int created = 0;
+                int reused = 0;
+                var prepared = pipeline.takePreparedGbuffers();
+                if (prepared != null) {
+                    programs.putAll(prepared.programs());
+                    if (!prepared.matches(terrainPassOf.apply(IrisTerrainPass.GBUFFER_SOLID))) {
+                        deletePrograms(programs);
+                        programs.clear();
+                    }
+                }
                 for (IrisTerrainPass pass : IrisTerrainPass.VALUES) {
+                    if (!pass.isShadow() && programs.containsKey(pass)) {
+                        if (programs.get(pass) != null) reused++;
+                        continue;
+                    }
                     if (pass.isShadow() && !pipeline.hasShadowPass()) {
                         programs.put(pass, null);
                         continue;
                     }
                     try {
-                        programs.put(pass, createShader(pass, pipeline, terrainPassOf.apply(pass)));
+                        var program = createShader(pass, pipeline, terrainPassOf.apply(pass));
+                        programs.put(pass, program);
+                        if (program != null) created++;
                     } catch (RuntimeException e) {
                         throw ShaderCompileException.wrap(pipeline.getPassInfo(pass).sourceName(), e);
                     }
+                }
+                if (profile) {
+                    Iris.logger.info("[IrisTerrainPrograms] shadow={} created={} reused={} elapsedUs={}",
+                        pipeline.hasShadowPass(), created, reused, (System.nanoTime() - start) / 1_000L);
                 }
             }
             return programs;

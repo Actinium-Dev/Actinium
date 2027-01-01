@@ -21,6 +21,7 @@ import net.coderbot.iris.layer.GbufferPrograms;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
+import net.coderbot.iris.uniforms.GlintMode;
 import org.joml.Vector4fc;
 import org.lwjgl.opengl.GL13;
 
@@ -307,25 +308,29 @@ public class AngelicaBufferSource implements Groupable {
             int currentEntity = Integer.MIN_VALUE;
             int currentBlock = Integer.MIN_VALUE;
             int currentItem = Integer.MIN_VALUE;
+            GlintMode currentGlint = GlintMode.NONE;
             int currentColor = 0;
+            int currentOverlayUv = 0;
             boolean colorSet = false;
             final var segmentsSize = segments.size();
             final Object[] segmentsArray = segments.elements();
             for (int i = 0, n = segmentsSize; i < n; i++) {
                 final BufferSegment segment = (BufferSegment) segmentsArray[i];
                 boolean inputsChanged = false;
-                if (!colorSet || segment.getEntityColor() != currentColor) {
+                if (!colorSet || segment.getEntityColor() != currentColor || segment.getOverlayUv() != currentOverlayUv) {
                     colorSet = true;
                     currentColor = segment.getEntityColor();
-                    setEntityColor(currentColor);
+                    currentOverlayUv = segment.getOverlayUv();
+                    setEntityOverlay(currentColor, currentOverlayUv);
                     inputsChanged = true;
                 }
                 if (segment.getEntityId() != currentEntity || segment.getRenderedBlockEntityId() != currentBlock
-                    || segment.getItemId() != currentItem) {
+                    || segment.getItemId() != currentItem || segment.getGlint() != currentGlint) {
                     currentEntity = segment.getEntityId();
                     currentBlock = segment.getRenderedBlockEntityId();
                     currentItem = segment.getItemId();
-                    applyIdsAndRebind(currentEntity, currentBlock, currentItem);
+                    currentGlint = segment.getGlint();
+                    applyIdsAndRebind(currentEntity, currentBlock, currentItem, currentGlint);
                     inputsChanged = true;
                 }
                 final SegmentedBufferBuilder.LayerBuffer owner = segment.getOwner();
@@ -453,9 +458,10 @@ public class AngelicaBufferSource implements Groupable {
         }
     }
 
-    public void applyIdsAndRebind(int entityId, int blockEntityId, int itemId) {
+    public void applyIdsAndRebind(int entityId, int blockEntityId, int itemId, GlintMode glint) {
         saveIrisState();
         CapturedRenderingState.INSTANCE.setCurrentEntityAndItem(entityId, itemId);
+        CapturedRenderingState.INSTANCE.setInlineGlint(glint);
         CapturedRenderingState.INSTANCE.setCurrentBlockEntity(blockEntityId);
         rebindPass();
     }
@@ -473,7 +479,12 @@ public class AngelicaBufferSource implements Groupable {
     }
 
     public static void setEntityColor(int abgr) {
-        CapturedRenderingState.INSTANCE.setCurrentEntityColor((abgr & 0xFF) / 255f, ((abgr >>> 8) & 0xFF) / 255f, ((abgr >>> 16) & 0xFF) / 255f, (abgr >>> 24) / 255f);
+        setEntityOverlay(abgr, 0);
+    }
+
+    public static void setEntityOverlay(int abgr, int overlayUv) {
+        CapturedRenderingState.INSTANCE.setEntityOverlay((abgr & 0xFF) / 255f, ((abgr >>> 8) & 0xFF) / 255f,
+            ((abgr >>> 16) & 0xFF) / 255f, (abgr >>> 24) / 255f, overlayUv);
     }
 
     public static void rebindPass() {

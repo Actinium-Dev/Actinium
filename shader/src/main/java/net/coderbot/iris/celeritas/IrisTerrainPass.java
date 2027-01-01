@@ -2,38 +2,46 @@ package net.coderbot.iris.celeritas;
 
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderPassConfiguration;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
+import net.coderbot.iris.gbuffer_overrides.matching.RenderCondition;
+import net.coderbot.iris.shaderpack.loading.ProgramId;
 
 public enum IrisTerrainPass {
-    SHADOW("shadow"),
-    SHADOW_CUTOUT("shadow"),
-    SHADOW_TRANSLUCENT("shadow_water"),
-    GBUFFER_SOLID("gbuffers_terrain"),
-    GBUFFER_CUTOUT("gbuffers_terrain_cutout"),
-    GBUFFER_TRANSLUCENT("gbuffers_water");
+    SHADOW(ProgramId.ShadowSolid, RenderCondition.SHADOW_SOLID),
+    SHADOW_CUTOUT(ProgramId.ShadowCutout, RenderCondition.SHADOW_CUTOUT),
+    SHADOW_TRANSLUCENT(ProgramId.ShadowWater, RenderCondition.SHADOW_TRANSLUCENT),
+    GBUFFER_SOLID(ProgramId.TerrainSolid, RenderCondition.TERRAIN_SOLID),
+    GBUFFER_CUTOUT(ProgramId.TerrainCutout, RenderCondition.TERRAIN_CUTOUT),
+    GBUFFER_TRANSLUCENT(ProgramId.Water, RenderCondition.TERRAIN_TRANSLUCENT);
 
     public static final IrisTerrainPass[] VALUES = values();
 
-    private final String name;
+    private final ProgramId program;
+    private final RenderCondition condition;
 
-    IrisTerrainPass(String name) {
-        this.name = name;
+    IrisTerrainPass(ProgramId program, RenderCondition condition) {
+        this.program = program;
+        this.condition = condition;
+    }
+
+    public ProgramId program() {
+        return program;
+    }
+
+    public RenderCondition condition() {
+        return condition;
     }
 
     public String getName() {
-        return name;
+        return program.getSourceName();
     }
 
     public boolean isShadow() {
-        return this == SHADOW || this == SHADOW_CUTOUT || this == SHADOW_TRANSLUCENT;
+        return condition.isShadow();
     }
 
-    /**
-     * Whether the pass keeps vanilla's opaque alpha semantics. Vanilla draws the solid layer with
-     * the alpha test disabled, so these passes must neither enable an alpha test nor discard
-     * fragments by atlas alpha.
-     */
-    public boolean usesOpaqueAlpha() {
-        return this == GBUFFER_SOLID || this == SHADOW;
+    /** Shared fallback shaders must not discard opaque terrain by atlas alpha. */
+    boolean usesOpaqueAlpha(String sourceName) {
+        return (this == GBUFFER_SOLID || this == SHADOW) && !getName().equals(sourceName);
     }
 
     public TerrainRenderPass toTerrainPass(RenderPassConfiguration<?> config) {

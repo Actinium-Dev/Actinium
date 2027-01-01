@@ -40,6 +40,7 @@ import it.unimi.dsi.fastutil.objects.Reference2ReferenceMap;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Iterator;
 import java.util.List;
@@ -136,13 +137,22 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
             return;
         }
 
+        long timestamp = System.nanoTime();
+        ChunkAnimationProvider animationProvider = prepareTerrainPass(matrices, renderLists, renderPass, occlusionCamera, camera, timestamp);
         this.begin(renderPass);
         try (var vertexBinding = this.activeProgram != null && renderPass.vertexFetchMode().isPulled()
                 ? this.bindTerrainVertexBuffer(renderPass) : null) {
-            this.drawPass(matrices, commandList, renderLists, renderPass, occlusionCamera, camera, vertexBinding);
+            this.drawPass(matrices, commandList, renderLists, renderPass, occlusionCamera, camera, vertexBinding, timestamp, animationProvider);
         } finally {
             this.end(renderPass);
         }
+    }
+
+    /** A pre-draw pass can sample section animations once and share them with the draw. */
+    protected @Nullable ChunkAnimationProvider prepareTerrainPass(ChunkRenderMatrices matrices, ChunkRenderListIterable lists,
+                                                                 TerrainRenderPass pass, CameraTransform occlusionCamera,
+                                                                 CameraTransform camera, long timestamp) {
+        return ChunkAnimationProviderHolder.getProvider();
     }
 
     private TerrainVertexBufferBinding bindTerrainVertexBuffer(TerrainRenderPass pass) {
@@ -153,7 +163,7 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
 
     private void drawPass(ChunkRenderMatrices matrices, CommandList commandList, ChunkRenderListIterable renderLists,
                           TerrainRenderPass renderPass, CameraTransform occlusionCamera, CameraTransform camera,
-                          TerrainVertexBufferBinding vertexBinding) {
+                          TerrainVertexBufferBinding vertexBinding, long timestamp, @Nullable ChunkAnimationProvider animationProvider) {
         if (this.activeProgram == null) return;
         var oldPass = this.currentRenderPass;
         var oldFormat = this.currentVertexFormat;
@@ -183,9 +193,6 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
 
             this.configureShaderInterface(shader);
 
-            long timestamp = System.nanoTime();
-
-            ChunkAnimationProvider animationProvider = ChunkAnimationProviderHolder.getProvider();
             float[] animationOffsetBuffer = animationProvider != null ? new float[3] : null;
 
             useBlockFaceCulling = useBlockFaceCulling && renderPass.allowsBlockFaceCulling() && !renderPass.isSorted();

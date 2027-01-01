@@ -39,6 +39,7 @@ public final class ItemPackRendering {
     private static final class Perspective {
         CitConditions.Hand hand = CitConditions.Hand.MAIN;
         int depth;
+        boolean gui;
     }
 
     private ItemPackRendering() {}
@@ -46,6 +47,8 @@ public final class ItemPackRendering {
     public static void withPerspective(TransformType transform, EnumHandSide primaryHand, Runnable render) {
         final Perspective scope = PERSPECTIVE.get();
         final CitConditions.Hand previous = scope.hand;
+        final boolean previousGui = scope.gui;
+        scope.gui = previousGui || transform == TransformType.GUI;
         scope.hand = switch (transform == null ? TransformType.NONE : transform) {
             case FIRST_PERSON_LEFT_HAND, THIRD_PERSON_LEFT_HAND -> primaryHand == EnumHandSide.LEFT ? CitConditions.Hand.MAIN : CitConditions.Hand.OFF;
             case FIRST_PERSON_RIGHT_HAND, THIRD_PERSON_RIGHT_HAND -> primaryHand == EnumHandSide.RIGHT ? CitConditions.Hand.MAIN : CitConditions.Hand.OFF;
@@ -57,11 +60,16 @@ public final class ItemPackRendering {
         } finally {
             scope.depth--;
             scope.hand = previous;
+            scope.gui = previousGui;
         }
     }
 
     static CitConditions.Hand hand() {
         return PERSPECTIVE.get().hand;
+    }
+
+    public static boolean guiPerspective() {
+        return PERSPECTIVE.get().gui;
     }
 
     /** Overrides and Forge perspective callbacks can invoke RenderItem before the outer model draw. */
@@ -226,8 +234,16 @@ public final class ItemPackRendering {
     }
 
     public static boolean overridesEquipmentGlint(ItemStack stack) {
+        return overridesGlint(stack, CitConditions.Hand.MAIN);
+    }
+
+    public static boolean overridesItemGlint(ItemStack stack) {
+        return overridesGlint(stack, hand());
+    }
+
+    private static boolean overridesGlint(ItemStack stack, CitConditions.Hand hand) {
         CitSnapshot snapshot = ResourcePackItemFeatures.cit();
-        return snapshot != null && (!snapshot.vanillaGlint() || !snapshot.glints(stack, CitConditions.Hand.MAIN).isEmpty());
+        return snapshot != null && (!snapshot.vanillaGlint() || !snapshot.glints(stack, hand).isEmpty());
     }
 
     public static boolean shouldDrawGlint(ItemStack stack, boolean vanilla) {

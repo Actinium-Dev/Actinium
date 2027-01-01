@@ -349,6 +349,8 @@ public class GLContextState {
     int effectiveProgram;
     boolean effectiveProgramFfp;
     boolean effectiveProgramFlat;
+    final IntOpenHashSet trianglePatchPrograms = new IntOpenHashSet();
+    boolean effectiveProgramPatches;
     int seenLinkEpoch;
     boolean provokingConversion;
     public int provokingVertex = GL32.GL_LAST_VERTEX_CONVENTION;
@@ -391,6 +393,8 @@ public class GLContextState {
     public int boundCopyReadBuffer;
     public int boundCopyWriteBuffer;
     final Int2IntOpenHashMap boundOtherBuffers = new Int2IntOpenHashMap();
+    /** Names verified after their first successful UBO or SSBO bind in a core context. */
+    final IntOpenHashSet shaderBuffers = new IntOpenHashSet();
     /** Generic shader storage binding, including the side effect of indexed base and range binds. */
     public int boundStorageBuffer;
     /** Buffers mapped for writing since the last unmap, so the contents change without a respecification call. */
@@ -398,6 +402,9 @@ public class GLContextState {
     /** Depth of draws the FFP layer issues on its own behalf; such draws skip the extended-attribute rebuild. */
     public int internalDrawDepth;    /** Depth of buffer work the FFP layer issues on its own behalf; such calls do not invalidate the rebuild cache. */
     public int internalGlDepth;
+    /** Device limits are constant for the context. Resolve them on first use of each target. */
+    int uniformBufferLimit, storageBufferLimit;
+    int uniformBufferAlignment, storageBufferAlignment;
     /** Buffer bound to each indexed uniform buffer slot by {@code glBindBufferBase} and {@code glBindBufferRange}. */
     public final int[] uniformBufferBindings = new int[GLStateManager.INDEXED_BUFFER_SLOTS];
     /** Buffer bound to each indexed shader storage buffer slot, tracked the same way as the uniform slots. */
@@ -436,6 +443,7 @@ public class GLContextState {
         effectiveProgram = program;
         effectiveProgramFfp = ffp;
         effectiveProgramFlat = flatFragmentInputs;
+        effectiveProgramPatches = !ffp && !trianglePatchPrograms.isEmpty() && trianglePatchPrograms.contains(program);
         ProvokingVertexEmulation.update(this);
     }
 

@@ -3,7 +3,6 @@ package net.coderbot.iris.gl.program;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import net.coderbot.iris.Iris;
-import net.coderbot.iris.gl.GlResource;
 import net.coderbot.iris.gl.blending.DepthColorStorage;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.shaderpack.FilledIndirectPointer;
@@ -16,7 +15,7 @@ import org.lwjgl.opengl.GL43;
 
 import java.nio.IntBuffer;
 
-public final class ComputeProgram extends GlResource {
+public final class ComputeProgram extends LinkedProgram {
 	private final ProgramUniforms uniforms;
 	private final ProgramSamplers samplers;
 	private final ProgramImages images;
@@ -28,13 +27,8 @@ public final class ComputeProgram extends GlResource {
 	private float cachedHeight;
 	private Vector3i cachedWorkGroups;
 
-	@Nullable
-	private final RetainedPrograms.Sources sources;
-
 	ComputeProgram(int program, @Nullable RetainedPrograms.Sources sources, ProgramUniforms uniforms, ProgramSamplers samplers, ProgramImages images) {
-		super(program);
-
-		this.sources = sources;
+		super(program, sources);
 
         localSizeBuffer = BufferUtils.createIntBuffer(3);
 		RenderSystem.getProgramiv(program, GL43.GL_COMPUTE_WORK_GROUP_SIZE, localSizeBuffer);
@@ -96,18 +90,7 @@ public final class ComputeProgram extends GlResource {
 	}
 
 	public static void unbind() {
-		ProgramUniforms.clearActiveUniforms();
-		GLSMPrograms.glUseProgram(0);
-	}
-
-	@Override
-    public void destroyInternal() {
-		DepthColorStorage.unregisterOwnedProgram(getGlId());
-		if (sources != null) {
-			RetainedPrograms.retain(sources, getGlId());
-		} else {
-			GLSMPrograms.glDeleteProgram(getGlId());
-		}
+		Program.unbind();
 	}
 
 	/**

@@ -7,7 +7,6 @@ import com.google.gson.JsonParseException;
 import com.google.gson.stream.JsonReader;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.GLTypes;
-import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.threading.AngelicaWorkers;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
@@ -25,6 +24,7 @@ import net.coderbot.iris.gl.texture.PixelFormat;
 import net.coderbot.iris.gl.texture.PixelType;
 import net.coderbot.iris.gl.texture.TextureDefinition;
 import net.coderbot.iris.gl.texture.TextureType;
+import net.coderbot.iris.gui.option.DisplayColorSpace;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.pipeline.transform.SamplerToStorageImageRewriter;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
@@ -59,23 +59,23 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
-import java.util.StringJoiner;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 public class ShaderPack {
 	private static final Gson GSON = new Gson();
-	private static final List<String> COLOR_SPACES = List.of("SRGB", "DCI_P3", "DISPLAY_P3", "REC2020", "ADOBE_RGB");
 	private static final Set<String> PINNED_DIMENSIONS = Set.of(
 		DimensionId.OVERWORLD.getCanonicalId(),
 		DimensionId.NETHER.getCanonicalId(),
@@ -94,6 +94,7 @@ public class ShaderPack {
 
 	private final ProgramSet base;
 	private final Set<FeatureFlags> activeFeatures;
+	@Getter private final boolean translucencySorting;
 	@Getter private final List<String> missingFeatures;
 
 	private final Map<String, String> dimensionMap;
@@ -135,8 +136,12 @@ public class ShaderPack {
 	 * @throws IOException if there are any IO errors during shader pack loading.
 	 */
 	public ShaderPack(Path root, Map<String, String> changedConfigs, Iterable<StringPair> environmentDefines) throws IOException, IllegalStateException {
-		Objects.requireNonNull(root);
+		this(root, changedConfigs, environmentDefines, FeatureFlags::isUsable);
+	}
 
+	ShaderPack(Path root, Map<String, String> changedConfigs, Iterable<StringPair> environmentDefines,
+			   Predicate<FeatureFlags> supported) throws IOException {
+		Objects.requireNonNull(root);
 
 		final ImmutableList.Builder<AbsolutePackPath> starts = ImmutableList.builder();
 		final ImmutableList<String> potentialFileNames = ShaderPackSourceNames.POTENTIAL_STARTS;
@@ -258,48 +263,54 @@ public class ShaderPack {
 		this.shaderPackOptions = new ShaderPackOptions(graph, changedConfigs, realtimeProperties, propertiesSources);
 		graph = this.shaderPackOptions.getIncludes();
 
-        ObjectArrayList<StringPair> finalEnvironmentDefines = new ObjectArrayList<>();
-		environmentDefines.forEach(finalEnvironmentDefines::add);
-        for (FeatureFlags flag : FeatureFlags.VALUES) {
-			boolean usable = flag.isUsable();
-			Iris.logger.info("FeatureFlag {} usable: {}", flag.name(), usable);
-			if (usable) {
-				finalEnvironmentDefines.add(new StringPair("IRIS_FEATURE_" + flag.name(), ""));
-				if (flag == FeatureFlags.TESSELLATION_SHADERS) {
-					finalEnvironmentDefines.add(new StringPair("IRIS_FEATURE_TESSELATION_SHADERS", ""));
-				}
+		// Properties can test device capabilities before the pack declares its optional features.
+		var available = EnumSet.noneOf(FeatureFlags.class);
+		var propertyDefines = ImmutableList.<StringPair>builder().addAll(environmentDefines);
+		for (FeatureFlags flag : FeatureFlags.VALUES) {
+			if (flag != FeatureFlags.UNKNOWN && supported.test(flag)) {
+				available.add(flag);
+				addFeatureDefine(propertyDefines, flag, flag.name());
 			}
 		}
-        final var finalEnvironmentDefinesSize = finalEnvironmentDefines.size();
-        final Object[] finalEnvironmentDefinesArray = finalEnvironmentDefines.elements();
-        final StringJoiner environmentDescription = new StringJoiner(", ");
-        for (int i = 0; i < finalEnvironmentDefinesSize; i++) {
-            StringPair define = (StringPair) finalEnvironmentDefinesArray[i];
-            environmentDescription.add(define.getKey() + "=" + define.getValue());
-        }
-        Iris.logger.info("Environment defines: {}", environmentDescription);
+		this.shaderProperties = shaderPropertiesSource == null ? ShaderProperties.empty()
+			: new ShaderProperties(shaderPropertiesSource, shaderPackOptions, propertyDefines.build(),
+				() -> available.contains(FeatureFlags.PER_BUFFER_BLENDING));
 
-        this.shaderProperties = shaderPropertiesSource == null ? ShaderProperties.empty()
-            : new ShaderProperties(shaderPropertiesSource, shaderPackOptions, finalEnvironmentDefines, RenderSystem::supportsBufferBlending);
-
-		if (shaderProperties.getSupportsColorCorrection().orElse(false)) {
-			for (int i = 0; i < COLOR_SPACES.size(); i++) {
-				finalEnvironmentDefines.add(new StringPair("COLOR_SPACE_" + COLOR_SPACES.get(i), Integer.toString(i)));
-			}
+		var declared = EnumSet.noneOf(FeatureFlags.class);
+		var required = shaderProperties.getRequiredFeatureFlags();
+		for (String name : required) declared.add(FeatureFlags.getValue(name));
+		declared.remove(FeatureFlags.UNKNOWN);
+		this.missingFeatures = FeatureFlags.missingFeatures(required, available::contains);
+		if (!available.containsAll(declared)) {
+			throw new ShaderCompileException("shaders.properties", "Unsupported required features: " + String.join(", ", missingFeatures));
 		}
-
-        this.activeFeatures = new ObjectOpenHashSet<>();
-		for (String flag : shaderProperties.getRequiredFeatureFlags()) {
-			activeFeatures.add(FeatureFlags.getValue(flag));
-		}
-		for (String flag : shaderProperties.getOptionalFeatureFlags()) {
-			activeFeatures.add(FeatureFlags.getValue(flag));
-		}
-
-		this.missingFeatures = FeatureFlags.missingFeatures(shaderProperties.getRequiredFeatureFlags());
 		if (!missingFeatures.isEmpty()) {
-			Iris.logger.warn("Shader pack requires unsupported features: " + String.join(", ", missingFeatures));
+			Iris.logger.warn("Unrecognized shader pack requirements: {}", String.join(", ", missingFeatures));
 		}
+
+		var sourceDefines = ImmutableList.<StringPair>builder().addAll(environmentDefines);
+		if (shaderProperties.getSupportsColorCorrection().orElse(false)) {
+			for (var space : DisplayColorSpace.values()) {
+				sourceDefines.add(new StringPair("COLOR_SPACE_" + space.name(), Integer.toString(space.ordinal())));
+			}
+		}
+		for (String name : shaderProperties.getOptionalFeatureFlags()) {
+			FeatureFlags flag = FeatureFlags.getValue(name);
+			declared.add(flag);
+			if (available.contains(flag)) addFeatureDefine(sourceDefines, flag, name);
+		}
+		if (!shaderProperties.getBufferObjects().isEmpty()) {
+			requireResourceFeature("bufferObject", FeatureFlags.SSBO, declared, available);
+		}
+		if (!shaderProperties.getCustomImages().isEmpty()) {
+			requireResourceFeature("image", FeatureFlags.CUSTOM_IMAGES, declared, available);
+		}
+		declared.retainAll(available);
+		this.activeFeatures = Collections.unmodifiableSet(declared);
+		final var finalEnvironmentDefines = sourceDefines.build();
+		this.translucencySorting = finalEnvironmentDefines.stream()
+			.anyMatch(define -> define.getKey().equals("IRIS_HAS_TRANSLUCENCY_SORTING"));
+		Iris.logger.info("Shader pack features: available={}, active={}", available, activeFeatures);
 
 		this.profiles = ProfileSet.fromTree(shaderProperties.getProfiles(), this.shaderPackOptions.getOptionSet());
 		final RealtimeSettings realtimeSettings = shaderPackOptions.getRealtimeSettings();
@@ -316,45 +327,12 @@ public class ShaderPack {
 
 		Iris.logger.info(this.profileInfo);
 
-		IncludeProcessor includeProcessor = new IncludeProcessor(graph);
+		this.sourceProvider = createSourceProvider(graph, finalEnvironmentDefines, realtimeSettings, disabledPrograms);
 
-		this.sourceProvider = (path) -> {
-			String pathString = path.getPathString();
-			String programString = pathString.substring(pathString.indexOf("/") == 0 ? 1 : 0, pathString.lastIndexOf("."));
-
-			if (disabledPrograms.contains(programString)) {
-				return null;
-			}
-
-			final byte[] contentHash = includeProcessor.getIncludedFileHash(path);
-
-			if (contentHash == null) {
-				return null;
-			}
-
-			return JcppProcessor.glslPreprocessSource(contentHash, () -> {
-				final ImmutableList<String> lines = includeProcessor.getIncludedFile(path);
-
-				int length = 0;
-				for (String line : lines) {
-					length += line.length() + 1;
-				}
-
-				final StringBuilder builder = new StringBuilder(length);
-
-				for (String line : lines) {
-					builder.append(line);
-					builder.append('\n');
-				}
-
-				return ShaderPackWorkarounds.apply(builder.toString());
-			}, finalEnvironmentDefines, realtimeSettings);
-		};
-
-		this.base = new ProgramSet(AbsolutePackPath.fromAbsolutePath("/"), preprocessInParallel(AbsolutePackPath.fromAbsolutePath("/")), shaderProperties, this);
+		this.base = loadProgramSet(AbsolutePackPath.fromAbsolutePath("/"));
 
 		final CompletableFuture<IdMap> idMapFuture = AngelicaWorkers.submit(
-			() -> new IdMap(root, hasLegacySection, legacyBiomeMacros, shaderPackOptions, environmentDefines));
+			() -> new IdMap(root, hasLegacySection, legacyBiomeMacros, shaderPackOptions, finalEnvironmentDefines));
 
 		customNoiseTexture = shaderProperties.getNoiseTexturePath().map(path -> {
 			try {
@@ -402,6 +380,57 @@ public class ShaderPack {
 
 		this.idMap = await(idMapFuture);
 		this.languageMap = await(languageMapFuture);
+	}
+
+	static Function<AbsolutePackPath, String> createSourceProvider(IncludeGraph graph, Iterable<StringPair> defines,
+			RealtimeSettings realtime, List<String> disabledPrograms) {
+		IncludeProcessor includes = new IncludeProcessor(graph);
+		return path -> {
+			String absolute = path.getPathString();
+			String program = absolute.substring(1, absolute.lastIndexOf('.'));
+			if (disabledPrograms.contains(program)) return null;
+			byte[] hash = includes.getIncludedFileHash(path);
+			if (hash == null) return null;
+			String file = absolute.substring(absolute.lastIndexOf('/') + 1);
+			boolean voxy = file.startsWith("voxy");
+			Supplier<String> source = () -> {
+				ImmutableList<String> lines = includes.getIncludedFile(path);
+				int length = 0;
+				for (String line : lines) length += line.length() + 1;
+				StringBuilder builder = new StringBuilder(length);
+				for (String line : lines) builder.append(line).append('\n');
+				return voxy ? builder.toString() : ShaderPackWorkarounds.apply(builder.toString());
+			};
+			return voxy
+				? JcppProcessor.voxyPreprocessSource(file, hash, source, defines, realtime)
+				: JcppProcessor.glslPreprocessSource(hash, source, defines, realtime);
+		};
+	}
+
+	/** Resolves a Voxy descriptor or shader in exactly the dimension folder used by the world pipeline. */
+	public Optional<String> getVoxySource(String dimensionName, String file) {
+		return getProgramSet(dimensionName).getVoxySource(file);
+	}
+
+	private static void addFeatureDefine(ImmutableList.Builder<StringPair> defines, FeatureFlags flag, String name) {
+		if (flag == FeatureFlags.TESSELLATION_SHADERS) {
+			defines.add(new StringPair("IRIS_FEATURE_TESSELLATION_SHADERS", ""));
+			defines.add(new StringPair("IRIS_FEATURE_TESSELATION_SHADERS", ""));
+		} else {
+			defines.add(new StringPair("IRIS_FEATURE_" + name, ""));
+		}
+	}
+
+	private static void requireResourceFeature(String directive, FeatureFlags feature, Set<FeatureFlags> declared,
+											   Set<FeatureFlags> available) {
+		if (!declared.contains(feature)) {
+			throw new ShaderCompileException("shaders.properties", "Using " + directive + ".* requires declaring " + feature
+				+ " in iris.features.required or iris.features.optional");
+		}
+		if (!available.contains(feature)) {
+			throw new ShaderCompileException("shaders.properties", "This device does not support " + feature + ". Guard " + directive
+				+ ".* with #ifdef IRIS_FEATURE_" + feature);
+		}
 	}
 
 	static boolean usesLegacyBiomeMacros(IncludeGraph graph, @Nullable String shaderPropertiesSource) {
@@ -863,10 +892,9 @@ public class ShaderPack {
         ProgramSet programSet = dimensionProgramSets.getAndMoveToLast(folderName);
 
 		if (programSet == null) {
-			// Create ProgramSet on-demand for dimension folder
 			try {
 				final AbsolutePackPath directory = AbsolutePackPath.fromAbsolutePath("/" + folderName);
-				programSet = new ProgramSet(directory, preprocessInParallel(directory), shaderProperties, this);
+				programSet = loadProgramSet(directory);
                 dimensionProgramSets.putAndMoveToLast(folderName, programSet);
 
 				evictOldDimensions();
@@ -942,15 +970,8 @@ public class ShaderPack {
         return folderNames;
 	}
 
-	/**
-	 * Wraps the pack source provider so every program of one folder is preprocessed before the folder is read.
-	 *
-	 * <p>Reading a folder's programs is independent work: include expansion, the shader pack workarounds and jcpp
-	 * all run per file. Doing it on the worker pool keeps a folder load from serializing them on the thread that
-	 * creates the {@link ProgramSet}. Only successful results are remembered; a program that fails or is disabled
-	 * falls through to the shared provider, so the error surfaces at the same point it would without this pass.
-	 */
-	private Function<AbsolutePackPath, String> preprocessInParallel(AbsolutePackPath directory) {
+	/** Preprocesses a directory in parallel and reports source failures at the corresponding read. */
+	private ProgramSet loadProgramSet(AbsolutePackPath directory) {
 		final String directoryPath = directory.getPathString();
 		final String prefix = directoryPath.endsWith("/") ? directoryPath : directoryPath + "/";
         final ObjectArrayList<AbsolutePackPath> files = new ObjectArrayList<>();
@@ -959,14 +980,12 @@ public class ShaderPack {
 		for (AbsolutePackPath file : sourceFiles) {
 			final String path = file.getPathString();
 
-			// Only the programs of this folder; includes live in other folders and are reached through the cache.
 			if (path.startsWith(prefix) && path.indexOf('/', prefix.length()) < 0) {
 				files.add(file);
 				tasks.add(() -> {
 					try {
 						return sourceProvider.apply(file);
 					} catch (RuntimeException e) {
-						// Leave the program to the shared provider so its failure is raised where it is read.
 						Iris.logger.debug("Deferring preprocessing of {} to its reader", file.getPathString(), e);
 						return null;
 					}
@@ -975,7 +994,7 @@ public class ShaderPack {
 		}
 
 		final List<String> sources = AngelicaWorkers.invokeAll(tasks);
-        final Map<AbsolutePackPath, String> preprocessed = new Object2ObjectOpenHashMap<>();
+        final Object2ObjectOpenHashMap<AbsolutePackPath, String> preprocessed = new Object2ObjectOpenHashMap<>();
 
         final var filesSize = files.size();
         final Object[] filesArray = files.elements();
@@ -987,14 +1006,21 @@ public class ShaderPack {
 			}
 		}
 
-		return path -> {
-			if (preprocessed.containsKey(path)) return preprocessed.get(path);
+		ProgramSet programs = new ProgramSet(directory, path -> {
+			String cached = preprocessed.get(path);
+			if (cached != null) return cached;
 			try {
 				return sourceProvider.apply(path);
 			} catch (RuntimeException e) {
 				throw ShaderCompileException.wrap(path.getPathString(), e);
 			}
-		};
+		}, shaderProperties, this);
+		// Only companion files remain readable through the provider after program construction.
+		String voxyPrefix = prefix + "voxy";
+		preprocessed.keySet().removeIf(path -> !path.getPathString().startsWith(voxyPrefix));
+		preprocessed.trim();
+		Iris.logger.debug("Preprocessed {} sources in {}, retained {} Voxy sources", filesSize, directoryPath, preprocessed.size());
+		return programs;
 	}
 
     public Optional<CustomTextureData> getCustomNoiseTexture() {

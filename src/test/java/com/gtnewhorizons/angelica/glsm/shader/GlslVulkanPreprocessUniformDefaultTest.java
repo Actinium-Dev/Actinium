@@ -68,6 +68,7 @@ class GlslVulkanPreprocessUniformDefaultTest {
             Arguments.of("uniform mat2 u = mat2(vec2(1.0, 2.0), vec2(3.0, 4.0));", floats(1f, 2f, 3f, 4f)),
             Arguments.of("uniform float u[3] = float[](1.0, 2.0, 3.0);", floats(1f, 2f, 3f)),
             Arguments.of("uniform float u[] = float[2](1.0, 2);", floats(1f, 2f)),
+            Arguments.of("uniform float u[2] = { 1.0, 2.0 };", floats(1f, 2f)),
             Arguments.of("uniform vec2[2] u = vec2[](vec2(1.0), vec2(2.0, 3.0));", floats(1f, 1f, 2f, 3f)),
             Arguments.of("uniform bool u[2] = bool[](true, false);", ints(1, 0)),
             Arguments.of("const int N = 2; const float HALF = 0.5; uniform vec2 u[N] = vec2[](vec2(HALF), vec2(N, -HALF));", floats(0.5f, 0.5f, 2f, -0.5f)),
@@ -90,11 +91,11 @@ class GlslVulkanPreprocessUniformDefaultTest {
         "uniform float u = missing;",
         "const float A = B, B = 2.0; uniform float u = A;",
         "uniform int u[1 / 0] = int[](1);",
-        "uniform int u[2][1] = int[2][1](int[](1), int[](2));",
+        "uniform int u[2][1] = int[2][1](int[](1), int[](2, 3));",
         "const float A = A; uniform float u = A;",
         "uniform float u = 1.0 / 2.0;",
         "uniform float u = true;",
-        "uniform float u[2] = { 1.0, 2.0 };",
+        "uniform float u[2] = { 1.0 };",
         "uniform int u = 1.5;",
         "uniform vec3 u = vec3(1.0, 2.0);",
         "uniform float u[3] = float[](1.0, 2.0);",
@@ -103,12 +104,42 @@ class GlslVulkanPreprocessUniformDefaultTest {
         "const int N = N; uniform float u[N] = float[](1.0);",
         "uniform mat3 u = mat3(mat2(1.0, 2.0, 3.0, 4.0));",
         "uniform mat2 u = mat2(mat3(1.0));",
-        "struct S { float a; }; uniform S u = S(1.0);"
+        "struct S { float a; }; uniform S u = S(sqrt(4.0));"
     })
     void unsupportedInitializersAreMarkedForDiagnostics(String declarations) {
         final Collected collected = collect(declarations);
         assertArrayEquals(new int[0], collected.defaults.get("u"));
         assertEquals("#version 430 core\n" + declarations.substring(0, declarations.lastIndexOf(" = ")) + " ;\nvoid main() {}\n", collected.source);
+    }
+
+    @Test
+    void aggregateDefaultsFollowUniformLocationsAcrossNestedArrayTypes() {
+        final var collected = collect("""
+            struct Layer { vec2 gain[2]; bool mask; };
+            struct Paint { Layer layers[2]; };
+            const Layer a = Layer(vec2[2](vec2(1, 2), vec2(3, 4)), false);
+            const Layer b = Layer(vec2[2](vec2(5, 6), vec2(7, 8)), true);
+            uniform Paint p = Paint(Layer[2](a, b));
+            uniform int[1] u[2] = int[2][1](int[](9), int[](10));
+            """);
+        assertArrayEquals(floats(1, 2, 3, 4), collected.defaults.get("p.layers[0].gain"));
+        assertArrayEquals(ints(0), collected.defaults.get("p.layers[0].mask"));
+        assertArrayEquals(floats(5, 6, 7, 8), collected.defaults.get("p.layers[1].gain"));
+        assertArrayEquals(ints(1), collected.defaults.get("p.layers[1].mask"));
+        assertArrayEquals(ints(9), collected.defaults.get("u[0]"));
+        assertArrayEquals(ints(10), collected.defaults.get("u[1]"));
+    }
+
+    @Test
+    void braceListsUseFieldTypesForVectorsMatricesAndMultidimensionalArrays() {
+        var collected = collect("""
+            uniform struct { mat2 basis; bvec2 mask; } part = { {{1, 2}, {3, 4}}, {true, false} };
+            uniform float rows[][2] = {{5, 6}, {7, 8}};
+            """);
+        assertArrayEquals(floats(1, 2, 3, 4), collected.defaults.get("part.basis"));
+        assertArrayEquals(ints(1, 0), collected.defaults.get("part.mask"));
+        assertArrayEquals(floats(5, 6), collected.defaults.get("rows[0]"));
+        assertArrayEquals(floats(7, 8), collected.defaults.get("rows[1]"));
     }
 
     @Test

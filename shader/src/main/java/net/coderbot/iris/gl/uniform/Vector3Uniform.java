@@ -11,7 +11,6 @@ import java.util.function.Supplier;
 public class Vector3Uniform extends Uniform {
 	private final Vector3f cachedValue;
 	private final Supplier<Vector3fc> value;
-	private boolean initialized;
 
 	Vector3Uniform(int location, Supplier<Vector3fc> value) {
 		super(location);
@@ -48,10 +47,9 @@ public class Vector3Uniform extends Uniform {
 	protected void updateValue() {
 		Vector3fc newValue = value.get();
 
-		if (!initialized || !newValue.equals(cachedValue)) {
+		if (!isInitialized() || !newValue.equals(cachedValue)) {
 			RenderSystem.uniform3f(location, newValue.x(), newValue.y(), newValue.z());
 			cachedValue.set(newValue);
-			initialized = true;
 		}
 	}
 }

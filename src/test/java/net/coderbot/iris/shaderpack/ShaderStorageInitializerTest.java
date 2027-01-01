@@ -23,6 +23,7 @@ class ShaderStorageInitializerTest {
         Path root = Files.createDirectory(temp.resolve("shaders"));
         Files.write(root.resolve("seed.bin"), data);
         assertArrayEquals(data, read(root, "seed.bin", data.length));
+        assertArrayEquals(data, read(root, "seed.bin", 1L << 32));
 
         try (var zip = FileSystems.newFileSystem(temp.resolve("pack.zip"), Map.of("create", "true"))) {
             Path zippedRoot = Files.createDirectory(zip.getPath("/shaders"));
@@ -85,7 +86,7 @@ class ShaderStorageInitializerTest {
         assertThrows(IOException.class, () -> read(root, "seed.bin", 8));
     }
 
-    private static byte[] read(Path root, String name, int capacity) throws IOException {
+    private static byte[] read(Path root, String name, long capacity) throws IOException {
         try (var initializer = ShaderStorageInitializer.open(root, name, capacity)) {
             byte[] bytes = new byte[Math.toIntExact(initializer.length())];
             initializer.input().readFully(bytes);

@@ -8,12 +8,23 @@ import org.lwjgl.opengl.GL44;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BufferParamsTest {
 
     private static int unmapped(int pname, long size, int glUsage, int storageFlags) {
         return BufferParams.resolve(pname, size, glUsage, storageFlags, false, 0, 0, 0);
+    }
+
+    @Test
+    void keepsUnsignedBufferSizesAcrossTheNativeBoundaryAndRejectsTruncation() {
+        for (long size : new long[]{Integer.MAX_VALUE, 1L << 31, (1L << 32) - 1}) {
+            assertEquals(size, Integer.toUnsignedLong(BufferParams.sdlBytes(size)));
+            assertEquals(Integer.MAX_VALUE, unmapped(GL15.GL_BUFFER_SIZE, size, GL15.GL_DYNAMIC_DRAW, 0));
+        }
+        assertThrows(IllegalArgumentException.class, () -> BufferParams.sdlBytes(1L << 32));
+        assertThrows(IllegalArgumentException.class, () -> BufferParams.sdlBytes(-1));
     }
 
     @Test

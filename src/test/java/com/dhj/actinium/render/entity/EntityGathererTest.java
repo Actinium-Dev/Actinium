@@ -18,6 +18,8 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
@@ -53,6 +55,32 @@ class EntityGathererTest {
         passes = gatherer.getLoadedEntityList(world);
         assertTrue(passes[0].isEmpty());
         assertEquals(List.of(last), passes[1]);
+    }
+
+    @Test
+    void suppressedViewsClearBothPassesWithoutReadingChunksOrReusingShadowEntities() {
+        var world = mock(WorldClient.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+        var provider = mock(ChunkProviderClient.class, withSettings().mockMaker(MockMakers.SUBCLASS)
+                .extraInterfaces(AccessorChunkProviderClient.class));
+        var chunks = new Long2ObjectLinkedOpenHashMap<Chunk>();
+        when(world.getChunkProvider()).thenReturn(provider);
+        when(((AccessorChunkProviderClient) provider).celeritas$getLoadedChunks()).thenReturn(chunks);
+        Entity both = entity(true, true);
+        chunks.put(0L, chunk(both));
+        var gatherer = new EntityGatherer();
+        assertEquals(List.of(both), gatherer.forPass(world, 0, false)[0]);
+        assertEquals(List.of(both), gatherer.forPass(world, 1, false)[1]);
+        for (int pass = 0; pass < 2; pass++) {
+            var skipped = gatherer.forPass(world, pass, true);
+            assertTrue(skipped[0].isEmpty());
+            assertTrue(skipped[1].isEmpty());
+        }
+        verify(world, times(1)).getChunkProvider();
+
+        Entity next = entity(false, true);
+        chunks.put(0L, chunk(next));
+        assertEquals(List.of(next), gatherer.forPass(world, 1, false)[1]);
+        assertTrue(gatherer.forPass(world, 1, true)[1].isEmpty());
     }
 
     private static Entity entity(boolean opaque, boolean translucent) {

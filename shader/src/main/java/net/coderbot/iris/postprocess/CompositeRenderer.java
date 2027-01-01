@@ -1,7 +1,6 @@
 package net.coderbot.iris.postprocess;
 
 import com.google.common.collect.ImmutableList;
-import com.google.common.primitives.Ints;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
@@ -15,14 +14,12 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.Getter;
 import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.debug.ShaderRenderCaptures;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import net.coderbot.iris.features.FeatureFlags;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
-import net.coderbot.iris.gl.blending.BufferBlendOverride;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
 import net.coderbot.iris.gl.framebuffer.ViewportData;
@@ -38,7 +35,6 @@ import net.coderbot.iris.gl.texture.TextureAccess;
 import net.coderbot.iris.pipeline.PatchedShaderPrinter;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
-import net.coderbot.iris.pipeline.transform.PreRasterComputeDispatcher;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
 import net.coderbot.iris.rendertarget.RenderTarget;
@@ -76,6 +72,7 @@ public class CompositeRenderer {
 	private final FrameUpdateNotifier updateNotifier;
 	private final CenterDepthSampler centerDepthSampler;
     private final CustomUniforms customUniforms;
+    private final PassPrograms ownedPrograms;
 	private final Object2ObjectMap<String, TextureAccess> customTextureIds;
 	@Nullable private final Set<GlImage> customImages;
 	@Nullable private final Object2ObjectMap<String, TextureAccess> irisCustomTextures;
@@ -101,6 +98,7 @@ public class CompositeRenderer {
 		this.renderTargets = context.renderTargets();
 		this.customTextureIds = context.customTextureIds();
         this.customUniforms = context.customUniforms();
+        this.ownedPrograms = new PassPrograms(customUniforms);
 		this.customImages = context.customImages();
 		this.irisCustomTextures = context.irisCustomTextures();
 		this.pipeline = context.pipeline();
@@ -113,104 +111,98 @@ public class CompositeRenderer {
             var entry = iterator.next();
             if (entry.getBooleanValue()) {
                 bufferFlipper.flip(entry.getIntKey());
-				// NB: Flipping deferred_pre or composite_pre does NOT cause the "flippedAtLeastOnce" flag to trigger
-			}
+            }
         }
 
-		for (int i = 0; i < sources.length; i++) {
-			final ProgramSource source = sources[i];
+        try {
+            for (int i = 0; i < sources.length; i++) {
+                final ProgramSource source = sources[i];
 
-            IntSet flipped = bufferFlipper.snapshot();
-            IntSet flippedAtLeastOnceSnapshot = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flippedAtLeastOnce));
+                boolean raster = source != null && source.isValid();
+                if (!raster && (computes[i] == null || computes[i].length == 0)) continue;
 
-			if (source == null || !source.isValid()) {
-				if (computes[i] != null) {
-					final ComputeOnlyPass pass = new ComputeOnlyPass();
+                IntSet flipped = bufferFlipper.snapshot();
+                IntSet flippedAtLeastOnceSnapshot = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flippedAtLeastOnce));
+
+                if (!raster) {
+                    final ComputeOnlyPass pass = new ComputeOnlyPass();
                     pass.sourceName = source == null ? stageName + ":" + i : source.getName();
-					pass.computes = createComputes(computes[i], flipped, flippedAtLeastOnceSnapshot, context);
-					passes.add(pass);
-				}
-				continue;
-			}
-
-			final Pass pass = new Pass();
-			final ProgramDirectives directives = source.getDirectives();
-
-            Map<PatchShaderType, String> transformed = getTransformed(source, precomputedTransformFutures, i, stageName);
-			pass.sourceName = source.getName();
-			pass.program = createProgramFromTransformed(source, transformed, flipped, flippedAtLeastOnceSnapshot, context.shadowTargetsSupplier());
-            final String preComputeSource = transformed.get(PatchShaderType.COMPUTE);
-            pass.preRasterMode = RwImageStoreExtractor.parseSentinel(preComputeSource);
-            if (pass.preRasterMode != null) {
-                pass.preRasterCompute = buildPreRasterCompute(source.getName(), preComputeSource, flipped, flippedAtLeastOnceSnapshot, context.shadowTargetsSupplier());
-            }
-			pass.computes = createComputes(computes[i], flipped, flippedAtLeastOnceSnapshot, context);
-			pass.blendModeOverride = directives.getBlendModeOverride().orElse(null);
-			final int[] drawBuffers = directives.getDrawBuffers();
-			pass.bufferBlendOverrides = createBufferBlendOverrides(directives, drawBuffers);
-            IrisGlDebug.logFullscreenProgram(this.textureStage.name(), pass.sourceName, pass.program.getProgramId(), drawBuffers);
-
-			final GlFramebuffer framebuffer = renderTargets.createColorFramebuffer(flipped, drawBuffers);
-
-			int passWidth = 0, passHeight = 0;
-			// Flip the buffers that this shader wrote to, and set pass width and height
-            final Int2BooleanMap explicitFlips = directives.getExplicitFlips();
-
-			for (int buffer : drawBuffers) {
-				final RenderTarget target = renderTargets.get(buffer);
-				if ((passWidth > 0 && passWidth != target.getWidth()) || (passHeight > 0 && passHeight != target.getHeight())) {
-					throw new IllegalStateException("Pass widths must match");
-				}
-				passWidth = target.getWidth();
-				passHeight = target.getHeight();
-
-                if (explicitFlips.containsKey(buffer) && !explicitFlips.get(buffer)) {
-					continue;
-				}
-
-				bufferFlipper.flip(buffer);
-				flippedAtLeastOnce.add(buffer);
-			}
-
-            for (var iterator = FastutilIterators.fastIterator(explicitFlips); iterator.hasNext(); ) {
-                var entry = iterator.next();
-                if (entry.getBooleanValue()) {
-                    bufferFlipper.flip(entry.getIntKey());
-                    flippedAtLeastOnce.add(entry.getIntKey());
+                    pass.computes = createComputes(computes[i], flipped, flippedAtLeastOnceSnapshot, context);
+                    passes.add(pass);
+                    continue;
                 }
+
+                final Pass pass = new Pass();
+                final ProgramDirectives directives = source.getDirectives();
+
+                Map<PatchShaderType, String> transformed = getTransformed(source, precomputedTransformFutures, i, stageName);
+                pass.sourceName = source.getName();
+                pass.program = createProgramFromTransformed(source, transformed, flipped, flippedAtLeastOnceSnapshot, context.shadowTargetsSupplier());
+                final String replaySource = transformed.get(PatchShaderType.COMPUTE);
+                if (RwImageStoreExtractor.parseSentinel(replaySource) != null) {
+                    pass.replay = ownedPrograms.replay(buildReplayProgram(source.getName(), replaySource,
+                        flipped, flippedAtLeastOnceSnapshot, context.shadowTargetsSupplier()), replaySource);
+                }
+                pass.computes = createComputes(computes[i], flipped, flippedAtLeastOnceSnapshot, context);
+
+                pass.blend = new FullscreenBlend(directives);
+                final int[] drawBuffers = directives.getDrawBuffers();
+                IrisGlDebug.logFullscreenProgram(this.textureStage.name(), pass.sourceName, pass.program.getProgramId(), drawBuffers);
+
+                final GlFramebuffer framebuffer = renderTargets.createColorFramebuffer(flipped, drawBuffers);
+
+                int passWidth = 0, passHeight = 0;
+                final Int2BooleanMap explicitFlips = directives.getExplicitFlips();
+
+                for (int buffer : drawBuffers) {
+                    final RenderTarget target = renderTargets.get(buffer);
+                    if ((passWidth > 0 && passWidth != target.getWidth()) || (passHeight > 0 && passHeight != target.getHeight())) {
+                        throw new IllegalStateException("Pass widths must match");
+                    }
+                    passWidth = target.getWidth();
+                    passHeight = target.getHeight();
+
+                    if (explicitFlips.containsKey(buffer) && !explicitFlips.get(buffer)) {
+                        continue;
+                    }
+
+                    bufferFlipper.flip(buffer);
+                    flippedAtLeastOnce.add(buffer);
+                }
+
+                for (var iterator = FastutilIterators.fastIterator(explicitFlips); iterator.hasNext(); ) {
+                    var entry = iterator.next();
+                    if (entry.getBooleanValue()) {
+                        bufferFlipper.flip(entry.getIntKey());
+                        flippedAtLeastOnce.add(entry.getIntKey());
+                    }
+                }
+
+                pass.drawBuffers = directives.getDrawBuffers();
+                pass.viewWidth = passWidth;
+                pass.viewHeight = passHeight;
+                pass.stageReadsFromAlt = flipped;
+                pass.framebuffer = framebuffer;
+                pass.viewportScale = directives.getViewportScale();
+                pass.mipmappedBuffers = directives.getMipmappedBuffers();
+
+                passes.add(pass);
             }
 
-			pass.drawBuffers = directives.getDrawBuffers();
-			pass.viewWidth = passWidth;
-			pass.viewHeight = passHeight;
-			pass.stageReadsFromAlt = flipped;
-			pass.framebuffer = framebuffer;
-			pass.viewportScale = directives.getViewportScale();
-			pass.mipmappedBuffers = directives.getMipmappedBuffers();
+            this.passes = passes.build();
+            IrisGlDebug.logCompositePasses(stageName, sources.length, this.passes.size());
+            this.flippedAtLeastOnceFinal = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flippedAtLeastOnce));
 
-			passes.add(pass);
-		}
-
-		this.passes = passes.build();
-        this.flippedAtLeastOnceFinal = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flippedAtLeastOnce));
-
-		GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
-	}
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
+        } catch (RuntimeException | Error failure) {
+            ownedPrograms.release(failure);
+            throw failure;
+        }
+    }
 
 	/** Returns whether this stage contains at least one active fragment or compute pass. */
 	public boolean hasPasses() {
 		return !this.passes.isEmpty();
-	}
-
-    private static ObjectArrayList<BufferBlendOverride> createBufferBlendOverrides(ProgramDirectives directives, int[] drawBuffers) {
-        ObjectArrayList<BufferBlendOverride> overrides = new ObjectArrayList<>();
-        directives.getBufferBlendOverrides().forEach(information -> {
-            int drawBuffer = Ints.indexOf(drawBuffers, information.getIndex());
-            if (drawBuffer >= 0) {
-                overrides.add(new BufferBlendOverride(drawBuffer, information.getBlendMode()));
-            }
-        });
-        return overrides;
 	}
 
     public void recalculateSizes() {
@@ -234,23 +226,6 @@ public class CompositeRenderer {
 		}
 	}
 
-	private static void applyBlendOverrides(Pass pass) {
-		if (pass.blendModeOverride != null) {
-			pass.blendModeOverride.apply();
-		} else if (!pass.bufferBlendOverrides.isEmpty()) {
-			BlendModeOverride.OFF.apply();
-		} else {
-			BlendModeOverride.restore();
-		}
-
-        final var passbufferBlendOverridesSize = pass.bufferBlendOverrides.size();
-        final Object[] passbufferBlendOverridesArray = pass.bufferBlendOverrides.elements();
-        for (int overrideIndex = 0; overrideIndex < passbufferBlendOverridesSize; overrideIndex++) {
-            BufferBlendOverride override = (BufferBlendOverride) passbufferBlendOverridesArray[overrideIndex];
-            override.apply();
-        }
-    }
-
     private Map<PatchShaderType, String> getTransformed(ProgramSource source, Int2ObjectMap<CompletableFuture<Map<PatchShaderType, String>>> transformFutures, int index, String stageName) {
         if (transformFutures != null) {
             final CompletableFuture<Map<PatchShaderType, String>> future = transformFutures.get(index);
@@ -269,7 +244,6 @@ public class CompositeRenderer {
         return TransformPatcher.patchComposite(source, textureStage, pipeline != null ? pipeline.getTextureMap() : null);
     }
 
-    // TODO: Don't just copy this from DeferredWorldRenderingPipeline
     private Program createProgramFromTransformed(ProgramSource source, Map<PatchShaderType, String> transformed,
                                                  IntSet flipped, IntSet flippedAtLeastOnceSnapshot,
                                                  Supplier<ShadowRenderTargets> shadowTargetsSupplier) {
@@ -287,58 +261,43 @@ public class CompositeRenderer {
             builder = ProgramBuilder.begin(source.getName(), vertex, geometry, tessControl, tessEval, fragment,
                 IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
         } catch (RuntimeException e) {
-            // TODO: Better error handling
-            throw new RuntimeException("Shader compilation failed!", e);
+            throw new RuntimeException("Shader compilation failed for " + source.getName(), e);
         }
 
+        return ownedPrograms.build(builder, b -> {
+            bindResources(b, flipped, flippedAtLeastOnceSnapshot, shadowTargetsSupplier);
+            return b.build();
+        });
+    }
+
+    private void bindResources(ProgramBuilder builder, IntSet flipped, IntSet flippedAtLeastOnceSnapshot,
+                               Supplier<ShadowRenderTargets> shadowTargetsSupplier) {
         CommonUniforms.addDynamicUniforms(builder, FogMode.OFF);
         this.customUniforms.assignTo(builder);
 
-        ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureIds, flippedAtLeastOnceSnapshot);
+        var samplers = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureIds, flippedAtLeastOnceSnapshot);
 
-        IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, () -> flipped, renderTargets, true, pipeline);
-        IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
-        IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, irisCustomTextures);
+        IrisSamplers.addRenderTargetSamplers(samplers, () -> flipped, renderTargets, true, pipeline);
+        IrisSamplers.addCustomImages(samplers, customImages);
+        IrisSamplers.addCustomTextures(samplers, irisCustomTextures);
 
         IrisImages.addRenderTargetImages(builder, () -> flipped, renderTargets);
         IrisImages.addCustomImages(builder, customImages);
 
-        IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, noiseTexture);
-        IrisSamplers.addCompositeSamplers(customTextureSamplerInterceptor, renderTargets);
+        IrisSamplers.addNoiseSampler(samplers, noiseTexture);
+        IrisSamplers.addCompositeSamplers(samplers, renderTargets);
 
-        if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
-            IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null, pipeline != null && pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
+        if (IrisSamplers.hasShadowSamplers(samplers)) {
+            IrisSamplers.addShadowSamplers(samplers, shadowTargetsSupplier.get(), null, pipeline != null && pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
         }
         if (IrisImages.hasShadowImages(builder)) {
             IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
         }
 
-        // TODO: Don't duplicate this with FinalPassRenderer
         centerDepthSampler.setUsage(builder.addDynamicSampler(centerDepthSampler::getCenterDepthTexture, "iris_centerDepthSmooth"));
-
-        Program build = builder.build();
-
-        this.customUniforms.mapholderToPass(builder, build);
-
-        return build;
     }
 
-	private static void restoreBlendOverrides(Pass pass) {
-		if (pass.blendModeOverride != null || !pass.bufferBlendOverrides.isEmpty()) {
-			BlendModeOverride.restore();
-		}
-	}
-
-	private class ComputeOnlyPass extends Pass {
-		@Override
-		protected void destroy() {
-			for (ComputeProgram compute : this.computes) {
-				if (compute != null) {
-					compute.destroy();
-				}
-			}
-		}
-	}
+    private static final class ComputeOnlyPass extends Pass {}
 
 	public void renderAll() {
         IrisGlDebug.check("composite:start");
@@ -375,43 +334,46 @@ public class CompositeRenderer {
                         GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);
 
                         for (int index : renderPass.mipmappedBuffers) {
-                            setupMipmapping(CompositeRenderer.this.renderTargets.get(index), renderPass.stageReadsFromAlt.contains(index));
+                            RenderTarget target = CompositeRenderer.this.renderTargets.get(index);
+                            if (target != null) setupMipmapping(target, renderPass.stageReadsFromAlt.contains(index));
                         }
                     }
 
-                    final float scaledWidth = renderPass.viewWidth * renderPass.viewportScale.scale();
-                    final float scaledHeight = renderPass.viewHeight * renderPass.viewportScale.scale();
-                    final float viewportX = renderPass.viewWidth * renderPass.viewportScale.viewportX();
-                    final float viewportY = renderPass.viewHeight * renderPass.viewportScale.viewportY();
-                    GLSMRasterizer.glViewport((int) viewportX, (int) viewportY, (int) scaledWidth, (int) scaledHeight);
+                    int scaledWidth = (int) (renderPass.viewWidth * renderPass.viewportScale.scale());
+                    int scaledHeight = (int) (renderPass.viewHeight * renderPass.viewportScale.scale());
+                    int viewportX = (int) (renderPass.viewWidth * renderPass.viewportScale.viewportX());
+                    int viewportY = (int) (renderPass.viewHeight * renderPass.viewportScale.viewportY());
+                    GLSMRasterizer.glViewport(viewportX, viewportY, scaledWidth, scaledHeight);
 
                     IrisGlDebug.markStage("composite:draw");
-                    if (renderPass.preRasterCompute != null) {
-                        renderPass.preRasterTargetSizeLoc = PreRasterComputeDispatcher.dispatch(
-                            renderPass.preRasterCompute, renderPass.preRasterMode, renderPass.preRasterTargetSizeLoc,
-                            renderPass.viewWidth, renderPass.viewHeight, customUniforms);
+                    try (var replay = renderPass.replay; var blend = renderPass.blend) {
+                        if (replay != null) replay.beforeDraw(customUniforms, viewportX, viewportY, scaledWidth, scaledHeight,
+                            renderPass.viewWidth, renderPass.viewHeight);
+                        renderPass.framebuffer.bind();
+                        IrisGlDebug.check("composite:bind-fbo");
+                        blend.apply();
+                        renderPass.program.use();
+                        ShaderRenderCaptures.program("raster", renderPass.program.getProgramId(), renderPass.drawBuffers);
+                        IrisGlDebug.check("composite:use-program");
+
+                        this.customUniforms.push(renderPass.program);
+                        IrisGlDebug.check("composite:uniforms");
+                        IrisGlDebug.logFullscreenPassState(this.textureStage.name(), renderPass.sourceName, renderPass.program.getProgramId(), renderPass.drawBuffers, renderPass.stageReadsFromAlt, this.renderTargets);
+                        IrisGlDebug.logWorldPassState(this.textureStage.name(), "fullscreen", renderPass.sourceName);
+                        IrisGlDebug.capturePassPixels(this.textureStage.name() + ":" + renderPass.sourceName, this.renderTargets,
+                            this.pipeline == null ? 0 : this.pipeline.getDHCompat().getDepthTex(),
+                            this.pipeline == null ? 0 : this.pipeline.getDHCompat().getDepthTexNoTranslucent());
+                        FullScreenQuadRenderer.uploadCompositeMatrices();
+                        IrisGlDebug.check("composite:matrices");
+
+                        quad.renderQuad();
+                        IrisGlDebug.check("composite:render-quad");
+                        IrisGlDebug.logCurrentFramebufferSamples("composite:" + renderPass.sourceName, renderPass.drawBuffers.length);
                     }
-                    renderPass.framebuffer.bind();
-                    IrisGlDebug.check("composite:bind-fbo");
-                    applyBlendOverrides(renderPass);
-                    renderPass.program.use();
-                    ShaderRenderCaptures.program("raster", renderPass.program.getProgramId(), renderPass.drawBuffers);
-                    IrisGlDebug.check("composite:use-program");
-
-                    this.customUniforms.push(renderPass.program);
-                    IrisGlDebug.check("composite:uniforms");
-                    IrisGlDebug.logFullscreenPassState(this.textureStage.name(), renderPass.sourceName, renderPass.program.getProgramId(), renderPass.drawBuffers, renderPass.stageReadsFromAlt, this.renderTargets);
-                    IrisGlDebug.logWorldPassState(this.textureStage.name(), "fullscreen", renderPass.sourceName);
-                    IrisGlDebug.capturePassPixels(this.textureStage.name() + ":" + renderPass.sourceName, this.renderTargets,
-                        this.pipeline == null ? 0 : this.pipeline.getDHCompat().getDepthTex(),
-                        this.pipeline == null ? 0 : this.pipeline.getDHCompat().getDepthTexNoTranslucent());
-                    FullScreenQuadRenderer.uploadCompositeMatrices();
-                    IrisGlDebug.check("composite:matrices");
-
-                    quad.renderQuad();
-                    IrisGlDebug.check("composite:render-quad");
-                    IrisGlDebug.logCurrentFramebufferSamples("composite:" + renderPass.sourceName, renderPass.drawBuffers.length);
-                    restoreBlendOverrides(renderPass);
+                    if (renderPass.replay != null) {
+                        renderPass.replay.afterDraw(customUniforms, viewportX, viewportY, scaledWidth, scaledHeight,
+                            renderPass.viewWidth, renderPass.viewHeight);
+                    }
                 }
             }
         });
@@ -424,10 +386,7 @@ public class CompositeRenderer {
 		BlendModeOverride.restore();
 		GLSMPrograms.glUseProgram(0);
 
-		// NB: Unbinding all of these textures is necessary for proper shaderpack reloading.
 		for (int i = 0; i < SamplerLimits.get().getMaxTextureUnits(); i++) {
-			// Unbind all textures that we may have used.
-			// NB: This is necessary for shader pack reloading to work propely
 			GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + i);
 			GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
 		}
@@ -456,99 +415,45 @@ public class CompositeRenderer {
 		RenderSystem.texParameteri(texture, GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
 	}
 
-    private ComputeProgram buildPreRasterCompute(String name, String computeSource, IntSet flipped, IntSet flippedAtLeastOnceSnapshot, Supplier<ShadowRenderTargets> shadowTargetsSupplier) {
+    private ComputeProgram buildReplayProgram(String name, String computeSource, IntSet flipped, IntSet flippedAtLeastOnceSnapshot, Supplier<ShadowRenderTargets> shadowTargetsSupplier) {
 		PatchedShaderPrinter.debugPatchedShaders(name + "_pre_compute", null, null, null, computeSource);
 		final ProgramBuilder builder;
 		try {
 			builder = ProgramBuilder.beginCompute(name + "_pre", computeSource, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
 		} catch (RuntimeException e) {
-			throw new RuntimeException("Pre-raster compute compilation failed for " + name, e);
+			throw new RuntimeException("Storage replay compilation failed for " + name, e);
 		}
-		final ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureIds, flippedAtLeastOnceSnapshot);
-
-		CommonUniforms.addDynamicUniforms(builder, FogMode.OFF);
-		this.customUniforms.assignTo(builder);
-
-		IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, () -> flipped, renderTargets, true, pipeline);
-		IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
-		IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, irisCustomTextures);
-
-		IrisImages.addRenderTargetImages(builder, () -> flipped, renderTargets);
-		IrisImages.addCustomImages(builder, customImages);
-
-		IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, noiseTexture);
-		IrisSamplers.addCompositeSamplers(customTextureSamplerInterceptor, renderTargets);
-
-		if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
-			IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null, pipeline != null && pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
-		}
-		if (IrisImages.hasShadowImages(builder)) {
-			IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
-		}
-
-        centerDepthSampler.setUsage(builder.addDynamicSampler(centerDepthSampler::getCenterDepthTexture, "iris_centerDepthSmooth"));
-		final ComputeProgram cp = builder.buildCompute();
-		this.customUniforms.mapholderToPass(builder, cp);
-		return cp;
-	}
+        return ownedPrograms.build(builder, b -> {
+            bindResources(b, flipped, flippedAtLeastOnceSnapshot, shadowTargetsSupplier);
+            return b.buildCompute();
+        });
+    }
 
     private ComputeProgram[] createComputes(ComputeSource[] compute, IntSet flipped, IntSet flippedAtLeastOnceSnapshot, ProgramBuildContext context) {
-		var shadowTargetsSupplier = context.shadowTargetsSupplier();
-		ComputeProgram[] programs = new ComputeProgram[compute.length];
-		for (int i = 0; i < programs.length; i++) {
-			ComputeSource source = compute[i];
-			if (source == null || !source.getSource().isPresent()) {
-				continue;
-			} else {
-				// TODO: Properly handle empty shaders
-				Objects.requireNonNull(flipped);
-				ProgramBuilder builder;
+        var shadowTargetsSupplier = context.shadowTargetsSupplier();
+        ComputeProgram[] programs = new ComputeProgram[compute.length];
+        for (int i = 0; i < programs.length; i++) {
+            ComputeSource source = compute[i];
+            if (source == null || !source.isValid()) continue;
+            Objects.requireNonNull(flipped);
+            ProgramBuilder builder;
 
-				try {
-					String transformed = TransformPatcher.patchCompute(source,
-						this.textureStage, pipeline != null ? pipeline.getTextureMap() : null, renderTargets);
-					PatchedShaderPrinter.debugPatchedShaders(source.getName() + "_compute", null, null, null, transformed);
-					builder = ProgramBuilder.beginCompute(source.getName(), transformed, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
-				} catch (RuntimeException e) {
-					// TODO: Better error handling
-					throw new RuntimeException("Shader compilation failed!", e);
-				}
+            try {
+                String transformed = TransformPatcher.patchCompute(source,
+                    this.textureStage, pipeline != null ? pipeline.getTextureMap() : null, renderTargets);
+                PatchedShaderPrinter.debugPatchedShaders(source.getName() + "_compute", null, null, null, transformed);
+                builder = ProgramBuilder.beginCompute(source.getName(), transformed, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
+            } catch (RuntimeException e) {
+                throw new RuntimeException("Shader compilation failed for " + source.getName(), e);
+            }
 
-				ProgramSamplers.CustomTextureSamplerInterceptor customTextureSamplerInterceptor = ProgramSamplers.customTextureSamplerInterceptor(builder, customTextureIds, flippedAtLeastOnceSnapshot);
-
-				CommonUniforms.addDynamicUniforms(builder, FogMode.OFF);
-
-                this.customUniforms.assignTo(builder);
-
-				IrisSamplers.addRenderTargetSamplers(customTextureSamplerInterceptor, () -> flipped, renderTargets, true, pipeline);
-				IrisSamplers.addCustomImages(customTextureSamplerInterceptor, customImages);
-				IrisSamplers.addCustomTextures(customTextureSamplerInterceptor, irisCustomTextures);
-
-				IrisImages.addRenderTargetImages(builder, () -> flipped, renderTargets);
-				IrisImages.addCustomImages(builder, customImages);
-
-				IrisSamplers.addNoiseSampler(customTextureSamplerInterceptor, noiseTexture);
-				IrisSamplers.addCompositeSamplers(customTextureSamplerInterceptor, renderTargets);
-
-				if (IrisSamplers.hasShadowSamplers(customTextureSamplerInterceptor)) {
-					IrisSamplers.addShadowSamplers(customTextureSamplerInterceptor, shadowTargetsSupplier.get(), null, pipeline != null && pipeline.hasFeature(FeatureFlags.SEPARATE_HARDWARE_SAMPLERS));
-				}
-				if (IrisImages.hasShadowImages(builder)) {
-					IrisImages.addShadowColorImages(builder, shadowTargetsSupplier.get(), null);
-				}
-
-				// TODO: Don't duplicate this with FinalPassRenderer
-				centerDepthSampler.setUsage(builder.addDynamicSampler(centerDepthSampler::getCenterDepthTexture, "iris_centerDepthSmooth"));
-
-				programs[i] = builder.buildCompute(source, context.ssboHolder());
-
-                customUniforms.mapholderToPass(builder, programs[i]);
-			}
-		}
-
-
-		return programs;
-	}
+            programs[i] = ownedPrograms.build(builder, b -> {
+                bindResources(b, flipped, flippedAtLeastOnceSnapshot, shadowTargetsSupplier);
+                return b.buildCompute(source, context.ssboHolder());
+            });
+        }
+        return programs;
+    }
 
     private static class Pass {
         int[] drawBuffers;
@@ -557,31 +462,19 @@ public class CompositeRenderer {
         String sourceName;
         Program program;
         ComputeProgram[] computes;
-        @Nullable ComputeProgram preRasterCompute;
-        @Nullable RwImageStoreExtractor.RwExtractMode preRasterMode;
-        int preRasterTargetSizeLoc = PreRasterComputeDispatcher.LOC_UNRESOLVED;
+        @Nullable FullscreenReplay replay;
         GlFramebuffer framebuffer;
         IntSet stageReadsFromAlt;
         IntSet mipmappedBuffers;
         ViewportData viewportScale;
-        @Nullable
-        BlendModeOverride blendModeOverride;
-        ObjectArrayList<BufferBlendOverride> bufferBlendOverrides = new ObjectArrayList<>();
-
-        protected void destroy() {
-            this.program.destroy();
-            if (preRasterCompute != null) preRasterCompute.destroy();
-            for (ComputeProgram compute : this.computes) {
-                if (compute != null) {
-                    compute.destroy();
-                }
-            }
-        }
+        FullscreenBlend blend;
     }
 
-	public void destroy() {
-		for (Pass renderPass : passes) {
-			renderPass.destroy();
-		}
-	}
+    public void destroy() {
+        ownedPrograms.release(null);
+    }
+
+    public void discard(Throwable failure) {
+        ownedPrograms.release(failure);
+    }
 }

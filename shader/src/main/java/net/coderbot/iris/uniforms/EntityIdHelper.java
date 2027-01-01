@@ -6,6 +6,7 @@ import it.unimi.dsi.fastutil.objects.Reference2IntMap;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
+import net.coderbot.iris.block_rendering.BlockRenderingSettings.Materials;
 import net.coderbot.iris.block_rendering.NbtConditionalIdMap;
 import net.coderbot.iris.shaderpack.materialmap.NamespacedId;
 import net.minecraft.client.Minecraft;
@@ -16,6 +17,7 @@ import net.minecraft.entity.monster.EntityZombieVillager;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.ResourceLocation;
+import org.jetbrains.annotations.Nullable;
 
 
 /**
@@ -48,8 +50,9 @@ public final class EntityIdHelper {
     }
 
     // Iris identifies the vehicle by its registered type, independent of the rendered entity's NBT.
-    static int getVehicleId(Entity vehicle) {
+    static int getVehicleId(Entity vehicle, @Nullable Materials setup) {
         if (vehicle == null) return 0;
+        if (setup != null) return resolveEntityId(vehicle, vehicle.getClass(), setup.ids().getEntityIdMap());
         Object2IntFunction<NamespacedId> ids = currentEntityIds();
         return ids == null ? 0 : getNormalEntityId(vehicle, ids);
     }

@@ -17,16 +17,17 @@ import java.util.HashMap;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TextureFilteringUniformsTest {
     @Test
-    void followsPublishedTerrainSamplerAfterRendererRebuild() {
+    void followsTerrainSamplingAndFadeAfterRendererRebuild() {
         if (Launch.blackboard == null) {
             Launch.blackboard = new HashMap<>();
             Launch.blackboard.put("fml.deobfuscatedEnvironment", false);
         }
         var inputs = new CustomUniformFixedInputUniformsHolder.Builder();
-        CommonUniforms.addTextureFilteringUniforms(inputs);
+        CommonUniforms.addTerrainUniforms(inputs);
         var uniforms = inputs.build();
         var previous = ShaderProviderHolder.getProvider();
         var provider = new IrisCeleritasShaderProvider();
@@ -34,17 +35,24 @@ class TextureFilteringUniformsTest {
         try {
             assertSampling(uniforms, 0, 0);
             int terrainAnisotropy = 8;
-            provider.setRenderPassConfiguration(configurationWithAnisotropy(terrainAnisotropy));
+            provider.setRenderPassConfiguration(configuration(terrainAnisotropy, 500));
             assertSampling(uniforms, terrainAnisotropy, 2);
-            provider.setRenderPassConfiguration(configurationWithAnisotropy(1));
+            FunctionReturn result = new FunctionReturn();
+            uniforms.getUniform("chunkFadeTimeInv").writeTo(result);
+            assertEquals(0.25f, 125 * result.floatReturn);
+
+            provider.setRenderPassConfiguration(configuration(1, 0));
             assertSampling(uniforms, 0, 0);
+            uniforms.getUniform("chunkFadeTimeInv").writeTo(result);
+            assertTrue(result.floatReturn > 0 && Float.isInfinite(result.floatReturn));
         } finally {
             ShaderProviderHolder.setProvider(previous);
         }
     }
 
-    private static RenderPassConfiguration<?> configurationWithAnisotropy(int anisotropy) {
+    private static RenderPassConfiguration<?> configuration(int anisotropy, int fadeMillis) {
         TerrainRenderPass pass = TerrainRenderPass.builder().name("test-atlas")
+                .chunkFadeInDurationMs(fadeMillis)
                 .vertexType(ChunkMeshFormats.COMPACT).primitiveType(QuadPrimitiveType.TRIANGULATED)
                 .pipelineState(new TerrainRenderPass.PipelineState() {
                     @Override public void setup() { }

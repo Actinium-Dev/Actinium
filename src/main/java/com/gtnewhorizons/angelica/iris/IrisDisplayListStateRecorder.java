@@ -4,6 +4,7 @@ import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
 import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import net.coderbot.iris.shaderpack.materialmap.NamespacedId;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
+import net.coderbot.iris.uniforms.GlintMode;
 import net.minecraft.block.Block;
 import net.minecraft.entity.Entity;
 import net.minecraft.item.Item;
@@ -78,8 +79,8 @@ public final class IrisDisplayListStateRecorder implements CapturedRenderingStat
     }
 
     @Override
-    public void recordEntityColor(float r, float g, float b, float a) {
-        IrisDisplayListState.recordEntityColor(r, g, b, a);
+    public void recordEntityColor(float r, float g, float b, float a, int overlayUv) {
+        IrisDisplayListState.recordEntityColor(r, g, b, a, overlayUv);
     }
 
     @Override
@@ -90,6 +91,11 @@ public final class IrisDisplayListStateRecorder implements CapturedRenderingStat
     @Override
     public void recordItemId(int itemId) {
         IrisDisplayListState.recordItemId(itemId);
+    }
+
+    @Override
+    public void recordInlineGlint(GlintMode mode) {
+        IrisDisplayListState.recordInlineGlint(mode);
     }
 
     @Override

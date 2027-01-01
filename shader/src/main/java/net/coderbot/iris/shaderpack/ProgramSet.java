@@ -10,6 +10,8 @@ import net.coderbot.iris.features.FeatureFlags;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
+import net.coderbot.iris.shaderpack.include.ShaderPackSourceNames;
+import net.coderbot.iris.shaderpack.loading.ProgramGroup;
 import net.coderbot.iris.shaderpack.loading.ProgramId;
 import org.antlr.v4.runtime.CommonTokenStream;
 import org.antlr.v4.runtime.Token;
@@ -18,6 +20,7 @@ import org.taumc.glsl.grammar.GLSLParser;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -26,14 +29,11 @@ import java.util.Set;
 import java.util.function.Function;
 
 public class ProgramSet {
+	private static final ComputeSource[] NO_COMPUTES = new ComputeSource[0];
 	private final PackDirectives packDirectives;
 	private final ShaderProperties shaderProperties;
 
-	private final ProgramSource shadow;
-	private final ProgramSource shadowWater;
-	private final ProgramSource shadowEntities;
-	private final ProgramSource shadowLightning;
-	private final ProgramSource shadowBlock;
+	private final Map<ProgramId, ProgramSource> namedPrograms = new EnumMap<>(ProgramId.class);
 	private final ComputeSource[] shadowCompute;
 
 	private final ProgramSource[] shadowcomp;
@@ -44,50 +44,22 @@ public class ProgramSet {
 	private final ProgramSource[] prepare;
 	private final ComputeSource[][] prepareCompute;
 
-	private final ProgramSource gbuffersBasic;
-	private final ProgramSource gbuffersLine;
-	private final ProgramSource gbuffersBeaconBeam;
-	private final ProgramSource gbuffersTextured;
-	private final ProgramSource gbuffersTexturedLit;
-	private final ProgramSource gbuffersTerrain;
-	private ProgramSource gbuffersDamagedBlock;
-	private final ProgramSource gbuffersSkyBasic;
-	private final ProgramSource gbuffersSkyTextured;
-	private final ProgramSource gbuffersClouds;
-	private final ProgramSource gbuffersWeather;
-	private final ProgramSource gbuffersEntities;
-	private final ProgramSource gbuffersEntitiesTrans;
-	private final ProgramSource gbuffersEntitiesGlowing;
-	private final ProgramSource gbuffersParticles;
-	private final ProgramSource gbuffersParticlesTrans;
-	private final ProgramSource gbuffersGlint;
-	private final ProgramSource gbuffersEntityEyes;
-	private final ProgramSource gbuffersBlock;
-	private final ProgramSource gbuffersBlockTrans;
-	private final ProgramSource gbuffersHand;
-
 	private final ProgramSource[] deferred;
 	private final ComputeSource[][] deferredCompute;
 
-	private final ProgramSource gbuffersWater;
-	private final ProgramSource gbuffersHandWater;
-
 	private final ProgramSource[] composite;
 	private final ComputeSource[][] compositeCompute;
-	private final ProgramSource compositeFinal;
 	private final ComputeSource[] finalCompute;
-	private final ProgramSource dhTerrain;
-	private final ProgramSource dhGeneric;
-	private final ProgramSource dhWater;
-	private final ProgramSource dhShadow;
 
 	private final ShaderPack pack;
+	private final Function<String, String> voxySources;
 
 	public ProgramSet(AbsolutePackPath directory, Function<AbsolutePackPath, String> sourceProvider,
 					  ShaderProperties shaderProperties, ShaderPack pack) {
 		this.packDirectives = new PackDirectives(PackRenderTargetDirectives.BASELINE_SUPPORTED_RENDER_TARGETS, shaderProperties);
 		this.shaderProperties = shaderProperties;
 		this.pack = pack;
+		this.voxySources = sourceProvider.compose(directory::resolve);
 		Set<String> imageUniforms = new HashSet<>();
 		if (RenderSystem.isGLES()) {
 			var preprocessedSources = sourceProvider;
@@ -98,32 +70,13 @@ public class ProgramSet {
 			};
 		}
 
-		// Note: Ensure that blending is properly overridden during the shadow pass. By default, blending is disabled
-		//       in the shadow pass. Shader packs expect this for colored shadows from stained glass and nether portals
-		//       to work properly.
-		//
-		// Note: Enabling blending in the shadow pass results in weird results since translucency sorting happens
-		//       relative to the player camera, not the shadow camera, so we can't rely on chunks being properly
-		//       sorted in the shadow pass.
-		//
-		// - https://github.com/IrisShaders/Iris/issues/483
-		// - https://github.com/IrisShaders/Iris/issues/987
-		this.shadow = readProgramSource(directory, sourceProvider, "shadow", this, shaderProperties,
-				BlendModeOverride.OFF);
-		this.shadowWater = readProgramSource(directory, sourceProvider, "shadow_water", this, shaderProperties,
-				BlendModeOverride.OFF);
-		this.shadowEntities = readProgramSource(directory, sourceProvider, "shadow_entities", this, shaderProperties,
-				BlendModeOverride.OFF);
-		this.shadowLightning = readProgramSource(directory, sourceProvider, "shadow_lightning", this, shaderProperties,
-				BlendModeOverride.OFF);
-		this.shadowBlock = readProgramSource(directory, sourceProvider, "shadow_block", this, shaderProperties,
-				BlendModeOverride.OFF);
 		this.shadowCompute = readComputeArray(directory, sourceProvider, "shadow");
 
 		this.shadowcomp = readProgramArray(directory, sourceProvider, "shadowcomp", shaderProperties);
 
 		this.shadowCompCompute = new ComputeSource[shadowcomp.length][];
 		for (int i = 0; i < shadowcomp.length; i++) {
+			this.shadowcomp[i] = validateShadowTargets(this.shadowcomp[i]);
 			this.shadowCompCompute[i] = readComputeArray(directory, sourceProvider, "shadowcomp" + ((i == 0) ? "" : i));
 		}
 
@@ -141,31 +94,12 @@ public class ProgramSet {
 			this.prepareCompute[i] = readComputeArray(directory, sourceProvider, "prepare" + ((i == 0) ? "" : i));
 		}
 
-		this.gbuffersBasic = readProgramSource(directory, sourceProvider, "gbuffers_basic", this, shaderProperties);
-		this.gbuffersLine = readProgramSource(directory, sourceProvider, "gbuffers_line", this, shaderProperties);
-		this.gbuffersBeaconBeam = readProgramSource(directory, sourceProvider, "gbuffers_beaconbeam", this, shaderProperties);
-		this.gbuffersTextured = readProgramSource(directory, sourceProvider, "gbuffers_textured", this, shaderProperties);
-		this.gbuffersTexturedLit = readProgramSource(directory, sourceProvider, "gbuffers_textured_lit", this, shaderProperties);
-		this.gbuffersTerrain = readProgramSource(directory, sourceProvider, "gbuffers_terrain", this, shaderProperties);
-		this.gbuffersDamagedBlock = readProgramSource(directory, sourceProvider, "gbuffers_damagedblock", this, shaderProperties);
-		this.gbuffersSkyBasic = readProgramSource(directory, sourceProvider, "gbuffers_skybasic", this, shaderProperties);
-		this.gbuffersSkyTextured = readProgramSource(directory, sourceProvider, "gbuffers_skytextured", this, shaderProperties);
-		this.gbuffersClouds = readProgramSource(directory, sourceProvider, "gbuffers_clouds", this, shaderProperties);
-		this.gbuffersWeather = readProgramSource(directory, sourceProvider, "gbuffers_weather", this, shaderProperties);
-		this.gbuffersEntities = readProgramSource(directory, sourceProvider, "gbuffers_entities", this, shaderProperties);
-		this.gbuffersEntitiesTrans = readProgramSource(directory, sourceProvider, "gbuffers_entities_translucent", this, shaderProperties);
-		this.gbuffersEntitiesGlowing = readProgramSource(directory, sourceProvider, "gbuffers_entities_glowing", this, shaderProperties);
-		this.gbuffersParticles = readProgramSource(directory, sourceProvider, "gbuffers_particles", this, shaderProperties);
-		this.gbuffersParticlesTrans = readProgramSource(directory, sourceProvider, "gbuffers_particles_translucent", this, shaderProperties);
-		this.gbuffersGlint = readProgramSource(directory, sourceProvider, "gbuffers_armor_glint", this, shaderProperties);
-		this.gbuffersEntityEyes = readProgramSource(directory, sourceProvider, "gbuffers_spidereyes", this, shaderProperties);
-		this.gbuffersBlock = readProgramSource(directory, sourceProvider, "gbuffers_block", this, shaderProperties);
-		this.gbuffersBlockTrans = readProgramSource(directory, sourceProvider, "gbuffers_block_translucent", this, shaderProperties);
-		this.gbuffersHand = readProgramSource(directory, sourceProvider, "gbuffers_hand", this, shaderProperties);
-		this.dhTerrain = readProgramSource(directory, sourceProvider, "dh_terrain", this, shaderProperties);
-		this.dhGeneric = readProgramSource(directory, sourceProvider, "dh_generic", this, shaderProperties);
-		this.dhWater = readProgramSource(directory, sourceProvider, "dh_water", this, shaderProperties);
-		this.dhShadow = readProgramSource(directory, sourceProvider, "dh_shadow", this, shaderProperties);
+		for (ProgramId id : ProgramId.VALUES) {
+			ProgramSource source = id.getGroup() == ProgramGroup.Shadow
+				? readShadowProgram(directory, sourceProvider, id)
+				: readProgramSource(directory, sourceProvider, id.getSourceName(), this, shaderProperties, id.getBlendModeOverride());
+			namedPrograms.put(id, source);
+		}
 
 		this.deferred = readProgramArray(directory, sourceProvider, "deferred", shaderProperties);
 		this.deferredCompute = new ComputeSource[deferred.length][];
@@ -173,27 +107,21 @@ public class ProgramSet {
 			this.deferredCompute[i] = readComputeArray(directory, sourceProvider, "deferred" + ((i == 0) ? "" : i));
 		}
 
-		this.gbuffersWater = readProgramSource(directory, sourceProvider, "gbuffers_water", this, shaderProperties);
-		this.gbuffersHandWater = readProgramSource(directory, sourceProvider, "gbuffers_hand_water", this, shaderProperties);
-
 		this.composite = readProgramArray(directory, sourceProvider, "composite", shaderProperties);
 		this.compositeCompute = new ComputeSource[composite.length][];
-		for (int i = 0; i < deferred.length; i++) {
+		for (int i = 0; i < composite.length; i++) {
 			this.compositeCompute[i] = readComputeArray(directory, sourceProvider, "composite" + ((i == 0) ? "" : i));
 		}
-		this.compositeFinal = readProgramSource(directory, sourceProvider, "final", this, shaderProperties);
 		this.finalCompute = readComputeArray(directory, sourceProvider, "final");
 
 		locateDirectives();
 		locateGlesImageFormats(imageUniforms);
 
-		if (!gbuffersDamagedBlock.isValid()) {
-			// Special behavior inherited by OptiFine & Iris from old ShadersMod
-			// Presumably this was added before DRAWBUFFERS was a thing? Or just a hardcoded hacky fix for some
-			// shader packs - in any case, Sildurs Vibrant Shaders and other packs rely on it.
+		if (!namedPrograms.get(ProgramId.DamagedBlock).isValid()) {
+			// Old packs expect the terrain fallback for block cracks to write only to colortex0.
 			first(getGbuffersTerrain(), getGbuffersTexturedLit(), getGbuffersTextured(), getGbuffersBasic()).ifPresent(src -> {
 				ProgramDirectives overrideDirectives = src.getDirectives().withOverriddenDrawBuffers(new int[] { 0 });
-				this.gbuffersDamagedBlock = src.withDirectiveOverride(overrideDirectives);
+				namedPrograms.put(ProgramId.DamagedBlock, src.withDirectiveOverride(overrideDirectives));
 			});
 		}
 	}
@@ -230,8 +158,7 @@ public class ProgramSet {
 			if (imageUniforms.contains(name)) formats.put(name, entry.getValue().getInternalFormat());
 		}
 		var shadowSettings = packDirectives.getShadowDirectives().getColorSamplingSettings();
-		int shadowBufferCount = pack.hasFeature(FeatureFlags.HIGHER_SHADOWCOLOR)
-			? PackShadowDirectives.MAX_SHADOW_COLOR_BUFFERS_IRIS : PackShadowDirectives.MAX_SHADOW_COLOR_BUFFERS_OF;
+		int shadowBufferCount = shadowColorBufferCount();
 		for (int i = 0; i < shadowBufferCount; i++) {
 			String name = "shadowcolorimg" + i;
 			if (imageUniforms.contains(name)) formats.put(name, shadowSettings.get(i).getFormat());
@@ -278,42 +205,32 @@ public class ProgramSet {
 
 	private ComputeSource[] readComputeArray(AbsolutePackPath directory,
 											 Function<AbsolutePackPath, String> sourceProvider, String name) {
+		ComputeSource first = readComputeSource(directory, sourceProvider, name, this);
+		ComputeSource next = readComputeSource(directory, sourceProvider, name + "_a", this);
+		if (next == null) return first == null ? NO_COMPUTES : new ComputeSource[]{first};
+
+		// A pack may start with "_a" and omit the unsuffixed program.
 		ComputeSource[] programs = new ComputeSource[27];
-
-		programs[0] = readComputeSource(directory, sourceProvider, name, this);
-
-		for (char c = 'a'; c <= 'z'; ++c) {
-			String suffix = "_" + c;
-
-			programs[c - 96] = readComputeSource(directory, sourceProvider, name + suffix, this);
-
-			if (programs[c - 96] == null) {
-				break;
-			}
+		programs[0] = first;
+		programs[1] = next;
+		int size = 2;
+		for (char suffix = 'b'; suffix <= 'z'; suffix++) {
+			next = readComputeSource(directory, sourceProvider, name + "_" + suffix, this);
+			if (next == null) break;
+			programs[size++] = next;
 		}
-
-		return programs;
+		return Arrays.copyOf(programs, size);
 	}
 
 	private void locateDirectives() {
         ObjectArrayList<ProgramSource> programs = new ObjectArrayList<>();
         ObjectArrayList<ComputeSource> computes = new ObjectArrayList<>();
 
-		programs.add(shadow);
-		programs.add(shadowWater);
-		programs.add(shadowEntities);
-		programs.add(shadowLightning);
-		programs.add(shadowBlock);
 		programs.addAll(Arrays.asList(shadowcomp));
 		programs.addAll(Arrays.asList(begin));
 		programs.addAll(Arrays.asList(prepare));
 
-		programs.addAll (Arrays.asList(
-				gbuffersBasic, gbuffersBeaconBeam, gbuffersTextured, gbuffersTexturedLit, gbuffersTerrain,
-				gbuffersDamagedBlock, gbuffersSkyBasic, gbuffersSkyTextured, gbuffersClouds, gbuffersWeather,
-				gbuffersEntities, gbuffersEntitiesTrans, gbuffersEntitiesGlowing, gbuffersGlint, gbuffersEntityEyes, gbuffersBlock, gbuffersBlockTrans,
-				gbuffersHand, dhShadow, dhTerrain, dhGeneric, dhWater
-		));
+		programs.addAll(namedPrograms.values());
 
 		for (ComputeSource[] computeSources : compositeCompute) {
 			computes.addAll(Arrays.asList(computeSources));
@@ -361,10 +278,7 @@ public class ProgramSet {
 		}
 
 		programs.addAll(Arrays.asList(deferred));
-		programs.add(gbuffersWater);
-		programs.add(gbuffersHandWater);
 		programs.addAll(Arrays.asList(composite));
-		programs.add(compositeFinal);
 
 		DispatchingDirectiveHolder packDirectiveHolder = new DispatchingDirectiveHolder();
 
@@ -391,11 +305,11 @@ public class ProgramSet {
 	}
 
 	public Optional<ProgramSource> getShadow() {
-		return shadow.requireValid();
+		return namedPrograms.get(ProgramId.Shadow).requireValid();
 	}
 
 	public Optional<ProgramSource> getShadowWater() {
-		return shadowWater.requireValid();
+		return namedPrograms.get(ProgramId.ShadowWater).requireValid();
 	}
 
 	public ProgramSource[] getShadowComposite() {
@@ -419,138 +333,104 @@ public class ProgramSet {
 	}
 
 	public Optional<ProgramSource> getGbuffersBasic() {
-		return gbuffersBasic.requireValid();
+		return namedPrograms.get(ProgramId.Basic).requireValid();
 	}
 
 	public Optional<ProgramSource> getGbuffersBeaconBeam() {
-		return gbuffersBeaconBeam.requireValid();
+		return namedPrograms.get(ProgramId.BeaconBeam).requireValid();
 	}
 
 	public Optional<ProgramSource> getGbuffersTextured() {
-		return gbuffersTextured.requireValid();
+		return namedPrograms.get(ProgramId.Textured).requireValid();
 	}
 
 	public Optional<ProgramSource> getGbuffersTexturedLit() {
-		return gbuffersTexturedLit.requireValid();
+		return namedPrograms.get(ProgramId.TexturedLit).requireValid();
 	}
 
 	public Optional<ProgramSource> getGbuffersTerrain() {
-		return gbuffersTerrain.requireValid();
+		return namedPrograms.get(ProgramId.Terrain).requireValid();
 	}
 
 	public Optional<ProgramSource> getGbuffersDamagedBlock() {
-		return gbuffersDamagedBlock.requireValid();
+		return namedPrograms.get(ProgramId.DamagedBlock).requireValid();
 	}
 
 	public Optional<ProgramSource> getGbuffersSkyBasic() {
-		return gbuffersSkyBasic.requireValid();
+		return namedPrograms.get(ProgramId.SkyBasic).requireValid();
 	}
 
 	public Optional<ProgramSource> getGbuffersSkyTextured() {
-		return gbuffersSkyTextured.requireValid();
+		return namedPrograms.get(ProgramId.SkyTextured).requireValid();
 	}
 
 	public Optional<ProgramSource> getGbuffersClouds() {
-		return gbuffersClouds.requireValid();
+		return namedPrograms.get(ProgramId.Clouds).requireValid();
 	}
 
 	public Optional<ProgramSource> getGbuffersWeather() {
-		return gbuffersWeather.requireValid();
+		return namedPrograms.get(ProgramId.Weather).requireValid();
 	}
 
 	public Optional<ProgramSource> getGbuffersEntities() {
-		return gbuffersEntities.requireValid();
+		return namedPrograms.get(ProgramId.Entities).requireValid();
 	}
 
 	public Optional<ProgramSource> getGbuffersEntitiesTrans() {
-		return gbuffersEntitiesTrans.requireValid();
+		return namedPrograms.get(ProgramId.EntitiesTrans).requireValid();
 	}
 
 	public Optional<ProgramSource> getGbuffersEntitiesGlowing() {
-		return gbuffersEntitiesGlowing.requireValid();
+		return namedPrograms.get(ProgramId.EntitiesGlowing).requireValid();
 	}
 
 	public Optional<ProgramSource> getGbuffersParticles() {
-		return gbuffersParticles.requireValid();
+		return namedPrograms.get(ProgramId.Particles).requireValid();
 	}
 
 	public Optional<ProgramSource> getGbuffersParticlesTrans() {
-		return gbuffersParticlesTrans.requireValid();
+		return namedPrograms.get(ProgramId.ParticlesTrans).requireValid();
 	}
 
 	public Optional<ProgramSource> getGbuffersGlint() {
-		return gbuffersGlint.requireValid();
+		return namedPrograms.get(ProgramId.ArmorGlint).requireValid();
 	}
 
 	public Optional<ProgramSource> getGbuffersEntityEyes() {
-		return gbuffersEntityEyes.requireValid();
+		return namedPrograms.get(ProgramId.SpiderEyes).requireValid();
 	}
 
 	public Optional<ProgramSource> getGbuffersBlock() {
-		return gbuffersBlock.requireValid();
+		return namedPrograms.get(ProgramId.Block).requireValid();
 	}
 
 	public Optional<ProgramSource> getGbuffersBlockTrans() {
-		return gbuffersBlockTrans.requireValid();
+		return namedPrograms.get(ProgramId.BlockTrans).requireValid();
 	}
 
 	public Optional<ProgramSource> getGbuffersHand() {
-		return gbuffersHand.requireValid();
+		return namedPrograms.get(ProgramId.Hand).requireValid();
 	}
 
 	public Optional<ProgramSource> getDhTerrain() {
-		return dhTerrain.requireValid();
+		return namedPrograms.get(ProgramId.DhTerrain).requireValid();
 	}
 
 	public Optional<ProgramSource> getDhGeneric() {
-		return dhGeneric.requireValid();
+		return namedPrograms.get(ProgramId.DhGeneric).requireValid();
 	}
 
 	public Optional<ProgramSource> getDhWater() {
-		return dhWater.requireValid();
+		return namedPrograms.get(ProgramId.DhWater).requireValid();
 	}
 
 	public Optional<ProgramSource> getDhShadow() {
-		return dhShadow.requireValid();
+		return namedPrograms.get(ProgramId.DhShadow).requireValid();
 	}
 
 	public Optional<ProgramSource> get(ProgramId programId) {
-		return switch (programId) {
-			case Shadow -> getShadow();
-			case ShadowWater -> first(getShadowWater(), getShadow());
-			case ShadowEntities -> shadowEntities.requireValid();
-			case ShadowLightning -> shadowLightning.requireValid();
-			case ShadowBlock -> shadowBlock.requireValid();
-			case Basic -> getGbuffersBasic();
-			case Line -> gbuffersLine.requireValid();
-			case Textured -> getGbuffersTextured();
-			case TexturedLit -> getGbuffersTexturedLit();
-			case SkyBasic -> getGbuffersSkyBasic();
-			case SkyTextured -> getGbuffersSkyTextured();
-			case Clouds -> getGbuffersClouds();
-			case Terrain -> getGbuffersTerrain();
-			case DamagedBlock -> getGbuffersDamagedBlock();
-			case Block -> getGbuffersBlock();
-            case BlockTrans -> getGbuffersBlockTrans();
-			case BeaconBeam -> getGbuffersBeaconBeam();
-			case Entities -> getGbuffersEntities();
-			case EntitiesTrans -> getGbuffersEntitiesTrans();
-			case EntitiesGlowing -> getGbuffersEntitiesGlowing();
-			case Particles -> getGbuffersParticles();
-			case ParticlesTrans -> getGbuffersParticlesTrans();
-			case ArmorGlint -> getGbuffersGlint();
-			case SpiderEyes -> getGbuffersEntityEyes();
-			case Hand -> getGbuffersHand();
-			case Weather -> getGbuffersWeather();
-			case Water -> getGbuffersWater();
-			case HandWater -> getGbuffersHandWater();
-			case Final -> getCompositeFinal();
-			case DhTerrain -> getDhTerrain();
-			case DhGeneric -> getDhGeneric();
-			case DhWater -> getDhWater();
-			case DhShadow -> getDhShadow();
-			default -> Optional.empty();
-		};
+		if (programId == ProgramId.ShadowWater) return first(getShadowWater(), getShadow());
+		return namedPrograms.get(programId).requireValid();
 	}
 
 	public ProgramSource[] getDeferred() {
@@ -558,11 +438,11 @@ public class ProgramSet {
 	}
 
 	public Optional<ProgramSource> getGbuffersWater() {
-		return gbuffersWater.requireValid();
+		return namedPrograms.get(ProgramId.Water).requireValid();
 	}
 
 	public Optional<ProgramSource> getGbuffersHandWater() {
-		return gbuffersHandWater.requireValid();
+		return namedPrograms.get(ProgramId.HandWater).requireValid();
 	}
 
 	public ProgramSource[] getComposite() {
@@ -570,7 +450,7 @@ public class ProgramSet {
 	}
 
 	public Optional<ProgramSource> getCompositeFinal() {
-		return compositeFinal.requireValid();
+		return namedPrograms.get(ProgramId.Final).requireValid();
 	}
 
 	public ComputeSource[] getShadowCompute() {
@@ -601,8 +481,42 @@ public class ProgramSet {
 		return packDirectives;
 	}
 
+	/** Reads a preprocessed companion file from this program set without inheriting files from other dimensions. */
+	public Optional<String> getVoxySource(String file) {
+		if (!ShaderPackSourceNames.isVoxySource(file)) return Optional.empty();
+		return Optional.ofNullable(voxySources.apply(file));
+	}
+
 	public ShaderPack getPack() {
 		return pack;
+	}
+
+	public int shadowColorBufferCount() {
+		return pack.hasFeature(FeatureFlags.HIGHER_SHADOWCOLOR)
+			? PackShadowDirectives.MAX_SHADOW_COLOR_BUFFERS_IRIS : PackShadowDirectives.MAX_SHADOW_COLOR_BUFFERS_OF;
+	}
+
+	private ProgramSource readShadowProgram(AbsolutePackPath directory, Function<AbsolutePackPath, String> sourceProvider, ProgramId id) {
+		// Translucent geometry is sorted relative to the player, not the shadow camera.
+		return validateShadowTargets(readProgramSource(directory, sourceProvider, id.getSourceName(), this, shaderProperties, BlendModeOverride.OFF));
+	}
+
+	private ProgramSource validateShadowTargets(ProgramSource source) {
+		if (!source.isValid()) return source;
+
+		ProgramDirectives directives = source.getDirectives();
+		boolean useDefault = directives.hasUnknownDrawBuffers();
+		if (!useDefault) {
+			int limit = shadowColorBufferCount();
+			for (int buffer : directives.getDrawBuffers()) {
+				if (buffer < 0 || buffer >= limit) {
+					Iris.logger.warn("{} requests unavailable shadowcolor{}, using shadowcolor0 and shadowcolor1", source.getName(), buffer);
+					useDefault = true;
+					break;
+				}
+			}
+		}
+		return useDefault ? source.withDirectiveOverride(directives.withOverriddenDrawBuffers(new int[]{0, 1})) : source;
 	}
 
 	private static ProgramSource readProgramSource(AbsolutePackPath directory,
@@ -633,6 +547,20 @@ public class ProgramSet {
 
 		AbsolutePackPath fragmentPath = directory.resolve(program + ".fsh");
 		String fragmentSource = sourceProvider.apply(fragmentPath);
+
+		if (vertexSource == null && fragmentSource != null) {
+			Iris.logger.warn("Using fixed-function vertex inputs for fragment-only shader " + program);
+			vertexSource = """
+				#version 120
+				void main() {
+				    gl_Position = ftransform();
+				    gl_TexCoord[0] = gl_TextureMatrix[0] * gl_MultiTexCoord0;
+				    gl_TexCoord[1] = gl_TextureMatrix[1] * gl_MultiTexCoord1;
+				    gl_TexCoord[2] = gl_TextureMatrix[1] * gl_MultiTexCoord2;
+				    gl_FrontColor = gl_Color;
+				}
+				""";
+		}
 
 		return new ProgramSource(program, vertexSource, geometrySource, tessControlSource, tessEvalSource,
 				fragmentSource, programSet, properties, defaultBlendModeOverride);

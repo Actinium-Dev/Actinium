@@ -14,7 +14,6 @@ public class FloatUniform extends Uniform {
 	FloatUniform(int location, FloatSupplier value, ValueUpdateNotifier notifier) {
 		super(location, notifier);
 
-		this.cachedValue = 0;
 		this.value = value;
 	}
 
@@ -22,7 +21,7 @@ public class FloatUniform extends Uniform {
 	protected void updateValue() {
 		float newValue = value.getAsFloat();
 
-		if (cachedValue != newValue) {
+		if (!isInitialized() || cachedValue != newValue) {
 			cachedValue = newValue;
 			RenderSystem.uniform1f(location, newValue);
 		}

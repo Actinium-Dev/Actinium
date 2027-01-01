@@ -28,7 +28,21 @@ public class JcppProcessor {
 
 	public static String glslPreprocessSource(byte[] contentHash, Supplier<String> source, Iterable<StringPair> environmentDefines,
 											  RealtimeSettings realtime) {
-		final ShaderDiskCache.Key cacheKey = PreprocessedSourceCache.key("glsl", contentHash, environmentDefines, realtime);
+		return cached("glsl", contentHash, environmentDefines, realtime,
+			() -> glslPreprocessSource(source.get(), environmentDefines, realtime));
+	}
+
+	/** Voxy owns the declarations for its GLSL fragments and its JSON descriptor. */
+	public static String voxyPreprocessSource(String file, byte[] contentHash, Supplier<String> source,
+											  Iterable<StringPair> environmentDefines, RealtimeSettings realtime) {
+		String kind = file.equals("voxy.json") ? "voxy-json" : "voxy-glsl";
+		return cached(kind, contentHash, environmentDefines, realtime,
+			() -> realtime.forVoxy(file, glslPreprocessSource(source.get(), environmentDefines)));
+	}
+
+	private static String cached(String kind, byte[] contentHash, Iterable<StringPair> environmentDefines,
+								 RealtimeSettings realtime, Supplier<String> preprocess) {
+		final ShaderDiskCache.Key cacheKey = PreprocessedSourceCache.key(kind, contentHash, environmentDefines, realtime);
 		PreprocessedSourceCache.variant(cacheKey, RenderSystem.getMaxGlslVersion());
 
 		final String cached = PreprocessedSourceCache.get(cacheKey);
@@ -36,7 +50,7 @@ public class JcppProcessor {
 			return cached;
 		}
 
-		final String preprocessed = glslPreprocessSource(source.get(), environmentDefines, realtime);
+		final String preprocessed = preprocess.get();
 		PreprocessedSourceCache.put(cacheKey, preprocessed);
 
 		return preprocessed;
@@ -58,7 +72,8 @@ public class JcppProcessor {
 		source = source.replace("#extension", GlslCollectingListener.EXTENSION_MARKER);
 		source = source.replace("\u0000", "");
 
-		GlslCollectingListener listener = new GlslCollectingListener();
+		final StringBuilder builder = new StringBuilder();
+		GlslCollectingListener listener = new GlslCollectingListener(builder);
 
 		@SuppressWarnings("resource")
 		final Preprocessor pp = new Preprocessor();
@@ -75,7 +90,6 @@ public class JcppProcessor {
 		pp.addInput(new StringLexerSource(source, true));
 		pp.addFeature(Feature.KEEPCOMMENTS);
 
-		final StringBuilder builder = new StringBuilder();
 		final Set<String> realtimeUniforms = realtime.isEmpty() ? null : new ObjectLinkedOpenHashSet<>();
 
 		try {

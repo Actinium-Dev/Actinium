@@ -14,10 +14,6 @@ import org.taumc.glsl.grammar.GLSLLexer;
 
 import java.util.Map;
 
-/**
- * Implements AttributeShaderTransformer using glsl-transformer AST
- * transformation methods.
- */
 class AttributeTransformer {
 	public static void transform(Transformer transformer, AttributeParameters parameters, int version) {
 		if (parameters.instancing == Instancing.SHARED_CUBE) CoreTransformHelper.checkSharedCubeBindings(transformer);
@@ -35,9 +31,6 @@ class AttributeTransformer {
 		}
 		EntityPatcher.patchOverlayColor(transformer, parameters);
 
-		if (parameters.lineMode != LineMode.NONE) {
-			mapLineInputs(transformer, parameters.type == ShaderType.VERTEX);
-		}
 		transformCore(transformer, parameters);
 		if (parameters.lineMode == LineMode.WIDE && parameters.type == ShaderType.VERTEX) {
 			widenLines(transformer);
@@ -116,7 +109,6 @@ class AttributeTransformer {
 			transformer.renameFunctionCall("ftransform", "iris_ftransform");
 			transformer.injectFunction("vec4 iris_ftransform() { return (iris_ProjectionMatrix * iris_ModelViewMatrix) * iris_Vertex; }");
 
-			// gl_MultiTexCoord1 and gl_MultiTexCoord2 are both lightmap
 			if (parameters.inputs.lightmap) {
 				transformer.rename("gl_MultiTexCoord2", "gl_MultiTexCoord1");
 			}
@@ -127,7 +119,7 @@ class AttributeTransformer {
 				texCoordReplacements.put("gl_MultiTexCoord2", "vec4(240.0, 240.0, 0.0, 1.0)");
 			}
 			if (!parameters.inputs.texture) {
-				texCoordReplacements.put("gl_MultiTexCoord0", "vec4(240.0, 240.0, 0.0, 1.0)");
+				texCoordReplacements.put("gl_MultiTexCoord0", "vec4(0.5, 0.5, 0.0, 1.0)");
 			}
 			texCoordReplacements.forEach(transformer::replaceExpression);
 
@@ -141,7 +133,7 @@ class AttributeTransformer {
 
 			if (instancedVertex) {
 				if (!particleVertex && !weatherVertex) {
-					foldConstantAttribute(transformer, "mc_Entity", "-1.0", "vec2(-1.0, -1.0)", "vec3(-1.0, -1.0, 0.0)", "vec4(-1.0, -1.0, 0.0, 1.0)");
+					foldEntityAttribute(transformer);
 				}
 
 				final StringBuilder init = new StringBuilder(256).append("{ ");
@@ -174,11 +166,7 @@ class AttributeTransformer {
 					assignMidTexCoord(transformer, init, "vec4(0.5, 0.5, 0.0, 1.0)");
 				} else {
 					init.append("iris_ModelViewMatrix = ").append(InstancedGlslHelpers.mat4FromRows("iris_InstRow0", "iris_InstRow1", "iris_InstRow2")).append(';');
-					init.append(" iris_NormalMatrix = ").append(InstancedGlslHelpers.mat3FromRows("iris_InstRow0", "iris_InstRow1", "iris_InstRow2")).append(';');
-					// The inverse is only rebuilt when the pack reads it, matching the uniform path's upload.
-					if (transformer.containsCall("iris_ModelViewMatrixInverse")) {
-						init.append(" iris_ModelViewMatrixInverse = inverse(iris_ModelViewMatrix);");
-					}
+					appendInstanceMatrices(transformer, init, cubeVertex);
 					init.append(" iris_MultiTexCoord1 = vec4(").append(cubeVertex ? "iris_InstLightmapScale.xy" : "iris_InstLightmap").append(", 0.0, 1.0);");
 					if (cubeVertex) {
 						appendCubeTexCoords(transformer, init);
@@ -192,29 +180,34 @@ class AttributeTransformer {
 		}
 	}
 
-	private static void mapLineInputs(Transformer transformer, boolean vertex) {
-		final var uniforms = transformer.findQualifiers(GLSLLexer.UNIFORM);
-		Map.of("modelViewMatrix", "gl_ModelViewMatrix", "modelViewMatrixInverse", "gl_ModelViewMatrixInverse",
-			"projectionMatrix", "gl_ProjectionMatrix", "projectionMatrixInverse", "gl_ProjectionMatrixInverse",
-			"normalMatrix", "gl_NormalMatrix", "textureMatrix", "gl_TextureMatrix[0]").forEach((name, builtin) -> {
-				if (uniforms.containsKey(name)) {
-					transformer.removeVariable(name);
-					transformer.replaceExpression(name, builtin);
+	private static void appendInstanceMatrices(Transformer transformer, StringBuilder init, boolean cube) {
+		boolean inverse = transformer.containsCall("iris_ModelViewMatrixInverse");
+		if (inverse) init.append(" iris_ModelViewMatrixInverse = inverse(iris_ModelViewMatrix);");
+		if (!transformer.containsCall("iris_NormalMatrix")) return;
+
+		// The cofactor columns are the oriented areas of the other two transformed axes.
+		init.append("""
+			mat3 iris_basis = mat3(iris_ModelViewMatrix);
+			mat3 iris_area = mat3(cross(iris_basis[1], iris_basis[2]), cross(iris_basis[2], iris_basis[0]),
+			                      cross(iris_basis[0], iris_basis[1]));
+			float iris_volume = dot(iris_basis[0], iris_area[0]);
+			""");
+		if (cube) {
+			// The cube rows include the box dimensions, but its normals and tangents are unit axes.
+			transformer.injectFunction("""
+				vec3 iris_unitAxis(vec3 axis) {
+				    float squared = dot(axis, axis);
+				    return squared > 0.0 ? axis * inversesqrt(squared) : vec3(0.0);
 				}
-			});
-		if (!vertex) return;
-		final var inputs = transformer.findQualifiers(GLSLLexer.IN);
-		final var attributes = transformer.findQualifiers(GLSLLexer.ATTRIBUTE);
-		final String light = transformer.findType("vaUV2") == GLSLLexer.IVEC2
-			? "ivec2(gl_MultiTexCoord1.xy)" : "gl_MultiTexCoord1.xy";
-		final String overlay = transformer.findType("vaUV1") == GLSLLexer.IVEC2 ? "ivec2(0, 10)" : "vec2(0.0, 10.0)";
-		Map.of("vaPosition", "gl_Vertex.xyz", "vaColor", "gl_Color", "vaNormal", "gl_Normal",
-			"vaUV0", "gl_MultiTexCoord0.xy", "vaUV1", overlay, "vaUV2", light).forEach((name, builtin) -> {
-				if (inputs.containsKey(name) || attributes.containsKey(name)) {
-					transformer.removeVariable(name);
-					transformer.replaceExpression(name, builtin);
-				}
-			});
+				""");
+			init.append("""
+				iris_NormalMatrix = mat3(iris_unitAxis(iris_area[0]), iris_unitAxis(iris_area[1]), iris_unitAxis(iris_area[2]));
+				if (iris_volume < 0.0) iris_NormalMatrix = -iris_NormalMatrix;
+				""");
+		} else {
+			init.append(" iris_NormalMatrix = iris_volume == 0.0 ? iris_area : ")
+				.append(inverse ? "transpose(mat3(iris_ModelViewMatrixInverse));" : "iris_area / iris_volume;");
+		}
 	}
 
 	private static void widenLines(Transformer transformer) {
@@ -336,19 +329,23 @@ class AttributeTransformer {
 		};
 	}
 
-	private static void foldConstantAttribute(Transformer transformer, String name, String floatVal, String vec2Val, String vec3Val, String vec4Val) {
-		final int type = transformer.findType(name);
+	private static void foldEntityAttribute(Transformer transformer) {
+		final int type = transformer.findType("mc_Entity");
 		if (type == 0) {
 			return;
 		}
 		final String replacement = switch (type) {
-			case GLSLLexer.FLOAT -> floatVal;
-			case GLSLLexer.VEC2 -> vec2Val;
-			case GLSLLexer.VEC3 -> vec3Val;
-			case GLSLLexer.VEC4 -> vec4Val;
-			default -> throw new IllegalStateException("Unsupported " + name + " type token " + type + " for instanced variant");
+			case GLSLLexer.FLOAT -> "-1.0";
+			case GLSLLexer.VEC2 -> "vec2(-1.0, -1.0)";
+			case GLSLLexer.VEC3 -> "vec3(-1.0, -1.0, 0.0)";
+			case GLSLLexer.VEC4 -> "vec4(-1.0, -1.0, 0.0, 1.0)";
+			case GLSLLexer.INT -> "(-1)";
+			case GLSLLexer.IVEC2 -> "ivec2(-1, -1)";
+			case GLSLLexer.IVEC3 -> "ivec3(-1, -1, 0)";
+			case GLSLLexer.IVEC4 -> "ivec4(-1, -1, 0, 1)";
+			default -> throw new IllegalStateException("Unsupported mc_Entity type token " + type + " for instanced variant");
 		};
-		transformer.removeVariable(name);
-		transformer.replaceExpression(name, replacement);
+		transformer.removeVariable("mc_Entity");
+		transformer.replaceExpression("mc_Entity", replacement);
 	}
 }

@@ -1,12 +1,19 @@
 package net.coderbot.iris.uniforms;
 
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
+import net.coderbot.iris.shaderpack.StringPair;
 import net.minecraft.init.Biomes;
+import net.minecraft.util.ResourceLocation;
+import net.minecraft.util.registry.RegistryNamespaced;
 import net.minecraft.world.biome.Biome;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -18,6 +25,8 @@ public final class VanillaBiomeList {
     }
 
     private static final String BIOME_MACRO_PREFIX = "BIOME_";
+    // A provider can retain a biome removed by a server snapshot. It must not match any missing macro (-1).
+    private static final int UNREGISTERED_BIOME = -2;
     private static final String QUOTED_STRING = "\"(?:[^\"\\\\]|\\\\.)*\"";
     private static final Pattern COMMENT_OR_STRING = Pattern.compile("//.*|/\\*.*?(?:\\*/|$)|" + QUOTED_STRING);
     private static final Pattern SOURCE_TOKEN = Pattern.compile(
@@ -26,16 +35,19 @@ public final class VanillaBiomeList {
             + "|\\bdefined(?:\\s*\\(\\s*|\\s+)BIOME_\\w+"
             + "|\\bBIOME_\\w+\\b");
 
-    private static final List<String> ABSENT_BIOMES = List.of(
+    private static final List<String> BACKPORT_BIOMES = List.of(
+        "SMALL_END_ISLANDS", "END_MIDLANDS", "END_HIGHLANDS", "END_BARRENS",
         "SOUL_SAND_VALLEY", "CRIMSON_FOREST", "WARPED_FOREST", "BASALT_DELTAS",
         "LUSH_CAVES", "PALE_GARDEN", "MANGROVE_SWAMP", "BAMBOO_JUNGLE", "MEADOW", "CHERRY_GROVE",
         "GROVE", "SNOWY_SLOPES", "FROZEN_PEAKS", "JAGGED_PEAKS", "STONY_PEAKS", "WARM_OCEAN",
         "LUKEWARM_OCEAN", "DEEP_LUKEWARM_OCEAN", "COLD_OCEAN", "DEEP_COLD_OCEAN", "DEEP_FROZEN_OCEAN",
-        "DRIPSTONE_CAVES", "DEEP_DARK");
+        "DRIPSTONE_CAVES", "DEEP_DARK", "DAPPLED_FOREST", "SULFUR_CAVES", "ICE_CAVES");
 
     private static final Map<String, Biome> BIOMES_BY_NAME = new LinkedHashMap<>();
     private static final Map<Biome, Biome> MERGED_BIOMES = new Reference2ReferenceOpenHashMap<>();
-    private static final Set<String> MODERN_ONLY_NAMES = new HashSet<>(ABSENT_BIOMES);
+    private static final Set<String> MODERN_ONLY_NAMES = new HashSet<>(BACKPORT_BIOMES);
+    private final Map<String, String> compiledDefines = new HashMap<>();
+    private final Object2IntMap<String> backportIds = new Object2IntOpenHashMap<>();
 
     static {
         biome(Biomes.OCEAN, "OCEAN", "OCEAN");
@@ -102,10 +114,6 @@ public final class VanillaBiomeList {
         biome(Biomes.MUTATED_MESA_ROCK, "MUTATED_MESA_ROCK", "WOODED_BADLANDS");
         biome(Biomes.MUTATED_MESA_CLEAR_ROCK, "MUTATED_MESA_CLEAR_ROCK", "BADLANDS");
 
-        for (String name : List.of("SMALL_END_ISLANDS", "END_MIDLANDS", "END_HIGHLANDS", "END_BARRENS")) {
-            BIOMES_BY_NAME.put(name, Biomes.SKY);
-            MODERN_ONLY_NAMES.add(name);
-        }
         BIOMES_BY_NAME.put("SWAMP_HILLS", Biomes.SWAMPLAND);
         BIOMES_BY_NAME.put("MEGA_TAIGA", Biomes.REDWOOD_TAIGA);
         BIOMES_BY_NAME.put("MEGA_TAIGA_HILLS", Biomes.REDWOOD_TAIGA_HILLS);
@@ -114,7 +122,18 @@ public final class VanillaBiomeList {
         BIOMES_BY_NAME.put("MESA_PLATEAU", Biomes.MESA_CLEAR_ROCK);
     }
 
-    private VanillaBiomeList() {}
+    public VanillaBiomeList(Iterable<StringPair> environment) {
+        backportIds.defaultReturnValue(-1);
+        for (StringPair define : environment) {
+            if (!define.getKey().startsWith(BIOME_MACRO_PREFIX)) continue;
+            compiledDefines.put(define.getKey(), define.getValue());
+            String name = define.getKey().substring(BIOME_MACRO_PREFIX.length());
+            if (BACKPORT_BIOMES.contains(name)) {
+                int id = Integer.parseInt(define.getValue());
+                if (id >= 0) backportIds.put(name.toLowerCase(Locale.ROOT), id);
+            }
+        }
+    }
 
     private static void biome(Biome biome, String legacyName, String modernName) {
         BIOMES_BY_NAME.put(legacyName, biome);
@@ -178,13 +197,59 @@ public final class VanillaBiomeList {
     }
 
     public static Map<String, String> getDefines() {
+        return getDefines(Biome.REGISTRY);
+    }
+
+    static Map<String, String> getDefines(RegistryNamespaced<ResourceLocation, Biome> registry) {
         Map<String, String> defines = new LinkedHashMap<>();
-        BIOMES_BY_NAME.forEach((name, biome) -> defines.put(BIOME_MACRO_PREFIX + name, Integer.toString(Biome.getIdForBiome(biome))));
-        // Keep the previous sentinels after -1000 was retired for Nether Wastes.
-        for (int index = 0; index < ABSENT_BIOMES.size(); index++) {
-            defines.put(BIOME_MACRO_PREFIX + ABSENT_BIOMES.get(index), Integer.toString(-1001 - index));
+        BIOMES_BY_NAME.forEach((name, biome) -> defines.put(BIOME_MACRO_PREFIX + name, Integer.toString(registry.getIDForObject(biome))));
+        Map<String, Integer> backports = new HashMap<>();
+        for (ResourceLocation key : registry.getKeys()) {
+            String name = key.getPath().toUpperCase(Locale.ROOT);
+            if (BACKPORT_BIOMES.contains(name)) {
+                backports.merge(name, registry.getIDForObject(registry.getObject(key)), Integer::min);
+            }
+        }
+        for (String name : BACKPORT_BIOMES) {
+            // A macro has no namespace. Prefer the vanilla key, then the lowest registered ID.
+            var key = new ResourceLocation("minecraft", name.toLowerCase(Locale.ROOT));
+            int id = registry.containsKey(key) ? registry.getIDForObject(registry.getObject(key)) : backports.getOrDefault(name, -1);
+            defines.put(BIOME_MACRO_PREFIX + name, Integer.toString(id));
         }
         return defines;
+    }
+
+    public boolean matchesRegistry() {
+        return compiledDefines.equals(getDefines());
+    }
+
+    @Override
+    public boolean equals(Object other) {
+        return other instanceof VanillaBiomeList list && compiledDefines.equals(list.compiledDefines);
+    }
+
+    @Override
+    public int hashCode() {
+        return compiledDefines.hashCode();
+    }
+
+    public int getBiomeId(Biome biome, boolean legacy) {
+        return getBiomeId(Biome.REGISTRY, biome, legacy);
+    }
+
+    int getBiomeId(RegistryNamespaced<ResourceLocation, Biome> registry, Biome biome, boolean legacy) {
+        if (biome == null) return 0;
+        int id = registry.getIDForObject(biome);
+        if (id < 0) return UNREGISTERED_BIOME;
+        if (legacy) return id;
+        Biome merged = getMergedBiome(biome);
+        if (merged != biome) {
+            int canonical = registry.getIDForObject(merged);
+            return canonical >= 0 ? canonical : id;
+        }
+        if (backportIds.isEmpty()) return id;
+        int shared = backportIds.getInt(registry.getNameForObject(biome).getPath());
+        return shared >= 0 ? shared : id;
     }
 
     static Biome getMergedBiome(Biome biome) {

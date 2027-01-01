@@ -3,11 +3,14 @@ package com.gtnewhorizons.angelica.sdlgpu.shader;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.Edit;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
+import com.gtnewhorizons.angelica.spirv.reflect.StageVariable;
 import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.antlr.v4.runtime.Token;
+import org.lwjgl.util.spvc.Spvc;
 import org.taumc.glsl.grammar.GLSLParser;
 
+import java.util.HashSet;
 import java.util.List;
 
 import static com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.applyEdits;
@@ -23,6 +26,40 @@ public final class LogicOpLowering {
     private record Output(String name, int location, int arrayLen, int vecSize) {}
 
     private LogicOpLowering() {}
+
+    static String clampPackedOutputs(String source, List<StageVariable> outputs, int slots) {
+        final var root = GlslTransformUtils.parseFullQuiet(source);
+        final var edits = new ObjectArrayList<Edit>();
+        final var arrays = new HashSet<String>();
+        for (var external : root.external_declaration()) {
+            var function = external.function_definition();
+            if (function != null) renameMain(function.function_prototype(), edits);
+            var declaration = external.declaration();
+            if (declaration == null) continue;
+            renameMain(declaration.function_prototype(), edits);
+            var list = declaration.init_declarator_list();
+            if (list == null || list.single_declaration().typeless_declaration() == null) continue;
+            var type = list.single_declaration().fully_specified_type();
+            if (!ShaderIndex.hasStorageQualifier(type.type_qualifier(), "out")) continue;
+            for (var variable : ShaderIndex.declarators(list)) {
+                if (variable.array_specifier() != null || type.type_specifier().array_specifier() != null)
+                    arrays.add(variable.IDENTIFIER().getText());
+            }
+        }
+        if (edits.isEmpty()) throw new IllegalStateException("Missing fragment entry point for RGB10_A2UI outputs");
+        final var result = new StringBuilder(applyEdits(source, edits));
+        result.append("\nvoid main() {\n    ").append(MAIN_RENAME).append("();\n");
+        for (var output : outputs) {
+            if (output.baseType() != Spvc.SPVC_BASETYPE_UINT32) continue;
+            for (int i = 0; i < output.locationCount(); i++) {
+                if ((slots & 1 << (output.location() + i)) == 0) continue;
+                String target = output.name() + (arrays.contains(output.name()) ? "[" + i + "]" : "");
+                result.append("    ").append(target).append(" = min(").append(target)
+                    .append(", uvec4(1023u, 1023u, 1023u, 3u)").append(narrow(output.vecSize())).append(");\n");
+            }
+        }
+        return result.append("}\n").toString();
+    }
 
     public static String lower(String preprocessedFragmentSource, long key, int program) {
         final GLSLParser.Translation_unitContext root = GlslTransformUtils.parseFullQuiet(preprocessedFragmentSource);

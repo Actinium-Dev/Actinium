@@ -18,28 +18,28 @@ class CeleritasTerrainAlphaTestTest {
 
         assertSame(override, CeleritasTerrainPipeline.resolveAlphaTestOverride(
                 Optional.of(override),
-                IrisTerrainPass.GBUFFER_TRANSLUCENT));
+                IrisTerrainPass.GBUFFER_TRANSLUCENT, "gbuffers_terrain"));
     }
 
     @Test
     void offDirectiveDisablesTranslucentAlphaTest() {
         AlphaTestOverride resolved = CeleritasTerrainPipeline.resolveAlphaTestOverride(
                 Optional.of(AlphaTestOverride.OFF),
-                IrisTerrainPass.GBUFFER_TRANSLUCENT);
+                IrisTerrainPass.GBUFFER_TRANSLUCENT, "gbuffers_terrain");
 
         assertSame(AlphaTestOverride.OFF, resolved);
     }
 
     @Test
-    void opaquePassesIgnoreShaderPackAlphaTest() {
+    void opaquePassesIgnoreTheSharedAlphaTest() {
         AlphaTestOverride override = new AlphaTestOverride(new AlphaTest(AlphaTestFunction.GREATER, 0.5f));
 
         assertSame(AlphaTestOverride.OFF, CeleritasTerrainPipeline.resolveAlphaTestOverride(
                 Optional.of(override),
-                IrisTerrainPass.GBUFFER_SOLID));
+                IrisTerrainPass.GBUFFER_SOLID, "gbuffers_terrain"));
         assertSame(AlphaTestOverride.OFF, CeleritasTerrainPipeline.resolveAlphaTestOverride(
                 Optional.of(override),
-                IrisTerrainPass.SHADOW));
+                IrisTerrainPass.SHADOW, "shadow"));
     }
 
     @Test
@@ -48,10 +48,10 @@ class CeleritasTerrainAlphaTestTest {
 
         assertSame(override, CeleritasTerrainPipeline.resolveAlphaTestOverride(
                 Optional.of(override),
-                IrisTerrainPass.GBUFFER_CUTOUT));
+                IrisTerrainPass.GBUFFER_CUTOUT, "gbuffers_terrain"));
         assertSame(override, CeleritasTerrainPipeline.resolveAlphaTestOverride(
                 Optional.of(override),
-                IrisTerrainPass.SHADOW_CUTOUT));
+                IrisTerrainPass.SHADOW_CUTOUT, "shadow"));
     }
 
     @Test
@@ -59,8 +59,8 @@ class CeleritasTerrainAlphaTestTest {
         float cutoff = AlphaCutoffParameter.HALF.cutoff();
 
         assertEquals(cutoff, CeleritasTerrainPipeline.resolveAlphaTestOverride(
-                Optional.empty(), IrisTerrainPass.GBUFFER_CUTOUT).getReference());
+                Optional.empty(), IrisTerrainPass.GBUFFER_CUTOUT, "gbuffers_terrain").getReference());
         assertEquals(cutoff, CeleritasTerrainPipeline.resolveAlphaTestOverride(
-                Optional.empty(), IrisTerrainPass.SHADOW_CUTOUT).getReference());
+                Optional.empty(), IrisTerrainPass.SHADOW_CUTOUT, "shadow").getReference());
     }
 }

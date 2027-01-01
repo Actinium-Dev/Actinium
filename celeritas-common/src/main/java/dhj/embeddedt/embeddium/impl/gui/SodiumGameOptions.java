@@ -270,6 +270,8 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
 
         /** Renders the enchantment glint on items held in the world; disabling it hides world glint entirely. */
         public boolean glintWorld = true;
+        public int glintSpeed = 50;
+        public int glintStrength = 100;
     }
 
     /** Atlas sample factors offered for GUI item rendering; the shader accepts powers of two up to sixteen. */

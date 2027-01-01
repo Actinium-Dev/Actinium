@@ -242,9 +242,13 @@ public class GLStateManager {
      * boundaries; the streaming drawer turns the recorded runs into one attribute value per vertex.
      */
     public static void setEntityIds(int entity, int blockEntity, int item) {
+        setEntityInputs(InstancedAttribs.packEntityInfo(entity, blockEntity, item));
+    }
+
+    /** Preserves the optional fourth component for streaming vertices and constant attributes. */
+    public static void setEntityInputs(long ids) {
         if (!isMainThread()) return;
         final GLContextState glCtx = ctx();
-        final long ids = InstancedAttribs.packEntityInfo(entity, blockEntity, item);
         if (ids == glCtx.entityIds) return;
         glCtx.invalidateModelDrawInputs();
         TessellatorEntityIds.onIdsChanged(glCtx.entityIds, ids);
@@ -263,7 +267,7 @@ public class GLStateManager {
         final long ids = glCtx.entityIds;
         RENDER_BACKEND.vertexAttrib4f(ImmediateExtendedAttribHandler.LOC_ENTITY_IDS,
             InstancedAttribs.normalizedId(ids, 0), InstancedAttribs.normalizedId(ids, 16),
-            InstancedAttribs.normalizedId(ids, 32), 0.0f);
+            InstancedAttribs.normalizedId(ids, 32), InstancedAttribs.normalizedId(ids, 48));
         glCtx.dirtyEntityIdsAttrib = false;
     }
 
@@ -1393,6 +1397,10 @@ public class GLStateManager {
 
     public static void glBindTexture(int target, int texture) { GLSMTextures.glBindTexture(target, texture); }
 
+    public static void glTexBuffer(int target, int internalFormat, int buffer) {
+        GLSMTextures.glTexBuffer(target, internalFormat, buffer);
+    }
+
     static int changeFormatIfDeprecated(int internalFormat, int type) {
         return RenderSystem.isGLES() ? GLESFormatRemap.storage(internalFormat, type)
             : GLESFormatRemap.promoteAlphaFormat(internalFormat);
@@ -2148,8 +2156,10 @@ public class GLStateManager {
         glCtx.vaos.init(glCtx.defaultVAO);
         glCtx.streamingVaos.reset();
         glCtx.ffp.resetForContextMigration();
-        // Indexed bindings are per-context driver state, so the slots recorded by the previous context must not
-        // survive the swap; the replacement context has no base or range binding for those names.
+        glCtx.shaderBuffers.clear();
+        glCtx.boundOtherBuffers.remove(GL31.GL_UNIFORM_BUFFER);
+        glCtx.uniformBufferLimit = glCtx.storageBufferLimit = 0;
+        glCtx.uniformBufferAlignment = glCtx.storageBufferAlignment = 0;
         Arrays.fill(glCtx.uniformBufferBindings, 0);
         Arrays.fill(glCtx.storageBufferBindings, 0);
         Arrays.fill(glCtx.storageBufferOffsets, 0);
@@ -3464,6 +3474,7 @@ public class GLStateManager {
     static void invalidateDeletedBuffer(int buffer) {
         if (buffer == 0) return;
         final GLContextState glCtx = ctx();
+        glCtx.shaderBuffers.remove(buffer);
         if (glCtx.boundVBO == buffer) {
             glCtx.boundVBO = 0;
         }

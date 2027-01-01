@@ -3,6 +3,7 @@ package com.gtnewhorizons.angelica.glsm;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -10,6 +11,19 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CompatProgramUniformStatesTest {
+
+    @Test
+    void renamedUniformsFollowLinkLifetimeEvenWithoutCompatLocations() {
+        var states = new CompatProgramUniformStates();
+        int mask = GlslTransformUtils.uniformNames("uniform float sample;");
+        long first = states.invalidate(11);
+        states.storeLinkedProgram(11, first, new int[]{-1}, mask);
+        assertEquals(GlslTransformUtils.prepareForUpload("sample"), GlslTransformUtils.renamedUniform("sample", states.uniformAliases(11)));
+        long replacement = states.invalidate(11);
+        states.storeLinkedProgram(11, replacement, new int[]{-1}, 0);
+        states.storeLinkedProgram(11, first, new int[]{1}, mask);
+        assertEquals("sample", GlslTransformUtils.renamedUniform("sample", states.uniformAliases(11)));
+    }
 
     @Test
     void relinkRetiresTheNameButContextsUsingTheOldExecutableCanStillUpload() {

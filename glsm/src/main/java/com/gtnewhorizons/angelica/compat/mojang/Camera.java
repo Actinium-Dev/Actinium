@@ -3,6 +3,7 @@ package com.gtnewhorizons.angelica.compat.mojang;
 import com.gtnewhorizons.angelica.rendering.RenderingState;
 import lombok.Getter;
 import net.minecraft.client.Minecraft;
+import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
@@ -13,9 +14,6 @@ import org.joml.Vector3d;
 import org.joml.Vector3f;
 import org.joml.Vector3fc;
 
-/**
- * Singleton camera instance that tracks the current camera position and orientation.
- */
 @Getter
 public class Camera {
     public static final Camera INSTANCE = new Camera();
@@ -73,16 +71,20 @@ public class Camera {
     }
 
     public void update(EntityLivingBase entity, float partialTicks) {
+        update(entity, partialTicks, Minecraft.getMinecraft().gameSettings.thirdPersonView > 0);
+    }
+
+    public void update(Entity entity, float partialTicks, boolean thirdPerson) {
         this.partialTicks = partialTicks;
-        this.isSleeping = entity.isPlayerSleeping();
+        this.thirdPerson = thirdPerson;
+        this.isSleeping = entity instanceof EntityLivingBase living && living.isPlayerSleeping();
 
         final double entityX = entity.lastTickPosX + (entity.posX - entity.lastTickPosX) * partialTicks;
         final double entityY = entity.lastTickPosY + (entity.posY - entity.lastTickPosY) * partialTicks;
         final double entityZ = entity.lastTickPosZ + (entity.posZ - entity.lastTickPosZ) * partialTicks;
         coordinates.update(RenderingState.INSTANCE.getModelViewMatrix(), entityX, entityY, entityZ, entity.getEyeHeight());
-        thirdPerson = Minecraft.getMinecraft().gameSettings.thirdPersonView > 0;
         blockPos = new BlockPos(MathHelper.floor(pos.x), MathHelper.floor(pos.y), MathHelper.floor(pos.z));
-        pitch = entity.cameraPitch;
+        pitch = entity.rotationPitch;
         yaw = entity.rotationYaw;
     }
 }

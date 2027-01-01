@@ -81,6 +81,94 @@ public final class ShaderIndex {
         return all;
     }
 
+    /** A visible variable's type, including array suffixes on the type or the declarator. */
+    public record Variable(GLSLParser.Type_specifierContext type, GLSLParser.@Nullable Array_specifierContext declaratorArray, boolean global) {
+        public boolean array() {
+            return declaratorArray != null || type.array_specifier() != null;
+        }
+
+        /** GLSL indexes the declarator dimensions before those on the type. Null denotes an unresolved size. */
+        public @Nullable List<Integer> dimensions(ConstantInts constants) {
+            if (!array()) return List.of();
+            final List<Integer> dimensions = new ObjectArrayList<>();
+            for (var suffix : new GLSLParser.Array_specifierContext[]{declaratorArray, type.array_specifier()}) {
+                if (suffix == null) continue;
+                for (var dimension : suffix.dimension()) {
+                    final Integer size = constants.value(dimension.constant_expression());
+                    if (size == null) return null;
+                    dimensions.add(size);
+                }
+            }
+            return dimensions;
+        }
+
+        int rank() {
+            final var typeArray = type.array_specifier();
+            return (typeArray == null ? 0 : typeArray.dimension().size()) + (declaratorArray == null ? 0 : declaratorArray.dimension().size());
+        }
+    }
+
+    /** Resolves an identifier at its use site. A declarator becomes visible after its initializer. */
+    public static @Nullable Variable variableAt(ParserRuleContext use, String name) {
+        final int position = use.getStart().getStartIndex();
+        ParseTree child = use;
+        for (ParserRuleContext scope = use.getParent(); scope != null; child = scope, scope = scope.getParent()) {
+            if (scope instanceof GLSLParser.Init_declarator_listContext list) {
+                final boolean global = list.getParent().getParent() instanceof GLSLParser.External_declarationContext;
+                final Variable variable = declaredBefore(list, name, position, global);
+                if (variable != null) return variable;
+            } else if (scope instanceof GLSLParser.Statement_listContext list) {
+                for (int i = list.children.indexOf(child) - 1; i >= 0; i--) {
+                    final Variable variable = declaredBefore(list.getChild(i), name, position, false);
+                    if (variable != null) return variable;
+                }
+            } else if (scope instanceof GLSLParser.Iteration_statementContext loop) {
+                final var condition = loop.for_rest_statement() == null ? loop.condition() : loop.for_rest_statement().condition();
+                if (condition != null && condition.IDENTIFIER() != null && name.equals(condition.IDENTIFIER().getText())
+                    && condition.getStop().getStopIndex() < position) {
+                    return new Variable(condition.fully_specified_type().type_specifier(), null, false);
+                }
+                if (loop.for_init_statement() != null && child != loop.for_init_statement()) {
+                    final Variable variable = declaredBefore(loop.for_init_statement(), name, position, false);
+                    if (variable != null) return variable;
+                }
+            } else if (scope instanceof GLSLParser.Function_definitionContext function) {
+                final var parameters = function.function_prototype().function_parameters();
+                if (parameters == null) continue;
+                for (var parameter : parameters.parameter_declaration()) {
+                    final var d = parameter.parameter_declarator();
+                    if (d != null && d.IDENTIFIER() != null && name.equals(d.IDENTIFIER().getText())) {
+                        return new Variable(d.type_specifier(), d.array_specifier(), false);
+                    }
+                }
+            } else if (scope instanceof GLSLParser.Translation_unitContext root) {
+                for (var external : root.external_declaration()) {
+                    if (external.getStart().getStartIndex() >= position) break;
+                    final Variable variable = declaredBefore(external.declaration(), name, position, true);
+                    if (variable != null) return variable;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static @Nullable Variable declaredBefore(ParseTree node, String name, int position, boolean global) {
+        // Inspect only the statement itself. Declarations in a completed inner block are out of scope.
+        if (node instanceof GLSLParser.StatementContext statement) node = statement.simple_statement();
+        if (node instanceof GLSLParser.Simple_statementContext simple) node = simple.declaration_statement();
+        if (node instanceof GLSLParser.For_init_statementContext init) node = init.declaration_statement();
+        if (node instanceof GLSLParser.Declaration_statementContext statement) node = statement.declaration();
+        if (node instanceof GLSLParser.DeclarationContext declaration) node = declaration.init_declarator_list();
+        if (!(node instanceof GLSLParser.Init_declarator_listContext list)) return null;
+        for (var d : declarators(list)) {
+            if (d.getStop().getStopIndex() >= position) break;
+            if (d.IDENTIFIER() == null || !name.equals(d.IDENTIFIER().getText())) continue;
+            final var type = list.single_declaration().fully_specified_type().type_specifier();
+            return new Variable(type, d.array_specifier(), global);
+        }
+        return null;
+    }
+
     public GLSLParser.Translation_unitContext root() {
         return root;
     }
@@ -91,6 +179,10 @@ public final class ShaderIndex {
 
     public List<Token> occurrences(String name) {
         return identifiers.containsKey(name) ? identifiers.get(name) : List.of();
+    }
+
+    Iterable<String> identifierNames() {
+        return identifiers.keySet();
     }
 
     public List<GLSLParser.Postfix_expressionContext> callsTo(String name) {

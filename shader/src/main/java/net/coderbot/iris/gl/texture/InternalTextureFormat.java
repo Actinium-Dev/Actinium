@@ -113,6 +113,11 @@ public enum InternalTextureFormat {
 		return minimumGlVersion;
 	}
 
+	public int getClearType() {
+		if (!expectedPixelFormat.isInteger()) return GL11.GL_FLOAT;
+		return name().endsWith("UI") ? GL11.GL_UNSIGNED_INT : GL11.GL_INT;
+	}
+
 	public boolean allowsLinearFiltering() {
 		if (expectedPixelFormat.isInteger()) return false;
 		return switch (this) {

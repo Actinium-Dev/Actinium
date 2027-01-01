@@ -1,6 +1,8 @@
 package net.coderbot.iris.compat.dh;
 
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
+import com.gtnewhorizons.angelica.glsm.GLSMDraws;
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
@@ -16,6 +18,7 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL40;
 
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
@@ -106,6 +109,72 @@ class DhTerrainVertexArrayGLTest extends GLStateManagerIntegrationFixture {
                 }, "vPosition"));
         assertSame(failure, thrown);
         assertFalse(GL20.glIsProgram(linked.getFirst()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void drawsLodAndGenericObjectsWithEvaluationOnlyPrograms(boolean instanced) {
+        assumeTrue(GL.getCapabilities().OpenGL40);
+        var stages = Map.of(
+            PatchShaderType.VERTEX, """
+                #version 400 core
+                void main() {
+                    const vec2 triangle[3] = vec2[3](vec2(-1,-1), vec2(3,-1), vec2(-1,3));
+                    gl_Position = vec4(triangle[gl_VertexID], 0, 1);
+                }
+                """,
+            PatchShaderType.TESS_EVAL, """
+                #version 400 core
+                layout(triangles, equal_spacing, ccw) in;
+                void main() {
+                    gl_Position = gl_in[0].gl_Position * gl_TessCoord.x
+                                + gl_in[1].gl_Position * gl_TessCoord.y
+                                + gl_in[2].gl_Position * gl_TessCoord.z;
+                }
+                """,
+            PatchShaderType.FRAGMENT, """
+                #version 400 core
+                out vec4 color;
+                void main() { color = vec4(0,1,0,1); }
+                """);
+        var uniforms = new CustomUniforms.Builder().build();
+        String name = instanced ? "dh_generic" : "dh_terrain";
+        int id = DhProgramResources.createProgram(name, name, stages, uniforms, (program, builder) -> {
+            uniforms.assignTo(builder);
+            return program;
+        });
+        int previousVao = GLSMVertexInput.getBoundVAO();
+        int previousSize = GL11.glGetInteger(GL40.GL_PATCH_VERTICES);
+        int vao = GLSMVertexInput.glGenVertexArrays();
+        int ibo = GLSMBuffers.glGenBuffers();
+        try {
+            GLSMVertexInput.glBindVertexArray(vao);
+            GLSMBuffers.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, ibo);
+            var indices = BufferUtils.createIntBuffer(3).put(new int[]{0, 1, 2}).flip();
+            GLSMBuffers.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, indices, GL15.GL_STATIC_DRAW);
+            GLSMDraws.glPatchParameteri(GL40.GL_PATCH_VERTICES, 4);
+            GLSMPrograms.glUseProgram(id);
+            GL11.glViewport(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
+            GL11.glClearColor(0, 0, 0, 1);
+            GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+            if (instanced) {
+                GLStateManager.glDrawElementsInstanced(GL11.GL_TRIANGLES, 3, GL11.GL_UNSIGNED_INT, 0L, 1);
+            } else {
+                GLStateManager.glDrawElements(GL11.GL_TRIANGLES, 3, GL11.GL_UNSIGNED_INT, 0L);
+            }
+            var pixel = BufferUtils.createByteBuffer(4);
+            GL11.glReadPixels(WINDOW_WIDTH / 2, WINDOW_HEIGHT / 2, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixel);
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            assertEquals(255, Byte.toUnsignedInt(pixel.get(1)));
+            assertEquals(4, GL11.glGetInteger(GL40.GL_PATCH_VERTICES));
+        } finally {
+            GLSMPrograms.glUseProgram(0);
+            GLSMPrograms.glDeleteProgram(id);
+            GLSMDraws.glPatchParameteri(GL40.GL_PATCH_VERTICES, previousSize);
+            GLSMVertexInput.glBindVertexArray(previousVao);
+            GLSMVertexInput.glDeleteVertexArrays(vao);
+            GLSMBuffers.glDeleteBuffers(ibo);
+        }
     }
 
     @ParameterizedTest(name = "offset data = {0}")

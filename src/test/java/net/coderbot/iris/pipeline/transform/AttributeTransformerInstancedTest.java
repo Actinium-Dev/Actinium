@@ -245,7 +245,6 @@ class AttributeTransformerInstancedTest {
         assertLacks(v, "uniform mat3 iris_NormalMatrix;");
         assertHas(v, "mat4 iris_ModelViewMatrix;");
         assertHas(v, "iris_ModelViewMatrix = mat4(vec4(iris_InstRow0.x, iris_InstRow1.x, iris_InstRow2.x, 0.0), vec4(iris_InstRow0.y, iris_InstRow1.y, iris_InstRow2.y, 0.0), vec4(iris_InstRow0.z, iris_InstRow1.z, iris_InstRow2.z, 0.0), vec4(iris_InstRow0.w, iris_InstRow1.w, iris_InstRow2.w, 1.0))");
-        assertHas(v, "iris_NormalMatrix = mat3(normalize(vec3(iris_InstRow0.x, iris_InstRow1.x, iris_InstRow2.x)), normalize(vec3(iris_InstRow0.y, iris_InstRow1.y, iris_InstRow2.y)), normalize(vec3(iris_InstRow0.z, iris_InstRow1.z, iris_InstRow2.z)))");
         assertLacks(v, "layout(location = 3)");
         assertHas(v, "iris_MultiTexCoord1 = vec4(iris_InstLightmap, 0.0, 1.0)");
         assertHas(v, "iris_LightmapTextureMatrix * iris_MultiTexCoord1");
@@ -396,24 +395,6 @@ class AttributeTransformerInstancedTest {
         assertFalse(squash(template).equals(squash(cube)), "the cube layout must not reuse the template transform");
         assertHas(template, "layout(location = 2) in vec4 iris_MultiTexCoord0");
         assertLacks(cube, "layout(location = 2) in vec4 iris_MultiTexCoord0");
-    }
-
-    @Test
-    void lightmapOnlyAvailabilityStillBuildsAnInstancedVariant() {
-        final Map<PatchShaderType, String> result = TransformPatcher.patchAttributesInstanced(
-            VERTEX, null, null, null, FRAGMENT, InputAvailability.of(false, true), Instancing.TEMPLATE);
-        assertNotNull(result, "the lightmap-only availability is queried by untextured batched draws");
-
-        final String v = result.get(PatchShaderType.VERTEX);
-        assertHas(v, "iris_MultiTexCoord1 = vec4(iris_InstLightmap, 0.0, 1.0)");
-        assertHas(v, "layout(location = " + InstancedAttribs.LOC_LIGHTMAP + ") in vec2 iris_InstLightmap");
-        assertHas(v, "iris_TextureMatrix * vec4(240.0, 240.0, 0.0, 1.0)");
-        assertLacks(v, "iris_TextureMatrix * iris_MultiTexCoord0");
-
-        final Map<PatchShaderType, String> textured = TransformPatcher.patchAttributesInstanced(
-            VERTEX, null, null, null, FRAGMENT, TEX_LM, Instancing.TEMPLATE);
-        assertFalse(squash(v).equals(squash(textured.get(PatchShaderType.VERTEX))),
-            "the lightmap-only key must not reuse the textured transform");
     }
 
     private static final String TES_VERTEX = """

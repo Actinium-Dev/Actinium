@@ -26,6 +26,7 @@ final class DhProgramResources {
             });
         ProgramUniforms.Builder builder = null;
         try {
+            if (stages.get(PatchShaderType.TESS_EVAL) != null) GLSMPrograms.registerTrianglePatchProgram(id);
             builder = ProgramUniforms.builder(name, id);
             T pass = initialize.apply(id, builder);
             uniforms.mapholderToPass(builder, pass);

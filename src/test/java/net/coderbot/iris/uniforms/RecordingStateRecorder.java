@@ -66,8 +66,8 @@ public final class RecordingStateRecorder implements CapturedRenderingState.Stat
     }
 
     @Override
-    public void recordEntityColor(float r, float g, float b, float a) {
-        this.events.add("entityColor(" + r + "," + g + "," + b + "," + a + ")");
+    public void recordEntityColor(float r, float g, float b, float a, int overlayUv) {
+        this.events.add("entityColor(" + r + "," + g + "," + b + "," + a + "," + overlayUv + ")");
     }
 
     @Override
@@ -78,6 +78,11 @@ public final class RecordingStateRecorder implements CapturedRenderingState.Stat
     @Override
     public void recordItemId(int itemId) {
         this.events.add("itemId(" + itemId + ")");
+    }
+
+    @Override
+    public void recordInlineGlint(GlintMode mode) {
+        this.events.add("inlineGlint(" + mode + ")");
     }
 
     @Override

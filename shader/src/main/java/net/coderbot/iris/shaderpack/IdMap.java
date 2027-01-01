@@ -20,6 +20,7 @@ import net.coderbot.iris.shaderpack.materialmap.NamespacedId;
 import net.coderbot.iris.shaderpack.materialmap.TagEntry;
 import net.coderbot.iris.shaderpack.option.ShaderPackOptions;
 import net.coderbot.iris.shaderpack.preprocessor.PropertiesPreprocessor;
+import net.coderbot.iris.uniforms.VanillaBiomeList;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemBlock;
 import net.minecraft.item.ItemStack;
@@ -41,7 +42,7 @@ import java.util.Properties;
 import java.util.regex.Pattern;
 
 /**
- * Parses item, entity, block and particle IDs from shader packs.
+ * Maps items, entities, blocks, particles and biomes for one shader pack.
  */
 public class IdMap {
     private final Object2IntMap<NamespacedId> itemIdMap;
@@ -58,6 +59,7 @@ public class IdMap {
 
     private final boolean hasLegacySection;
     private final boolean legacyBiomeMacros;
+    private final VanillaBiomeList biomeIds;
 
     private static final Pattern LEGACY_DIRECTIVE_PATTERN = Pattern.compile(
             "(?m)^\\s*#\\s*(?:if|elif|ifdef|ifndef)\\b[^\\n]*\\bMC_VERSION\\b[^\\n]*\\b11202\\b");
@@ -90,6 +92,7 @@ public class IdMap {
           Iterable<StringPair> environmentDefines) {
         this.hasLegacySection = hasLegacySection;
         this.legacyBiomeMacros = legacyBiomeMacros;
+        this.biomeIds = new VanillaBiomeList(environmentDefines);
 
         Iterable<StringPair> resolvedDefines = environmentDefines;
         if (!this.hasLegacySection) {
@@ -141,6 +144,10 @@ public class IdMap {
 
     public boolean usesLegacyBiomeIds() {
         return hasLegacySection || legacyBiomeMacros;
+    }
+
+    public VanillaBiomeList getBiomeIds() {
+        return biomeIds;
     }
 
     @Nullable
@@ -451,6 +458,8 @@ public class IdMap {
         return Objects.equals(itemIdMap, idMap.itemIdMap)
                 && Objects.equals(entityIdMap, idMap.entityIdMap)
                 && Objects.equals(particleIdMap, idMap.particleIdMap)
+                && usesLegacyBiomeIds() == idMap.usesLegacyBiomeIds()
+                && Objects.equals(biomeIds, idMap.biomeIds)
                 && Objects.equals(blockPropertiesMap, idMap.blockPropertiesMap)
                 && Objects.equals(blockTagMap, idMap.blockTagMap)
                 && Objects.equals(blockRenderTypeMap, idMap.blockRenderTypeMap);
@@ -458,6 +467,7 @@ public class IdMap {
 
     @Override
     public int hashCode() {
-        return Objects.hash(itemIdMap, entityIdMap, particleIdMap, blockPropertiesMap, blockTagMap, blockRenderTypeMap);
+        return Objects.hash(itemIdMap, entityIdMap, particleIdMap, usesLegacyBiomeIds(), biomeIds,
+            blockPropertiesMap, blockTagMap, blockRenderTypeMap);
     }
 }

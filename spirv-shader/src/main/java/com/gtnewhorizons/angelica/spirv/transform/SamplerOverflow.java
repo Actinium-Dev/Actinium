@@ -48,6 +48,7 @@ public final class SamplerOverflow {
         final ObjectArrayList<SamplerDecl> samplers = new ObjectArrayList<>();
         int textureSlotsTaken = 0;
         for (TextureDeclarations.Declaration decl : declarations) {
+            if (decl.type().getText().endsWith("samplerBuffer")) continue;
             if (!decl.sampler()) {
                 if (!compute || decl.readOnly()) textureSlotsTaken += decl.names().size();
                 continue;
@@ -62,7 +63,7 @@ public final class SamplerOverflow {
                 if (td.IDENTIFIER() == null) continue;
                 final String name = td.IDENTIFIER().getText();
                 if (strippedSamplers.contains(name)) continue;
-                if (compute && integerSampler) textureSlotsTaken++;
+                if (integerSampler) textureSlotsTaken++;
                 samplers.add(new SamplerDecl(name, type, movable && td.array_specifier() == null));
             }
         }

@@ -22,7 +22,7 @@ public class Vector2Uniform extends Uniform {
 	protected void updateValue() {
 		Vector2f newValue = value.get();
 
-		if (!newValue.equals(cachedValue)) {
+		if (!isInitialized() || !newValue.equals(cachedValue)) {
 			cachedValue.set(newValue);
 			RenderSystem.uniform2f(this.location, cachedValue.x, cachedValue.y);
 		}

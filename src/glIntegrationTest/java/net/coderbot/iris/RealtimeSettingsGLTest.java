@@ -17,6 +17,7 @@ import net.coderbot.iris.shaderpack.include.IncludeProcessor;
 import net.coderbot.iris.shaderpack.option.RealtimeSettings;
 import net.coderbot.iris.shaderpack.option.ShaderPackOptions;
 import net.coderbot.iris.shaderpack.preprocessor.JcppProcessor;
+import net.coderbot.iris.uniforms.SystemTimeUniforms;
 import net.coderbot.iris.uniforms.custom.CustomUniformFixedInputUniformsHolder;
 import net.coderbot.iris.uniforms.custom.CustomUniforms;
 import net.coderbot.iris.uniforms.custom.cached.FloatCachedUniform;
@@ -31,6 +32,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -38,6 +40,83 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RealtimeSettingsGLTest extends GLStateManagerIntegrationFixture {
+    @Test
+    void cachedProgramUpdatesWhenAnotherWorldResetThePackFrameCounter() {
+        installDefaultGlsmConfig();
+        GLStateManager.bindDisplayContext(new Object(), context);
+        int program = link("#version 120\nuniform int sampleId;\nvoid main(){gl_FragColor = vec4(float(sampleId));}\n");
+        var counter = SystemTimeUniforms.COUNTER;
+        counter.reset();
+        try {
+            var samples = new AtomicInteger();
+            var holder = ProgramUniforms.builder("cached", program);
+            holder.uniform1i(UniformUpdateFrequency.PER_FRAME, "sampleId", samples::incrementAndGet);
+            var uniforms = holder.buildUniforms();
+            int location = location(program, "sampleId");
+            GLSMPrograms.glUseProgram(program);
+            counter.beginFrame();
+            uniforms.update();
+            uniforms.update();
+            int first = GL20.glGetUniformi(program, location);
+            counter.beginFrame();
+            counter.reset();
+            counter.beginFrame();
+            uniforms.update();
+            assertEquals(first + 1, GL20.glGetUniformi(program, location));
+            assertEquals(1, first);
+        } finally {
+            ProgramUniforms.clearActiveUniforms();
+            counter.reset();
+            GLSMPrograms.glUseProgram(0);
+            GLSMPrograms.glDeleteProgram(program);
+        }
+    }
+
+    @Test
+    void lateLinkRestoresOnlyTheNewDependenciesAndTheirViewportUpdates() {
+        installDefaultGlsmConfig();
+        GLStateManager.bindDisplayContext(new Object(), context);
+        var frames = new AtomicInteger();
+        var width = new AtomicInteger(16);
+        var unused = new AtomicInteger();
+        var builder = new CustomUniforms.Builder();
+        builder.addVariable("float", "halfWidth", "viewWidth * 0.5", false);
+        builder.addVariable("float", "offset", "halfWidth + sampleId", true);
+        var uniforms = builder.build(inputs -> inputs
+            .uniform1f(UniformUpdateFrequency.PER_FRAME, "sampleId", frames::incrementAndGet)
+            .uniform1f(UniformUpdateFrequency.PER_FRAME, "viewWidth", width::get)
+            .uniform1i(UniformUpdateFrequency.PER_FRAME, "unrelated", unused::incrementAndGet));
+        int base = link("#version 120\nuniform float sampleId;\nvoid main(){gl_FragColor = vec4(sampleId);}\n");
+        int late = 0;
+        try {
+            uniforms.assignTo(ProgramUniforms.builder("base", base));
+            uniforms.optimise();
+            uniforms.update();
+            uniforms.refreshViewport();
+            late = link("#version 120\nuniform float offset;\nvoid main(){gl_FragColor = vec4(offset);}\n");
+            int location = location(late, "offset");
+            var holder = ProgramUniforms.builder("terrain", late);
+            uniforms.assignTo(holder);
+            GLSMPrograms.glUseProgram(late);
+            uniforms.pushForProgram(holder);
+            assertEquals(9f, GL20.glGetUniformf(late, location));
+            width.set(32);
+            uniforms.refreshViewport();
+            uniforms.pushForProgram(holder);
+            assertEquals(17f, GL20.glGetUniformf(late, location));
+            uniforms.update();
+            uniforms.pushForProgram(holder);
+            assertEquals(18f, GL20.glGetUniformf(late, location));
+            assertEquals(2, frames.get());
+            assertEquals(0, unused.get());
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        } finally {
+            GLSMPrograms.glUseProgram(0);
+            if (late != 0) GLSMPrograms.glDeleteProgram(late);
+            GLSMPrograms.glDeleteProgram(base);
+        }
+    }
+
     @Test
     void updatesLateBoundUniformsAndPersistsOnlyOverrides(@TempDir Path root) throws IOException {
         installDefaultGlsmConfig();

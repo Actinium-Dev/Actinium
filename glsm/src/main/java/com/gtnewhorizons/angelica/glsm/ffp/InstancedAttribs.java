@@ -15,6 +15,9 @@ import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutLong;
  */
 public final class InstancedAttribs {
 
+    public static final int CUBE_PART_BINDING = 6;
+    public static final int CUBE_DESCRIPTION_BINDING = 7;
+
     public static final int LOC_ROW0 = 5;
     public static final int LOC_ROW1 = 6;
     public static final int LOC_ROW2 = 7;

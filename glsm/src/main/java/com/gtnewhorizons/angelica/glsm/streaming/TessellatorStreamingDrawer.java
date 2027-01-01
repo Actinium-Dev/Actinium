@@ -39,7 +39,6 @@ import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutFloat;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutInt;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memPutLong;
-import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 
@@ -746,19 +745,7 @@ public class TessellatorStreamingDrawer {
         GLSMDraws.countDraws(1);
         FfpExtendedAttribs.beginInternalDraw();
         try {
-            if (drawMode == GL11.GL_QUADS) {
-                if (singleQuadFastPath) {
-                    RENDER_BACKEND.drawArrays(GL11.GL_TRIANGLE_FAN, firstVertex, 4);
-                } else {
-                    QuadConverter.drawQuadsAsTriangles(firstVertex, vertexCount);
-                }
-            } else if (drawMode == GL11.GL_QUAD_STRIP) {
-                RENDER_BACKEND.drawArrays(GL11.GL_TRIANGLE_STRIP, firstVertex, vertexCount & ~1);
-            } else if (drawMode == GL11.GL_POLYGON) {
-                RENDER_BACKEND.drawArrays(GL11.GL_TRIANGLE_FAN, firstVertex, vertexCount);
-            } else {
-                RENDER_BACKEND.drawArrays(drawMode, firstVertex, vertexCount);
-            }
+            GLSMDraws.drawPreparedArrays(drawMode, firstVertex, vertexCount, singleQuadFastPath);
         } finally {
             FfpExtendedAttribs.endInternalDraw();
         }

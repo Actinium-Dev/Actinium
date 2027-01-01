@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.compat.mojang.RenderLayer;
 import com.gtnewhorizons.angelica.rendering.tesr.SharedVertexLayout;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.coderbot.iris.uniforms.CapturedStateScope;
+import net.coderbot.iris.uniforms.GlintMode;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import org.joml.Matrix4f;
@@ -78,6 +79,43 @@ class SegmentedBufferBuilderTest {
                 assertEquals(AngelicaBufferSource.packAbgr(i / 2f, 0, 0, 1), segment.getEntityColor());
                 assertEquals(8, segment.getVertexCount());
             }
+        }
+    }
+
+    @Test
+    void distinctOverlayCoordinatesSplitEqualColorsWithoutSplittingRepeatedVertices() {
+        var state = CapturedRenderingState.INSTANCE;
+        try (var ignored = new CapturedStateScope()) {
+            var builder = new SegmentedBufferBuilder();
+            var layer = layer("entity_overlay", TransparencyType.OPAQUE);
+            for (int uv : new int[]{0, 0x30, 0x30, 0x3E, 0}) {
+                state.setEntityOverlay(1, 0, 0, 0.3F, uv);
+                builder.begin(layer, 12);
+                builder.addQuad(quad());
+            }
+            var segments = builder.getSegments();
+            assertEquals(List.of(0, 0x30, 0x3E, 0), segments.stream().map(BufferSegment::getOverlayUv).toList());
+            assertEquals(8, segments.get(1).getVertexCount());
+        }
+    }
+
+    @Test
+    void adjacentModelsSharingAnItemIdSplitOnlyWhenGlintChanges() {
+        var state = CapturedRenderingState.INSTANCE;
+        try (var ignored = new CapturedStateScope()) {
+            var builder = new SegmentedBufferBuilder();
+            var layer = layer("glint", TransparencyType.OPAQUE);
+            for (var mode : List.of(GlintMode.NONE, GlintMode.ITEM, GlintMode.ITEM, GlintMode.NONE)) {
+                state.setInlineGlint(mode);
+                builder.begin(layer, 7);
+                builder.addQuad(quad());
+            }
+            var segments = builder.getSegments();
+            assertEquals(3, segments.size());
+            assertEquals(GlintMode.NONE, segments.get(0).getGlint());
+            assertEquals(GlintMode.ITEM, segments.get(1).getGlint());
+            assertEquals(8, segments.get(1).getVertexCount());
+            assertEquals(GlintMode.NONE, segments.get(2).getGlint());
         }
     }
 

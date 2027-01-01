@@ -1,9 +1,11 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader;
 
+import com.gtnewhorizons.angelica.sdlgpu.resource.BufferParams;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.ComputeBindingMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.util.spvc.Spv;
 
 import java.nio.ByteBuffer;
@@ -16,8 +18,8 @@ import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
 
 /** Typed views of overlapping GL storage ranges sharing one writable SDL descriptor per interval. */
 public final class ComputeStorageAliases {
-    /** Offset is relative to the shared interval. Size supplies the original binding's runtime array length. */
-    public record Range(int slot, int backingSlot, int offset, int size) {}
+    /** Offset is relative to the shared interval. A zero size keeps the descriptor's runtime length. */
+    public record Range(int slot, int backingSlot, long offset, long size) {}
     private record Descriptor(int set, int binding, Range range) {}
     private record Block(int struct, int pointer, int newStruct, int newPointer, Descriptor descriptor) {}
 
@@ -25,6 +27,19 @@ public final class ComputeStorageAliases {
     public final int[] readers;
     public final int[] writers;
     private final Descriptor[][] descriptors = new Descriptor[2][];
+
+    /** A read-only D3D12 view can return stale data after a write through a different view of the same GL slot. */
+    static @Nullable ComputeStorageAliases sharedSlots(ComputeBindingMap map) {
+        int[] readers = map.roSsboGlSlots();
+        int[] writers = map.rwSsboGlSlots();
+        if (writers.length == 0 || readers.length + writers.length < 2) return null;
+        var seen = new IntOpenHashSet(readers);
+        var shared = new ArrayList<Range>();
+        for (int slot : writers) {
+            if (!seen.add(slot)) shared.add(new Range(slot, slot, 0, 0));
+        }
+        return shared.isEmpty() ? null : new ComputeStorageAliases(map, shared);
+    }
 
     public ComputeStorageAliases(ComputeBindingMap map, List<Range> ranges) {
         this.ranges = ranges.stream().distinct().sorted(Comparator.comparingInt(Range::slot)).toList();
@@ -114,11 +129,13 @@ public final class ComputeStorageAliases {
                 }
             } else if (op == Spv.SpvOpArrayLength) {
                 Block block = blocks[words.get(o + 3)];
-                if (block == null) continue;
+                if (block == null || block.descriptor.range.size == 0) continue;
                 int member = words.get(o + 4);
                 int stride = strides[words.get(types[block.struct] + 2 + member)];
-                int size = Math.max(0, block.descriptor.range.size - offsets.get(block.struct)[member]);
-                int[] constant = {4 << 16 | Spv.SpvOpConstant, words.get(o + 1), words.get(o + 2), size / stride};
+                long start = Integer.toUnsignedLong(offsets.get(block.struct)[member]);
+                long size = Math.max(0L, block.descriptor.range.size - start);
+                int[] constant = {4 << 16 | Spv.SpvOpConstant, words.get(o + 1), words.get(o + 2),
+                    (int) (size / Integer.toUnsignedLong(stride))};
                 lengths.add(o);
                 constants.addElements(constants.size(), constant);
             }
@@ -167,7 +184,8 @@ public final class ComputeStorageAliases {
                         int pos = append(output, words, o);
                         output.set(pos + 1, block.newStruct);
                         if (op == Spv.SpvOpMemberDecorate && decoration == Spv.SpvDecorationOffset)
-                            output.set(pos + 4, Math.addExact(words.get(o + 4), block.descriptor.range.offset));
+                            output.set(pos + 4, BufferParams.sdlBytes(Integer.toUnsignedLong(words.get(o + 4))
+                                + block.descriptor.range.offset));
                     }
                 }
             }

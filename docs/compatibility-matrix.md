@@ -1,6 +1,6 @@
 # Actinium 兼容性矩阵
 
-最后更新：2026-12-27。
+最后更新于 2026-12-30。
 
 状态定义：`已验证` 表示在记录的版本和场景中通过；`部分` 表示能运行但存在已知缺口；
 `无法启用` 表示光影包不能成功开启；`未验证` 不代表不兼容。更新记录时必须填写 Actinium commit、
@@ -437,6 +437,8 @@ Windows 10、NVIDIA GeForce RTX 5070 Laptop GPU（驱动 610.74）。
 > ?8????????? `ComplementaryShaders_v4.7.2` ????????????
 
 ## 光影包
+
+2026-12-30，Actinium `9a55ac060`。在 RTX 5070 Laptop、驱动 621.47、JDK 25.0.4.1 上，Complementary Reimagined r5.9.3 和 Eclipse 8.1 的选定程序通过离屏变换与 SPIR-V 验证。[Iris 1.12.5 兼容记录](iris-capabilities.md)列出光影包接口、移植群系匹配、56 个包的解析对照和性能数据。游戏内画面和帧时间待实测。
 
 2026-12-21，BSL v10.0 与 Xaero’s World Map 1.47.0 的[周期性地图更新停顿](compat/xaero.md#bsl-下的周期性地图更新停顿)
 已在开发客户端手测通过。以 Actinium `7294439` 加本次逻辑在 Cleanroom 0.6.13-alpha、Java 25、RTX 5090 上

@@ -4,6 +4,7 @@ import com.google.common.base.Stopwatch;
 import com.gtnewhorizons.angelica.glsm.CompatShaderTransformer;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.shader.FragmentDepthMinimum;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import dhj.embeddedt.embeddium.impl.gl.shader.ShaderConstants;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
@@ -20,6 +21,7 @@ import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
 import net.coderbot.iris.gl.shader.ShaderCompileException;
 import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
+import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.pipeline.AdaptiveShadowBoundsStats;
 import net.coderbot.iris.pipeline.transform.parameter.AttributeParameters;
 import net.coderbot.iris.pipeline.transform.parameter.ComputeParameters;
@@ -47,7 +49,7 @@ import java.util.regex.Pattern;
 import static dhj.embeddedt.embeddium.impl.gl.shader.ShaderParser.parseShader;
 
 public class ShaderTransformer {
-    private static final Pattern versionPattern = Pattern.compile("#version\\s+(\\d+)(?:\\s+(\\w+))?");
+    private static final Pattern versionPattern = Pattern.compile("#version[ \\t]+(\\d+)(?:[ \\t]+(core|compatibility|es)\\b)?");
 
     // Track logged negotiations to avoid spam - cleared on shader pack reload
     private static final Set<String> loggedNegotiations = new ObjectOpenHashSet<>();
@@ -94,10 +96,14 @@ public class ShaderTransformer {
     private static int getStageMinimumVersion(PatchShaderType stage) {
         return switch (stage) {
             case COMPUTE -> 330;
-            case TESS_CONTROL, TESS_EVAL -> 400;
+            case TESS_CONTROL, TESS_EVAL -> useTessellationExtension() ? 330 : 400;
             case GEOMETRY -> 330;
             default -> 330;
         };
+    }
+
+    private static boolean useTessellationExtension() {
+        return RenderSystem.getMaxShaderSourceVersion() < 400 && RenderSystem.supportsTesselation();
     }
 
     static NegotiationResult negotiateVersion(int effectiveVersion, PatchShaderType stage) {
@@ -184,6 +190,23 @@ public class ShaderTransformer {
         }
     }
 
+    // The GLSL parser omits the statement list for an empty main, but the transformer inserts into it.
+    private static void prepareMainBody(GLSLParser.Translation_unitContext tree) {
+        if (tree.children == null) return;
+        for (var child : tree.children) {
+            if (!(child instanceof GLSLParser.External_declarationContext external)) continue;
+            var function = external.function_definition();
+            if (function == null || !"main".equals(function.function_prototype().IDENTIFIER().getText())) continue;
+            var body = function.compound_statement_no_new_scope();
+            if (body.statement_list() == null) {
+                var statements = new GLSLParser.Statement_listContext(body, -1);
+                statements.children = new ArrayList<>();
+                body.children.add(1, statements);
+            }
+            return;
+        }
+    }
+
     public static <P extends Parameters> Map<PatchShaderType, String> transformCompute(String compute, P parameters) {
         if (compute == null) {
             return null;
@@ -235,12 +258,14 @@ public class ShaderTransformer {
 
         final String profileString = "#version " + versionString + " core\n";
 
-        String input = GlslTransformUtils.replaceTexture(compute);
+        String input = GlslTransformUtils.replaceTexture(GlslTransformUtils.protectUserNames(compute));
         input = GlslTransformUtils.renameReservedWords(input, versionInt);
 
-        final var parsedShader = ShaderParser.parseShader(input);
+        final var parsedShader = GlslTransformUtils.parseShader(input);
+        prepareMainBody(parsedShader.full());
         final var transformer = new Transformer(parsedShader.full());
 
+        if (GlintTransformer.mentionsGlint(input)) GlintTransformer.transform(transformer, PatchShaderType.COMPUTE, null);
         doTransform(transformer, patchType, parameters, versionInt);
 
         final EnumMap<PatchShaderType, Transformer> computeTypes = new EnumMap<>(PatchShaderType.class);
@@ -261,7 +286,7 @@ public class ShaderTransformer {
 
         final var extensions = versionPattern.matcher(GlslTransformUtils.getFormattedShader(parsedShader.pre(), "")).replaceFirst("").trim();
 
-        final String finalHeader = profileString + (extensions.isEmpty() ? "" : "\n" + extensions);
+        final String finalHeader = profileString + (extensions.isEmpty() ? "" : "\n" + GlslTransformUtils.restorePreprocessorNames(extensions));
         final StringBuilder formattedShaderBuilder = new StringBuilder();
 
         transformer.mutateTree(tree -> {
@@ -269,7 +294,7 @@ public class ShaderTransformer {
             formattedShaderBuilder.append(GlslTransformUtils.getFormattedShader(tree, finalHeader));
         });
 
-        String formattedShader = hoistTransformedVersion(formattedShaderBuilder.toString(), parameters.type);
+        String formattedShader = hoistTransformedVersion(GlslTransformUtils.restoreUserNames(formattedShaderBuilder.toString()), parameters.type);
 
         result.put(PatchShaderType.COMPUTE, formattedShader);
 
@@ -284,9 +309,11 @@ public class ShaderTransformer {
          final EnumMap<PatchShaderType, String> result = new EnumMap<>(PatchShaderType.class);
          final EnumMap<PatchShaderType, Transformer> types = new EnumMap<>(PatchShaderType.class);
          final EnumMap<PatchShaderType, String> prepatched = new EnumMap<>(PatchShaderType.class);
+        final boolean hasIntermediateStages = inputs.get(PatchShaderType.GEOMETRY) != null || inputs.get(PatchShaderType.TESS_EVAL) != null;
 
         final Stopwatch watch = Stopwatch.createStarted();
 
+        GlintTransformer glint = GlintTransformer.forProgram(inputs, parameters);
         for (PatchShaderType type : PatchShaderType.VALUES) {
             parameters.type = type.glShaderType;
             if (inputs.get(type) == null) {
@@ -306,6 +333,7 @@ public class ShaderTransformer {
             }
 
             int versionInt = Integer.parseInt(versionString);
+            final boolean coreInputs = CoreProfileTransformer.applies(versionInt, matcher.group(2), parameters);
 
             // The terrain header contributes unsigned types before it is injected.
             String scanSource = (patchType == Patch.CELERITAS_TERRAIN && type == PatchShaderType.VERTEX) ? input + computeCeleritasHeader() : input;
@@ -333,11 +361,11 @@ public class ShaderTransformer {
                 throw new RuntimeException("Shader version negotiation failed for " + type.name() + ": " + negotiation.error());
             }
 
-            final String profile = "core";
-            final String profileString = "#version " + versionString + " " + profile + "\n";
+            final boolean tessellation = type == PatchShaderType.TESS_CONTROL || type == PatchShaderType.TESS_EVAL;
+            final String profileString = "#version " + versionString + " core\n"
+                + (tessellation && useTessellationExtension() ? "#extension GL_ARB_tessellation_shader : require\n" : "");
 
-            // Reserved identifiers must be replaced before parsing.
-            input = GlslTransformUtils.replaceTexture(input);
+            input = GlslTransformUtils.replaceTexture(GlslTransformUtils.protectUserNames(input));
             input = GlslTransformUtils.renameReservedWords(input, versionInt);
             input = CompatShaderTransformer.fixupQualifiers(input, parameters.type == ShaderType.FRAGMENT);
             if (patchType == Patch.COMPOSITE && parameters.type == ShaderType.FRAGMENT) {
@@ -348,25 +376,37 @@ public class ShaderTransformer {
                 input = CompatibilityTransformer.patchCloudMovementTime(input);
             }
 
-            final var parsedShader = ShaderParser.parseShader(input);
+            final var parsedShader = GlslTransformUtils.parseShader(input);
+            prepareMainBody(parsedShader.full());
+            CoreProfileTransformer.transform(input, parsedShader.full(), parameters, coreInputs);
             final var transformer = new Transformer(parsedShader.full());
 
+            boolean patchGlint = glint != null || GlintTransformer.mentionsGlint(input);
+            if (patchGlint && type != PatchShaderType.GEOMETRY) GlintTransformer.transform(transformer, type, glint);
             doTransform(transformer, patchType, parameters, versionInt);
+            // Insert EmitVertex forwarding after dead function removal, which only indexes the original calls.
+            if (patchGlint && type == PatchShaderType.GEOMETRY) GlintTransformer.transform(transformer, type, glint);
 
             final var extensions = versionPattern.matcher(GlslTransformUtils.getFormattedShader(parsedShader.pre(), "")).replaceFirst("").trim();
 
-            // Reindex the pruned tree before DH injects helpers. The cached insertion point may have been removed.
-            types.put(type, patchType == Patch.DH_TERRAIN ? new Transformer(parsedShader.full()) : transformer);
-            prepatched.put(type, profileString + (extensions.isEmpty() ? "" : "\n" + extensions));
+            // The insertion point may have been removed when pruning unused functions.
+            types.put(type, patchType == Patch.DH_TERRAIN || hasIntermediateStages ? new Transformer(parsedShader.full()) : transformer);
+            prepatched.put(type, profileString + (extensions.isEmpty() ? "" : "\n" + GlslTransformUtils.restorePreprocessorNames(extensions)));
         }
         // Cross-stage failures belong to the program as a whole.
         parameters.type = null;
+        String vertex = inputs.get(PatchShaderType.VERTEX);
+        if (vertex != null && vertex.contains("gl_TexCoord")) VaryingTransformer.connectTextureCoords(types);
+        if (hasIntermediateStages) VaryingTransformer.connectLegacyInputs(types);
+        if (parameters instanceof AttributeParameters attributes && attributes.hasGeometry) {
+            EntityPatcher.connectGeometry(types, attributes);
+        }
         CompatibilityTransformer.transformGrouped(types, parameters);
         if (patchType == Patch.DH_TERRAIN) {
             DHTerrainTransformer.connectTextureInputs(types);
         }
         if (RenderSystem.requiresSamplerAliasDedup()) {
-            SamplerAliasDeduplicator.transformGrouped(types, parameters);
+            SamplerAliasDeduplicator.transformGrouped(types, patchType);
         }
         if (canEmitImageOps()) {
             SamplerToStorageImageRewriter.transformGrouped(types, parameters);
@@ -393,7 +433,7 @@ public class ShaderTransformer {
                 formattedShaderBuilder.append(GlslTransformUtils.getFormattedShader(tree, finalHeader));
             });
 
-            String formattedShader = hoistTransformedVersion(formattedShaderBuilder.toString(), shaderType.glShaderType);
+            String formattedShader = hoistTransformedVersion(GlslTransformUtils.restoreUserNames(formattedShaderBuilder.toString()), shaderType.glShaderType);
 
             result.put(shaderType, formattedShader);
         }
@@ -419,64 +459,68 @@ public class ShaderTransformer {
 
     static void extractRwImageStores(EnumMap<PatchShaderType, String> result, Patch patchType, Predicate<String> imageAtomics) {
         if (result.containsKey(PatchShaderType.COMPUTE)) return;
-        if (patchType == Patch.ATTRIBUTES) {
-            extractVertexReplay(result, imageAtomics);
-            return;
-        }
-
-        final String vsh = result.containsKey(PatchShaderType.GEOMETRY) ? null : result.get(PatchShaderType.VERTEX);
-        final String fsh = result.get(PatchShaderType.FRAGMENT);
-        final RwImageStoreExtractor.RwExtractMode vertexMode = switch (patchType) {
+        final var vertexMode = switch (patchType) {
+            case ATTRIBUTES -> RwImageStoreExtractor.RwExtractMode.VERTEX_REPLAY;
             case CELERITAS_TERRAIN -> RwImageStoreExtractor.RwExtractMode.CHUNK;
             case COMPOSITE -> RwImageStoreExtractor.RwExtractMode.COMPOSITE_VSH;
             default -> null;
         };
-        final RwImageStoreExtractor.Result vshResult = (vsh != null) ? RwImageStoreExtractor.tryExtract(vsh, PatchShaderType.VERTEX, patchType.name(), vertexMode) : null;
-        final RwImageStoreExtractor.Result fshResult = (fsh != null) ? RwImageStoreExtractor.tryExtract(fsh, PatchShaderType.FRAGMENT, patchType.name()) : null;
-
-        if (vshResult != null && fshResult != null) {
-            throw new RuntimeException("Program " + patchType.name() + " writes images from both VSH and FSH. Compute replay supports one writing stage per program");
+        String vertex = result.get(PatchShaderType.VERTEX);
+        String fragment = result.get(PatchShaderType.FRAGMENT);
+        boolean expanded = result.containsKey(PatchShaderType.GEOMETRY) || result.containsKey(PatchShaderType.TESS_EVAL);
+        if (!expanded && patchType != Patch.COMPOSITE) {
+            var minimum = FragmentDepthMinimum.split(fragment);
+            if (minimum != null) {
+                var image = RwImageStoreExtractor.activeCustomImages().get(minimum.image());
+                if (image != null && image.internalTextureFormat() == InternalTextureFormat.R32F
+                    && image.target() == TextureType.TEXTURE_2D) {
+                    // Both raster passes consume the same computed vertices, including any VS side effects.
+                    Iris.logger.info("Preserving {} fragment depth minimum for {}", patchType, minimum.image());
+                    return;
+                }
+            }
         }
-        final RwImageStoreExtractor.Result extracted = vshResult != null ? vshResult : fshResult;
-        if (extracted == null) return;
-        final PatchShaderType stage = vshResult != null ? PatchShaderType.VERTEX : PatchShaderType.FRAGMENT;
-        result.put(stage, extracted.strippedSource());
-        if (patchType != Patch.COMPOSITE && patchType != Patch.CELERITAS_TERRAIN) {
-            Iris.logger.info("[RwImageStoreExtractor] Dropped image writes from {} (written={})", patchType.name(), extracted.writtenImages());
-        } else if (needsUnsupportedAtomics(extracted, imageAtomics)) {
-            Iris.logger.info("[RwImageStoreExtractor] Dropped image writes from {}, they need image atomics this backend cannot run (written={})", patchType.name(), extracted.writtenImages());
-        } else {
-            result.put(PatchShaderType.COMPUTE, extracted.computeSource());
-            Iris.logger.info("[RwImageStoreExtractor] Extracted compute pre-pass for {} (mode={}, written={})", patchType.name(), extracted.mode(), extracted.writtenImages());
+        var vsh = vertexMode == null || expanded ? null
+            : RwImageStoreExtractor.tryExtract(vertex, PatchShaderType.VERTEX, patchType.name(), vertexMode);
+        var fsh = patchType == Patch.COMPOSITE
+            ? RwImageStoreExtractor.tryExtractCompositeFragment(fragment, vertex, patchType.name(), vsh)
+            : RwImageStoreExtractor.tryExtract(fragment, PatchShaderType.FRAGMENT, patchType.name());
+        if (fsh != null) {
+            if (patchType == Patch.COMPOSITE) {
+                if (expanded) throw new IllegalArgumentException("Composite storage replay requires the original four-vertex strip");
+                installReplay(result, patchType, PatchShaderType.FRAGMENT, fsh, imageAtomics);
+                if (fsh.rasterVertex() != null) result.put(PatchShaderType.VERTEX, fsh.rasterVertex());
+                return;
+            }
+            if (!fsh.writtenBuffers().isEmpty()) {
+                throw new IllegalArgumentException("Cannot replay per-fragment SSBO writes to " + fsh.writtenBuffers() + " without raster coverage");
+            }
+            result.put(PatchShaderType.FRAGMENT, fsh.strippedSource());
+            Iris.logger.warn("[RwImageStoreExtractor] Dropped {} fragment image writes without raster coverage ({})",
+                patchType, fsh.writtenImages());
         }
+        if (vsh != null) installReplay(result, patchType, PatchShaderType.VERTEX, vsh, imageAtomics);
     }
 
-    private static boolean needsUnsupportedAtomics(RwImageStoreExtractor.Result extracted, Predicate<String> imageAtomics) {
-        return !extracted.atomicImages().stream().allMatch(imageAtomics);
-    }
-
-    private static void extractVertexReplay(EnumMap<PatchShaderType, String> result, Predicate<String> imageAtomics) {
-        final String fsh = result.get(PatchShaderType.FRAGMENT);
-        final RwImageStoreExtractor.Result fshResult = (fsh != null) ? RwImageStoreExtractor.tryExtract(fsh, PatchShaderType.FRAGMENT, Patch.ATTRIBUTES.name()) : null;
-        if (fshResult != null) {
-            result.put(PatchShaderType.FRAGMENT, fshResult.strippedSource());
-            Iris.logger.info("[RwImageStoreExtractor] Dropped fragment image writes from ATTRIBUTES (written={})", fshResult.writtenImages());
-        }
-
-        final String vsh = result.containsKey(PatchShaderType.GEOMETRY) ? null : result.get(PatchShaderType.VERTEX);
-        final RwImageStoreExtractor.Result vshResult = (vsh != null) ? RwImageStoreExtractor.tryExtractVertexReplay(vsh) : null;
-        if (vshResult == null) return;
-        result.put(PatchShaderType.VERTEX, vshResult.strippedSource());
-        if (vshResult.computeSource() == null) {
-            Iris.logger.info("[RwImageStoreExtractor] Dropped vertex image writes from ATTRIBUTES, an input cannot be replayed (written={})", vshResult.writtenImages());
+    private static void installReplay(EnumMap<PatchShaderType, String> result, Patch patch, PatchShaderType stage,
+                                      RwImageStoreExtractor.Result replay, Predicate<String> imageAtomics) {
+        if (!replay.atomicImages().stream().allMatch(imageAtomics)) {
+            if (RwImageStoreExtractor.parseFragmentWords(replay.computeSource()) > 0) {
+                throw new IllegalArgumentException("Fragment outputs require unsupported image atomics on " + replay.atomicImages());
+            }
+            if (!replay.writtenBuffers().isEmpty()) {
+                throw new IllegalArgumentException("SSBO writes to " + replay.writtenBuffers()
+                    + " require unsupported image atomics on " + replay.atomicImages());
+            }
+            Iris.logger.warn("[RwImageStoreExtractor] Dropped {} {} writes requiring unsupported image atomics ({})",
+                patch, stage, replay.atomicImages());
+            result.put(stage, replay.strippedSource());
             return;
         }
-        if (needsUnsupportedAtomics(vshResult, imageAtomics)) {
-            Iris.logger.info("[RwImageStoreExtractor] Dropped vertex image writes from ATTRIBUTES, they need image atomics this backend cannot run (written={})", vshResult.writtenImages());
-            return;
-        }
-        result.put(PatchShaderType.COMPUTE, vshResult.computeSource());
-        Iris.logger.info("[RwImageStoreExtractor] Extracted vertex replay for ATTRIBUTES (written={})", vshResult.writtenImages());
+        result.put(stage, replay.strippedSource());
+        result.put(PatchShaderType.COMPUTE, replay.computeSource());
+        Iris.logger.info("[RwImageStoreExtractor] Extracted {} replay for {} (images={}, buffers={})",
+            replay.mode(), patch, replay.writtenImages(), replay.writtenBuffers());
     }
 
     private static void doTransform(Transformer transformer, Patch patchType, Parameters parameters, int versionInt) {
@@ -484,12 +528,14 @@ public class ShaderTransformer {
             case CELERITAS_TERRAIN:
                 patchMultiTexCoord3(transformer, parameters);
                 CeleritasTransformer.transform(transformer, parameters, versionInt);
-                replaceMidTexCoord(transformer, ExtendedChunkVertexType.MID_TEX_SCALE);
-                replaceMCEntity(transformer, parameters);
-                applyIntelHd4000Workaround(transformer);
-                if (parameters.type == ShaderType.VERTEX && transformer.findQualifiers(GLSLLexer.UNIFORM).containsKey("iris_ChunkFade")) {
-                    String initializers = takeFadeInitializers(transformer);
-                    transformer.prependMain("{ _celeritas_init();\n" + initializers + "}");
+                if (parameters.type == ShaderType.VERTEX) {
+                    replaceMidTexCoord(transformer, ExtendedChunkVertexType.MID_TEX_SCALE);
+                    replaceMCEntity(transformer, parameters);
+                    applyIntelHd4000Workaround(transformer);
+                    if (transformer.findQualifiers(GLSLLexer.UNIFORM).containsKey("iris_ChunkFade")) {
+                        String initializers = takeVertexInitializers(transformer, Set.of());
+                        transformer.prependMain("{ _celeritas_init();\n" + initializers + "}");
+                    }
                 }
                 break;
             case COMPOSITE:
@@ -656,7 +702,7 @@ public class ShaderTransformer {
         if (headerStart < 0) {
             throw new IllegalStateException("Celeritas terrain source is missing its vertex header");
         }
-        var parsed = ShaderParser.parseShader(source.substring(0, headerStart)
+        var parsed = GlslTransformUtils.parseShader(source.substring(0, headerStart)
                 + "\n" + source.substring(headerStart + attributeHeader.length()));
         var transformer = new Transformer(parsed.full());
         var inputs = new HashMap<>(transformer.findQualifiers(GLSLLexer.IN));
@@ -696,13 +742,13 @@ public class ShaderTransformer {
         }
     }
 
-    private static String takeFadeInitializers(Transformer transformer) {
+    static String takeVertexInitializers(Transformer transformer, Set<String> inputs) {
         var aliases = new StringBuilder();
         var assignments = new StringBuilder();
         transformer.mutateTree(root -> {
             var pending = new ArrayList<TerrainInitializer>();
             Map<String, Set<String>> dependencies = new HashMap<>();
-            Set<String> late = new ObjectOpenHashSet<>();
+            Set<String> late = new ObjectOpenHashSet<>(inputs);
             Collections.addAll(late, "mc_chunkFade", "_vert_position", "_vert_tex_diffuse_coord", "_vert_tex_light_coord",
                     "_vert_color", "_vert_rdh_factor", "_draw_id", "_material_params", "iris_LightTexCoord",
                     "gl_VertexID", "gl_InstanceID");

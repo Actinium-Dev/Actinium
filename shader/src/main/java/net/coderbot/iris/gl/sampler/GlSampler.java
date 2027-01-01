@@ -7,8 +7,10 @@ import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL30;
 
-public class GlSampler extends GlObject {
-	public GlSampler(boolean linear, boolean mipmapped, boolean shadow, boolean hardwareShadow) {
+import java.util.function.IntSupplier;
+
+public class GlSampler extends GlObject implements IntSupplier {
+	public GlSampler(boolean linear, boolean mipmapped, boolean linearMipmaps, boolean hardwareShadow) {
 		if (!RenderSystem.supportsSamplerObjects()) {
 			this.setHandle(0);
 			return;
@@ -21,7 +23,7 @@ public class GlSampler extends GlObject {
 		RenderSystem.samplerParameteri(getId(), GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
 
 		if (mipmapped) {
-			int nearest = shadow ? GL11.GL_NEAREST_MIPMAP_LINEAR : GL11.GL_NEAREST_MIPMAP_NEAREST;
+			int nearest = linearMipmaps ? GL11.GL_NEAREST_MIPMAP_LINEAR : GL11.GL_NEAREST_MIPMAP_NEAREST;
 			RenderSystem.samplerParameteri(getId(), GL11.GL_TEXTURE_MIN_FILTER, linear ? GL11.GL_LINEAR_MIPMAP_LINEAR : nearest);
 		} else {
 			RenderSystem.samplerParameteri(getId(), GL11.GL_TEXTURE_MIN_FILTER, linear ? GL11.GL_LINEAR : GL11.GL_NEAREST);
@@ -29,6 +31,7 @@ public class GlSampler extends GlObject {
 
 		if (hardwareShadow) {
 			RenderSystem.samplerParameteri(getId(), GL14.GL_TEXTURE_COMPARE_MODE, GL30.GL_COMPARE_REF_TO_TEXTURE);
+			RenderSystem.samplerParameteri(getId(), GL14.GL_TEXTURE_COMPARE_FUNC, GL11.GL_LEQUAL);
 		}
 	}
 
@@ -39,5 +42,10 @@ public class GlSampler extends GlObject {
 
 	public int getId() {
 		return handle();
+	}
+
+	@Override
+	public int getAsInt() {
+		return getId();
 	}
 }

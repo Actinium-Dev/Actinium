@@ -1,8 +1,13 @@
 package com.dhj.actinium.compat.sodium;
 
+import com.dhj.actinium.runtime.ActiniumRuntime;
+import net.coderbot.iris.Iris;
+import net.coderbot.iris.debug.IrisDebugOptions;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.util.text.TextComponentTranslation;
+
+import java.io.IOException;
 
 /** Performs Config flag actions against the active Minecraft 1.12.2 client. */
 public final class ActiniumApplyActionsImpl implements ActiniumApplyActions {
@@ -18,6 +23,16 @@ public final class ActiniumApplyActionsImpl implements ActiniumApplyActions {
 
     @Override
     public void reloadRenderer() {
+        if (Iris.enabled && IrisDebugOptions.defineIsIris()) {
+            boolean sorting = ActiniumRuntime.options().performance.translucencyMode.sorts();
+            if (Iris.getCurrentPack().filter(pack -> pack.isTranslucencySorting() != sorting).isPresent()) {
+                try {
+                    Iris.reload();
+                } catch (IOException | RuntimeException e) {
+                    Iris.logger.error("Failed to reload shaders after changing translucency sorting", e);
+                }
+            }
+        }
         if (this.client.world != null) {
             this.client.renderGlobal.loadRenderers();
         }

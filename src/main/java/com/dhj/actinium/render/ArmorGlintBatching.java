@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
 import com.gtnewhorizons.angelica.rendering.tesr.GlintCapture;
 import com.gtnewhorizons.angelica.rendering.tesr.ModelPartBatcher;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import net.minecraft.client.model.ModelBase;
 import net.minecraft.client.model.ModelBiped;
 import net.minecraft.client.model.ModelSkeleton;
@@ -46,18 +47,15 @@ public final class ArmorGlintBatching {
     }
 
     public static ArmorGlintBatching captureBase(ModelBase model, Entity entity, ItemStack stack,
-                                                  boolean skipRenderGlint, Runnable draw) {
-        if (skipRenderGlint || !stack.isItemEnchanted() || !isWorldGlintEnabled()
-            || !BATCHER.isActive() || !isVanillaArmorModel(model)) {
-            draw.run();
-            return null;
+                                                 boolean skipRenderGlint, float swing, float amount, float age,
+                                                 float yaw, float pitch, float scale, Operation<Void> original) {
+        ArmorGlintBatching armor = null;
+        if (!skipRenderGlint && stack.isItemEnchanted() && isWorldGlintEnabled()
+            && BATCHER.isActive() && isVanillaArmorModel(model)) {
+            armor = new ArmorGlintBatching(model, entity);
+            if (!BATCHER.beginArmorCapture(armor.base)) armor = null;
         }
-        ArmorGlintBatching armor = new ArmorGlintBatching(model, entity);
-        if (!BATCHER.beginArmorCapture(armor.base)) {
-            draw.run();
-            return null;
-        }
-        drawCaptured(armor.base, draw);
+        drawModel(armor == null ? null : armor.base, model, entity, swing, amount, age, yaw, pitch, scale, original);
         return armor;
     }
 
@@ -91,24 +89,18 @@ public final class ArmorGlintBatching {
         return queued != null && queued.model == model && queued.entity == entity;
     }
 
-    public static GlintCapture drawGlintLayer(ModelBase model, Entity entity, Runnable draw,
+    public static GlintCapture drawGlintLayer(ModelBase model, Entity entity, float swing, float amount, float age,
+                                              float yaw, float pitch, float scale, Operation<Void> original,
                                               int layer, GlintCapture firstLayer) {
         if (isQueued(model, entity)) return firstLayer;
-        if (layer != 0) {
-            if (!replaySecondLayer(firstLayer)) {
-                draw.run();
-            }
-            return firstLayer;
+        if (layer != 0 && replaySecondLayer(firstLayer)) return firstLayer;
+        GlintCapture capture = null;
+        if (layer == 0 && isWorldGlintEnabled() && isVanillaArmorModel(model) && BATCHER.canCaptureGlint()) {
+            capture = new GlintCapture();
+            if (!BATCHER.beginGlintCapture(capture)) capture = null;
         }
-        if (isWorldGlintEnabled() && isVanillaArmorModel(model) && BATCHER.canCaptureGlint()) {
-            GlintCapture capture = new GlintCapture();
-            if (BATCHER.beginGlintCapture(capture)) {
-                drawCaptured(capture, draw);
-                return capture;
-            }
-        }
-        draw.run();
-        return null;
+        drawModel(capture, model, entity, swing, amount, age, yaw, pitch, scale, original);
+        return layer == 0 ? capture : firstLayer;
     }
 
     public static boolean replaySecondLayer(GlintCapture capture) {
@@ -120,16 +112,16 @@ public final class ArmorGlintBatching {
         }
     }
 
-    private static void drawCaptured(GlintCapture capture, Runnable draw) {
+    private static void drawModel(GlintCapture capture, ModelBase model, Entity entity, float swing, float amount,
+                                  float age, float yaw, float pitch, float scale, Operation<Void> original) {
         boolean completed = false;
         try {
-            draw.run();
+            original.call(model, entity, swing, amount, age, yaw, pitch, scale);
             completed = true;
         } finally {
-            if (completed) {
-                capture.end();
-            } else {
-                capture.reset();
+            if (capture != null) {
+                if (completed) capture.end();
+                else capture.reset();
             }
         }
     }

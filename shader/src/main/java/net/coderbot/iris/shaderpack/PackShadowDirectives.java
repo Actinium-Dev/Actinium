@@ -16,7 +16,6 @@ public class PackShadowDirectives {
 	private final OptionalBoolean shadowEnabled;
 
 	private int resolution;
-	// Use a boxed form so we can use null to indicate that there is not an FOV specified.
 	private Float fov;
 	private float distance;
 	private float voxelDistance;
@@ -33,51 +32,19 @@ public class PackShadowDirectives {
 	private final boolean shouldRenderLightBlockEntities;
 	@Getter private final ShadowCullState cullingState;
 	private final OptionalBoolean dhShadowEnabled;
-	private float nearPlane, farPlane;
+	private Float nearPlane, farPlane;
 
 	private final ImmutableList<DepthSamplingSettings> depthSamplingSettings;
 	private final ImmutableList<SamplingSettings> colorSamplingSettings;
 
 	public PackShadowDirectives(ShaderProperties properties) {
-		// By default, the shadow map has a resolution of 1024x1024. It's recommended to increase this for better
-		// quality.
 		this.resolution = 1024;
-
-		// By default, shadows do not use FOV, and instead use an orthographic projection controlled by shadowDistance
-		//
-		// If FOV is defined, shadows will use a perspective projection controlled by the FOV, and shadowDistance will
-		// be disregarded for the purposes of creating the projection matrix. However, it will still be used to figure
-		// out the render distance for shadows if shadowRenderDistanceMul is greater than zero.
-		this.fov = null;
-
-		// By default, an orthographic projection with a half plane of 160 meters is used, corresponding to a render
-		// distance of 10 chunks.
-		//
-		// It's recommended for shader pack authors to lower this setting to meet their needs in addition to setting
-		// shadowRenderDistanceMul to a nonzero value, since having a high shadow render distance will impact
-		// performance quite heavily on most systems.
+		// Perspective packs still use shadowDistance for caster culling.
 		this.distance = 160.0f;
-		this.nearPlane = 0.05f;
-		this.farPlane = 256.0f;
 		this.voxelDistance = 0.0f;
-
-		// By default, shadows are not culled based on distance from the player. However, pack authors may
-		// enable this by setting shadowRenderDistanceMul to a nonzero value.
-		//
-		// Culling shadows based on the shadow matrices is often infeasible because shader packs frequently
-		// employ non-linear transformations that end up fitting more far away chunks into the shadow map,
-		// as well as giving higher detail to close up chunks.
-		//
-		// However, Iris does still does cull shadows whenever it can - but, it does so by analyzing
-		// whether or not shadows can possibly be cast into the player's view, instead of just checking
-		// the shadow matrices.
 		this.distanceRenderMul = -1.0f;
 		this.entityShadowDistanceMul = 1.0f;
 		this.explicitRenderDistance = false;
-
-		// By default, a shadow interval size of 2 meters is used. This means that the shadow camera will be snapped to
-		// a grid where each grid cell is 2 meters by 2 meters by 2 meters, and it will only move either when the sun /
-		// moon move, or when the player camera moves into a different grid cell.
 		this.intervalSize = 2.0f;
 
 		this.shouldRenderTerrain = properties.getShadowTerrain().orElse(true);
@@ -137,12 +104,19 @@ public class PackShadowDirectives {
 		return distance;
 	}
 
+	/** Legacy packs such as Eclipse pair their own light-space offset with the default projection. */
+	public boolean usesCameraRelativePlanes() {
+		return fov == null && (nearPlane != null || farPlane != null);
+	}
+
 	public float getNearPlane() {
-		return nearPlane;
+		if (!usesCameraRelativePlanes()) return 0.05f;
+		return nearPlane == null ? -100.05f : nearPlane;
 	}
 
 	public float getFarPlane() {
-		return farPlane;
+		if (!usesCameraRelativePlanes()) return 256.0f;
+		return farPlane == null ? 156.0f : farPlane;
 	}
 
 	public OptionalBoolean isDhShadowEnabled() {
@@ -243,18 +217,13 @@ public class PackShadowDirectives {
 		acceptBufferDirectives(directives, colorSamplingSettings);
 	}
 
-	/**
-	 * Handles shadowHardwareFiltering* directives
-	 */
 	private static void acceptHardwareFilteringSettings(DirectiveHolder directives, ImmutableList<DepthSamplingSettings> samplers) {
-		// Get the default base value for the hardware filtering setting
 		directives.acceptConstBooleanDirective("shadowHardwareFiltering", hardwareFiltering -> {
 			for (DepthSamplingSettings samplerSettings : samplers) {
 				samplerSettings.setHardwareFiltering(hardwareFiltering);
 			}
 		});
 
-		// Find any per-sampler overrides for the hardware filtering setting
 		for (int i = 0; i < samplers.size(); i++) {
 			String name = "shadowHardwareFiltering" + i;
 
@@ -263,21 +232,16 @@ public class PackShadowDirectives {
 	}
 
 	private static void acceptDepthMipmapSettings(DirectiveHolder directives, ImmutableList<DepthSamplingSettings> samplers) {
-		// Get the default base value for the shadow depth mipmap setting
 		directives.acceptConstBooleanDirective("generateShadowMipmap", mipmap -> {
 			for (SamplingSettings samplerSettings : samplers) {
 				samplerSettings.setMipmap(mipmap);
 			}
 		});
 
-		// Find any per-sampler overrides for the shadow depth mipmap setting
-
-		// Legacy override option: shadowtexMipmap, an alias for shadowtex0Mipmap
 		if (samplers.size() >= 1) {
 			directives.acceptConstBooleanDirective("shadowtexMipmap", samplers.get(0)::setMipmap);
 		}
 
-		// Standard override option: shadowtex0Mipmap and shadowtex1Mipmap
 		for (int i = 0; i < samplers.size(); i++) {
 			String name = "shadowtex" + i + "Mipmap";
 
@@ -286,14 +250,12 @@ public class PackShadowDirectives {
 	}
 
 	private static void acceptColorMipmapSettings(DirectiveHolder directives, ImmutableList<SamplingSettings> samplers) {
-		// Get the default base value for the shadow color mipmap setting
 		directives.acceptConstBooleanDirective("generateShadowColorMipmap", mipmap -> {
 			for (SamplingSettings samplerSettings : samplers) {
 				samplerSettings.setMipmap(mipmap);
 			}
 		});
 
-		// Find any per-sampler overrides for the shadow depth mipmap setting
 		for (int i = 0; i < samplers.size(); i++) {
 			String name = "shadowcolor" + i + "Mipmap";
 			directives.acceptConstBooleanDirective(name, samplers.get(i)::setMipmap);
@@ -355,8 +317,7 @@ public class PackShadowDirectives {
 
 			// TODO: Only for composite, deferred, and final
 
-			// Note: This is still relevant even if shouldClear is false,
-			// since this will be the initial color of the buffer.
+			// The first clear also initializes persistent buffers.
 			directives.acceptConstVec4Directive(bufferName + "ClearColor",
 				clearColor -> settings.get(finalI).setClearColor(clearColor));
 		}
@@ -382,10 +343,6 @@ public class PackShadowDirectives {
 		 */
 		private boolean mipmap;
 
-		/**
-		 * Whether nearest texture filtering should be used in place of linear filtering. By default, linear filtering
-		 * is used, which applies some blur, but if this is not desired behavior, nearest filtering can be used.
-		 */
 		private boolean nearest;
 
 		/**
@@ -393,9 +350,6 @@ public class PackShadowDirectives {
 		 */
 		private boolean clear;
 
-		/**
-		 * The color to clear the buffer to. If {@code clear} is false, this has no effect.
-		 */
 		private Vector4f clearColor;
 
 		/**

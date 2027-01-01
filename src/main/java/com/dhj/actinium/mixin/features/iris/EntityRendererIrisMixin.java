@@ -1,6 +1,7 @@
 package com.dhj.actinium.mixin.features.iris;
 
 import com.dhj.actinium.compat.fluidlogged.FluidloggedCompat;
+import com.dhj.actinium.mixin.vintage.core.terrain.AccessorEntityRenderer;
 import com.dhj.actinium.render.CloudRenderSettings;
 import com.dhj.actinium.render.GuiGlStateBoundary;
 import com.dhj.actinium.render.RenderWorldRecursionGuard;
@@ -54,7 +55,6 @@ import net.minecraft.client.resources.IResourceManagerReloadListener;
 import net.minecraft.client.settings.GameSettings;
 import net.minecraft.client.shader.Framebuffer;
 import net.minecraft.entity.Entity;
-import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.util.BlockRenderLayer;
 import net.minecraft.util.math.MathHelper;
 import org.joml.Vector3d;
@@ -101,6 +101,15 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         this.actinium$worldPass.render(this.mc, pass, partialTicks, () -> original.call(pass, partialTicks, finishTimeNano));
     }
 
+    @ModifyExpressionValue(method = "renderWorldPass(IFJ)V", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/client/renderer/EntityRenderer;isDrawBlockOutline()Z"))
+    private boolean actinium$captureBlockOutlineVisibility(boolean visible) {
+        if (Iris.enabled && !RenderWorldRecursionGuard.isNested()) {
+            CapturedRenderingState.INSTANCE.setBlockOutlineVisible(visible);
+        }
+        return visible;
+    }
+
     @WrapOperation(method = "renderWorldPass(IFJ)V", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/client/renderer/GlStateManager;viewport(IIII)V", ordinal = 0))
     private void actinium$bindWorldTargetBeforeClear(int x, int y, int width, int height, Operation<Void> original) {
@@ -128,6 +137,9 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
             return;
         }
 
+        var renderer = (AccessorEntityRenderer) this.mc.entityRenderer;
+        CapturedRenderingState.INSTANCE.getFogColor().set(renderer.celeritas$getFogColorRed(),
+            renderer.celeritas$getFogColorGreen(), renderer.celeritas$getFogColorBlue());
         CapturedRenderingState.INSTANCE.setGbufferProjection(RenderingState.INSTANCE.getProjectionMatrix());
         CapturedRenderingState.INSTANCE.setTickDelta(partialTicks);
         CommonUniforms.captureCameraMaterial(this.mc.world, FluidloggedCompat.IS_LOADED ? FluidloggedCompat::getFluidOrReal : null);
@@ -218,12 +230,12 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         if (RenderWorldRecursionGuard.isNested() && !RenderWorldRecursionGuard.hasSavedCamera()) {
             return;
         }
-        EntityLivingBase viewEntity = (EntityLivingBase) this.mc.getRenderViewEntity();
+        Entity viewEntity = this.mc.getRenderViewEntity();
         if (viewEntity == null) {
             return;
         }
 
-        Camera.INSTANCE.update(viewEntity, partialTicks);
+        Camera.INSTANCE.update(viewEntity, partialTicks, this.mc.gameSettings.thirdPersonView > 0);
         RenderingState.INSTANCE.setCameraPosition(
             Camera.INSTANCE.getPos().x,
             Camera.INSTANCE.getPos().y,
@@ -730,7 +742,6 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         return SkyRenderDistance.effectiveChunks(original);
     }
 
-    // See actinium$alwaysRenderSky for the CubicChunks coexistence contract.
     @ModifyExpressionValue(
         method = "setupCameraTransform(FI)V",
         at = @At(value = "FIELD", target = "Lnet/minecraft/client/settings/GameSettings;renderDistanceChunks:I"),
@@ -740,7 +751,6 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         return SkyRenderDistance.effectiveChunks(original);
     }
 
-    // See actinium$alwaysRenderSky for the CubicChunks coexistence contract.
     @ModifyExpressionValue(
         method = "updateFogColor(F)V",
         at = @At(value = "FIELD", target = "Lnet/minecraft/client/settings/GameSettings;renderDistanceChunks:I"),

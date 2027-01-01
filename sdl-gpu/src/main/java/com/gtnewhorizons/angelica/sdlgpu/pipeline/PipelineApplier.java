@@ -10,6 +10,7 @@ import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
+import com.gtnewhorizons.angelica.sdlgpu.compute.GeometryStorageBindings;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager.FrameState;
@@ -19,11 +20,13 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.FboState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PersistentBufferSync;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PixelOps;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
+import com.gtnewhorizons.angelica.sdlgpu.resource.TextureTransfers;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.MovedSamplerCopies;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.SamplerBinder;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.StorageBufferBinder;
 import com.gtnewhorizons.angelica.sdlgpu.sampler.StorageTextureBinder;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
+import com.gtnewhorizons.angelica.sdlgpu.shader.UniformBlockBindings.Stage;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UniformStaging;
 import com.gtnewhorizons.angelica.spirv.link.UniformMemberInfo;
 import com.gtnewhorizons.angelica.spirv.transform.PerFrameBlockInjector;
@@ -33,12 +36,13 @@ import com.gtnewhorizons.angelica.spirv.util.MemoryAccess;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL44;
 import org.lwjgl.sdl.SDL_FColor;
 import org.lwjgl.sdl.SDL_GPUBufferBinding;
 import org.lwjgl.sdl.SDL_GPUColorTargetInfo;
 import org.lwjgl.sdl.SDL_GPUDepthStencilTargetInfo;
 import org.lwjgl.sdl.SDL_GPUViewport;
-import org.lwjgl.sdl.SDL_Rect;
 
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
@@ -55,12 +59,9 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_STOREOP_STORE;
 import static org.lwjgl.sdl.SDLGPU.SDL_PushGPUFragmentUniformData;
 import static org.lwjgl.sdl.SDLGPU.SDL_PushGPUVertexUniformData;
 import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUBlendConstants;
-import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUScissor;
 import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUStencilReference;
 import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUViewport;
 import static org.lwjgl.sdl.SDLGPU.nSDL_BindGPUVertexBuffers;
-import static org.lwjgl.sdl.SDLGPU.nSDL_PushGPUFragmentUniformData;
-import static org.lwjgl.sdl.SDLGPU.nSDL_PushGPUVertexUniformData;
 
 public final class PipelineApplier {
     private static final Logger LOG = LogManager.getLogger("Actinium-SDLGPU");
@@ -85,8 +86,6 @@ public final class PipelineApplier {
     private DrawDispatch.FanUploadSink deferredUploadSink;
     public void setDeferredUploadSink(DrawDispatch.FanUploadSink sink) { this.deferredUploadSink = sink; }
     private final InstancedConstantBuffers instancedConstants;
-
-    private final int[] scissorRect = new int[4];
 
     public PipelineApplier(FrameManager frameManager, ResourceManager resourceManager, ShaderManager shaderManager, PipelineStore pipelineStore, FBOClearTracker fboClearTracker, PersistentBufferSync persistentSync, SamplerBinder samplerBinder, StorageTextureBinder storageTextureBinder, StorageBufferBinder storageBufferBinder, MovedSamplerCopies movedSamplerCopies) {
         this.frameManager = frameManager;
@@ -135,13 +134,17 @@ public final class PipelineApplier {
         return st.pipeline.constantInputType(index) == GL11.GL_FLOAT ? offset : offset + ContextState.ATTRIB_DEFAULT_COMPONENTS * Integer.BYTES;
     }
 
-    public void ensureDrawRenderPass(ContextState st) {
-        ensureDrawRenderPass(st, frameManager.frame());
+    public boolean ensureDrawRenderPass(ContextState st) {
+        return ensureDrawRenderPass(st, frameManager.frame());
     }
 
-    public void ensureDrawRenderPass(ContextState st, FrameState f) {
+    public boolean ensureDrawRenderPass(ContextState st, FrameState f) {
+        if (!frameManager.prepareUniformBlocks(st)) return false;
         logicOpEmulator.beforeDraw(st, f);
         ensureRenderPass(st, f, true);
+        if (f.renderPass != 0) return true;
+        LOG.warn("Skipping draw for program {} because framebuffer {} has no active render pass", st.boundProgram, st.boundFboId);
+        return false;
     }
 
     public void ensureRenderPass(ContextState st) {
@@ -163,6 +166,16 @@ public final class PipelineApplier {
         } else if (++st.drawsSincePersistentDrain >= PERSISTENT_DRAIN_INTERVAL) {
             st.drawsSincePersistentDrain = 0;
             persistentSync.enqueueDirtyPersistentRegions();
+        }
+
+        if (draw && st.rangedStorageSlots != 0) {
+            try {
+                GeometryStorageBindings.prepareGraphicsRanges(st, frameManager, resourceManager);
+            } catch (IllegalArgumentException failure) {
+                st.recordError(GL11.GL_INVALID_OPERATION);
+                LOG.error("Graphics program {}: {}", st.boundProgram, failure.getMessage());
+                return;
+            }
         }
 
         if (!st.deferUploads && f.renderPass != 0 && st.attribDefaultsDirtyMask != 0 && (st.attribDefaultsDirtyMask & ~st.currentVao.attribEnabledMask) != 0) {
@@ -417,9 +430,59 @@ public final class PipelineApplier {
         st.ringChunkUsedBlocks = 0;
     }
 
-    private int fbo0Height(ContextState st) {
-        final int h = frameManager.getFbo0Height();
-        return h > 0 ? h : (int) (st.viewportY + st.viewportH);
+    private boolean intersectScissorTarget(int texture, int level, int[] scissorRect) {
+        final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(texture);
+        if (meta == null) {
+            LOG.warn("Missing texture metadata for draw attachment {} at mip {}, skipping draw", texture, level);
+            return false;
+        }
+        scissorRect[ScissorClamp.W] = Math.min(scissorRect[ScissorClamp.W], PixelOps.mipLevelSize(meta.width(), level));
+        scissorRect[ScissorClamp.H] = Math.min(scissorRect[ScissorClamp.H], TextureTransfers.mipHeight(meta, level));
+        return true;
+    }
+
+    private boolean applyScissor(ContextState st, long rp) {
+        // Draws and blits are mutually exclusive on a context, so its scratch rectangle is available here.
+        final int[] scissorRect = st.blitRect;
+        final int width, height;
+        int source = st.minimumSourceFbo >= 0 ? st.minimumSourceFbo : st.boundFboId;
+        if (source == 0) {
+            width = frameManager.getFbo0Width();
+            height = frameManager.getFbo0Height();
+        } else {
+            final FboState fbo = resourceManager.getFbo(source);
+            if (fbo == null || (!fbo.hasAnyColor && fbo.depthTexture == 0)) {
+                LOG.warn("No draw attachments for FBO {}, skipping draw", source);
+                return false;
+            }
+            // SDL limits a pass to the intersection of its active attachment mip levels.
+            scissorRect[ScissorClamp.W] = Integer.MAX_VALUE;
+            scissorRect[ScissorClamp.H] = Integer.MAX_VALUE;
+            for (int db : fbo.drawBuffers) {
+                if (db < 0 || fbo.colorTextures[db] == 0) continue;
+                if (!intersectScissorTarget(fbo.colorGlIds[db], fbo.colorLevels[db], scissorRect)) return false;
+            }
+            if (fbo.depthTexture != 0 && !intersectScissorTarget(fbo.depthGlId, fbo.depthLevel, scissorRect)) return false;
+            width = scissorRect[ScissorClamp.W];
+            height = scissorRect[ScissorClamp.H];
+        }
+
+        if (st.scissorEnabled) {
+            if (!ScissorClamp.clamp(st.scissorX, st.scissorY, st.scissorW, st.scissorH, width, height, scissorRect)) return false;
+            if (source == 0) scissorRect[ScissorClamp.Y] = height - scissorRect[ScissorClamp.Y] - scissorRect[ScissorClamp.H];
+        } else {
+            scissorRect[ScissorClamp.X] = scissorRect[ScissorClamp.Y] = 0;
+            scissorRect[ScissorClamp.W] = width;
+            scissorRect[ScissorClamp.H] = height;
+        }
+        if (st.minimumSourceFbo >= 0) {
+            var target = resourceManager.getFbo(st.boundFboId);
+            if (!ScissorClamp.clamp(scissorRect[ScissorClamp.X], scissorRect[ScissorClamp.Y],
+                scissorRect[ScissorClamp.W], scissorRect[ScissorClamp.H], target.width, target.height, scissorRect)) return false;
+        }
+        FullscreenPass.setScissor(rp, st, scissorRect[ScissorClamp.X], scissorRect[ScissorClamp.Y],
+            scissorRect[ScissorClamp.W], scissorRect[ScissorClamp.H]);
+        return true;
     }
 
     public boolean applyPipelineAndState(ContextState st) {
@@ -490,11 +553,10 @@ public final class PipelineApplier {
             st.lastAppliedVboBindCb = 0;
         }
 
-        final boolean renderingToFbo = st.boundFboId != 0;
-        final FboState fboState = renderingToFbo ? resourceManager.getFbo(st.boundFboId) : null;
-        if (renderingToFbo && fboState == null) {
-            LOG.warn("applyPipelineAndState: boundFboId={} but FboState is null - bound FBO was deleted; draws will use viewport-derived fallback height", st.boundFboId);
-        }
+        final boolean renderingToFbo = st.boundFboId != 0 && st.minimumSourceFbo != 0;
+        if (st.viewportDirty && (st.viewportW <= 0 || st.viewportH <= 0)) return false;
+        int queried = st.boundProgramObj == null ? 0 : st.boundProgramObj.graphicsLengthSlots();
+        st.pipeline.setEmptyStorageSlots(st.emptyStorageSlots(resourceManager, queried));
         final long pipeline = st.pipeline.getOrCreatePipeline(pipelineStore, st, renderingToFbo);
         if (pipeline == 0) {
             LOG.warn("applyPipelineAndState: pipeline==0 for boundProgram={} vs={} fs={} inputMask=0x{}; draw skipped",
@@ -521,7 +583,7 @@ public final class PipelineApplier {
                 vpY = st.viewportY + st.viewportH;
                 vpH = -st.viewportH;
             } else {
-                vpY = fbo0Height(st) - st.viewportY - st.viewportH;
+                vpY = frameManager.getFbo0Height() - st.viewportY - st.viewportH;
                 vpH = st.viewportH;
             }
             final long addr = st.cachedViewport.address();
@@ -536,41 +598,7 @@ public final class PipelineApplier {
         }
 
         if (st.scissorDirty) {
-            final int sx, sy, sw, sh;
-            if (st.scissorEnabled) {
-                sx = st.scissorX;
-                sy = renderingToFbo ? st.scissorY : (fbo0Height(st) - st.scissorY - st.scissorH);
-                sw = st.scissorW;
-                sh = st.scissorH;
-                if ((sw <= 0 || sh <= 0)) {
-                    LOG.warn("applyPipelineAndState: scissor degenerate (x={} y={} w={} h={}) - all fragments clipped; boundProgram={} boundFbo={} scissorEn={} src=[{},{},{},{}]", sx, sy, sw, sh, st.boundProgram, st.boundFboId, st.scissorEnabled, st.scissorX, st.scissorY, st.scissorW, st.scissorH);
-                }
-            } else {
-                sx = (int) st.viewportX;
-                sy = renderingToFbo ? (int) st.viewportY : (int) (fbo0Height(st) - st.viewportY - st.viewportH);
-                sw = (int) st.viewportW;
-                sh = (int) st.viewportH;
-            }
-
-            final boolean haveFboSize = renderingToFbo && fboState != null;
-            final int targetW = haveFboSize ? fboState.width : frameManager.getFbo0Width();
-            final int targetH = haveFboSize ? fboState.height : frameManager.getFbo0Height();
-            final boolean nonEmpty = ScissorClamp.clamp(sx, sy, sw, sh, targetW, targetH, scissorRect);
-            final int cx = scissorRect[ScissorClamp.X];
-            final int cy = scissorRect[ScissorClamp.Y];
-            final int cw = scissorRect[ScissorClamp.W];
-            final int ch = scissorRect[ScissorClamp.H];
-            if ((cx != sx || cy != sy || cw != sw || ch != sh)) {
-                LOG.warn("applyPipelineAndState: scissor (x={} y={} w={} h={}) is outside the {}x{} target - clamped to (x={} y={} w={} h={}); boundProgram={} boundFbo={} scissorEn={}", sx, sy, sw, sh, targetW, targetH, cx, cy, cw, ch, st.boundProgram, st.boundFboId, st.scissorEnabled);
-            }
-            if (!nonEmpty) return false;
-
-            final long addr = st.cachedScissor.address();
-            MemoryAccess.putInt(addr + SDL_Rect.X, cx);
-            MemoryAccess.putInt(addr + SDL_Rect.Y, cy);
-            MemoryAccess.putInt(addr + SDL_Rect.W, cw);
-            MemoryAccess.putInt(addr + SDL_Rect.H, ch);
-            SDL_SetGPUScissor(rp, st.cachedScissor);
+            if (!applyScissor(st, rp)) return false;
             st.scissorDirty = false;
         }
 
@@ -692,20 +720,38 @@ public final class PipelineApplier {
             return;
         }
         final int program = st.boundProgram;
-        if (prog.externalUboBinding >= 0) {
-            pushExternalUboBlock(cb, st, prog, program);
-            return;
+        final boolean vsChanged = cb != st.lastPushedCbVs || program != st.lastPushedProgramVs;
+        final boolean fsChanged = cb != st.lastPushedCbFs || program != st.lastPushedProgramFs;
+        if (prog.vertexBlocks.hasNamedBlocks() || prog.fragmentBlocks.hasNamedBlocks()) {
+            boolean vs = prog.vertexBlocks.hasNamedBlocks() && (vsChanged || st.uboRangeGen != st.lastPushedUboGenVs
+                || hasCoherentWrites(st, prog.vertexBlocks));
+            boolean fs = prog.fragmentBlocks.hasNamedBlocks() && (fsChanged || st.uboRangeGen != st.lastPushedUboGenFs
+                || hasCoherentWrites(st, prog.fragmentBlocks));
+            if (vs) {
+                pushNamedBlocks(cb, st, prog.vertexBlocks, true);
+                st.lastPushedCbVs = cb;
+                st.lastPushedProgramVs = program;
+                st.lastPushedUboGenVs = st.uboRangeGen;
+            }
+            if (fs) {
+                pushNamedBlocks(cb, st, prog.fragmentBlocks, false);
+                st.lastPushedCbFs = cb;
+                st.lastPushedProgramFs = program;
+                st.lastPushedUboGenFs = st.uboRangeGen;
+            }
+            if (!vs && !fs && RenderProfiling.isEnabled()) frameManager.noteExternalUboPushSkipped();
+            if (prog.vertexUboSize == 0 && prog.fragmentUboSize == 0) return;
         }
         final UniformStaging us = st.uniformStaging(prog);
-        final boolean vsNeeds = us.vsUniformBuf != null && (us.vsUniformDirty || cb != st.lastPushedCbVs || program != st.lastPushedProgramVs);
-        final boolean fsNeeds = us.fsUniformBuf != null && (us.fsUniformDirty || cb != st.lastPushedCbFs || program != st.lastPushedProgramFs);
+        final boolean vsNeeds = us.vsUniformBuf != null && (us.vsUniformDirty || vsChanged);
+        final boolean fsNeeds = us.fsUniformBuf != null && (us.fsUniformDirty || fsChanged);
         if (!vsNeeds && !fsNeeds) {
             if (RenderProfiling.isEnabled()) frameManager.noteUniformPushSkipped();
             return;
         }
         if (vsNeeds) {
             us.vsUniformBuf.position(0).limit(prog.vertexUboSize);
-            SDL_PushGPUVertexUniformData(cb, 0, us.vsUniformBuf);
+            SDL_PushGPUVertexUniformData(cb, prog.vertexBlocks.defaultSlot(), us.vsUniformBuf);
             us.vsUniformDirty = false;
             st.lastPushedCbVs = cb;
             st.lastPushedProgramVs = program;
@@ -713,7 +759,7 @@ public final class PipelineApplier {
         }
         if (fsNeeds) {
             us.fsUniformBuf.position(0).limit(prog.fragmentUboSize);
-            SDL_PushGPUFragmentUniformData(cb, 0, us.fsUniformBuf);
+            SDL_PushGPUFragmentUniformData(cb, prog.fragmentBlocks.defaultSlot(), us.fsUniformBuf);
             us.fsUniformDirty = false;
             st.lastPushedCbFs = cb;
             st.lastPushedProgramFs = program;
@@ -721,43 +767,35 @@ public final class PipelineApplier {
         }
     }
 
-    private void pushExternalUboBlock(long cb, ContextState st, ShaderManager.ProgramObject prog, int program) {
-        final int binding = prog.externalUboBinding;
-        if (binding < 0 || binding >= ContextState.MAX_INDEXED_BUFFERS) return;
-        final int gen = st.uboRangeGen;
-        final boolean vsNeeds = prog.vertexUboSize > 0 && (gen != st.lastPushedUboGenVs || cb != st.lastPushedCbVs || program != st.lastPushedProgramVs);
-        final boolean fsNeeds = prog.fragmentUboSize > 0 && (gen != st.lastPushedUboGenFs || cb != st.lastPushedCbFs || program != st.lastPushedProgramFs);
-        if (!vsNeeds && !fsNeeds) {
-            if (RenderProfiling.isEnabled()) frameManager.noteExternalUboPushSkipped();
-            return;
+    private boolean hasCoherentWrites(ContextState state, Stage stage) {
+        // Coherent CPU writes do not issue a flush or change the binding generation.
+        int flags = GL44.GL_MAP_COHERENT_BIT | GL30.GL_MAP_WRITE_BIT;
+        for (int i = 0; i < stage.slots().length; i++) {
+            if (i == stage.defaultSlot()) continue;
+            var mapped = resourceManager.getPersistentMapping(state.boundUboByIndex[stage.slots()[i]]);
+            if (mapped != null && (mapped.accessFlags & flags) == flags) return true;
         }
-        if (vsNeeds) {
-            final long addr = uboRangeAddress(st, binding, prog.vertexUboSize);
-            if (addr != 0L) {
-                if (RenderProfiling.isEnabled()) frameManager.noteExternalUboPush();
-                nSDL_PushGPUVertexUniformData(cb, 0, addr, prog.vertexUboSize);
-                st.lastPushedCbVs = cb;
-                st.lastPushedProgramVs = program;
-                st.lastPushedUboGenVs = gen;
-                if (RenderProfiling.isEnabled()) frameManager.noteUniformPushBytes(prog.vertexUboSize);
-            }
-        }
-        if (fsNeeds) {
-            final long addr = uboRangeAddress(st, binding, prog.fragmentUboSize);
-            if (addr != 0L) {
-                if (RenderProfiling.isEnabled()) frameManager.noteExternalUboPush();
-                nSDL_PushGPUFragmentUniformData(cb, 0, addr, prog.fragmentUboSize);
-                st.lastPushedCbFs = cb;
-                st.lastPushedProgramFs = program;
-                st.lastPushedUboGenFs = gen;
-                if (RenderProfiling.isEnabled()) frameManager.noteUniformPushBytes(prog.fragmentUboSize);
-            }
-        }
+        return false;
     }
 
-    private long uboRangeAddress(ContextState st, int binding, int size) {
-        final ByteBuffer view = frameManager.uniformBlockView(st, binding, size);
-        return view != null && view.remaining() == size ? MemoryUtilities.memAddress(view) : 0L;
+    private void pushNamedBlocks(long cb, ContextState state, Stage stage, boolean vertex) {
+        for (int i = 0; i < stage.slots().length; i++) {
+            if (i == stage.defaultSlot()) continue;
+            int binding = stage.slots()[i];
+            int size = stage.blocks()[i].size();
+            ByteBuffer view = frameManager.uniformBlockView(state, binding, size);
+            if (view == null || view.remaining() != size) {
+                LOG.warn("Missing or incomplete uniform block {} at binding {} in program {} ({} bytes required)",
+                    stage.blocks()[i].name(), binding, state.boundProgram, size);
+                continue;
+            }
+            if (vertex) SDL_PushGPUVertexUniformData(cb, i, view);
+            else SDL_PushGPUFragmentUniformData(cb, i, view);
+            if (RenderProfiling.isEnabled()) {
+                frameManager.noteExternalUboPush();
+                frameManager.noteUniformPushBytes(size);
+            }
+        }
     }
 
     public float[] reuseOrAlloc(ContextState st, int location, int length) {
@@ -769,6 +807,23 @@ public final class PipelineApplier {
         return new float[length];
     }
 
+    public void putFloatUniform(ContextState st, int location, float[] data) {
+        if (st.boundProgramObj.isBooleanUniform(location)) {
+            // -0.0f has the same bits as Integer.MIN_VALUE but a different truth value.
+            for (int i = 0; i < data.length; i++) data[i] = Float.intBitsToFloat(data[i] == 0f ? 0 : 1);
+        }
+        putUniform(st, location, data);
+    }
+
+    public void putIntUniform(ContextState st, int location, float[] data) {
+        if (st.boundProgramObj.isBooleanUniform(location)) {
+            for (int i = 0; i < data.length; i++) {
+                data[i] = Float.intBitsToFloat(Float.floatToRawIntBits(data[i]) == 0 ? 0 : 1);
+            }
+        }
+        putUniform(st, location, data);
+    }
+
     public void putUniformFv(ContextState st, int location, FloatBuffer value) {
         final ShaderManager.ProgramObject prog = st.boundProgramObj;
         if (prog == null || location < 0 || location >= prog.uniformSlotCount) return;
@@ -777,7 +832,7 @@ public final class PipelineApplier {
         if (prog.arrayLenBySlot[location] > 0) {
             final float[] v = st.uniformStaging(prog).arrayScratch(location, n);
             value.get(pos, v);
-            putUniform(st, location, v);
+            putFloatUniform(st, location, v);
             return;
         }
         final float[] existing = st.uniformStaging(prog).uniformDataBySlot[location];
@@ -787,12 +842,12 @@ public final class PipelineApplier {
             } else if (prog.anyBlockMemberInfo(location) == null) {
                 return;
             }
-            putUniform(st, location, existing);
+            putFloatUniform(st, location, existing);
             return;
         }
         final float[] v = new float[n];
         value.get(pos, v);
-        putUniform(st, location, v);
+        putFloatUniform(st, location, v);
     }
 
     static boolean contentEquals(float[] existing, FloatBuffer value, int pos, int n) {

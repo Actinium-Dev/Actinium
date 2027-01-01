@@ -34,6 +34,7 @@ public final class CelestialUniforms {
 			.uniformTruncated3f(PER_FRAME, "moonPosition", this::getMoonPosition)
 			.uniform1f(PER_FRAME, "shadowAngle", CelestialUniforms::getShadowAngle)
 			.uniformTruncated3f(PER_FRAME, "shadowLightPosition", this::getShadowLightPosition)
+            .uniformTruncated3f(PER_FRAME, "endFlashPosition", this::getEndFlashPosition)
 			.uniformTruncated3f(PER_FRAME, "upPosition", CelestialUniforms::getUpPosition);
 	}
 
@@ -65,22 +66,26 @@ public final class CelestialUniforms {
 		return getCelestialPosition(-100.0F);
 	}
 
+    private Vector4f getEndFlashPosition() {
+        return WorldTimeUniforms.getEndFlash().position(MatrixUniforms.getGbufferModelView(), positionCache);
+    }
+
 	public Vector4f getShadowLightPosition() {
+        if (WorldTimeUniforms.getEndFlash().castsShadows()) return getEndFlashPosition();
 		return isDay() ? getSunPosition() : getMoonPosition();
 	}
 
 	public Vector4f getShadowLightPositionInWorldSpace() {
+        EndFlash flash = WorldTimeUniforms.getEndFlash();
+        if (flash.castsShadows()) return flash.position(celestialMatrixCache.identity(), positionCache);
 		return isDay() ? getCelestialPositionInWorldSpace(100.0F) : getCelestialPositionInWorldSpace(-100.0F);
 	}
 
 	private Vector4f getCelestialPositionInWorldSpace(float y) {
 		positionCache.set(0.0F, y, 0.0F, 0.0F);
 
-		// TODO: Deduplicate / remove this function.
 		celestialMatrixCache.identity();
 
-		// This is the same transformation applied by renderSky, however, it's been moved to here.
-		// This is because we need the result of it before it's actually performed in vanilla.
         celestialMatrixCache.rotateY(-90.F * Constants.DEGREES_TO_RADIANS);
         celestialMatrixCache.rotateZ(sunPathRotation * Constants.DEGREES_TO_RADIANS);
         celestialMatrixCache.rotateX(getSkyAngle() * 360.0F * Constants.DEGREES_TO_RADIANS);
@@ -108,14 +113,12 @@ public final class CelestialUniforms {
 	private static Vector4f getUpPosition() {
         upPositionCache.set(0.0F, 100.0F, 0.0F, 0.0F);
 
-		// Get the current model view matrix, since that is the basis of the celestial model view matrix
         upMatrixCache.set(RenderingState.INSTANCE.getModelViewMatrix());
 
 		// Apply the fixed -90.0F degrees rotation to mirror the same transformation in renderSky.
 		// But, notably, skip the rotation by the skyAngle.
         upMatrixCache.rotateY(-90.F * Constants.DEGREES_TO_RADIANS);
 
-		// Use this matrix to transform the vector.
         upMatrixCache.transform(upPositionCache);
 
         return upPositionCache;

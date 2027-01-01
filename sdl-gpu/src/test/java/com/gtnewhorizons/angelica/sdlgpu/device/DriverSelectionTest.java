@@ -41,15 +41,22 @@ class DriverSelectionTest {
 
     @Test
     void vulkanRetriesWithoutClippingBeforeDroppingStorageWrites() {
-        assertEquals(List.of(new Attempt(true, true), new Attempt(true, false),
-                new Attempt(false, true), new Attempt(false, false)), attempts("Vulkan", true));
-        assertEquals(List.of(new Attempt(true, false), new Attempt(false, false)), attempts("vulkan", false));
+        List<Attempt> all = attempts("Vulkan", true);
+        assertEquals(new Attempt(true, true, true, true, true), all.getFirst());
+        assertEquals(new Attempt(true, true, true, true, false),
+            all.stream().filter(a -> !a.zeroInitializeWorkgroupMemory()).findFirst().orElseThrow());
+        assertEquals(new Attempt(true, true, true, false, true),
+            all.stream().filter(a -> !a.multiDrawIndirect()).findFirst().orElseThrow());
+        assertEquals(List.of(new Attempt(true, true, false, false, false), new Attempt(true, false, false, false, false),
+            new Attempt(false, true, false, false, false), new Attempt(false, false, false, false, false)),
+            all.stream().filter(a -> !a.shaderDrawParameters()).toList());
+        assertEquals(all.stream().filter(attempt -> !attempt.clipDistance()).toList(), attempts("vulkan", false));
     }
 
     @Test
     void nonVulkanDriversOnlyTryTheRequestedClipMode() {
-        assertEquals(List.of(new Attempt(false, true)), attempts("metal", true));
-        assertEquals(List.of(new Attempt(false, false)), attempts("direct3d12", false));
+        assertEquals(List.of(new Attempt(false, true, false, false, false)), attempts("metal", true));
+        assertEquals(List.of(new Attempt(false, false, false, false, false)), attempts("direct3d12", false));
     }
 
     @Test

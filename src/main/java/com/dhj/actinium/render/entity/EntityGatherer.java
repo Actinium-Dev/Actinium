@@ -16,6 +16,7 @@ public class EntityGatherer {
 
     private final List<Entity>[] entityLists;
     private final Consumer<Entity> addEntity;
+    private boolean collected;
 
     @SuppressWarnings("unchecked")
     public EntityGatherer() {
@@ -42,25 +43,35 @@ public class EntityGatherer {
         }
     }
 
+    /** Reuse the first Forge pass unless the pack suppresses the visible list for this view. */
+    public List<Entity>[] forPass(WorldClient world, int pass, boolean skipVisibleEntities) {
+        if (skipVisibleEntities) {
+            clear();
+        } else if (pass == 0 || !collected) {
+            clear();
+            getLoadedEntityList(world);
+        }
+        return entityLists;
+    }
+
     public void clear() {
+        collected = false;
         for (int i = 0; i < NUM_PASSES; i++) {
             entityLists[i].clear();
         }
     }
 
     public List<Entity>[] getLoadedEntityList(WorldClient world) {
-        // Iterate directly over chunk entity lists where possible - mods may create multipart entities that are not
-        // added to the main loadedEntityList.
         if (world.getChunkProvider() instanceof AccessorChunkProviderClient provider) {
             // Some fastutil versions traverse linked maps in hash order in values().forEach().
             for (Chunk chunk : provider.celeritas$getLoadedChunks().values()) {
                 collectChunk(chunk);
             }
         } else {
-            // Best we can do is the loaded entity list - this will miss some multipart entities
             world.loadedEntityList.forEach(addEntity);
         }
-        return this.entityLists;
+        collected = true;
+        return entityLists;
     }
 }
 

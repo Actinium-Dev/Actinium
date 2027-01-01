@@ -10,6 +10,8 @@ import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.LineDrawHandler;
 import com.gtnewhorizons.angelica.glsm.hooks.VanillaBooleanLayer;
 import com.gtnewhorizons.angelica.glsm.hooks.VanillaStateLayer;
+import com.gtnewhorizons.angelica.rendering.GlintClock;
+import com.gtnewhorizons.angelica.shadercompat.ShaderGlint;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.gbuffer_overrides.state.StateTracker;
@@ -24,6 +26,7 @@ import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.samplers.IrisSamplers;
 import net.coderbot.iris.texture.pbr.PBRTextureManager;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
+import net.coderbot.iris.uniforms.GlintUniforms;
 import net.coderbot.iris.vertices.ImmediateState;
 import net.minecraft.client.renderer.OpenGlHelper;
 
@@ -130,6 +133,7 @@ public final class IrisGLSMBridge {
             "defaultTexUnit", OpenGlHelper.defaultTexUnit, "lightmapTexUnit", OpenGlHelper.lightmapTexUnit));
 
         IrisSamplers.initRenderer();
+        GlintUniforms.install(ShaderGlint::inlineTexture, GlintClock::inlineTransform, ShaderGlint::strength);
         GLSMHooks.immediateExtendedHandler = new ImmediateExtendedAttribs();
         GLSMHooks.shaderPackReloaded = ImmediateExtendedAttribs::onShaderPackChanged;
         GLSMHooks.PROGRAM_DELETE.addListener(event -> ImmediateExtendedAttribs.onProgramDeleted(event.program));
@@ -161,10 +165,8 @@ public final class IrisGLSMBridge {
         IrisDisplayListStateRecorder.install();
 
         final CapturedRenderingState capturedState = CapturedRenderingState.INSTANCE;
-        capturedState.setEntityIdsListener(() -> GLStateManager.setEntityIds(
-            capturedState.getCurrentRenderedEntity(),
-            capturedState.getCurrentRenderedBlockEntity(),
-            capturedState.getCurrentRenderedItem()));
+        capturedState.setEntityIdsListener(() -> GLStateManager.setEntityInputs(
+            capturedState.entityInfo(capturedState.getCurrentRenderedItem())));
 
         GLSMHooks.blendHandler = new DeferredBlendHandler() {
             @Override

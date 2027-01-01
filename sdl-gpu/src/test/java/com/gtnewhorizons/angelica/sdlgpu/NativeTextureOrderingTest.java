@@ -6,9 +6,11 @@ import com.gtnewhorizons.angelica.sdlgpu.resource.TransferThread;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
@@ -260,6 +262,32 @@ class NativeTextureOrderingTest extends MipSamplingFixture {
         assertPixels(id, 1, RED);
     }
 
+    @Test
+    void computeWritesOnlyTheSelectedVolumeMipAndVoxel() {
+        int texture = texture(GL12.GL_TEXTURE_3D);
+        backend.texStorage3D(GL12.GL_TEXTURE_3D, 2, GL11.GL_RGBA8, 2, 1, 4);
+        backend.texSubImage3D(GL12.GL_TEXTURE_3D, 0, 0, 0, 0, 2, 1, 4, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE,
+            pixels(RED, WHITE, 0, RED, WHITE, RED, 0, RED));
+        backend.texSubImage3D(GL12.GL_TEXTURE_3D, 1, 0, 0, 0, 1, 1, 2, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels(RED, 0));
+        int program = backend.createProgram();
+        attach(program, GL43.GL_COMPUTE_SHADER, """
+            #version 430 core
+            layout(local_size_x = 1) in;
+            layout(binding = 0, rgba8) writeonly uniform image3D dst;
+            void main() { imageStore(dst, ivec3(0, 0, 1), vec4(1.0)); }
+            """);
+        use(program);
+        backend.bindImageTexture(0, texture, 1, true, 0, GL15.GL_WRITE_ONLY, GL11.GL_RGBA8);
+        try {
+            backend.dispatchCompute(1, 1, 1);
+            backend.memoryBarrier(GL42.GL_TEXTURE_UPDATE_BARRIER_BIT);
+        } finally {
+            backend.bindImageTexture(0, 0, 0, false, 0, GL15.GL_WRITE_ONLY, GL11.GL_RGBA8);
+        }
+        assertPixels(texture, 0, RED, WHITE, 0, RED, WHITE, RED, 0, RED);
+        assertPixels(texture, 1, RED, WHITE);
+    }
+
     private enum Write { SUB_IMAGE, STAGING, CLEAR_IMAGE, CLEAR_SUB_IMAGE, COMPUTE_STORE }
 
     @ParameterizedTest @EnumSource(Write.class)
@@ -377,36 +405,42 @@ class NativeTextureOrderingTest extends MipSamplingFixture {
     }
 
     private int replayProgram(int image, int sampled, String samplerType, int unit) {
+        return replayProgram(image, sampled, samplerType, unit, false);
+    }
+
+    private int replayProgram(int image, int sampled, String samplerType, int unit, boolean renamedArray) {
+        String name = renamedArray ? "bitand[0]" : "src";
         int twin = backend.createProgram();
         attach(twin, GL43.GL_COMPUTE_SHADER, """
             #version 430 core
             layout(local_size_x = 64) in;
-            uniform %s src;
+            uniform %s %s;
             layout(binding = 0, rgba8) writeonly uniform image2D dst;
             uniform ivec4 _vg_draw;
             uniform int _vg_invocationBase;
             void main() {
                 if (_vg_invocationBase + int(gl_GlobalInvocationID.x) == 0)
-                    imageStore(dst, ivec2(_vg_draw.x, 0), vec4(texelFetch(src, ivec2(0), 0)));
+                    imageStore(dst, ivec2(_vg_draw.x, 0), vec4(texelFetch(%s, ivec2(0), 0)));
             }
-            """.formatted(samplerType));
+            """.formatted(samplerType, renamedArray ? "bitand[1]" : name, name));
         use(twin);
         int graphics = sampledProgram(Stage.FRAGMENT, "", "vec4(1.0)");
         backend.setVertexWriteReplay(graphics, new VertexWriteReplaySetup(twin, new String[0], new int[0],
-            new IntSupplier[] {() -> image}, 1, new String[] {"src"}, new int[] {unit},
+            new IntSupplier[] {() -> image}, 1, new String[] {name}, new int[] {unit},
             new IntSupplier[] {() -> sampled}, new IntSupplier[1], 0, 0, 0));
         return graphics;
     }
 
-    @Test
-    void pendingVertexReplaySamplesBeforeTheStagingUpload() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void pendingVertexReplaySamplesBeforeTheStagingUpload(boolean renamedArray) {
         int output = colorTexture(0, 0);
         int buffer = backend.genBuffers();
         try {
             mapUnpackBuffer(buffer);
             int image = colorTexture(0, 0);
             int sampled = colorTexture(RED, RED);
-            int graphics = replayProgram(image, sampled, "sampler2D", -1);
+            int graphics = replayProgram(image, sampled, "sampler2D", -1, renamedArray);
             try {
                 attachColor(output, 0);
                 backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
@@ -479,6 +513,63 @@ class NativeTextureOrderingTest extends MipSamplingFixture {
             }
         } finally {
             backend.disable(GL11.GL_SCISSOR_TEST);
+            backend.setVertexWriteReplay(graphics, null);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aliasedReplaySamplersCanMoveIndependentlyBetweenQueuedDraws(boolean movedToStorage) {
+        colorTarget();
+        int image = colorTexture(0, 0);
+        backend.activeTexture(GL13.GL_TEXTURE1);
+        colorTexture(RED, RED);
+        backend.activeTexture(GL13.GL_TEXTURE2);
+        colorTexture(WHITE, WHITE);
+        backend.activeTexture(GL13.GL_TEXTURE0);
+        colorTexture(RED, RED);
+        String name = movedToStorage ? "fetched" : "bitand[0]";
+        String samplers = "uniform sampler2D " + (movedToStorage ? name : "bitand[1]") + ";\nuniform sampler2D src;\n";
+        String sample = "vec4(1.0 - textureLod(src, vec2(.5), 0).g, texelFetch(" + name + ", ivec2(0), 0).gb, 1)";
+        StringBuilder declarations = new StringBuilder(samplers);
+        StringBuilder channels = new StringBuilder(sample);
+        if (movedToStorage) {
+            // Leave only the texelFetch input eligible for a read-only storage slot.
+            for (int i = 0; i < 15; i++) {
+                declarations.append("uniform sampler2D filtered").append(i).append(";\n");
+                channels.append("+ textureLod(filtered").append(i).append(",vec2(.5),0).g");
+            }
+        }
+        int twin = backend.createProgram();
+        attach(twin, GL43.GL_COMPUTE_SHADER, """
+            #version 430 core
+            layout(local_size_x = 64) in;
+            layout(binding = 0, rgba8) writeonly uniform image2D dst;
+            uniform ivec4 _vg_draw;
+            uniform int _vg_invocationBase;
+            %s
+            void main() {
+                if (_vg_invocationBase + int(gl_GlobalInvocationID.x) == 0)
+                    imageStore(dst, ivec2(_vg_draw.x / 3, 0), %s);
+            }
+            """.formatted(declarations, channels));
+        use(twin);
+        int graphics = sampledProgram(Stage.FRAGMENT, samplers, sample);
+        backend.setVertexWriteReplay(graphics, new VertexWriteReplaySetup(twin, new String[0], new int[0],
+            new IntSupplier[]{() -> image}, 1, new String[]{"src", name}, new int[]{1, 1},
+            new IntSupplier[2], new IntSupplier[2], 0, 0, 0));
+        try {
+            backend.bufferData(GL15.GL_ARRAY_BUFFER, new float[]{-1,-1, 3,-1, -1,3, -1,-1, 3,-1, -1,3}, GL15.GL_STATIC_DRAW);
+            int second = backend.getUniformLocation(graphics, name);
+            backend.uniform1i(backend.getUniformLocation(graphics, "src"), 1);
+            backend.uniform1i(second, 1);
+            backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+            backend.uniform1iv(second, BufferUtils.createIntBuffer(1).put(0, 2));
+            backend.drawArrays(GL11.GL_TRIANGLES, 3, 3);
+            backend.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+            assertPixels(image, 0, RED, WHITE);
+            assertEquals(GL11.GL_NO_ERROR, backend.getError());
+        } finally {
             backend.setVertexWriteReplay(graphics, null);
         }
     }

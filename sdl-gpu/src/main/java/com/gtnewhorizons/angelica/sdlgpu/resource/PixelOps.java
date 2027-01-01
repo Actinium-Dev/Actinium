@@ -9,6 +9,7 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL33;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -56,6 +57,12 @@ public final class PixelOps {
 
     public static int stencilBits(int sdlFormat) {
         return isDepthStencilFormat(sdlFormat) ? 8 : 0;
+    }
+
+    public static int colorChannelBits(int glFormat, int sdlFormat, int channel) {
+        if (glFormat == GL33.GL_RGB10_A2UI) return colorChannelBits(SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM, channel);
+        if (glFormat == GL30.GL_RGB16F && channel == 3) return 0;
+        return colorChannelBits(sdlFormat, channel);
     }
 
     public static int colorChannelBits(int sdlFormat, int channel) {

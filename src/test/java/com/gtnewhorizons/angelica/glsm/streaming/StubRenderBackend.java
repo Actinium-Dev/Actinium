@@ -196,6 +196,7 @@ class StubRenderBackend extends RenderBackend {
     @Override public void getBufferSubData(int target, long offset, FloatBuffer data) { throw new UnsupportedOperationException(); }
     @Override public void getBufferSubData(int target, long offset, DoubleBuffer data) { throw new UnsupportedOperationException(); }
     @Override public int getBufferParameteri(int target, int pname) { throw new UnsupportedOperationException(); }
+    @Override public long getBoundBufferSize(int target) { throw new UnsupportedOperationException(); }
     @Override public boolean isBuffer(int buffer) { throw new UnsupportedOperationException(); }
     @Override public int genVertexArrays() { throw new UnsupportedOperationException(); }
     @Override public long getContextHandle() { return 0L; }
