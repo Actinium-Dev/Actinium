@@ -64,24 +64,17 @@ public class BlockMaterialMapping {
 			}
 		});
 
-		BlockRenderingSettings.INSTANCE.setHasSnowyEntries(!snowyBlocks.isEmpty());
-		BlockRenderingSettings.INSTANCE.setSnowyBlocks(snowyBlocks);
-		return new BlockIdMaps(blockMatches, blockNbtMap);
+		return new BlockIdMaps(blockMatches, blockNbtMap, snowyBlocks);
 	}
 
-    /**
-     * Legacy helper kept for older call sites. New code should prefer {@link #createBlockIdMaps(Int2ObjectMap, boolean)}.
-     */
+    /** The legacy API publishes the NBT and snow rules alongside the returned metadata map. */
     public static Reference2ObjectMap<Block, Int2IntMap> createBlockMetaIdMap(Int2ObjectMap<List<BlockEntry>> blockPropertiesMap) {
         BlockIdMaps blockIdMaps = createBlockIdMaps(blockPropertiesMap, new Int2ObjectOpenHashMap<>(), false);
         BlockRenderingSettings.INSTANCE.setBlockNbtMap(blockIdMaps.blockNbtMap());
+        BlockRenderingSettings.INSTANCE.setSnowyBlocks(blockIdMaps.snowyBlocks());
         return blockIdMaps.blockMetaMap();
     }
 
-    /**
-     * Creates the standard block meta ID map, the TileEntity NBT-conditional map, and registers
-     * snowy blocks on {@link BlockRenderingSettings}.
-     */
     public static BlockIdMaps createBlockIdMaps(Int2ObjectMap<List<BlockEntry>> blockPropertiesMap, boolean skipFlattening) {
         return createBlockIdMaps(blockPropertiesMap, new Int2ObjectOpenHashMap<>(), skipFlattening);
     }
@@ -236,7 +229,7 @@ public class BlockMaterialMapping {
     }
 
     public record BlockIdMaps(Reference2ObjectMap<Block, Int2IntMap> blockMetaMap,
-                              NbtConditionalIdMap<Block> blockNbtMap) {
+                              NbtConditionalIdMap<Block> blockNbtMap, ReferenceSet<Block> snowyBlocks) {
 	}
 
 	private static Block resolveBlockOrNull(NamespacedId id) {
@@ -277,11 +270,15 @@ public class BlockMaterialMapping {
 	 * written into those bits while the high bits stay untouched.</p>
 	 */
 	public static int resolveShaderMetadata(IBlockState state, BlockPos pos, IBlockAccess blockAccess, int metadata) {
+		var settings = BlockRenderingSettings.INSTANCE;
+		return resolveShaderMetadata(state, pos, blockAccess, metadata,
+			settings.hasSnowyEntries() && settings.getSnowyBlocks().contains(state.getBlock()));
+	}
+
+	static int resolveShaderMetadata(IBlockState state, BlockPos pos, IBlockAccess blockAccess, int metadata, boolean snowy) {
 		int resolved = metadata;
 
-		if (BlockRenderingSettings.INSTANCE.hasSnowyEntries()
-				&& BlockRenderingSettings.INSTANCE.getSnowyBlocks().contains(state.getBlock())
-				&& isSnowCovered(blockAccess, pos)) {
+		if (snowy && isSnowCovered(blockAccess, pos)) {
 			resolved |= SNOWY_META_BIT;
 		}
 

@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.glsm.shader.ShaderCacheIO;
 import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
 import com.gtnewhorizons.angelica.spirv.link.ProgramLinker;
 import com.gtnewhorizons.angelica.spirv.reflect.SpirvReflector;
+import com.gtnewhorizons.angelica.spirv.reflect.StageReflection.UniformDeclaration;
 import com.gtnewhorizons.angelica.spirv.transform.PerFrameBlockInjector;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL20;
@@ -19,6 +20,35 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 class ShaderStageSerializerTest {
+    @Test
+    void cachedStageDistinguishesComparisonSamplersFromOrdinaryDepthReads() {
+        String source = """
+            #version 460 core
+            layout(binding = 0) uniform sampler2D rawDepth[1];
+            layout(binding = 1) uniform sampler2DShadow filteredDepth;
+            layout(location = 0) out vec4 result;
+            void main() {
+                result = texture(rawDepth[0], vec2(0.5)) + texture(filteredDepth, vec3(0.5));
+            }
+            """;
+        var result = SpirvCompiler.compile(source, Shaderc.shaderc_fragment_shader, "cached_shadow",
+            SpirvCompiler.Options.vulkanForced460Core(), false);
+        var spirv = result.spirv();
+        assertNotNull(spirv, result.error());
+        try {
+            var bindings = ShaderManager.remapSpirvForSDLGPU(spirv, GL20.GL_FRAGMENT_SHADER);
+            var reflection = SpirvReflector.reflect(spirv, false, 0);
+            var stage = new ShaderStageSerializer.Stage(ShaderCacheIO.toHeap(spirv), reflection, bindings, Set.of(), Map.of(), source);
+            var cached = ShaderStageSerializer.decode(ShaderStageSerializer.encode(stage));
+            assertNotNull(cached);
+            assertEquals(Set.of("rawDepth", "filteredDepth"), Set.copyOf(cached.reflection().samplerNames()));
+            assertEquals(Set.of(new UniformDeclaration("rawDepth", "sampler2D", false, true),
+                new UniformDeclaration("filteredDepth", "sampler2DShadow", false, false)), Set.copyOf(cached.reflection().declarations()));
+        } finally {
+            memFree(spirv);
+        }
+    }
+
     @Test
     void cachedVertexStagePreservesExplicitMatrixSlotsAndBlockLayout() {
         final String source = """
@@ -43,6 +73,7 @@ class ShaderStageSerializerTest {
             assertNotNull(stage);
             assertArrayEquals(ShaderCacheIO.toHeap(spirv), stage.spirv());
             assertArrayEquals(new int[]{15}, stage.bindingMap().roSsboGlSlots());
+            assertArrayEquals(bindings.blocks(), stage.bindingMap().blocks());
             program.vertex.spirv = ShaderCacheIO.toNative(stage.spirv());
             program.attribLocationBindings.put("basis", 0);
             program.attribLocationBindings.put("position", 2);

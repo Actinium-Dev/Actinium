@@ -16,6 +16,7 @@ import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
+import net.coderbot.iris.uniforms.GlintMode;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector3f;
@@ -360,9 +361,11 @@ public class SegmentedBufferBuilder {
     private RenderLayer currentType;
     private int currentBlockEntityId;
     private int currentItemId;
+    private GlintMode currentGlint;
     private int currentEntityId;
     private int currentRenderedBlockEntityId;
     private int currentEntityColor;
+    private int currentOverlayUv;
     private int segmentStartVertex;
 
     public void begin(RenderLayer type, int blockEntityId) {
@@ -373,11 +376,13 @@ public class SegmentedBufferBuilder {
         final CapturedRenderingState state = CapturedRenderingState.INSTANCE;
         final int entityId = entityKind ? blockEntityId : state.getCurrentRenderedEntity();
         final int renderedBlockEntityId = entityKind ? state.getCurrentRenderedBlockEntity() : blockEntityId;
-        final int entityColor = AngelicaBufferSource.packEntityColor(CapturedRenderingState.INSTANCE.getCurrentEntityColor());
-        final int itemId = CapturedRenderingState.INSTANCE.getCurrentRenderedItem();
+        final int entityColor = AngelicaBufferSource.packEntityColor(state.getCurrentEntityColor());
+        final int overlayUv = state.getOverlayUv();
+        final int itemId = state.getCurrentRenderedItem();
+        final GlintMode glint = state.getInlineGlint();
         if (type == currentType && blockEntityId == currentBlockEntityId && entityId == currentEntityId
             && renderedBlockEntityId == currentRenderedBlockEntityId && itemId == currentItemId
-            && entityColor == currentEntityColor && current != null) {
+            && glint == currentGlint && entityColor == currentEntityColor && overlayUv == currentOverlayUv && current != null) {
             return;
         }
         endSegment();
@@ -391,9 +396,11 @@ public class SegmentedBufferBuilder {
         currentType = type;
         currentBlockEntityId = blockEntityId;
         currentItemId = itemId;
+        currentGlint = glint;
         currentEntityId = entityId;
         currentRenderedBlockEntityId = renderedBlockEntityId;
         currentEntityColor = entityColor;
+        currentOverlayUv = overlayUv;
         segmentStartVertex = current.vertexCount;
     }
 
@@ -452,7 +459,8 @@ public class SegmentedBufferBuilder {
 
     private void endSegment() {
         if (current != null && current.vertexCount > segmentStartVertex) {
-            segments.add(new BufferSegment(currentType, currentBlockEntityId, currentEntityId, currentRenderedBlockEntityId, currentItemId, currentEntityColor, segmentStartVertex,
+            segments.add(new BufferSegment(currentType, currentBlockEntityId, currentEntityId, currentRenderedBlockEntityId,
+                currentItemId, currentGlint, currentEntityColor, currentOverlayUv, segmentStartVertex,
                 current.vertexCount - segmentStartVertex, current));
         }
         segmentStartVertex = current == null ? 0 : current.vertexCount;

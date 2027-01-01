@@ -11,10 +11,7 @@ import net.coderbot.iris.gl.image.ImageHolder;
 import net.coderbot.iris.gl.image.ImageLimits;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
 import org.lwjgl.opengl.ARBShaderImageLoadStore;
-import org.lwjgl.opengl.GL20;
-import org.lwjgl.system.MemoryStack;
 
-import java.nio.IntBuffer;
 import java.util.function.IntSupplier;
 
 public class ProgramImages {
@@ -47,12 +44,12 @@ public class ProgramImages {
 		return imageBindings.size();
 	}
 
-	public static Builder builder(int program) {
-		return new Builder(program);
+	public static Builder builder(LinkedUniforms linked) {
+		return new Builder(linked);
 	}
 
 	public static final class Builder implements ImageHolder {
-		private final int program;
+		private final LinkedUniforms linked;
 		private final ImmutableList.Builder<ImageBinding> images;
 		private final boolean gles;
 		private Int2ObjectOpenHashMap<InternalTextureFormat> linkedImageFormats;
@@ -60,8 +57,8 @@ public class ProgramImages {
 		private int nextImageUnit;
 		private final int maxImageUnits;
 
-		private Builder(int program) {
-			this.program = program;
+		private Builder(LinkedUniforms linked) {
+			this.linked = linked;
 			this.images = ImmutableList.builder();
 			this.gles = RenderSystem.isGLES();
             this.calls = new ObjectArrayList<>();
@@ -75,9 +72,9 @@ public class ProgramImages {
 		}
 
 		private int getImageLocation(String name) {
-			int location = GLSMPrograms.glGetUniformLocation(program, name);
+			int location = GLSMPrograms.glGetUniformLocation(linked.program(), name);
 			if (location == -1 && gles) {
-				return GLSMPrograms.glGetUniformLocation(program, ImageBinding.readAlias(name));
+				return GLSMPrograms.glGetUniformLocation(linked.program(), ImageBinding.readAlias(name));
 			}
 			return location;
 		}
@@ -90,7 +87,7 @@ public class ProgramImages {
 			}
 
 			// ESSL image units are fixed at link time. glUniform1i rejects image uniforms.
-			int unit = gles ? GLStateManager.glGetUniformi(program, location) : nextImageUnit;
+			int unit = gles ? GLStateManager.glGetUniformi(linked.program(), location) : nextImageUnit;
 			if (unit >= maxImageUnits) {
 				if (maxImageUnits == 0) {
 					throw new IllegalStateException("Image units are not supported on this platform, but a shader" +
@@ -117,30 +114,23 @@ public class ProgramImages {
 		}
 
 		private Int2ObjectOpenHashMap<InternalTextureFormat> readLinkedImageFormats() {
-			int count = GLSMPrograms.glGetProgrami(program, GL20.GL_ACTIVE_UNIFORMS);
-			int maxLength = GLSMPrograms.glGetProgrami(program, GL20.GL_ACTIVE_UNIFORM_MAX_LENGTH);
 			var formats = new Int2ObjectOpenHashMap<InternalTextureFormat>();
-			try (MemoryStack stack = MemoryStack.stackPush()) {
-				IntBuffer sizeType = stack.mallocInt(2);
-				for (int index = 0; index < count; index++) {
-					String name = RenderSystem.getActiveUniform(program, index, maxLength, sizeType);
-					InternalTextureFormat format = switch (sizeType.get(1)) {
-						case ARBShaderImageLoadStore.GL_IMAGE_2D, ARBShaderImageLoadStore.GL_IMAGE_3D -> InternalTextureFormat.R32F;
-						case ARBShaderImageLoadStore.GL_INT_IMAGE_2D, ARBShaderImageLoadStore.GL_INT_IMAGE_3D -> InternalTextureFormat.R32I;
-						case ARBShaderImageLoadStore.GL_UNSIGNED_INT_IMAGE_2D, ARBShaderImageLoadStore.GL_UNSIGNED_INT_IMAGE_3D -> InternalTextureFormat.R32UI;
-						default -> null;
-					};
-					if (format == null) continue;
+			linked.inspect((name, size, type) -> {
+				InternalTextureFormat format = switch (type) {
+					case ARBShaderImageLoadStore.GL_IMAGE_2D, ARBShaderImageLoadStore.GL_IMAGE_3D -> InternalTextureFormat.R32F;
+					case ARBShaderImageLoadStore.GL_INT_IMAGE_2D, ARBShaderImageLoadStore.GL_INT_IMAGE_3D -> InternalTextureFormat.R32I;
+					case ARBShaderImageLoadStore.GL_UNSIGNED_INT_IMAGE_2D, ARBShaderImageLoadStore.GL_UNSIGNED_INT_IMAGE_3D -> InternalTextureFormat.R32UI;
+					default -> null;
+				};
+				if (format == null) return;
 
-					String arrayName = name.endsWith("[0]") ? name.substring(0, name.length() - 3) : name;
-					int size = sizeType.get(0);
-					for (int element = 0; element < size; element++) {
-						String elementName = element == 0 ? name : arrayName + "[" + element + "]";
-						int location = GLSMPrograms.glGetUniformLocation(program, elementName);
-						if (location != -1) formats.put(location, format);
-					}
+				String arrayName = name.endsWith("[0]") ? name.substring(0, name.length() - 3) : name;
+				for (int element = 0; element < size; element++) {
+					String elementName = element == 0 ? name : arrayName + "[" + element + "]";
+					int location = GLSMPrograms.glGetUniformLocation(linked.program(), elementName);
+					if (location != -1) formats.put(location, format);
 				}
-			}
+			});
 			return formats;
 		}
 

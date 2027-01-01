@@ -1,5 +1,6 @@
 package com.dhj.actinium.mixin.resourcepack.item;
 
+import com.dhj.actinium.render.iris.InlineGlintRendering;
 import com.dhj.actinium.resourcepack.ctm.TerrainPackRules;
 import com.dhj.actinium.resourcepack.item.CitModelState;
 import com.dhj.actinium.resourcepack.item.ItemPackRendering;
@@ -8,6 +9,8 @@ import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
+import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalBooleanRef;
 import net.minecraft.client.renderer.RenderItem;
 import net.minecraft.client.renderer.block.model.IBakedModel;
 import net.minecraft.client.renderer.block.model.ItemCameraTransforms.TransformType;
@@ -62,16 +65,18 @@ abstract class MixinResourcePackRenderItem {
 
     @WrapOperation(method = "renderItem(Lnet/minecraft/item/ItemStack;Lnet/minecraft/client/renderer/block/model/IBakedModel;)V",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/RenderItem;renderModel(Lnet/minecraft/client/renderer/block/model/IBakedModel;Lnet/minecraft/item/ItemStack;)V"))
-    private void actinium$renderPackQuads(RenderItem renderer, IBakedModel model, ItemStack stack, Operation<Void> original) {
+    private void actinium$renderPackQuads(RenderItem renderer, IBakedModel model, ItemStack stack, Operation<Void> original,
+                                          @Share("inlineGlint") LocalBooleanRef inline) {
         IBakedModel selected = ItemPackRendering.drawModel(stack, ItemPackRendering.selectModelForDraw(stack, model));
-        original.call(renderer, selected, stack);
+        inline.set(InlineGlintRendering.drawItem(renderer, selected, stack, original));
         ItemPackRendering.drawEmissive(renderer, stack, selected);
     }
 
     @WrapOperation(method = "renderItem(Lnet/minecraft/item/ItemStack;Lnet/minecraft/client/renderer/block/model/IBakedModel;)V",
         at = @At(value = "INVOKE", target = "Lnet/minecraft/item/ItemStack;hasEffect()Z"))
-    private boolean actinium$hasPackGlint(ItemStack stack, Operation<Boolean> original) {
-        return ItemPackRendering.shouldDrawGlint(stack, original.call(stack));
+    private boolean actinium$hasPackGlint(ItemStack stack, Operation<Boolean> original,
+                                         @Share("inlineGlint") LocalBooleanRef inline) {
+        return !inline.get() && ItemPackRendering.shouldDrawGlint(stack, original.call(stack));
     }
 
     @WrapOperation(method = "renderItem(Lnet/minecraft/item/ItemStack;Lnet/minecraft/client/renderer/block/model/IBakedModel;)V",

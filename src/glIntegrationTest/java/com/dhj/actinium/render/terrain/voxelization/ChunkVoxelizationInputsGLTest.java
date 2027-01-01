@@ -5,10 +5,14 @@ import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexAttribute;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexAttributeFormat;
 import dhj.embeddedt.embeddium.impl.gl.attribute.GlVertexFormat;
+import net.coderbot.iris.celeritas.TerrainMatrices;
 import net.coderbot.iris.celeritas.vertices.ChunkVoxelizationLayout;
 import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
+import org.joml.Matrix3f;
+import org.joml.Matrix4f;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.lwjgl.BufferUtils;
@@ -27,6 +31,46 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class ChunkVoxelizationInputsGLTest extends GLStateManagerIntegrationFixture {
+    @Test
+    void computeReceivesBothCameraTransformsAndTheirInverses() {
+        assumeTrue(GL.getCapabilities().OpenGL43);
+        int program = link(GL43.GL_COMPUTE_SHADER, """
+            #version 430 core
+            layout(local_size_x = 1) in;
+            uniform mat4 iris_ModelViewMatrix, iris_ModelViewMatrixInverse;
+            uniform mat4 iris_ProjectionMatrix, iris_ProjectionMatrixInverse;
+            uniform mat3 iris_NormalMatrix;
+            layout(std430, binding = 0) buffer Result { vec4 point; };
+            void main() {
+                point = iris_ProjectionMatrix * iris_ModelViewMatrix * vec4(1)
+                    + iris_ModelViewMatrixInverse * iris_ProjectionMatrixInverse * vec4(1)
+                    + vec4(iris_NormalMatrix[0], 0);
+            }
+            """);
+        try {
+            GLSMPrograms.glUseProgram(program);
+            var matrices = new TerrainMatrices(program);
+            var projection = new Matrix4f().perspective(1.1f, 1.5f, 0.1f, 512f);
+            var model = new Matrix4f().rotateY(0.7f).translate(-3, 5, 2).scale(2, 3, 4);
+            matrices.setProjection(projection);
+            matrices.setModelView(model);
+            assertMatrix(program, "iris_ProjectionMatrix", projection.get(new float[16]));
+            assertMatrix(program, "iris_ModelViewMatrix", model.get(new float[16]));
+            assertMatrix(program, "iris_ProjectionMatrixInverse", projection.invert().get(new float[16]));
+            assertMatrix(program, "iris_NormalMatrix", new Matrix3f(model).normal().get(new float[9]));
+            assertMatrix(program, "iris_ModelViewMatrixInverse", model.invert().get(new float[16]));
+        } finally {
+            GLSMPrograms.glUseProgram(0);
+            GL20.glDeleteProgram(program);
+        }
+    }
+
+    private static void assertMatrix(int program, String name, float[] expected) {
+        var actual = new float[expected.length];
+        GL20.glGetUniformfv(program, GL20.glGetUniformLocation(program, name), actual);
+        assertArrayEquals(expected, actual, 1e-5f, name);
+    }
+
     @ParameterizedTest
     @CsvSource({"vec3,at_midBlock,false", "vec4,at_midBlock,false", "vec4,sampleValue,false",
         "vec3,at_midBlock,true", "vec4,at_midBlock,true", "vec4,sampleValue,true"})

@@ -7,6 +7,7 @@ import com.seibel.distanthorizons.api.interfaces.render.IDhApiRenderProxy;
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.AbstractDhApiRenderDefinition;
 import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiRenderParam;
 import com.seibel.distanthorizons.api.objects.DhApiResult;
+import net.coderbot.iris.pipeline.WorldRenderingPhase;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockMakers;
@@ -28,6 +29,14 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
 class DhRendererTest {
+    @Test
+    void onlyCloudGroupsOverrideTheCurrentStage() {
+        WorldRenderingPhase previous = WorldRenderingPhase.TERRAIN_SOLID;
+        assertSame(previous, IrisGenericRenderProgram.phaseForGroup(null, previous));
+        assertSame(WorldRenderingPhase.CLOUDS, IrisGenericRenderProgram.phaseForGroup("clouds", previous));
+        assertSame(previous, IrisGenericRenderProgram.phaseForGroup("Markers", previous));
+    }
+
     private final IDhApiRenderProxy proxy = mock(IDhApiRenderProxy.class, withSettings().mockMaker(MockMakers.PROXY));
     private final IDhApiConfig config = mock(IDhApiConfig.class,
         withSettings().mockMaker(MockMakers.PROXY).defaultAnswer(RETURNS_DEEP_STUBS));

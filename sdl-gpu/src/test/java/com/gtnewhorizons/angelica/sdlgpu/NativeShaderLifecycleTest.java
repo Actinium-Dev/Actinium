@@ -229,6 +229,30 @@ class NativeShaderLifecycleTest extends MipSamplingFixture {
     }
 
     @Test
+    void repeatedRelinksDrawWithTheLatestFragmentShader() {
+        colorTarget();
+        int program = backend.createProgram();
+        attach(program, GL20.GL_VERTEX_SHADER, """
+            #version 430 core
+            layout(location=0) in vec2 position;
+            void main() { gl_Position = vec4(position, 0, 1); }
+            """);
+        int previous = 0;
+        for (int i = 0; i < 128; i++) {
+            if (i > 0) backend.detachShader(program, previous);
+            previous = attach(program, GL20.GL_FRAGMENT_SHADER, """
+                #version 430 core
+                layout(location=0) out vec4 color;
+                void main() { color = vec4(%d, 0, 1, 1); }
+                """.formatted(i));
+            if (i == 0) use(program);
+            else backend.linkProgram(program);
+            assertEquals(GL11.GL_TRUE, backend.getProgrami(program, GL20.GL_LINK_STATUS), () -> backend.getProgramInfoLog(program, 4096));
+            assertSample(Stage.FRAGMENT, i, 0, 1, 1);
+        }
+    }
+
+    @Test
     void failedRelinkKeepsTheBoundExecutableAndRecoveryRebuildsUniformQueries() {
         images(GL30.GL_R32F);
         int program = sampledProgram(Stage.FRAGMENT, "uniform sampler2D src;", "texelFetch(src, ivec2(0), 0)");

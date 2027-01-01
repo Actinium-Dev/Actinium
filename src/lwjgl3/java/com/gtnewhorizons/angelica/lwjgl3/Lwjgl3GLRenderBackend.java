@@ -20,10 +20,12 @@ import com.gtnewhorizons.angelica.glsm.texture.ProxyTexture;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import org.lwjgl.opengl.ARBClearTexture;
 import org.lwjgl.opengl.ARBPolygonOffsetClamp;
+import org.lwjgl.opengl.ARBTextureBufferObject;
 import org.lwjgl.opengl.DrawableGL;
 import org.lwjgl.opengl.EXTDirectStateAccess;
 import org.lwjgl.opengl.EXTPolygonOffsetClamp;
 import org.lwjgl.opengl.EXTShaderImageLoadStore;
+import org.lwjgl.opengl.EXTTextureBufferObject;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.opengl.GL11C;
@@ -370,6 +372,20 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     }
 
     @Override
+    public void clearColorBuffers(int[] types, float red, float green, float blue, float alpha) {
+        try (var stack = MemoryStack.stackPush()) {
+            for (int slot = 0; slot < types.length; slot++) {
+                switch (types[slot]) {
+                    case GL11C.GL_INT -> GL30C.glClearBufferiv(GL11C.GL_COLOR, slot, stack.ints((int) red, (int) green, (int) blue, (int) alpha));
+                    case GL11C.GL_UNSIGNED_INT -> GL30C.glClearBufferuiv(GL11C.GL_COLOR, slot, stack.ints(
+                        unsignedClearValue(red), unsignedClearValue(green), unsignedClearValue(blue), unsignedClearValue(alpha)));
+                    default -> GL30C.glClearBufferfv(GL11C.GL_COLOR, slot, stack.floats(red, green, blue, alpha));
+                }
+            }
+        }
+    }
+
+    @Override
     public void clear(int mask) {
         if (gles != null && (mask & GL11C.GL_COLOR_BUFFER_BIT) != 0 && GLStateManager.isCachingEnabled()
             && clearUnclampedColor(GLStateManager.ctx().clearColor)) {
@@ -627,6 +643,19 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     @Override
     public void bindTexture(int target, int texture) {
         GL11C.glBindTexture(textureTarget(target), texture);
+    }
+
+    @Override
+    public void texBuffer(int target, int internalFormat, int buffer) {
+        if (gles != null || caps.OpenGL31) {
+            GL31C.glTexBuffer(target, internalFormat, buffer);
+        } else if (caps.GL_ARB_texture_buffer_object) {
+            ARBTextureBufferObject.glTexBufferARB(target, internalFormat, buffer);
+        } else if (caps.GL_EXT_texture_buffer_object) {
+            EXTTextureBufferObject.glTexBufferEXT(target, internalFormat, buffer);
+        } else {
+            super.texBuffer(target, internalFormat, buffer);
+        }
     }
 
     @Override
@@ -1661,6 +1690,11 @@ public final class Lwjgl3GLRenderBackend extends RenderBackend {
     @Override
     public int getBufferParameteri(int target, int pname) {
         return GL15C.glGetBufferParameteri(target, pname);
+    }
+
+    @Override
+    public long getBoundBufferSize(int target) {
+        return GL32C.glGetBufferParameteri64(target, GL15C.GL_BUFFER_SIZE);
     }
 
     @Override

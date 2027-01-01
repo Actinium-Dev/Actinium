@@ -73,6 +73,7 @@ public class ShaderProperties {
 	@Getter private OptionalBoolean shadowTerrain = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean shadowTranslucent = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean shadowEntities = OptionalBoolean.DEFAULT;
+    @Getter private OptionalBoolean endFlashShadows = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean shadowPlayer = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean shadowBlockEntities = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean shadowLightBlockEntities = OptionalBoolean.DEFAULT;
@@ -94,6 +95,7 @@ public class ShaderProperties {
 	@Getter private OptionalBoolean separateAo = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean voxelizeLightBlocks = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean separateEntityDraws = OptionalBoolean.DEFAULT;
+	@Getter private OptionalBoolean skipAllRendering = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean frustumCulling = OptionalBoolean.DEFAULT;
 	@Getter private OptionalBoolean occlusionCulling = OptionalBoolean.DEFAULT;
 	@Getter private ShadowCullState shadowCulling = ShadowCullState.DEFAULT;
@@ -232,6 +234,7 @@ public class ShaderProperties {
 			handleBooleanDirective(key, value, "shadowTerrain", bool -> shadowTerrain = bool);
 			handleBooleanDirective(key, value, "shadowTranslucent", bool -> shadowTranslucent = bool);
 			handleBooleanDirective(key, value, "shadowEntities", bool -> shadowEntities = bool);
+            handleBooleanDirective(key, value, "endFlashShadows", bool -> endFlashShadows = bool);
 			handleBooleanDirective(key, value, "shadowPlayer", bool -> shadowPlayer = bool);
 			handleBooleanDirective(key, value, "shadowBlockEntities", bool -> shadowBlockEntities = bool);
 			handleBooleanDirective(key, value, "shadowLightBlockEntities", bool -> shadowLightBlockEntities = bool);
@@ -251,6 +254,7 @@ public class ShaderProperties {
 			handleBooleanDirective(key, value, "separateAo", bool -> separateAo = bool);
 			handleBooleanDirective(key, value, "voxelizeLightBlocks", bool -> voxelizeLightBlocks = bool);
 			handleBooleanDirective(key, value, "separateEntityDraws", bool -> separateEntityDraws = bool);
+			handleBooleanDirective(key, value, "skipAllRendering", bool -> skipAllRendering = bool);
 			handleBooleanDirective(key, value, "frustum.culling", bool -> frustumCulling = bool);
 			handleBooleanDirective(key, value, "occlusion.culling", bool -> occlusionCulling = bool);
 			handleBooleanDirective(key, value, "shadow.enabled", bool -> shadowEnabled = bool);
@@ -722,16 +726,14 @@ public class ShaderProperties {
 			}
 
 			final String[] parts = value.trim().split("\\s+");
-			final int size = Integer.parseInt(parts[0]);
+			final long size = Long.parseLong(parts[0]);
+			if (size <= 0) return;
 			final ShaderStorageInfo info;
 			if (parts.length == 1 || ((parts.length == 2 || parts.length == 4) && "false".equalsIgnoreCase(parts[1]))) {
 				info = new ShaderStorageInfo(size, false, 1.0f, 1.0f);
 			} else if (parts.length == 4 && "true".equalsIgnoreCase(parts[1])) {
 				float scaleX = Float.parseFloat(parts[2]);
 				float scaleY = Float.parseFloat(parts[3]);
-				if (!Float.isFinite(scaleX) || !Float.isFinite(scaleY) || scaleX <= 0 || scaleY <= 0) {
-					throw new IllegalArgumentException("relative scales must be finite and positive");
-				}
 				info = new ShaderStorageInfo(size, true, scaleX, scaleY);
 			} else if (parts.length == 2 && !"true".equalsIgnoreCase(parts[1])) {
 				info = new ShaderStorageInfo(size, false, 1.0f, 1.0f, parts[1]);
@@ -739,9 +741,7 @@ public class ShaderProperties {
 				throw new IllegalArgumentException("expected <size> [<file> | true <scaleX> <scaleY> | false [<scaleX> <scaleY>]]");
 			}
 
-			if (size > 0) {
-				bufferObjects.put(index, info);
-			}
+			bufferObjects.put(index, info);
 		} catch (IllegalArgumentException e) {
 			Iris.logger.error("Invalid bufferObject.{} value '{}': {}", indexStr, value, e.getMessage());
 		}

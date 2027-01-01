@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import com.gtnewhorizons.angelica.spirv.reflect.StageReflection;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.lwjgl.opengl.GL11;
@@ -14,9 +15,12 @@ import org.lwjgl.util.spvc.Spvc;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 
 import static com.gtnewhorizons.angelica.spirv.transform.PerFrameBlockInjector.BLOCK_COUNT;
 import static com.gtnewhorizons.angelica.spirv.transform.PerFrameBlockInjector.BLOCK_PER_FRAME;
@@ -31,6 +35,7 @@ public class LinkedProgram {
     public final StageProgram compute;
     public final StageProgram[] stages;
     private StageProgram[] uniformStages = new StageProgram[0];
+    private byte[] booleanWidths = EMPTY_KIND;
 
     public ByteBuffer computeSpirv;
     public ByteBuffer fragmentSpirv;
@@ -83,6 +88,7 @@ public class LinkedProgram {
     final Int2IntOpenHashMap arrayLenByLocation = new Int2IntOpenHashMap();
     public int[] arrayIndexBySlot = EMPTY_UNITS;
     public int[] arrayLenBySlot = EMPTY_UNITS;
+    private int[][] splitOpaqueSlots;
     public final int[] vertexInputBaseType;
     public final int[] vertexInputVecSize;
     public final String[] vertexInputName;
@@ -111,13 +117,13 @@ public class LinkedProgram {
         return m;
     }
     public final HashSet<String> allSamplerNames = new HashSet<>();
-    public final HashSet<String> boolUniforms = new HashSet<>();
     private List<String> activeUniformNames;
     List<String> activeAttribNames;
 
     public List<String> getActiveUniformNames() {
         if (activeUniformNames == null) {
             activeUniformNames = new ObjectArrayList<>(nameToLocation.keySet());
+            if (splitOpaqueSlots != null) activeUniformNames.removeIf(name -> arrayIndexBySlot[nameToLocation.getInt(name)] > 0);
             Collections.sort(activeUniformNames);
         }
         return activeUniformNames;
@@ -166,6 +172,8 @@ public class LinkedProgram {
     public void resetUniformLayout() {
         nextUniformLocation = 0;
         uniformSlotCount = 0;
+        splitOpaqueSlots = null;
+        booleanWidths = EMPTY_KIND;
         vertexUboSize = 0;
         fragmentUboSize = 0;
         activeUniformNames = null;
@@ -192,7 +200,46 @@ public class LinkedProgram {
         return compute.reflection != StageReflection.EMPTY ? compute : fragment;
     }
 
+    public boolean isBooleanUniform(int slot) {
+        return booleanWidth(slot) != 0;
+    }
+
+    public int booleanWidth(int slot) {
+        return booleanWidths.length == 0 ? 0 : booleanWidths[slot];
+    }
+
+    /** GL exposes the innermost dimension as one uniform, including for arrays inside structures. */
+    public static String splitOpaqueBase(String name) {
+        if (!name.endsWith("]")) return null;
+        return name.substring(0, name.lastIndexOf('['));
+    }
+
+    public int splitOpaqueLocation(String name) {
+        if (splitOpaqueSlots == null) return -1;
+        int first = nameToLocation.getInt(name + "[0]");
+        return first >= 0 && splitOpaqueSlots[first] != null ? first : -1;
+    }
+
+    /** GL array order can differ from both the descriptor order and the uniform locations. */
+    public int[] splitOpaqueSlots(int location) {
+        return splitOpaqueSlots == null ? null : splitOpaqueSlots[location];
+    }
+
+    private Collection<IntArrayList> linkSplitOpaqueArrays() {
+        Map<String, IntArrayList> arrays = null;
+        for (var it = FastutilIterators.fastIterator(nameToLocation); it.hasNext();) {
+            var entry = it.next();
+            String name = entry.getKey();
+            String base = splitOpaqueBase(name);
+            if (base == null || !allSamplerNames.contains(name) && !allImageNames.contains(name)) continue;
+            if (arrays == null) arrays = new HashMap<>();
+            arrays.computeIfAbsent(base, key -> new IntArrayList()).add(entry.getIntValue());
+        }
+        return arrays == null ? List.of() : arrays.values();
+    }
+
     public void buildUniformSlotArrays() {
+        var opaqueArrays = linkSplitOpaqueArrays();
         final int n = nextUniformLocation;
         uniformSlotCount = n;
         locationKind = new byte[n];
@@ -212,6 +259,17 @@ public class LinkedProgram {
         }
         arrayIndexBySlot = new int[n];
         arrayLenBySlot = new int[n];
+        splitOpaqueSlots = opaqueArrays.isEmpty() ? null : new int[n][];
+        for (var slots : opaqueArrays) {
+            int[] ordered = new int[slots.size()];
+            for (int i = 0; i < slots.size(); i++) {
+                int slot = slots.getInt(i);
+                int index = UniformNames.arrayIndex(locationName[slot]);
+                ordered[index] = slot;
+                arrayIndexBySlot[slot] = index;
+                splitOpaqueSlots[slot] = ordered;
+            }
+        }
         for (var it = FastutilIterators.fastIterator(arrayLenByLocation); it.hasNext(); ) {
             final var e = it.next();
             final int base = e.getIntKey();
@@ -221,6 +279,7 @@ public class LinkedProgram {
                 arrayIndexBySlot[base + i] = i;
             }
         }
+        booleanWidths = EMPTY_KIND;
         for (int b = 0; b < BLOCK_COUNT; b++) {
             blockInfoBySlot[b] = new UniformMemberInfo[n];
             for (var it = FastutilIterators.fastIterator(blockMemberInfo[b]); it.hasNext(); ) {
@@ -231,6 +290,12 @@ public class LinkedProgram {
         final List<StageProgram> withUniforms = new ObjectArrayList<>(stages.length);
         final StageProgram secondStorageStage = secondUniformStage();
         for (StageProgram stage : stages) {
+            // A single descriptor can represent both GL names for a one-element resource array.
+            for (var declaration : stage.reflection.declarations()) {
+                if (!declaration.singleElementArray()) continue;
+                int slot = nameToLocation.getInt(declaration.name());
+                if (slot >= 0 && locationKind[slot] != LOCATION_KIND_PLAIN) arrayLenBySlot[slot] = 1;
+            }
             final boolean hasMembers = !stage.memberInfo.isEmpty();
             stage.infoBySlot = hasMembers || stage == vertex || stage == secondStorageStage ? new UniformMemberInfo[n] : EMPTY_INFO;
             if (!hasMembers) continue;
@@ -250,6 +315,10 @@ public class LinkedProgram {
         if (base < 0 || base >= n) return;
         bySlot[base] = info;
         final int len = arrayLenBySlot[base];
+        if (info.baseType() == Spvc.SPVC_BASETYPE_BOOLEAN) {
+            if (booleanWidths == EMPTY_KIND) booleanWidths = new byte[n];
+            Arrays.fill(booleanWidths, base, base + Math.max(1, len), (byte) info.vectorSize());
+        }
         for (int i = 1; i < len; i++) bySlot[base + i] = info.element(i);
     }
 

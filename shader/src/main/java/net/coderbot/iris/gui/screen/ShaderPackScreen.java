@@ -27,6 +27,7 @@ import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.GuiTextField;
+import net.minecraft.client.gui.GuiYesNo;
 import net.minecraft.client.gui.ScaledResolution;
 import net.minecraft.client.resources.I18n;
 import org.jetbrains.annotations.Nullable;
@@ -510,6 +511,10 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
             }
             return;
         }
+        if (!guiHidden && keyCode == Keyboard.KEY_G && isCtrlKeyDown()) {
+            if (!Keyboard.isRepeatEvent()) chooseUnknownShaders();
+            return;
+        }
         if (optionMenuOpen && !guiHidden && keyCode == Keyboard.KEY_F && isCtrlKeyDown()) {
             if (!Keyboard.isRepeatEvent()) {
                 toggleSearch();
@@ -540,6 +545,28 @@ public class ShaderPackScreen extends GuiScreen implements HudHideable {
             return;
         }
         super.keyTyped(typedChar, keyCode);
+    }
+
+    private void chooseUnknownShaders() {
+        IrisConfig config = Iris.getIrisConfig();
+        String on = I18n.format("options.on");
+        String off = I18n.format("options.off");
+        mc.displayGuiScreen(new GuiYesNo((allowed, id) -> {
+            try {
+                if (allowed != config.shouldAllowUnknownShaders()) config.setUnknown(allowed);
+            } catch (IOException e) {
+                Iris.logger.error("Failed to save the unknown shader preference", e);
+                displayNotification(I18n.format("options.iris.unknownShaders.saveFailed"));
+            }
+            mc.displayGuiScreen(this);
+        }, I18n.format("options.iris.unknownShaders", config.shouldAllowUnknownShaders() ? on : off),
+            I18n.format("options.iris.unknownShaders.description"), on, off, 0) {
+            @Override
+            protected void keyTyped(char typedChar, int keyCode) throws IOException {
+                if (keyCode == Keyboard.KEY_ESCAPE) mc.displayGuiScreen(ShaderPackScreen.this);
+                else super.keyTyped(typedChar, keyCode);
+            }
+        });
     }
 
     public void displayNotification(String String) {

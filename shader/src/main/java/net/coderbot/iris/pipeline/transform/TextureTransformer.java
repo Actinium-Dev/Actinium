@@ -1,5 +1,6 @@
 package net.coderbot.iris.pipeline.transform;
 
+import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.helpers.Tri;
@@ -24,10 +25,10 @@ final class TextureTransformer {
 				return;
 			}
 
-			final String name = key.first();
+			final String name = GlslTransformUtils.protectUserNames(key.first());
 			final int type = transformer.findType(name);
 			if (type != 0 && isTypeValid(key.second(), type)) {
-				transformer.rename(name, replacement);
+				transformer.rename(name, GlslTransformUtils.protectUserNames(replacement));
 			}
 		});
 	}

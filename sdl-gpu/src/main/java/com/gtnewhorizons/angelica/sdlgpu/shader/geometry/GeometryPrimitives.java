@@ -4,6 +4,7 @@ import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL32;
+import org.lwjgl.opengl.GL40;
 
 import java.nio.ByteBuffer;
 
@@ -11,7 +12,29 @@ import java.nio.ByteBuffer;
 public final class GeometryPrimitives {
     private GeometryPrimitives() {}
 
-    public record Batch(int[] vertexIds, int[] corners) {}
+    public record Batch(int[] vertexIds, int[] corners) {
+        /** Without a GS, adjacency-only vertices do not run the VS or contribute storage writes. */
+        public Batch withoutAdjacency(GeometryShaderCompiler.Topology topology) {
+            boolean lines = topology == GeometryShaderCompiler.Topology.LINES_ADJACENCY;
+            if (!lines && topology != GeometryShaderCompiler.Topology.TRIANGLES_ADJACENCY) return this;
+            int arity = topology.vertices();
+            int[] selected = new int[corners.length / 2];
+            int[] ordinals = new int[vertexIds.length];
+            var vertices = new IntArrayList(Math.min(selected.length, vertexIds.length));
+            int next = 0;
+            for (int start = 0; start < corners.length; start += arity) {
+                for (int i = 0; i < arity / 2; i++) {
+                    int ordinal = corners[start + (lines ? i + 1 : i * 2)];
+                    if (ordinals[ordinal] == 0) {
+                        vertices.add(vertexIds[ordinal]);
+                        ordinals[ordinal] = vertices.size();
+                    }
+                    selected[next++] = ordinals[ordinal] - 1;
+                }
+            }
+            return new Batch(vertices.toIntArray(), selected);
+        }
+    }
 
     public static GeometryShaderCompiler.Topology topology(int mode) {
         return switch (mode) {
@@ -25,6 +48,10 @@ public final class GeometryPrimitives {
     }
 
     public static Batch arrays(int mode, int first, int count) {
+        return arrays(mode, first, count, 3);
+    }
+
+    public static Batch arrays(int mode, int first, int count, int patchVertices) {
         int[] vertices = new int[count];
         int[] indices = new int[count];
         for (int i = 0; i < count; i++) {
@@ -32,12 +59,17 @@ public final class GeometryPrimitives {
             indices[i] = i;
         }
         var corners = new IntArrayList(count);
-        assemble(mode, indices, count, corners);
+        assemble(mode, indices, count, patchVertices, corners);
         return new Batch(vertices, corners.toIntArray());
     }
 
     public static Batch indexed(int mode, ByteBuffer data, int type, int count, int baseVertex,
                                 boolean restart, int sentinel) {
+        return indexed(mode, data, type, count, baseVertex, restart, sentinel, 3);
+    }
+
+    public static Batch indexed(int mode, ByteBuffer data, int type, int count, int baseVertex,
+                                boolean restart, int sentinel, int patchVertices) {
         int[] segment = new int[count];
         int minimum = Integer.MAX_VALUE;
         int maximum = Integer.MIN_VALUE;
@@ -65,7 +97,7 @@ public final class GeometryPrimitives {
         for (int i = 0; i < count; i++) {
             int index = segment[i];
             if (restart && index == sentinel) {
-                assemble(mode, segment, length, corners);
+                assemble(mode, segment, length, patchVertices, corners);
                 length = 0;
             } else {
                 int vertex = index + baseVertex;
@@ -85,12 +117,13 @@ public final class GeometryPrimitives {
                 segment[length++] = ordinal;
             }
         }
-        assemble(mode, segment, length, corners);
+        assemble(mode, segment, length, patchVertices, corners);
         return new Batch(vertices.toIntArray(), corners.toIntArray());
     }
 
-    private static void assemble(int mode, int[] v, int n, IntArrayList result) {
+    private static void assemble(int mode, int[] v, int n, int patchVertices, IntArrayList result) {
         switch (mode) {
+            case GL40.GL_PATCHES -> result.addElements(result.size(), v, 0, n - n % patchVertices);
             case GL11.GL_POINTS, GL11.GL_LINES, GL11.GL_TRIANGLES, GL32.GL_LINES_ADJACENCY, GL32.GL_TRIANGLES_ADJACENCY ->
                 result.addElements(result.size(), v, 0, n - n % topology(mode).vertices());
             case GL11.GL_LINE_STRIP, GL11.GL_LINE_LOOP -> {

@@ -237,7 +237,7 @@ public final class DeferredEntityOverlay {
 
             entry.pass.apply();
             passApplied = true;
-            CapturedRenderingState.INSTANCE.pushCurrentEntityAndItem();
+            CapturedRenderingState.INSTANCE.pushEntityState();
             entityPushed = true;
             CapturedRenderingState.INSTANCE.setCurrentEntity(EntityIdHelper.getEntityId(entity));
 
@@ -254,11 +254,11 @@ public final class DeferredEntityOverlay {
             } finally {
                 if (brightnessSet) failure = restoreBrightness(failure, entry);
                 failure = run(failure, phase::close);
-                if (entityPushed) failure = run(failure, () -> CapturedRenderingState.INSTANCE.popCurrentEntityAndItem());
             }
         } catch (Throwable bodyFailure) {
             failure = RenderFailures.suppress(failure, bodyFailure);
         } finally {
+            if (entityPushed) failure = run(failure, CapturedRenderingState.INSTANCE::popEntityState);
             if (passApplied) failure = run(failure, entry.pass::clear);
             replaying = false;
             // The depth lock has to be off before the write state is restored, otherwise the restore

@@ -18,11 +18,11 @@ import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2LongMap;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
+import net.coderbot.iris.vertices.IrisTextVertexSinkImpl.GlyphAttribute;
 import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.client.renderer.vertex.VertexFormatElement;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL30C;
 
@@ -192,15 +192,7 @@ public final class VanillaVertexBufferRenderer {
     static void drawPreparedArrays(int drawMode, int firstVertex, int vertexCount) {
         if (vertexCount <= 0) return;
         GLSMDraws.countDraws(1);
-        if (drawMode == GL11.GL_QUADS) {
-            QuadConverter.drawQuadsAsTriangles(firstVertex, vertexCount);
-        } else if (drawMode == GL11.GL_QUAD_STRIP) {
-            RENDER_BACKEND.drawArrays(GL11.GL_TRIANGLE_STRIP, firstVertex, vertexCount & ~1);
-        } else if (drawMode == GL11.GL_POLYGON) {
-            RENDER_BACKEND.drawArrays(GL11.GL_TRIANGLE_FAN, firstVertex, vertexCount);
-        } else {
-            RENDER_BACKEND.drawArrays(drawMode, firstVertex, vertexCount);
-        }
+        GLSMDraws.drawPreparedArrays(drawMode, firstVertex, vertexCount, false);
     }
 
     public static int vertexFlags(VertexFormat format) {
@@ -278,7 +270,7 @@ public final class VanillaVertexBufferRenderer {
             case COLOR -> 1;
             case UV -> Usage.uvAttributeLocation(element.getIndex());
             case NORMAL -> 4;
-            case GENERIC -> element.getIndex();
+            case GENERIC -> element instanceof GlyphAttribute glyph ? glyph.location : element.getIndex();
             default -> -1;
         };
     }
@@ -301,6 +293,7 @@ public final class VanillaVertexBufferRenderer {
     }
 
     private static boolean isNormalized(VertexFormatElement element) {
+        if (element instanceof GlyphAttribute glyph) return glyph.normalized;
         return element.getUsage() == VertexFormatElement.EnumUsage.COLOR
                 || element.getUsage() == VertexFormatElement.EnumUsage.NORMAL;
     }

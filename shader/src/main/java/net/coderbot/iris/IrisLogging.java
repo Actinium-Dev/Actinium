@@ -4,7 +4,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 public class IrisLogging {
-	public static boolean ENABLE_SPAM = false; // FabricLoader.getInstance().isDevelopmentEnvironment();
+	public static boolean ENABLE_SPAM = false;
 
 	private final Logger logger;
 
@@ -36,8 +36,8 @@ public class IrisLogging {
 		this.logger.warn(warning, t);
 	}
 
-	public void warn(Object... o) {
-		this.logger.warn(o);
+	public void warn(String pattern, Object... args) {
+		this.logger.warn(pattern, args);
 	}
 
 	public void info(String info) {

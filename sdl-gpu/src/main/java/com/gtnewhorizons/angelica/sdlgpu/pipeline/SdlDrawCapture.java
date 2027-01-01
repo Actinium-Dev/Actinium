@@ -39,6 +39,10 @@ public final class SdlDrawCapture {
     }
 
     public void indirect(ContextState state, int mode, int type, long offset, int draws, int stride) {
+        indirect(state, mode, type, offset, draws, stride, 1);
+    }
+
+    public void indirect(ContextState state, int mode, int type, long offset, int draws, int stride, int submissions) {
         RenderCaptures.event(CaptureEvidence.STATE, "sdl_draw_indirect", () -> {
             Map<String, Object> values = snapshot(state);
             values.put("mode", mode);
@@ -47,6 +51,7 @@ public final class SdlDrawCapture {
             values.put("offset", offset);
             values.put("draws", draws);
             values.put("stride", stride);
+            values.put("sdlDrawCalls", submissions);
             return values;
         }, CaptureStackSite.DETECTION);
     }
@@ -59,7 +64,7 @@ public final class SdlDrawCapture {
         values.put("source", "sdl_context_state");
         values.put("program", state.boundProgram);
         if (program != null) {
-            values.put("ffpUboBinding", program.externalUboBinding);
+            values.put("ffpUboBinding", program.uniformBlocks.firstBinding());
             values.put("fragmentSamplers", new ArrayList<>(program.fragmentSamplerNames));
             Map<String, Object> inputs = new LinkedHashMap<>();
             for (int index = 0; index < program.vertexInputName.length; index++) {
@@ -68,6 +73,10 @@ public final class SdlDrawCapture {
             values.put("vertexInputs", inputs);
             Map<String, Object> uniforms = new LinkedHashMap<>();
             UniformStaging staging = state.uniformStaging(program);
+            if (program.drawParametersOffset >= 0) {
+                values.put("drawIdOffset", staging.vsUniformBuf.getInt(program.drawParametersOffset));
+                values.put("arrayDraw", staging.vsUniformBuf.getInt(program.drawParametersOffset + Integer.BYTES) != 0);
+            }
             for (String name : List.of("u_AlphaRef", "u_MVPMatrix", "u_LightmapTextureMatrix")) {
                 int location = program.nameToLocation.getInt(name);
                 if (location >= 0 && location < staging.uniformDataBySlot.length) {

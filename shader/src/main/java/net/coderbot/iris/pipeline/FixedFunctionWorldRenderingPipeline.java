@@ -1,7 +1,8 @@
 package net.coderbot.iris.pipeline;
 
 import com.gtnewhorizons.angelica.compat.mojang.Camera;
-import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import dhj.embeddedt.embeddium.impl.model.light.debug.AODebug;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMaps;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
@@ -17,50 +18,40 @@ import net.coderbot.iris.helpers.Tri;
 import net.coderbot.iris.shaderpack.CloudSetting;
 import net.coderbot.iris.shaderpack.texture.TextureStage;
 import net.coderbot.iris.uniforms.FrameUpdateNotifier;
-import dhj.embeddedt.embeddium.impl.model.light.debug.AODebug;
 import net.minecraft.client.renderer.EntityRenderer;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.OptionalInt;
-import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 
 public class FixedFunctionWorldRenderingPipeline implements WorldRenderingPipeline {
-	public FixedFunctionWorldRenderingPipeline() {
-		BlockRenderingSettings.INSTANCE.setDisableDirectionalShading(shouldDisableDirectionalShading());
-		BlockRenderingSettings.INSTANCE.setUseSeparateAo(false);
-		BlockRenderingSettings.INSTANCE.setAmbientOcclusionLevel(1.0f);
-		BlockRenderingSettings.INSTANCE.setUseExtendedVertexFormat(false);
-		AODebug.logSettings("fixed", 1.0f, false);
-		BlockRenderingSettings.INSTANCE.setBlockMetaMatches(null);
-		BlockRenderingSettings.INSTANCE.setBlockNbtMap(null);
-		BlockRenderingSettings.INSTANCE.setBlockTypeIds(null);
-		BlockRenderingSettings.INSTANCE.setEntityIds(null);
-		BlockRenderingSettings.INSTANCE.setEntityNbtMap(null);
-		BlockRenderingSettings.INSTANCE.setItemIds(null);
-		BlockRenderingSettings.INSTANCE.setItemNbtMap(null);
-	}
+    static void applyBlockRenderingSettings() {
+        var settings = BlockRenderingSettings.INSTANCE;
+        settings.setMaterials(null);
+        settings.setDisableDirectionalShading(false);
+        settings.setUseSeparateAo(false);
+        settings.setAmbientOcclusionLevel(1.0f);
+        settings.setUseExtendedVertexFormat(false);
+        settings.setWriteStainedGlassDepth(false);
+        AODebug.logSettings("fixed", 1.0f, false);
+    }
 
 	@Override
 	public void beginLevelRendering() {
-		// Use the default Minecraft framebuffer and ensure that no programs are in use
         MinecraftFramebufferHelper.bindWorldFramebuffer(true);
 		GLSMPrograms.glUseProgram(0);
 	}
 
 	@Override
 	public void renderPreSkyPrepare() {
-		// stub: nothing to do here
 	}
 
 	@Override
 	public void renderShadows(EntityRenderer levelRenderer, Camera camera) {
-		// stub: nothing to do here
 	}
 
 	@Override
 	public void addDebugText(List<String> messages) {
-		// stub: nothing to do here
 	}
 
 	@Override
@@ -125,33 +116,27 @@ public class FixedFunctionWorldRenderingPipeline implements WorldRenderingPipeli
 
 	@Override
 	public void beginHand() {
-	    // stub: nothing to do here
 	}
 
 	@Override
 	public void beginTranslucents() {
-		// stub: nothing to do here
 	}
 
 	@Override
 	public void finalizeLevelRendering() {
-		// stub: nothing to do here
 	}
 
 	@Override
 	public void destroy() {
-		// stub: nothing to do here
 	}
 
 	@Override
 	public CeleritasTerrainPipeline getCeleritasTerrainPipeline() {
-		// no shaders to override
 		return null;
 	}
 
 	@Override
 	public FrameUpdateNotifier getFrameUpdateNotifier() {
-		// return a dummy notifier
 		return new FrameUpdateNotifier();
 	}
 
@@ -234,7 +219,6 @@ public class FixedFunctionWorldRenderingPipeline implements WorldRenderingPipeli
 
 	@Override
 	public float getSunPathRotation() {
-		// No sun tilt
 		return 0;
 	}
 

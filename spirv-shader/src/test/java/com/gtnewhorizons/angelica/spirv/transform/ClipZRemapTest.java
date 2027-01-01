@@ -28,6 +28,20 @@ class ClipZRemapTest {
         }
         """;
 
+    private static final String BRANCHING_VERTEX = """
+        #version 460 core
+        layout(location = 0) in vec3 position;
+        void main() {
+            gl_Position = vec4(position, 1.0);
+            if (position.x < 0.0) return;
+            else gl_Position.z *= position.x;
+            switch (gl_VertexID) {
+                case 0: return;
+                default: gl_Position.z += position.y;
+            }
+        }
+        """;
+
     private static final String GEOMETRY = """
         #version 460 core
         layout(triangles) in;
@@ -62,6 +76,7 @@ class ClipZRemapTest {
     static Stream<Arguments> stages() {
         return Stream.of(
             Arguments.of("vertex", ShaderType.VERTEX, VERTEX, Spv.SpvOpReturn, 1),
+            Arguments.of("branching vertex", ShaderType.VERTEX, BRANCHING_VERTEX, Spv.SpvOpReturn, 3),
             Arguments.of("geometry", ShaderType.GEOMETRY, GEOMETRY, Spv.SpvOpEmitVertex, 2),
             Arguments.of("geometry stream", ShaderType.GEOMETRY, GEOMETRY_STREAM, Spv.SpvOpEmitStreamVertex, 1));
     }

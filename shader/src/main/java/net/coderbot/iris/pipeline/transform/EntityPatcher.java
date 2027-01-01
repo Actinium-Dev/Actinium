@@ -9,6 +9,8 @@ import org.antlr.v4.runtime.ParserRuleContext;
 import org.taumc.glsl.Transformer;
 import org.taumc.glsl.grammar.GLSLParser;
 
+import java.util.Map;
+
 /** Supplies the current draw's entity IDs to shader globals from the vertex or instance layout. */
 class EntityPatcher {
 
@@ -16,11 +18,12 @@ class EntityPatcher {
     private static final String[] ID_COMPONENTS = { ".x", ".y", ".z" };
 
     public static void patchEntityId(Transformer transformer, AttributeParameters parameters) {
+        final String evaluationIn = parameters.hasTessellationControl ? "iris_entityInfoTCS" : "iris_entityInfo";
         final String geometryIn = parameters.hasTesselation ? "iris_entityInfoTES" : "iris_entityInfo";
         final String info = switch (parameters.type) {
             case GEOMETRY -> geometryIn + "[0]";
             case TESSELATION_CONTROL -> "iris_entityInfo[gl_InvocationID]";
-            case TESSELATION_EVAL -> "iris_entityInfoTCS[0]";
+            case TESSELATION_EVAL -> evaluationIn + "[0]";
             default -> "iris_entityInfo";
         };
 
@@ -78,13 +81,11 @@ class EntityPatcher {
             }
             case TESSELATION_EVAL -> {
                 transformer.injectVariable("flat out ivec3 iris_entityInfoTES;");
-                transformer.injectVariable("flat in ivec3 iris_entityInfoTCS[];");
-                transformer.prependMain("iris_entityInfoTES = iris_entityInfoTCS[0];");
+                transformer.injectVariable("flat in ivec3 " + evaluationIn + "[];");
+                transformer.prependMain("iris_entityInfoTES = " + evaluationIn + "[0];");
             }
             case GEOMETRY -> {
-                transformer.injectVariable("flat out ivec3 iris_entityInfoGS;");
                 transformer.injectVariable("flat in ivec3 " + geometryIn + "[];");
-                transformer.prependMain("iris_entityInfoGS = " + geometryIn + "[0];");
             }
             case FRAGMENT -> {
                 if (transformer.containsCall("iris_entityInfo")) {
@@ -122,20 +123,19 @@ class EntityPatcher {
                 transformer.replaceExpression("entityColor", "entityColor[gl_InvocationID]", GLSLParser::postfix_expression);
                 transformer.injectVariable("patch out vec4 entityColorTCS;");
                 transformer.injectVariable("in vec4 entityColor[];");
-                transformer.prependMain("entityColorTCS = entityColor[gl_InvocationID];");
+                transformer.prependMain("if (gl_InvocationID == 0) entityColorTCS = entityColor[gl_InvocationID];");
             }
             case TESSELATION_EVAL -> {
-                transformer.replaceExpression("entityColor", "entityColorTCS", GLSLParser::postfix_expression);
+                String input = parameters.hasTessellationControl ? "entityColorTCS" : "entityColor[0]";
+                transformer.replaceExpression("entityColor", input, GLSLParser::postfix_expression);
                 transformer.injectVariable("out vec4 entityColorTES;");
-                transformer.injectVariable("patch in vec4 entityColorTCS;");
-                transformer.prependMain("entityColorTES = entityColorTCS;");
+                transformer.injectVariable(parameters.hasTessellationControl ? "patch in vec4 entityColorTCS;" : "in vec4 entityColor[];");
+                transformer.prependMain("entityColorTES = " + input + ";");
             }
             case GEOMETRY -> {
                 final String geometryIn = parameters.hasTesselation ? "entityColorTES" : "entityColor";
                 transformer.replaceExpression("entityColor", geometryIn + "[0]", GLSLParser::postfix_expression);
-                transformer.injectVariable("out vec4 entityColorGS;");
                 transformer.injectVariable("in vec4 " + geometryIn + "[];");
-                transformer.prependMain("entityColorGS = " + geometryIn + "[0];");
             }
             case FRAGMENT -> {
                 if (transformer.containsCall("entityColor")) {
@@ -149,6 +149,24 @@ class EntityPatcher {
             }
             default -> {}
         }
+    }
+
+    /** EmitVertex leaves all geometry outputs undefined, even flat per-instance values. */
+    static void connectGeometry(Map<PatchShaderType, Transformer> stages, AttributeParameters parameters) {
+        Transformer geometry = stages.get(PatchShaderType.GEOMETRY);
+        Transformer fragment = stages.get(PatchShaderType.FRAGMENT);
+        if (geometry == null || fragment == null) return;
+        String suffix = parameters.hasTesselation ? "TES" : "";
+        StringBuilder assignments = new StringBuilder();
+        if (fragment.containsCall("iris_entityInfoGS")) {
+            geometry.injectVariable("flat out ivec3 iris_entityInfoGS;");
+            assignments.append("iris_entityInfoGS = iris_entityInfo").append(suffix).append("[0];");
+        }
+        if (hasInstanceAttributes(parameters) && fragment.containsCall("entityColorGS")) {
+            geometry.injectVariable("out vec4 entityColorGS;");
+            assignments.append("entityColorGS = entityColor").append(suffix).append("[0];");
+        }
+        if (assignments.length() != 0) VaryingTransformer.forwardGeometry(geometry, assignments.toString());
     }
 
     private static GLSLParser.Typeless_declarationContext topLevelDeclarator(Transformer transformer, String name) {

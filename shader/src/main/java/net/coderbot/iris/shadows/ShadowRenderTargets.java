@@ -1,25 +1,34 @@
 package net.coderbot.iris.shadows;
 
+import com.google.common.collect.ImmutableList;
 import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import com.gtnewhorizons.angelica.glsm.DeferredTextureBinding;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntList;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.ints.IntSets;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.coderbot.iris.Iris;
 import net.coderbot.iris.features.FeatureFlags;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.texture.DepthBufferFormat;
 import net.coderbot.iris.gl.texture.DepthCopyStrategy;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
+import net.coderbot.iris.pipeline.ClearPass;
+import net.coderbot.iris.pipeline.ClearPassCreator;
+import net.coderbot.iris.pipeline.PipelineConstruction;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.rendertarget.DepthTexture;
 import net.coderbot.iris.rendertarget.RenderTarget;
 import net.coderbot.iris.shaderpack.PackShadowDirectives;
+import org.jetbrains.annotations.Nullable;
+import org.joml.Vector4f;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL30;
 
 
 public class ShadowRenderTargets {
@@ -34,12 +43,20 @@ public class ShadowRenderTargets {
     private final ObjectArrayList<GlFramebuffer> ownedFramebuffers;
 	private final int resolution;
 
-	private boolean fullClearRequired;
+	private final Vector4f defaultClearColor = new Vector4f(1.0F);
+	private ImmutableList<ClearPass> clearPasses = ImmutableList.of();
+	private int allocatedCount;
+	private boolean clearPassesDirty;
+	private boolean fullClearRequired = true;
 	private boolean translucentDepthDirty;
+	private boolean needsPreTranslucentDepth;
 	private final InternalTextureFormat[] formats;
 	private final IntList buffersToBeCleared;
 
 	public ShadowRenderTargets(WorldRenderingPipeline pipeline, int resolution, PackShadowDirectives shadowDirectives) {
+		if (resolution <= 0) {
+			throw new IllegalArgumentException("shadowMapResolution must be positive, got " + resolution);
+		}
 		this.shadowDirectives = shadowDirectives;
 		this.resolution = resolution;
 
@@ -49,26 +66,28 @@ public class ShadowRenderTargets {
 		flipped = new boolean[size];
 		buffersToBeCleared = new IntArrayList();
 
-		this.mainDepth = new DepthTexture(resolution, resolution, DepthBufferFormat.DEPTH);
-		this.noTranslucents = new DepthTexture(resolution, resolution, DepthBufferFormat.DEPTH);
+		this.ownedFramebuffers = new ObjectArrayList<>();
+		try {
+			this.mainDepth = new DepthTexture(resolution, resolution, DepthBufferFormat.DEPTH);
+			this.noTranslucents = new DepthTexture(resolution, resolution, DepthBufferFormat.DEPTH);
 
-        this.ownedFramebuffers = new ObjectArrayList<>();
-
-		fullClearRequired = true;
-
-		createIfEmpty(0);
-		if (RenderSystem.isGLES()) {
-			for (int i = 1; i < targets.length; i++) {
-				if (shadowDirectives.getColorSamplingSettings().get(i).isGlesStorageImage()) createIfEmpty(i);
+			createIfEmpty(0);
+			if (RenderSystem.isGLES()) {
+				for (int i = 1; i < targets.length; i++) {
+					if (shadowDirectives.getColorSamplingSettings().get(i).isGlesStorageImage()) createIfEmpty(i);
+				}
 			}
+
+			this.depthSourceFb = createFramebufferWritingToMain(new int[] {0});
+
+			this.noTranslucentsDestFb = createFramebufferWritingToMain(new int[] {0});
+			this.noTranslucentsDestFb.addDepthAttachment(this.noTranslucents.getTextureId());
+
+			this.translucentDepthDirty = !RenderSystem.isGLES();
+		} catch (RuntimeException | Error failure) {
+			release(failure);
+			throw failure;
 		}
-
-		this.depthSourceFb = createFramebufferWritingToMain(new int[] {0});
-
-		this.noTranslucentsDestFb = createFramebufferWritingToMain(new int[] {0});
-		this.noTranslucentsDestFb.addDepthAttachment(this.noTranslucents.getTextureId());
-
-		this.translucentDepthDirty = !RenderSystem.isGLES();
 	}
 
 	private void create(int index) {
@@ -87,14 +106,15 @@ public class ShadowRenderTargets {
 			if (RenderSystem.isGLES()) format = format.getColorRenderableFallback();
 			target.setInternalFormat(format).setPixelFormat(format.getPixelFormat());
 		}
-		targets[index] = target.build();
+		targets[index] = fullClearRequired ? target.build() : target.buildCleared(settings.getClearColor());
 		formats[index] = targets[index].getInternalFormat();
 
 		if (settings.getClear()) {
 			buffersToBeCleared.add(index);
 		}
 
-		fullClearRequired = true;
+		allocatedCount++;
+		clearPassesDirty = true;
 	}
 
 	public void createIfEmpty(int index) {
@@ -136,7 +156,6 @@ public class ShadowRenderTargets {
 		}
 	}
 
-	// TODO: Actually flip. This is required for shadow composites!
 	public void flip(int target) {
 		flipped[target] = !flipped[target];
 	}
@@ -146,21 +165,18 @@ public class ShadowRenderTargets {
 	}
 
 	public void destroy() {
-        final var ownedFramebuffersSize = ownedFramebuffers.size();
-        final Object[] ownedFramebuffersArray = ownedFramebuffers.elements();
-        for (int ownedIndex = 0; ownedIndex < ownedFramebuffersSize; ownedIndex++) {
-            GlFramebuffer owned = (GlFramebuffer) ownedFramebuffersArray[ownedIndex];
-			owned.destroy();
-		}
+		release(null);
+	}
 
+	private void release(@Nullable Throwable failure) {
+		for (GlFramebuffer framebuffer : ownedFramebuffers) {
+			PipelineConstruction.cleanup(failure, framebuffer::destroy);
+		}
 		for (RenderTarget target : targets) {
-			if (target != null) {
-				target.destroy();
-			}
+			if (target != null) PipelineConstruction.cleanup(failure, target::destroy);
 		}
-
-		mainDepth.destroy();
-		noTranslucents.destroy();
+		if (noTranslucents != null) PipelineConstruction.cleanup(failure, noTranslucents::destroy);
+		if (mainDepth != null) PipelineConstruction.cleanup(failure, mainDepth::destroy);
 	}
 
 	public int getRenderTargetCount() {
@@ -187,6 +203,19 @@ public class ShadowRenderTargets {
 		return depthSourceFb;
 	}
 
+	public void requirePreTranslucentDepth() {
+		needsPreTranslucentDepth = true;
+	}
+
+	public void capturePreTranslucentDepth() {
+		if (needsPreTranslucentDepth) {
+			copyPreTranslucentDepth();
+			GLSMPerfDebug.count(GLSMPerfDebug.Source.SHADOWTEX1_COPY);
+		} else {
+			GLSMPerfDebug.count(GLSMPerfDebug.Source.SHADOWTEX1_SKIPPED);
+		}
+	}
+
 	public void copyPreTranslucentDepth() {
 		if (translucentDepthDirty) {
 			translucentDepthDirty = false;
@@ -202,7 +231,24 @@ public class ShadowRenderTargets {
 		return fullClearRequired;
 	}
 
-	public void onFullClear() {
+	public void clearColorBuffers() {
+		if (clearPassesDirty) {
+			var nextPasses = ClearPassCreator.createShadowClearPasses(this, fullClearRequired, shadowDirectives);
+			for (ClearPass pass : clearPasses) {
+				GlFramebuffer framebuffer = pass.getFramebuffer();
+				ownedFramebuffers.remove(framebuffer);
+				framebuffer.destroy();
+			}
+			clearPasses = nextPasses;
+			if (GLSMPerfDebug.isEnabled()) {
+				Iris.logger.info("[IrisShadowTargets] resolution={} allocated={}/{} textures={} level0Texels={} full={} clearPasses={}",
+					resolution, allocatedCount, targets.length, 2 * allocatedCount, 2L * allocatedCount * resolution * resolution,
+					fullClearRequired, clearPasses.size());
+			}
+		}
+		for (ClearPass pass : clearPasses) pass.execute(defaultClearColor);
+		// Persistent attachments only participate in the initial clear.
+		clearPassesDirty = fullClearRequired && buffersToBeCleared.size() != allocatedCount;
 		fullClearRequired = false;
 	}
 
@@ -302,7 +348,6 @@ public class ShadowRenderTargets {
 			actualDrawBuffers[i] = i;
 
 			if (drawBuffers[i] >= getRenderTargetCount()) {
-				// TODO: This causes resource leaks, also we should really verify this in the shaderpack parser...
 				throw new IllegalStateException("Render target with index " + drawBuffers[i] + " is not supported, only "
 					+ getRenderTargetCount() + " render targets are supported.");
 			}
@@ -317,8 +362,10 @@ public class ShadowRenderTargets {
 		framebuffer.drawBuffers(actualDrawBuffers);
 		framebuffer.readBuffer(0);
 
-		if (!framebuffer.isComplete()) {
-			throw new IllegalStateException("Unexpected error while creating framebuffer");
+		int status = framebuffer.checkStatus();
+		if (status != GL30.GL_FRAMEBUFFER_COMPLETE) {
+			throw new IllegalStateException("Incomplete shadow framebuffer at resolution " + resolution
+				+ ", status=0x" + Integer.toHexString(status));
 		}
 
 		return framebuffer;

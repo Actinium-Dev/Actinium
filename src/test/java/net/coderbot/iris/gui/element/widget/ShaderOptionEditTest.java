@@ -1,9 +1,11 @@
 package net.coderbot.iris.gui.element.widget;
 
 import com.google.common.collect.ImmutableList;
+import kroppeb.stareval.function.FunctionReturn;
 import net.coderbot.iris.shaderpack.include.AbsolutePackPath;
 import net.coderbot.iris.shaderpack.include.IncludeGraph;
 import net.coderbot.iris.shaderpack.option.ShaderPackOptions;
+import net.coderbot.iris.uniforms.custom.CustomUniformFixedInputUniformsHolder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -18,7 +20,9 @@ import java.util.Map;
 import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 class ShaderOptionEditTest {
@@ -38,6 +42,38 @@ class ShaderOptionEditTest {
             """);
         graph = new IncludeGraph(root, ImmutableList.of(AbsolutePackPath.fromAbsolutePath("/final.fsh")));
         reload();
+    }
+
+    @Test
+    void reportsLiveSliderDragsAndSingleFrameChanges() {
+        var settings = options.getRealtimeSettings();
+        var builder = new CustomUniformFixedInputUniformsHolder.Builder();
+        settings.registerUniforms(builder);
+        var holder = builder.build();
+
+        assertFalse(adjusting(holder));
+        edit.preview("2");
+        assertTrue(adjusting(holder));
+        assertTrue(adjusting(holder));
+        edit.cancel();
+        assertFalse(adjusting(holder));
+
+        edit.preview("3");
+        assertTrue(adjusting(holder));
+        edit.commit("3", queue, () -> saved.add(level()), null);
+        assertFalse(adjusting(holder));
+        assertFalse(settings.set("LEVEL", "0"));
+        assertFalse(adjusting(holder));
+        assertTrue(settings.set("LEVEL", "2"));
+        assertTrue(adjusting(holder));
+        assertFalse(adjusting(holder));
+    }
+
+    private static boolean adjusting(CustomUniformFixedInputUniformsHolder holder) {
+        holder.updateAll();
+        var result = new FunctionReturn();
+        holder.getUniform("isChangingRealtimeSetting").writeTo(result);
+        return result.booleanReturn;
     }
 
     private void reload() {

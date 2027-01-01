@@ -7,6 +7,7 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager.FrameState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FboState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PixelOps;
 import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import org.lwjgl.sdl.SDL_GPUColorTargetDescription;
 import org.lwjgl.sdl.SDL_GPUColorTargetInfo;
 import org.lwjgl.sdl.SDL_GPUDepthStencilState;
@@ -18,6 +19,7 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.function.LongSupplier;
 
+import static com.gtnewhorizons.angelica.glsm.backend.RenderBackend.unsignedClearValue;
 import static org.lwjgl.sdl.SDLGPU.SDL_BindGPUGraphicsPipeline;
 import static org.lwjgl.sdl.SDLGPU.SDL_DrawGPUPrimitives;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COMPAREOP_ALWAYS;
@@ -45,6 +47,7 @@ public final class AttachmentClear {
         public int[] colorFormats;
         public int[] drawBuffers;
         public int opaqueDrawSlots;
+        public int rgb10A2uiDrawSlots;
         public int depthFormat;
         public long depthTexture;
         public int width;
@@ -61,6 +64,8 @@ public final class AttachmentClear {
 
     private final FullscreenPass fullscreen;
     private final FullscreenPass.Fragment[] fragments = new FullscreenPass.Fragment[MAX_COLOR_TARGETS + 1];
+
+    private final Int2ObjectOpenHashMap<FullscreenPass.Fragment> integerFragments = new Int2ObjectOpenHashMap<>();
 
     private final long[] cacheKeys = new long[CACHE_SLOTS];
     private final long[] cachePipelines = new long[CACHE_SLOTS];
@@ -99,6 +104,7 @@ public final class AttachmentClear {
         t.colorFormats = fbo.cachedColorFormats;
         t.drawBuffers = fbo.drawBuffers;
         t.opaqueDrawSlots = fbo.opaqueDrawSlots;
+        t.rgb10A2uiDrawSlots = fbo.rgb10A2uiDrawSlots;
         t.depthFormat = fbo.depthTexture != 0 ? fbo.depthFormat : 0;
         t.depthTexture = fbo.depthTexture;
         t.width = fbo.width;
@@ -172,11 +178,19 @@ public final class AttachmentClear {
 
         if (colorTargets > 0) {
             try (MemoryStack stack = stackPush()) {
-                final ByteBuffer clearColor = stack.malloc(16);
+                final boolean integer = hasIntegerColorTarget(t);
+                final ByteBuffer clearColor = stack.malloc(integer ? 48 : 16);
                 clearColor.putFloat(0, st.clearR);
                 clearColor.putFloat(4, st.clearG);
                 clearColor.putFloat(8, st.clearB);
                 clearColor.putFloat(12, st.clearA);
+                if (integer) {
+                    for (int offset = 0; offset < 16; offset += 4) {
+                        float component = clearColor.getFloat(offset);
+                        clearColor.putInt(16 + offset, (int) component);
+                        clearColor.putInt(32 + offset, unsignedClearValue(component));
+                    }
+                }
                 SDL_PushGPUFragmentUniformData(frameManager.getCommandBuffer(f), 0, clearColor);
             }
             st.lastPushedProgramFs = -1;
@@ -213,13 +227,13 @@ public final class AttachmentClear {
     }
 
     long getOrCreatePipeline(Target t, int colorTargets, boolean depth, boolean stencil, int stencilMask, int colorMask) {
-        if (colorTargets < 0 || colorTargets > MAX_COLOR_TARGETS || fragments[colorTargets].shader() == 0) return 0;
+        if (colorTargets < 0 || colorTargets > MAX_COLOR_TARGETS) return 0;
 
         final int[] formats = t.colorFormats;
         final int count = formats != null ? formats.length : 0;
         long key = KEY_SEED;
         key = Hashing.fmix64(key, count);
-        key = Hashing.fmix64(key, t.opaqueDrawSlots);
+        key = Hashing.fmix64(key, Hashing.packHiLo(t.rgb10A2uiDrawSlots, t.opaqueDrawSlots));
         for (int i = 0; i < count; i++) {
             key = Hashing.fmix64(key, formats[i]);
             key = Hashing.fmix64(key, enabled(t, i) ? 1 : 0);
@@ -247,7 +261,32 @@ public final class AttachmentClear {
         return pipeline;
     }
 
+    private long clearShader(Target t, int count) {
+        int signed = 0;
+        int unsigned = 0;
+        for (int i = 0; i < count; i++) {
+            if (!enabled(t, i)) continue;
+            if (PixelOps.isSdlFormatUnsignedInteger(t.colorFormats[i])) unsigned |= 1 << i;
+            else if (PixelOps.isSdlFormatInteger(t.colorFormats[i])) signed |= 1 << i;
+        }
+        if ((signed | unsigned) == 0) return fragments[count].shader();
+        final int packed = t.rgb10A2uiDrawSlots;
+        final int key = (count << (3 * MAX_COLOR_TARGETS)) | (packed << (2 * MAX_COLOR_TARGETS))
+            | (unsigned << MAX_COLOR_TARGETS) | signed;
+        FullscreenPass.Fragment fragment = integerFragments.get(key);
+        if (fragment == null) {
+            final int signedMask = signed;
+            final int unsignedMask = unsigned;
+            fragment = fullscreen.fragment(FRAGMENT_SOURCE + " INTEGER_OUTPUTS=" + key, 48,
+                () -> withColorOutputs(ShaderLoader.getShaderSource(FRAGMENT_SOURCE), count, signedMask, unsignedMask, packed));
+            integerFragments.put(key, fragment);
+        }
+        return fragment.shader();
+    }
+
     private long createPipeline() {
+        final long shader = clearShader(buildTarget, buildColorTargets);
+        if (shader == 0) return 0;
         try (var stack = stackPush()) {
             final Target t = buildTarget;
             final int numColorTargets = t.colorFormats != null ? t.colorFormats.length : 0;
@@ -282,22 +321,33 @@ public final class AttachmentClear {
                     .compare_op(SDL_GPU_COMPAREOP_ALWAYS);
             }
 
-            return fullscreen.createPipeline(pipelineStore, stack, fragments[buildColorTargets].shader(), colorDesc, numColorTargets, depthStencil, t.depthFormat, "AttachmentClear");
+            return fullscreen.createPipeline(pipelineStore, stack, shader, colorDesc, numColorTargets, depthStencil, t.depthFormat, "AttachmentClear");
         }
     }
 
     static String withColorOutputs(String source, int count) {
+        return withColorOutputs(source, count, 0, 0, 0);
+    }
+
+    private static String withColorOutputs(String source, int count, int signedMask, int unsignedMask, int packedMask) {
         final ShaderParser.ParsedShader parsed = ShaderParser.parseShader(source);
         if (parsed.preParser().getNumberOfSyntaxErrors() != 0 || parsed.parser().getNumberOfSyntaxErrors() != 0) {
             throw new IllegalArgumentException("Invalid attachment clear shader");
         }
         final Transformer transformer = new Transformer(parsed.full());
-        transformer.injectVariable("uniform vec4 clearColor;");
+        final boolean integer = (signedMask | unsignedMask) != 0;
+        transformer.injectVariable(integer ? "uniform uvec4 clearColor[3];" : "uniform vec4 clearColor;");
         transformer.rename("main", "angelica_ClearBase");
         final StringBuilder main = new StringBuilder("void main() { angelica_ClearBase();");
         for (int i = 0; i < count; i++) {
-            transformer.injectVariable("layout(location = " + i + ") out vec4 angelica_ClearColor" + i + ";");
-            main.append("angelica_ClearColor").append(i).append(" = clearColor;");
+            final boolean signed = (signedMask & (1 << i)) != 0;
+            final boolean unsigned = (unsignedMask & (1 << i)) != 0;
+            final String type = signed ? "ivec4" : unsigned ? "uvec4" : "vec4";
+            final String value = (packedMask & (1 << i)) != 0 ? "min(clearColor[2], uvec4(1023u, 1023u, 1023u, 3u))"
+                : signed ? "ivec4(clearColor[1])" : unsigned ? "clearColor[2]"
+                : integer ? "uintBitsToFloat(clearColor[0])" : "clearColor";
+            transformer.injectVariable("layout(location = " + i + ") out " + type + " angelica_ClearColor" + i + ";");
+            main.append("angelica_ClearColor").append(i).append(" = ").append(value).append(';');
         }
         transformer.injectAtEnd(main.append('}').toString());
         final String header = GlslTransformUtils.getFormattedShader(parsed.pre(), "").trim();

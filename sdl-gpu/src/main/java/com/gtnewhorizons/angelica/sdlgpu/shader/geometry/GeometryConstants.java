@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader.geometry;
 
+import com.gtnewhorizons.angelica.glsm.shader.ConstantInts;
 import org.antlr.v4.runtime.tree.ParseTree;
 
 import java.util.HashMap;
@@ -19,6 +20,7 @@ final class GeometryConstants {
         int children = node.getChildCount();
         if (children == 0) {
             String token = node.getText();
+            if (token.equals("gl_MaxPatchVertices")) return ConstantInts.MAX_PATCH_VERTICES;
             var definition = definitions.get(token);
             if (definition != null) return evaluate(definition, depth + 1);
             try {

@@ -4,6 +4,22 @@ public final class UniformNames {
 
     private UniformNames() {}
 
+    /** An indexed field such as lights[1].enabled shares its declared type with all elements. */
+    static String declaration(String name) {
+        int bracket = name.indexOf('[');
+        if (bracket < 0) return name;
+        StringBuilder result = new StringBuilder(name.length());
+        int start = 0;
+        while (bracket >= 0) {
+            result.append(name, start, bracket);
+            int closing = name.indexOf(']', bracket);
+            if (closing < 0) throw new IllegalArgumentException("Malformed reflected uniform name " + name);
+            start = closing + 1;
+            bracket = name.indexOf('[', start);
+        }
+        return result.append(name, start, name.length()).toString();
+    }
+
     public static int arrayIndex(String name) {
         final int len = name.length();
         if (len == 0 || name.charAt(len - 1) != ']') return -1;

@@ -18,7 +18,6 @@ import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -167,15 +166,17 @@ class ShaderLifecycleTest {
             assertEquals(REPLACEMENT, shaders.getShaderSource(fragment));
             assertTrue(shaders.isCompiled(fragment));
             link(program);
-            assertEquals(Set.of("enabled"), shaders.getProgram(program).boolUniforms);
-            assertTrue(shaders.getUniformLocation(program, "enabled") >= 0);
+            int enabled = shaders.getUniformLocation(program, "enabled");
+            assertTrue(enabled >= 0);
+            assertTrue(shaders.getProgram(program).isBooleanUniform(enabled));
             assertEquals(-1, shaders.getUniformLocation(program, "tint"));
 
             shaders.compileShader(fragment);
             assertTrue(shaders.getUniformLocation(program, "enabled") >= 0);
             link(program);
-            assertTrue(shaders.getProgram(program).boolUniforms.isEmpty());
-            assertTrue(shaders.getUniformLocation(program, "tint") >= 0);
+            int tint = shaders.getUniformLocation(program, "tint");
+            assertTrue(tint >= 0);
+            assertFalse(shaders.getProgram(program).isBooleanUniform(tint));
             assertEquals(-1, shaders.getUniformLocation(program, "enabled"));
             shaders.compileShader(fragment);
             link(program);

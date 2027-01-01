@@ -16,7 +16,7 @@ public interface GlPerfDiagnostics {
     void end(Stage stage, long token);
     /** Records an explicitly timed operation using monotonic timestamps. */
     void record(Stage stage, long startNanos, long endNanos);
-    /** Counts the explicit draw entry used by the caller. */
+    /** Counts a draw source or a depth copy decision in the current diagnostics window. */
     void count(Source source);
     /** Counts a buffer-builder draw by its supplied source and mode, with sampled vertex sizes. */
     void countBufferBuilder(String source, int drawMode, int vertexCount);

@@ -67,7 +67,7 @@ public class OptionMenuContainer {
 						}
 					}
 				} catch (IllegalArgumentException error) {
-					Iris.logger.warn(error);
+					Iris.logger.warn("Invalid shader option {}", optionId, error);
 
 					elementsToInsert.add(OptionMenuElement.EMPTY);
 				}

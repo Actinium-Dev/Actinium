@@ -112,7 +112,26 @@ class CommonUniformsRegistrationTest {
         return new PackDirectives(IntSets.EMPTY_SET, properties);
     }
 
+    @Test
+    void countsTextureReloadsUntilThePackIsReloaded() throws IOException {
+        RecordingUniformHolder uniforms = new RecordingUniformHolder();
+        CommonUniforms.generalCommonUniforms(uniforms, new FrameUpdateNotifier(), createDirectives());
+        IntSupplier count = uniforms.integers.get("textureReloadCount");
+        CapturedRenderingState state = CapturedRenderingState.INSTANCE;
+        state.resetTextureReloadCount();
+        try {
+            state.incrementTextureReloadCount();
+            state.incrementTextureReloadCount();
+            assertEquals(2, count.getAsInt());
+            state.resetTextureReloadCount();
+            assertEquals(0, count.getAsInt());
+        } finally {
+            state.resetTextureReloadCount();
+        }
+    }
+
     private static final class RecordingUniformHolder implements DynamicUniformHolder {
+        private final Map<String, IntSupplier> integers = new HashMap<>();
         private final Set<String> names = new HashSet<>();
         private final Map<String, Supplier<Matrix4fc>> matrices = new HashMap<>();
 
@@ -133,6 +152,7 @@ class CommonUniformsRegistrationTest {
 
         @Override
         public UniformHolder uniform1i(UniformUpdateFrequency frequency, String name, IntSupplier value) {
+            integers.put(name, value);
             return record(name);
         }
 

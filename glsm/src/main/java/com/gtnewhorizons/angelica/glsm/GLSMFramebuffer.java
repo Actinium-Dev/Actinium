@@ -329,6 +329,21 @@ public final class GLSMFramebuffer {
         issueSingleDrawBuffer(mode);
     }
 
+    /** Clear the draw slots of a shader pass, using a single glClear for floating-point and normalized targets. */
+    public static void clearColorBuffers(int[] types, float red, float green, float blue, float alpha) {
+        GLSMBlend.glClearColor(red, green, blue, alpha);
+        if (types == null) {
+            glClear(GL11.GL_COLOR_BUFFER_BIT);
+            return;
+        }
+        BatchStateGuard.beforeTextureOrFramebufferAccess();
+        ctx().colorTransferGeneration++;
+        recordGpuCommand(GpuCommandType.CLEAR, GpuCommandPhase.BEGIN, GL11.GL_COLOR_BUFFER_BIT, 0);
+        RENDER_BACKEND.clearColorBuffers(types, red, green, blue, alpha);
+        recordGpuCommand(GpuCommandType.CLEAR, GpuCommandPhase.END, GL11.GL_COLOR_BUFFER_BIT, 0);
+        gpuCheckpoint(GpuCommandType.CLEAR);
+    }
+
     public static void glClear(int mask) {
         rejectExitCapture();
         final RecordMode mode = DisplayListManager.getRecordMode();

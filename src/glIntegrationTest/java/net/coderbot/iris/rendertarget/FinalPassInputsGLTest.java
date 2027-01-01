@@ -383,9 +383,10 @@ class FinalPassInputsGLTest extends GLStateManagerIntegrationFixture {
                 return output.getAltTexture();
             });
             TextureAccess noise = mock(TextureAccess.class, withSettings().mockMaker(MockMakers.SUBCLASS));
+            var noiseTarget = targets.getOrCreate(6);
             when(noise.getTextureId()).thenReturn(() -> {
                 if (failSampler) throw new IllegalStateException("Noise texture unavailable");
-                return targets.get(6).getMainTexture();
+                return noiseTarget.getMainTexture();
             });
             var context = new ProgramBuildContext(targets, noise, new FrameUpdateNotifier(),
                 mock(CenterDepthSampler.class, withSettings().mockMaker(MockMakers.SUBCLASS)),

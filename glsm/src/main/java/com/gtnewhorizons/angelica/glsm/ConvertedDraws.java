@@ -116,6 +116,7 @@ final class ConvertedDraws {
     static boolean convertsMode(GLContextState glCtx, int mode) {
         if ((mode & ~(MODE_SLOTS - 1)) != 0 || !PROVOKING_MODES[mode]) return false;
         return CONVERTED_MODES[mode] || ProvokingVertexEmulation.converts(glCtx)
+            || glCtx.effectiveProgramPatches && (mode == GL11.GL_TRIANGLE_STRIP || mode == GL11.GL_TRIANGLE_FAN)
             || mode == GL11.GL_LINE_LOOP && (BackendSupport.FLAGS & PrimitiveSupport.LINE_LOOP) == 0
             || mode == GL11.GL_TRIANGLE_FAN && (BackendSupport.FLAGS & PrimitiveSupport.TRIANGLE_FAN) == 0;
     }
@@ -380,7 +381,9 @@ final class ConvertedDraws {
         try {
             s.dst.limit(written * Integer.BYTES);
             RENDER_BACKEND.bufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, s.dst, GL15.GL_STREAM_DRAW);
-            RENDER_BACKEND.multiDrawElementsBaseVertex(mode, counts, PATTERN_TYPE, offsets, draws, bases);
+            try (var patch = TessellationState.forDraw(mode)) {
+                RENDER_BACKEND.multiDrawElementsBaseVertex(patch.mode(mode), counts, PATTERN_TYPE, offsets, draws, bases);
+            }
         } finally {
             restoreElementBuffer(glCtx, previous);
             restoreRestart(glCtx, suspended);
@@ -437,8 +440,8 @@ final class ConvertedDraws {
             memPutAddress(offsets + (long) i * POINTER_SIZE, twinOffset(offset, indexSize, twin.stride));
         }
         final int prev = swapElementBuffer(glCtx, twin.buffer);
-        try {
-            RENDER_BACKEND.multiDrawElementsBaseVertex(mode, pCount, type, offsets, drawcount, pBaseVertex);
+        try (var patch = TessellationState.forDraw(mode)) {
+            RENDER_BACKEND.multiDrawElementsBaseVertex(patch.mode(mode), pCount, type, offsets, drawcount, pBaseVertex);
         } finally {
             restoreElementBuffer(glCtx, prev);
         }
@@ -463,8 +466,8 @@ final class ConvertedDraws {
         if (!ProvokingVertexEmulation.indirectTwins(glCtx, glCtx.vaos.boundEBO, type, indirect, drawcount, step)) return false;
         final int prev = swapElementBuffer(glCtx, twin.buffer);
         GLSMBuffers.bindBufferInternal(glCtx, GL40.GL_DRAW_INDIRECT_BUFFER, twin.commandBuffer);
-        try {
-            RENDER_BACKEND.multiDrawElementsIndirect(mode, type, indirect, drawcount, stride);
+        try (var patch = TessellationState.forDraw(mode)) {
+            RENDER_BACKEND.multiDrawElementsIndirect(patch.mode(mode), type, indirect, drawcount, stride);
         } finally {
             GLSMBuffers.bindBufferInternal(glCtx, GL40.GL_DRAW_INDIRECT_BUFFER, commands);
             restoreElementBuffer(glCtx, prev);
@@ -553,7 +556,9 @@ final class ConvertedDraws {
             RENDER_BACKEND.bufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, s.dst, GL15.GL_STREAM_DRAW);
             GLSMBuffers.bindBufferInternal(glCtx, GL40.GL_DRAW_INDIRECT_BUFFER, s.indirectBuffer);
             RENDER_BACKEND.bufferData(GL40.GL_DRAW_INDIRECT_BUFFER, s.convertedCommands, GL15.GL_STREAM_DRAW);
-            RENDER_BACKEND.multiDrawElementsIndirect(outMode, PATTERN_TYPE, 0L, drawcount, 0);
+            try (var patch = TessellationState.forDraw(outMode)) {
+                RENDER_BACKEND.multiDrawElementsIndirect(patch.mode(outMode), PATTERN_TYPE, 0L, drawcount, 0);
+            }
         } finally {
             GLSMBuffers.bindBufferInternal(glCtx, GL40.GL_DRAW_INDIRECT_BUFFER, previousIndirect);
             restoreElementBuffer(glCtx, previousElements);
@@ -677,10 +682,13 @@ final class ConvertedDraws {
     }
 
     private static void issue(DrawKind kind, int mode, int count, int type, long offset, int baseVertex, int primcount) {
-        switch (kind) {
-            case PLAIN -> RENDER_BACKEND.drawElements(mode, count, type, offset);
-            case BASE_VERTEX -> RENDER_BACKEND.drawElementsBaseVertex(mode, count, type, offset, baseVertex);
-            case INSTANCED -> RENDER_BACKEND.drawElementsInstanced(mode, count, type, offset, primcount);
+        try (var patch = TessellationState.forDraw(mode)) {
+            int primitive = patch.mode(mode);
+            switch (kind) {
+                case PLAIN -> RENDER_BACKEND.drawElements(primitive, count, type, offset);
+                case BASE_VERTEX -> RENDER_BACKEND.drawElementsBaseVertex(primitive, count, type, offset, baseVertex);
+                case INSTANCED -> RENDER_BACKEND.drawElementsInstanced(primitive, count, type, offset, primcount);
+            }
         }
     }
 

@@ -64,6 +64,7 @@ import net.coderbot.iris.shadows.frustum.fallback.NonCullingFrustum;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.coderbot.iris.uniforms.CelestialUniforms;
 import net.coderbot.iris.uniforms.EntityIdHelper;
+import net.coderbot.iris.uniforms.WorldTimeUniforms;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.WorldClient;
@@ -126,8 +127,7 @@ public class ShadowRenderer {
 	private final float renderDistanceMultiplier;
 	private final float entityShadowDistanceMultiplier;
 	private final int resolution;
-	private final float intervalSize;
-	private final Float fov;
+	private final PackShadowDirectives shadowDirectives;
 	private final ShadowRenderTargets targets;
 	private final ShadowCullState packCullingState;
 	private final ShadowCompositeRenderer compositeRenderer;
@@ -147,6 +147,7 @@ public class ShadowRenderer {
 	private int renderedShadowTileEntities = 0;
 	private int celeritasShadowFrame = 0;
 	private final ShadowSearchTracker shadowSearchTracker = new ShadowSearchTracker();
+    private long searchedFlashCycle = Long.MIN_VALUE;
 	private Profiler profiler;
     private final ObjectArrayList<Entity> renderedEntitiesList = new ObjectArrayList<>(64);
 	private final MatrixStack shadowModelView = new MatrixStack();
@@ -163,23 +164,18 @@ public class ShadowRenderer {
 	private double lastAdvancedBoxCullerDistance = -1;
 	private double lastTileEntityCullerDistance = -1;
 	private final boolean shouldRenderDH;
-	private final float nearPlane, farPlane;
 
 	public ShadowRenderer(ProgramSource shadow, PackDirectives directives, ShadowRenderTargets shadowRenderTargets, ShadowCompositeRenderer compositeRenderer) {
 
 		this.profiler = Minecraft.getMinecraft().profiler;
 		activeShadowAngle = Float.NaN;
 
-		final PackShadowDirectives shadowDirectives = directives.getShadowDirectives();
-		this.nearPlane = shadowDirectives.getNearPlane();
-		this.farPlane = shadowDirectives.getFarPlane();
-
+		this.shadowDirectives = directives.getShadowDirectives();
 		this.halfPlaneLength = shadowDirectives.getDistance();
 		this.voxelDistance = shadowDirectives.getVoxelDistance();
 		this.renderDistanceMultiplier = shadowDirectives.getDistanceRenderMul();
 		this.entityShadowDistanceMultiplier = shadowDirectives.getEntityShadowDistanceMul();
 		this.resolution = shadowDirectives.getResolution();
-		this.intervalSize = shadowDirectives.getIntervalSize();
 		this.shouldRenderTerrain = shadowDirectives.shouldRenderTerrain();
 		this.shouldRenderTranslucent = shadowDirectives.shouldRenderTranslucent();
 		this.shouldRenderEntities = shadowDirectives.shouldRenderEntities();
@@ -195,7 +191,6 @@ public class ShadowRenderer {
 		this.terrainFrustumHolder = new FrustumHolder();
 		this.entityFrustumHolder = new FrustumHolder();
 
-		this.fov = shadowDirectives.getFov();
 		this.targets = shadowRenderTargets;
 
 		if (shadow != null) {
@@ -210,7 +205,7 @@ public class ShadowRenderer {
 		this.sunPathRotation = directives.getSunPathRotation();
 		this.celestialUniforms = new CelestialUniforms(this.sunPathRotation);
 
-		configureSamplingSettings(shadowDirectives);
+		configureSamplingSettings();
 	}
 
 	public void setUsesImages(boolean usesImages) {
@@ -232,23 +227,16 @@ public class ShadowRenderer {
 		return shouldRenderTerrain && !packHasVoxelization;
 	}
 
-	public static MatrixStack createShadowModelView(float sunPathRotation, float intervalSize) {
-		final Vector3d entityPos = getShadowCameraAnchor();
-
+	public static MatrixStack createShadowModelView(float sunPathRotation, PackShadowDirectives settings) {
 		final float shadowAngle = Float.isNaN(activeShadowAngle) ? getShadowAngle() : activeShadowAngle;
-
-		final MatrixStack modelView = new MatrixStack();
-		ShadowMatrices.createModelViewMatrix(modelView, shadowAngle, intervalSize, sunPathRotation, entityPos.x, entityPos.y, entityPos.z);
-
-		return modelView;
+		return createShadowModelView(new MatrixStack(), shadowAngle, sunPathRotation, settings);
 	}
 
-	private MatrixStack getShadowModelView(float shadowAngle) {
-		final Vector3d entityPos = getShadowCameraAnchor();
-
-		shadowModelView.reset();
-		ShadowMatrices.createModelViewMatrix(shadowModelView, shadowAngle, this.intervalSize, this.sunPathRotation, entityPos.x, entityPos.y, entityPos.z);
-		return shadowModelView;
+	private static MatrixStack createShadowModelView(MatrixStack target, float shadowAngle, float sunPathRotation,
+			PackShadowDirectives settings) {
+		final Vector3d camera = getShadowCameraAnchor();
+		ShadowMatrices.createModelViewMatrix(target, shadowAngle, settings, sunPathRotation, camera.x, camera.y, camera.z);
+		return target;
 	}
 
 	private static Vector3d getShadowCameraAnchor() {
@@ -283,7 +271,7 @@ public class ShadowRenderer {
 		return shadowAngle;
 	}
 
-	private void configureSamplingSettings(PackShadowDirectives shadowDirectives) {
+	private void configureSamplingSettings() {
 		final ImmutableList<PackShadowDirectives.DepthSamplingSettings> depthSamplingSettings =
 			shadowDirectives.getDepthSamplingSettings();
 
@@ -303,9 +291,7 @@ public class ShadowRenderer {
 			RenderSystem.texParameteri(glTextureId, GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_MODE, GL30.GL_COMPARE_REF_TO_TEXTURE);
 		}
 
-		// Workaround for issues with old shader packs like Chocapic v4.
-		// They expected the driver to put the depth value in z, but it's supposed to only
-		// be available in r. So we set up the swizzle to fix that.
+		// Chocapic v4 samples depth from the blue channel.
         swizzleBuf.rewind();
         swizzleBuf.put(new int[] { GL11.GL_RED, GL11.GL_RED, GL11.GL_RED, GL11.GL_ONE }).rewind();
 		RenderSystem.texParameteriv(glTextureId, GL11.GL_TEXTURE_2D, ARBTextureSwizzle.GL_TEXTURE_SWIZZLE_RGBA, swizzleBuf);
@@ -547,7 +533,7 @@ public class ShadowRenderer {
 	private void copyPreTranslucentDepth() {
 		profiler.endStartSection("translucent depth copy");
 
-		targets.copyPreTranslucentDepth();
+		targets.capturePreTranslucentDepth();
 	}
 
 	static boolean rendersInEitherPass(Entity entity) {
@@ -1022,17 +1008,11 @@ public class ShadowRenderer {
 			final float currentShadowAngle = getShadowAngle();
 			activeShadowAngle = shadowSearchTracker.angleForFrame(currentShadowAngle,
 					celeritasRenderer != null && celeritasRenderer.isShadowSearchAsync());
-			final MatrixStack modelView = getShadowModelView(activeShadowAngle);
+			shadowModelView.reset();
+			final MatrixStack modelView = createShadowModelView(shadowModelView, activeShadowAngle, sunPathRotation, shadowDirectives);
 			MODELVIEW.set(modelView.peek().getModel());
 
-			final Matrix4f shadowProjection;
-			if (this.fov != null) {
-				shadowProjection = ShadowMatrices.createPerspectiveMatrix(this.fov);
-			} else {
-				shadowProjection = ShadowMatrices.createOrthoMatrix(halfPlaneLength, nearPlane < 0 ? -DHCompat.getRenderDistance() : nearPlane, farPlane < 0 ? DHCompat.getRenderDistance() : farPlane);
-			}
-
-			PROJECTION.set(shadowProjection);
+			PROJECTION.set(ShadowMatrices.createProjection(shadowDirectives, DHCompat::getRenderDistance));
 			final boolean rendersBlockEntities = shouldRenderBlockEntities || shouldRenderLightBlockEntities;
 			InternalShadowRenderingState.begin(MODELVIEW, PROJECTION, shouldRenderEntities, shouldRenderPlayer, rendersBlockEntities);
 			IrisGlDebug.logShadowPassState(
@@ -1068,7 +1048,8 @@ public class ShadowRenderer {
 				try {
 					if (celeritasRenderer != null) {
 						final Viewport terrainViewport = ((ViewportProvider)terrainFrustumHolder.getFrustum()).sodium$createViewport();
-						if (!canReuseShadowGraph() || shadowSearchTracker.needsAngleUpdate(currentShadowAngle,
+                        long flashCycle = WorldTimeUniforms.getEndFlash().shadowCycle();
+                        if (!canReuseShadowGraph() || flashCycle != searchedFlashCycle || shadowSearchTracker.needsAngleUpdate(currentShadowAngle,
 								shadowLightVectorCache.y(), IrisVideoSettings.shadowGraphAngleMilliDegrees,
 								IrisVideoSettings.shadowGraphHorizonPercent)) {
 							celeritasRenderer.markShadowGraphDirty();
@@ -1095,7 +1076,9 @@ public class ShadowRenderer {
 								GLSMPerfDebug.end(GLSMPerfDebug.Stage.SHADOW_SETUP_TERRAIN, setupTerrainStart);
 							}
 						}
-						shadowSearchTracker.recordSubmissions(shadowSearchesBefore, celeritasRenderer.getShadowSearchSubmissions(), currentShadowAngle);
+                        int shadowSearchesAfter = celeritasRenderer.getShadowSearchSubmissions();
+                        if (shadowSearchesAfter > shadowSearchesBefore) searchedFlashCycle = flashCycle;
+                        shadowSearchTracker.recordSubmissions(shadowSearchesBefore, shadowSearchesAfter, currentShadowAngle);
 						celeritasRenderer.setCurrentViewport(terrainViewport);
 					}
 
@@ -1178,6 +1161,21 @@ public class ShadowRenderer {
 		}
 
 		GLSMRasterizer.glViewport(0, 0, resolution, resolution);
+
+		if (!ShadowRenderCallbacks.INSTANCE.isEmpty()) {
+			profiler.endStartSection("iris_shadow_callbacks");
+			pushShadowRenderingState(modelView);
+			try {
+				ShadowRenderCallbacks.INSTANCE.render(renderingPipeline, targets.getDepthSourceFb().getId(), resolution,
+					MODELVIEW, PROJECTION, entityX, entityY, entityZ, tickDelta);
+			} finally {
+				try {
+					popShadowRenderingState();
+				} finally {
+					renderingPipeline.restorePassAfterForeignDraw();
+				}
+			}
+		}
 
 		profiler.endStartSection("entities");
 
@@ -1320,7 +1318,8 @@ public class ShadowRenderer {
 	}
 
 	private String getProjectionInfo() {
-		return "Near: " + nearPlane + " Far: " + farPlane + " distance " + halfPlaneLength;
+		if (shadowDirectives.getFov() != null) return "FOV: " + shadowDirectives.getFov();
+		return "Near: " + shadowDirectives.getNearPlane() + " Far: " + shadowDirectives.getFarPlane() + " distance " + halfPlaneLength;
 	}
 
 	private String getEntitiesDebugString() {

@@ -25,7 +25,8 @@ public final class GeometryVertexCompiler {
     private static final int ATTRIBUTES = ContextState.MAX_VERTEX_ATTRIBS;
     private static final int VEC4_BYTES = 16;
     private static final int DRAW_BYTES = 2 * VEC4_BYTES;
-    private static final int IDS_OFFSET = DRAW_BYTES + ATTRIBUTES * (3 * VEC4_BYTES + Integer.BYTES);
+    private static final int ORIGIN_OFFSET = DRAW_BYTES + ATTRIBUTES * (3 * VEC4_BYTES + Integer.BYTES);
+    private static final int IDS_OFFSET = ORIGIN_OFFSET + 2 * Integer.BYTES;
     private static final int DOUBLE_FORMAT = 12;
     private static final String FETCH = ShaderLoader.getShaderSource("angelica:include/vertex_replay_fetch.glsl");
 
@@ -58,15 +59,23 @@ public final class GeometryVertexCompiler {
          */
         public Metadata(ByteBuffer destination, int vertexCount, int instanceCount, int first, int baseVertex,
                         int baseInstance, int drawId, int groupsX, int[] vertexIds) {
-            if (vertexCount < 0 || instanceCount < 0 || groupsX <= 0 || vertexIds != null && vertexIds.length != vertexCount)
+            this(destination, vertexCount, instanceCount, first, baseVertex, baseInstance, drawId, groupsX, vertexIds, 0, 0, 0);
+        }
+
+        /** A replay slice keeps draw built-ins independent of the destination page and the source ID slice. */
+        public Metadata(ByteBuffer destination, int vertexCount, int instanceCount, int first, int baseVertex,
+                        int baseInstance, int drawId, int groupsX, int[] vertexIds, int vertexOffset,
+                        int firstInstance, int firstRecord) {
+            if (vertexCount < 0 || instanceCount < 0 || groupsX <= 0 || firstInstance < 0 || firstRecord < 0)
                 throw new IllegalArgumentException("Invalid vertex compute draw dimensions");
-            Math.multiplyExact(vertexCount, instanceCount);
-            int size = byteSize(vertexIds == null ? 0 : vertexIds.length);
+            Math.addExact(firstRecord, Math.multiplyExact(vertexCount, instanceCount));
+            int size = byteSize(vertexIds == null ? 0 : vertexCount);
             bytes = destination.slice(destination.position(), size).order(ByteOrder.nativeOrder());
             bytes.putInt(vertexCount).putInt(instanceCount).putInt(first).putInt(baseVertex);
             bytes.putInt(baseInstance).putInt(drawId).putInt(vertexIds == null ? 0 : 1).putInt(groupsX);
-            while (bytes.position() < IDS_OFFSET) bytes.putInt(0);
-            if (vertexIds != null) bytes.asIntBuffer().put(vertexIds);
+            while (bytes.position() < ORIGIN_OFFSET) bytes.putInt(0);
+            bytes.putInt(firstInstance).putInt(firstRecord);
+            if (vertexIds != null) bytes.asIntBuffer().put(vertexIds, vertexOffset, vertexCount);
             bytes.position(0);
         }
 
@@ -100,7 +109,7 @@ public final class GeometryVertexCompiler {
             int d = descriptor(location);
             int format = VertexFetchFormat.enabled(type, count, normalized, integer) | (bgra ? 0x4000 : 0);
             bytes.putInt(d, format).putInt(d + 4, byteOffset).putInt(d + 8, stride).putInt(d + 12, -1);
-            bytes.putInt(IDS_OFFSET - (ATTRIBUTES - location) * Integer.BYTES, divisor);
+            bytes.putInt(ORIGIN_OFFSET - (ATTRIBUTES - location) * Integer.BYTES, divisor);
         }
 
         /** The four words are the current generic value in the linked input's scalar representation. */
@@ -175,13 +184,11 @@ public final class GeometryVertexCompiler {
                     uvec4 @draw, @parameters;
                     uvec4 @layout[%1$d], @constants[%1$d], @high[%1$d];
                     uint @divisors[%1$d];
+                    uint @firstInstance, @firstRecord;
                     int @ids[];
                 };
                 """.formatted(ATTRIBUTES))
             .append(layout(bindings.vertexSet(), bindings.vertexBinding())).append(" readonly buffer @Bytes { uint data[]; } @vbuf;\n")
-            .append(output.declaration(p + "Record"))
-            .append(layout(bindings.outputSet(), bindings.outputBinding()))
-            .append(" writeonly buffer @Result { @Record @records[]; };\n")
             .append("int @VertexID, @InstanceID;\n");
         for (var entry : builtins.entrySet()) {
             String name = entry.getKey();
@@ -215,7 +222,10 @@ public final class GeometryVertexCompiler {
         edits.add(new Edit(first, first - 1, header.toString().replace("@", p)));
         String body = GlslVulkanPreprocess.applyEdits(vs.index.source(), edits);
         body = body.replaceFirst("(?m)^[ \\t]*#\\s*version[^\\r\\n]*", "#version 460 core");
-        var wrapper = new StringBuilder("\n#define @CHUNK_FETCH\n")
+        var wrapper = new StringBuilder("\n").append(output.declaration(p + "Record"))
+            .append(layout(bindings.outputSet(), bindings.outputBinding()))
+            .append(" writeonly buffer @Result { @Record @records[]; };\n")
+            .append("#define @CHUNK_FETCH\n")
             .append(FETCH.replace("_VG_", "@").replace("_vg_", "@")).append("\n")
             .append(FETCH_INPUTS);
         if (needsDouble) wrapper.append(DOUBLE_INPUT);
@@ -226,18 +236,19 @@ public final class GeometryVertexCompiler {
                 if (@record >= @draw.x * @draw.y) return;
                 uint @slot = @record % @draw.x;
                 @VertexID = @parameters.z != 0u ? @ids[@slot] : int(@draw.z + @slot);
-                @InstanceID = int(@record / @draw.x);
+                @InstanceID = int(@firstInstance + @record / @draw.x);
+                @record += @firstRecord;
             """).append(fetches).append("    @Main();\n");
         for (var field : output.fields()) {
             String source = field.source();
-            wrapper.append("    @records[@record].").append(field.name()).append(" = ")
-                .append(builtins.containsKey(source) ? builtin(source) : source).append(";\n");
+            field.store(wrapper.append("    "), "@records[@record]." + field.name(),
+                builtins.containsKey(source) ? builtin(source) : source);
         }
         return body + wrapper.append("}\n").toString().replace("@", p);
     }
 
     private static String layout(int set, int binding) {
-        return "layout(std430," + (set == 0 ? "" : "set=" + set + ",") + "binding=" + binding + ")";
+        return "layout(std430,column_major," + (set == 0 ? "" : "set=" + set + ",") + "binding=" + binding + ")";
     }
 
     private String builtin(String name) { return p + name.substring(3); }
@@ -280,11 +291,11 @@ public final class GeometryVertexCompiler {
         boolean input = ShaderIndex.hasStorageQualifier(q, "in") || ShaderIndex.hasStorageQualifier(q, "attribute");
         if (!input && !ShaderIndex.hasStorageQualifier(q, "out") && !ShaderIndex.hasStorageQualifier(q, "varying")) return;
         var privateDecl = new StringBuilder();
+        var spec = type.type_specifier();
+        String base = vs.typeName(spec, privateDecl);
         for (var variable : ShaderIndex.declarators(list)) {
             String name = variable.IDENTIFIER().getText();
             if (name.startsWith("gl_")) continue;
-            var spec = type.type_specifier();
-            String base = spec.type_specifier_nonarray().getText();
             var dims = new ArrayList<Integer>();
             dimensions(variable.array_specifier(), dims);
             dimensions(spec.array_specifier(), dims);
@@ -309,10 +320,15 @@ public final class GeometryVertexCompiler {
             if (named) text.append("struct ").append(p).append("Block").append(block).append(" {\n");
             for (var field : vs.outputs) {
                 if (!field.key().startsWith(block + ".")) continue;
+                var dims = field.type().dimensions();
                 text.append(field.type().name()).append(' ').append(field.key().substring(block.length() + 1))
-                    .append(GeometryType.suffix(field.type().dimensions())).append(";\n");
+                    .append(GeometryType.suffix(dims.subList(field.blockDimensions().size(), dims.size()))).append(";\n");
             }
-            if (named) text.append("} ").append(decl.IDENTIFIER(1).getText()).append(";\n");
+            if (named) {
+                var dims = new ArrayList<Integer>();
+                dimensions(decl.array_specifier(), dims);
+                text.append("} ").append(decl.IDENTIFIER(1).getText()).append(GeometryType.suffix(dims)).append(";\n");
+            }
         }
         edits.add(GeometryInterface.edit(decl, text.toString()));
     }

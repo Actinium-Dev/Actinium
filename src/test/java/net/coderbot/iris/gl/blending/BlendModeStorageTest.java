@@ -6,9 +6,9 @@ import it.unimi.dsi.fastutil.ints.Int2BooleanMaps;
 import it.unimi.dsi.fastutil.ints.Int2BooleanOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.ints.IntSets;
 import net.coderbot.iris.celeritas.CeleritasTerrainPipeline;
 import net.coderbot.iris.celeritas.IrisTerrainPass;
+import net.coderbot.iris.shaderpack.ProgramFallbackResolver;
 import net.coderbot.iris.shaderpack.ProgramSet;
 import net.coderbot.iris.shaderpack.ShaderPack;
 import net.coderbot.iris.shaderpack.ShaderProperties;
@@ -22,7 +22,7 @@ import org.mockito.MockMakers;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
+import java.util.Map;
 import java.util.Queue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -313,18 +313,38 @@ final class BlendModeStorageTest {
         }
     }
 
+    @Test
+    void cutoutBlendOverridesFollowReorderedShadowOutputs() {
+        ShaderProperties properties = ShaderProperties.empty();
+        properties.getBufferBlendOverrides().put("shadow_cutout", new ArrayList<>(List.of(
+            new BufferBlendInformation(1, null))));
+        var terrain = createShadowTerrainPipeline(properties, false, true);
+        applyTerrainBlend(terrain.getPassInfo(IrisTerrainPass.SHADOW_CUTOUT));
+        assertEquals(Int2BooleanMaps.singleton(0, false), stateAccess.bufferEnabled);
+        BlendModeOverride.restore();
+        applyTerrainBlend(terrain.getPassInfo(IrisTerrainPass.SHADOW));
+        assertTrue(stateAccess.bufferEnabled.isEmpty());
+        BlendModeOverride.restore();
+    }
+
     private static CeleritasTerrainPipeline createShadowTerrainPipeline(ShaderProperties properties, boolean hasShadowWater) {
+        return createShadowTerrainPipeline(properties, hasShadowWater, false);
+    }
+
+    private static CeleritasTerrainPipeline createShadowTerrainPipeline(ShaderProperties properties, boolean hasShadowWater,
+                                                                       boolean hasShadowCutout) {
         var pack = mock(ShaderPack.class, withSettings().mockMaker(MockMakers.SUBCLASS));
         var programs = new ProgramSet(AbsolutePackPath.fromAbsolutePath("/"), path -> switch (path.getPathString()) {
             case "/shadow.vsh" -> "void main() {}";
             case "/shadow.fsh" -> "/* DRAWBUFFERS:01 */\nvoid main() {}";
+            case "/shadow_cutout.vsh" -> hasShadowCutout ? "void main() {}" : null;
+            case "/shadow_cutout.fsh" -> hasShadowCutout ? "/* DRAWBUFFERS:10 */\nvoid main() {}" : null;
             case "/shadow_water.vsh" -> hasShadowWater ? "void main() {}" : null;
             case "/shadow_water.fsh" -> hasShadowWater ? "/* DRAWBUFFERS:01 */\nvoid main() {}" : null;
             default -> null;
         }, properties, pack);
         return new CeleritasTerrainPipeline(null, null, null, null, null,
-            Optional.empty(), Optional.empty(), programs.getShadow(), programs.getShadowWater(),
-            null, null, null, null, null, IntSets.EMPTY_SET, IntSets.EMPTY_SET, null);
+            new ProgramFallbackResolver(programs), Map.of(), pass -> null);
     }
 
     private static void applyTerrainBlend(CeleritasTerrainPipeline.PassInfo pass) {

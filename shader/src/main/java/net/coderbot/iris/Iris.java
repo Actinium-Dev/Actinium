@@ -52,6 +52,8 @@ import net.coderbot.iris.shaderpack.option.RealtimeSettings;
 import net.coderbot.iris.shaderpack.option.values.MutableOptionValues;
 import net.coderbot.iris.shaderpack.option.values.OptionValues;
 import net.coderbot.iris.texture.pbr.PBRTextureManager;
+import net.coderbot.iris.uniforms.CapturedRenderingState;
+import net.coderbot.iris.uniforms.PlayerMood;
 import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiScreen;
@@ -132,6 +134,7 @@ public class Iris {
     private static ShaderpackDirectoryManager shaderpacksDirectoryManager;
 
     private static ShaderPack currentPack;
+    private static boolean currentPackAllowsUnknownShaders;
     @Getter
     private static String currentPackName;
     @Getter
@@ -154,6 +157,7 @@ public class Iris {
     // behavior is more concrete and therefore is more likely to repair a user's issues
     private static boolean resetShaderPackOptions = false;
     private static boolean loadShaderPackWhenPossible = false;
+    private static volatile boolean checkBiomeIds;
     private static boolean renderSystemInitialized = false;
     private static boolean runtimeGlInitialized = false;
 
@@ -170,7 +174,18 @@ public class Iris {
         loadShaderPackWhenPossible = true;
     }
 
+    public static void onRegistryRemap() {
+        checkBiomeIds = true;
+    }
+
     public static void tryLoadShaderpackWhenPossible() {
+        if (checkBiomeIds && isWorldReadyForShaderpackLoad()) {
+            checkBiomeIds = false;
+            if (!loadShaderPackWhenPossible && currentPack != null && !currentPack.getIdMap().getBiomeIds().matchesRegistry()) {
+                logger.info("Reloading {} because Forge reassigned shader biome IDs", currentPackName);
+                loadShaderPackWhenPossible = true;
+            }
+        }
         if (loadShaderPackWhenPossible) {
             if (!isWorldReadyForShaderpackLoad()) {
                 return;
@@ -429,6 +444,9 @@ public class Iris {
     @SubscribeEvent
     public void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
+        final Minecraft game = Minecraft.getMinecraft();
+        if (game.world == null || game.player == null || game.player.world != game.world) PlayerMood.LOCAL.tick(null);
+        else if (!game.isGamePaused()) PlayerMood.LOCAL.tick(game.player);
         if (terrainFailure != null) {
             if (isWorldReadyForShaderpackLoad()) {
                 getPipelineManager().destroyPipeline();
@@ -438,7 +456,7 @@ public class Iris {
                 terrainFailure = null;
             }
         }
-        ShaderLoadFailure.onClientTick(Minecraft.getMinecraft());
+        ShaderLoadFailure.onClientTick(game);
     }
 
     @SubscribeEvent
@@ -646,6 +664,7 @@ public class Iris {
             final String packState = describeSettings(name, shaderPackRoot, toProperties(changedConfigs), environmentDefines, false);
             final PreparedPack prepared = takePreparedPack(name, packState);
             currentPack = prepared != null ? prepared.pack() : new ShaderPack(shaderPackPath, changedConfigs, environmentDefines);
+            currentPackAllowsUnknownShaders = irisConfig.shouldAllowUnknownShaders();
             if (prepared != null) currentPack.useShaderStorageDirectory(shaderPackPath);
             currentPackState = packState;
             final var options = currentPack.getShaderPackOptions();
@@ -975,7 +994,9 @@ public class Iris {
     public static boolean applySelection(@Nullable String name, boolean enabled) throws IOException {
         final String previousName = irisConfig.getShaderPackName().orElse(null);
         final boolean previouslyEnabled = irisConfig.areShadersEnabled();
-        final boolean packLoaded = currentPack != null && (!enabled || Objects.equals(name, currentPackName));
+        final boolean compatible = !IrisDebugOptions.defineIsIris()
+            || currentPackAllowsUnknownShaders == irisConfig.shouldAllowUnknownShaders();
+        final boolean packLoaded = currentPack != null && (!enabled || compatible && Objects.equals(name, currentPackName));
         if (!ShaderPackApplyLogic.shouldReloadOnApply(name, previousName, enabled, previouslyEnabled,
                 shaderPackOptionQueue.isEmpty(), resetShaderPackOptions, packLoaded, fallback)) {
             return false;
@@ -1052,6 +1073,7 @@ public class Iris {
     }
 
     private static void reloadPipeline() {
+        CapturedRenderingState.INSTANCE.resetTextureReloadCount();
         destroyEverything();
 
         loadShaderpack();

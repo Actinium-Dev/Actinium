@@ -1,9 +1,11 @@
 package net.coderbot.iris.gl.texture;
 
+import com.gtnewhorizons.angelica.glsm.DeferredTextureBinding;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.states.PixelStoreState;
 import dhj.embeddedt.embeddium.impl.gl.GlObject;
+import net.coderbot.iris.pipeline.PipelineConstruction;
 import net.coderbot.iris.shaderpack.texture.TextureFilteringData;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
@@ -18,41 +20,46 @@ public class GlTexture extends GlObject implements TextureAccess {
 	private final TextureType target;
 
 	public GlTexture(TextureType target, int sizeX, int sizeY, int sizeZ, int internalFormat, int format, int pixelType, byte[] pixels, TextureFilteringData filteringData) {
-		this.setHandle(GLSMTextures.glGenTextures());
-		bindTextureForSetup(target.getGlType(), handle());
-
 		final ByteBuffer buffer = BufferUtils.createByteBuffer(pixels.length);
 		buffer.put(pixels);
 		buffer.flip();
-		GLSMTextures.forcePixelUnpackState(RAW_UNPACK);
-		try {
-			target.apply(this.handle(), sizeX, sizeY, sizeZ, internalFormat, format, pixelType, buffer);
-		} finally {
-			GLSMTextures.restorePixelUnpackState(RAW_UNPACK);
-		}
-
-		final int texture = this.handle();
-
-		RenderSystem.texParameteri(texture, target.getGlType(), GL11.GL_TEXTURE_MIN_FILTER, filteringData.shouldBlur() ? GL11.GL_LINEAR : GL11.GL_NEAREST);
-		RenderSystem.texParameteri(texture, target.getGlType(), GL11.GL_TEXTURE_MAG_FILTER, filteringData.shouldBlur() ? GL11.GL_LINEAR : GL11.GL_NEAREST);
-		RenderSystem.texParameteri(texture, target.getGlType(), GL11.GL_TEXTURE_WRAP_S, filteringData.shouldClamp() ? GL12.GL_CLAMP_TO_EDGE : GL11.GL_REPEAT);
-
-		if (sizeY > 0) {
-			RenderSystem.texParameteri(texture, target.getGlType(), GL11.GL_TEXTURE_WRAP_T, filteringData.shouldClamp() ? GL12.GL_CLAMP_TO_EDGE : GL11.GL_REPEAT);
-		}
-
-		if (sizeZ > 0) {
-			RenderSystem.texParameteri(texture, target.getGlType(), GL12.GL_TEXTURE_WRAP_R, filteringData.shouldClamp() ? GL12.GL_CLAMP_TO_EDGE : GL11.GL_REPEAT);
-		}
-
-		RenderSystem.texParameteri(texture, target.getGlType(), GL12.GL_TEXTURE_MAX_LEVEL, 0);
-		RenderSystem.texParameteri(texture, target.getGlType(), GL12.GL_TEXTURE_MIN_LOD, 0);
-		RenderSystem.texParameteri(texture, target.getGlType(), GL12.GL_TEXTURE_MAX_LOD, 0);
-		RenderSystem.texParameterf(texture, target.getGlType(), GL14.GL_TEXTURE_LOD_BIAS, 0.0F);
-
-		bindTextureForSetup(target.getGlType(), 0);
 
 		this.target = target;
+		int type = target.getGlType();
+		DeferredTextureBinding.consume();
+		int previous = GLSMTextures.getBoundTextureForTarget(type);
+		setHandle(GLSMTextures.glGenTextures());
+		int texture = handle();
+		try {
+			bindTextureForSetup(type, texture);
+			Throwable uploadFailure = null;
+			try {
+				GLSMTextures.forcePixelUnpackState(RAW_UNPACK);
+				target.apply(texture, sizeX, sizeY, sizeZ, internalFormat, format, pixelType, buffer);
+			} catch (RuntimeException | Error failure) {
+				uploadFailure = failure;
+				throw failure;
+			} finally {
+				PipelineConstruction.cleanup(uploadFailure, () -> GLSMTextures.restorePixelUnpackState(RAW_UNPACK));
+			}
+
+			int filter = filteringData.shouldBlur() ? GL11.GL_LINEAR : GL11.GL_NEAREST;
+			int wrap = filteringData.shouldClamp() ? GL12.GL_CLAMP_TO_EDGE : GL11.GL_REPEAT;
+			RenderSystem.texParameteri(texture, type, GL11.GL_TEXTURE_MIN_FILTER, filter);
+			RenderSystem.texParameteri(texture, type, GL11.GL_TEXTURE_MAG_FILTER, filter);
+			RenderSystem.texParameteri(texture, type, GL11.GL_TEXTURE_WRAP_S, wrap);
+			if (sizeY > 0) RenderSystem.texParameteri(texture, type, GL11.GL_TEXTURE_WRAP_T, wrap);
+			if (sizeZ > 0) RenderSystem.texParameteri(texture, type, GL12.GL_TEXTURE_WRAP_R, wrap);
+			RenderSystem.texParameteri(texture, type, GL12.GL_TEXTURE_MAX_LEVEL, 0);
+			RenderSystem.texParameteri(texture, type, GL12.GL_TEXTURE_MIN_LOD, 0);
+			RenderSystem.texParameteri(texture, type, GL12.GL_TEXTURE_MAX_LOD, 0);
+			RenderSystem.texParameterf(texture, type, GL14.GL_TEXTURE_LOD_BIAS, 0.0F);
+			bindTextureForSetup(type, previous);
+		} catch (RuntimeException | Error failure) {
+			PipelineConstruction.cleanup(failure, () -> GLSMTextures.glDeleteTextures(texture));
+			PipelineConstruction.cleanup(failure, () -> bindTextureForSetup(type, previous));
+			throw failure;
+		}
 	}
 
 	public static void bindTextureForSetup(int glType, int glId) {

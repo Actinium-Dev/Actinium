@@ -2,6 +2,7 @@ package com.gtnewhorizons.angelica.sdlgpu.shader;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.Hashing;
+import com.gtnewhorizons.angelica.sdlgpu.resource.TextureBuffer;
 import com.gtnewhorizons.angelica.spirv.uniform.Std140Writer;
 
 import java.nio.ByteBuffer;
@@ -42,6 +43,16 @@ public final class UniformStaging {
         for (var entry : prog.uniformDefaults.entrySet()) {
             applyDefault(prog, prog.nameToLocation.getInt(entry.getKey()), entry.getValue());
         }
+    }
+
+    public void setTextureBuffer(ShaderManager.ProgramObject program, int location, TextureBuffer view, long bytes) {
+        int width = view == null ? 0 : view.width(bytes);
+        int format = view == null ? 0 : view.format();
+        long signature = ((long) format << 32) | width;
+        if (uniformValueHashBySlot[location] == signature) return;
+        applyDefault(program, location, view == null ? new int[4] : view.parameters(bytes));
+        uniformValueHashBySlot[location] = signature;
+        vsUniformDirty = fsUniformDirty = true;
     }
 
     private void applyDefault(ShaderManager.ProgramObject prog, int slot, int[] words) {

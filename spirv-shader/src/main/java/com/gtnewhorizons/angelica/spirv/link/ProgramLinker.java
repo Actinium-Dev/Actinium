@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.spirv.link;
 
+import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import com.gtnewhorizons.angelica.spirv.patch.SpirvPatcher;
 import com.gtnewhorizons.angelica.spirv.reflect.BlockReflection;
@@ -7,7 +8,7 @@ import com.gtnewhorizons.angelica.spirv.reflect.StageReflection;
 import com.gtnewhorizons.angelica.spirv.reflect.UboMember;
 import com.gtnewhorizons.angelica.spirv.transform.SamplerOverflow;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import org.lwjgl.util.spvc.Spvc;
 
 import java.util.List;
 import java.util.Set;
@@ -41,6 +42,9 @@ public final class ProgramLinker {
     }
 
     public static void applyStageImages(LinkedProgram prog, StageReflection stage, ShaderType type) {
+        for (String name : stage.samplerNames()) {
+            if (stage.activeOpaque(name)) prog.allSamplerNames.add(name);
+        }
         final List<String> reflected = stage.storageImageNames();
         final List<String> names = new ObjectArrayList<>(reflected.size());
         final boolean[] moved = new boolean[reflected.size()];
@@ -51,12 +55,12 @@ public final class ProgramLinker {
                 final String original = SamplerOverflow.originalName(name);
                 names.add(original);
                 moved[i] = true;
-                read[i] = !stage.unusedSamplerNames().contains(name);
+                read[i] = !stage.unusedOpaqueNames().contains(name);
                 prog.hasReadMovedSamplers |= read[i];
-                prog.allSamplerNames.add(original);
+                if (stage.activeOpaque(name)) prog.allSamplerNames.add(original);
             } else {
                 names.add(name);
-                prog.allImageNames.add(name);
+                if (stage.activeOpaque(name)) prog.allImageNames.add(name);
             }
         }
         final StageProgram target = prog.stages[type.ordinal()];
@@ -74,15 +78,9 @@ public final class ProgramLinker {
         }
     }
 
-    public static void registerMovedSamplerLocations(LinkedProgram prog, List<String> imageNames, boolean[] read) {
-        for (int i = 0; i < read.length; i++) {
-            if (read[i]) ensureLocation(prog, imageNames.get(i));
-        }
-    }
-
     public static final class UniformDeclarationConflict extends RuntimeException {
         private UniformDeclarationConflict(String name, UniformMemberInfo previous, UboMember member) {
-            super("Uniform '" + name + "' has conflicting declarations: "
+            super("Uniform '" + GlslVulkanPreprocess.sourceName(name) + "' has conflicting declarations: "
                 + describe(previous.baseType(), previous.vectorSize(), previous.columns(),
                     previous.arrayStride() > 0 ? previous.arrayLen() : 0)
                 + " versus " + describe(member.baseType(), member.vectorSize(), member.columns(),
@@ -96,11 +94,23 @@ public final class ProgramLinker {
     }
 
     public static void applyUboMembers(LinkedProgram prog, StageReflection refl, ShaderType type) {
+        applyUboMembers(prog, refl, type, null, Set.of());
+    }
+
+    /** Returns the byte offset of a backend-owned uniform without exposing it through the GL program API. */
+    public static int applyUboMembers(LinkedProgram prog, StageReflection refl, ShaderType type, String privateName,
+                                      Set<String> boolUniforms) {
         final StageProgram stage = prog.stages[type.ordinal()];
         stage.uboSize = refl.uboSize();
         if (type == ShaderType.VERTEX) prog.vertexUboSize = stage.uboSize;
         if (type == ShaderType.FRAGMENT || type == ShaderType.COMPUTE) prog.fragmentUboSize = stage.uboSize;
-        for (UboMember m : refl.uboMembers()) {
+        int privateOffset = -1;
+        for (UboMember member : refl.uboMembers()) {
+            if (member.name().equals(privateName)) {
+                privateOffset = member.offset();
+                continue;
+            }
+            final UboMember m = declaredMember(member, boolUniforms);
             final int loc = ensureLocation(prog, m);
             final UniformMemberInfo info = new UniformMemberInfo(
                 m.offset(), m.size(), m.arrayStride(), type == ShaderType.VERTEX,
@@ -109,6 +119,15 @@ public final class ProgramLinker {
             prog.locationToMemberInfo.put(loc, info);
             stage.memberInfo.put(loc, info);
         }
+        return privateOffset;
+    }
+
+    private static UboMember declaredMember(UboMember member, Set<String> boolUniforms) {
+        // Shaderc stores boolean block members as uint. Resolve the type before comparing stages.
+        if (member.baseType() != Spvc.SPVC_BASETYPE_UINT32
+            || !boolUniforms.contains(UniformNames.declaration(member.name()))) return member;
+        return new UboMember(member.name(), member.offset(), member.size(), member.arrayStride(), member.vectorSize(),
+            member.columns(), Spvc.SPVC_BASETYPE_BOOLEAN, member.arrayLen());
     }
 
     public static void applyBlockMembers(LinkedProgram prog, StageReflection refl) {
@@ -160,15 +179,23 @@ public final class ProgramLinker {
         return loc;
     }
 
-    public static void registerSamplerLocations(LinkedProgram prog, StageReflection... stages) {
-        final Set<String> read = new ObjectOpenHashSet<>();
-        for (StageReflection stage : stages) {
-            for (String name : stage.samplerNames()) {
-                if (!stage.unusedSamplerNames().contains(name)) read.add(name);
+    public static void registerOpaqueLocations(LinkedProgram prog) {
+        registerOpaqueLocations(prog, prog.allSamplerNames);
+        registerOpaqueLocations(prog, prog.allImageNames);
+    }
+
+    private static void registerOpaqueLocations(LinkedProgram prog, Set<String> names) {
+        for (String name : names) {
+            String base = LinkedProgram.splitOpaqueBase(name);
+            if (base == null) {
+                ensureLocation(prog, name);
+            } else if (!prog.nameToLocation.containsKey(name)) {
+                for (int i = 0; ; i++) {
+                    String element = base + "[" + i + "]";
+                    if (!names.contains(element)) break;
+                    ensureLocation(prog, element);
+                }
             }
-        }
-        for (String name : prog.allSamplerNames) {
-            if (read.contains(name)) ensureLocation(prog, name);
         }
     }
 
@@ -184,7 +211,6 @@ public final class ProgramLinker {
         prog.vertexSamplerNames = List.of();
         prog.fragmentSamplerNames = refl.samplerNames();
         prog.allSamplerNames.clear();
-        prog.allSamplerNames.addAll(refl.samplerNames());
         prog.vertexImageNames = List.of();
         prog.vertexImageIsMovedSampler = LinkedProgram.NO_FLAGS;
         prog.vertexMovedSamplerRead = LinkedProgram.NO_FLAGS;
@@ -192,14 +218,10 @@ public final class ProgramLinker {
         prog.hasReadMovedSamplers = false;
         applyStageImages(prog, refl, ShaderType.COMPUTE);
         prog.imageTextureUnits.clear();
-        prog.boolUniforms.clear();
-        prog.boolUniforms.addAll(boolUniforms);
 
-        applyUboMembers(prog, refl, ShaderType.COMPUTE);
+        applyUboMembers(prog, refl, ShaderType.COMPUTE, null, boolUniforms);
         registerExtraNames(prog, refl);
-        registerSamplerLocations(prog, refl);
-        registerMovedSamplerLocations(prog, prog.fragmentImageNames, prog.fragmentMovedSamplerRead);
-        for (final String name : prog.allImageNames) ensureLocation(prog, name);
+        registerOpaqueLocations(prog);
         prog.buildUniformSlotArrays();
     }
 }

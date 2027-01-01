@@ -1,11 +1,12 @@
 package net.coderbot.iris.gbuffer_overrides.matching;
 
 public class InputAvailability {
-	public static final int NUM_VALUES = 8;
 	private static final InputAvailability[] COLORED = {
 		new InputAvailability(false, false), new InputAvailability(true, false),
 		new InputAvailability(false, true), new InputAvailability(true, true)
 	};
+	/** Only texture and lightmap index the pass table. Sky color is specialized after lookup. */
+	public static final int NUM_VALUES = COLORED.length;
 
 	public final boolean texture;
 	public final boolean lightmap;

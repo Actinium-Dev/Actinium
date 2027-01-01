@@ -9,6 +9,7 @@ import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.lwjgl.opengl.GL33;
 import org.lwjgl.sdl.SDL_FColor;
 import org.lwjgl.sdl.SDL_GPUColorTargetInfo;
 import org.lwjgl.sdl.SDL_GPUDepthStencilTargetInfo;
@@ -420,6 +421,7 @@ public final class FBOClearTracker {
             if (reshape) fbo.cachedColorFormats = new int[fbo.drawBuffers.length];
             final int[] formats = fbo.cachedColorFormats;
             fbo.opaqueDrawSlots = 0;
+            fbo.rgb10A2uiDrawSlots = 0;
             for (int i = 0; i < formats.length; i++) {
                 final int db = fbo.drawBuffers[i];
                 if (db >= 0 && fbo.colorGlIds[db] != 0 && fbo.colorTextures[db] == 0L) {
@@ -428,10 +430,12 @@ public final class FBOClearTracker {
                 }
                 formats[i] = db >= 0 && fbo.colorTextures[db] != 0L ? fbo.colorFormats[db] : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
                 if (fbo.hasImplicitAlpha(db)) fbo.opaqueDrawSlots |= 1 << i;
+                if (db >= 0 && fbo.colorTextures[db] != 0L && fbo.colorGlFormats[db] == GL33.GL_RGB10_A2UI)
+                    fbo.rgb10A2uiDrawSlots |= 1 << i;
             }
             fbo.cachedFormatsDirty = false;
         }
-        st.pipeline.setColorTargetFormats(fbo.cachedColorFormats, fbo.opaqueDrawSlots);
+        st.pipeline.setColorTargetFormats(fbo.cachedColorFormats, fbo.opaqueDrawSlots, fbo.rgb10A2uiDrawSlots);
         st.pipeline.setDrawBuffers(fbo.drawBuffers);
         st.pipeline.setFboDebug(st.boundFboId);
     }

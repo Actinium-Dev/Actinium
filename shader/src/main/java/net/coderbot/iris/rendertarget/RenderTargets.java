@@ -5,6 +5,7 @@ import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import com.gtnewhorizons.angelica.glsm.GLDebug;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
@@ -14,12 +15,16 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.Getter;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.debug.IrisDebugOptions;
+import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.texture.DepthBufferFormat;
 import net.coderbot.iris.gl.texture.DepthCopyStrategy;
+import net.coderbot.iris.gl.texture.InternalTextureFormat;
+import net.coderbot.iris.pipeline.PipelineConstruction;
 import net.coderbot.iris.shaderpack.PackDirectives;
 import net.coderbot.iris.shaderpack.PackRenderTargetDirectives;
 import net.minecraft.client.shader.Framebuffer;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Vector2i;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
@@ -32,6 +37,12 @@ public class RenderTargets {
 	private static boolean loggedAdvisoryBypass;
 
 	private final RenderTarget[] targets;
+	private final PackDirectives packDirectives;
+	private final Int2ObjectMap<PackRenderTargetDirectives.RenderTargetSettings> settings;
+	private final InternalTextureFormat[] colorFormats;
+	@Getter
+	private int allocatedCount;
+	private boolean destroyed;
 	private int currentDepthTexture;
 	private DepthBufferFormat currentDepthFormat;
 
@@ -51,6 +62,8 @@ public class RenderTargets {
     private boolean fullClearRequired;
 	private boolean preTranslucentDepthCopied;
     private boolean preHandDepthCopied;
+    private boolean needsPreTranslucentDepth;
+    private boolean needsPreHandDepth;
     private int finalSceneIndex = -1;
     private int finalSceneTexture;
 
@@ -79,29 +92,19 @@ public class RenderTargets {
                           DepthBufferFormat depthFormat, Int2ObjectMap<PackRenderTargetDirectives.RenderTargetSettings> renderTargets,
                           PackDirectives packDirectives) {
         targets = new RenderTarget[renderTargets.size()];
+        this.packDirectives = packDirectives;
+        this.settings = renderTargets;
+        colorFormats = new InternalTextureFormat[targets.length];
         boolean gles = RenderSystem.isGLES();
         var glesImageFormats = packDirectives.getGlesImageFormats();
 
+        // Compute shaders need the storage layout before their active image uniforms are known.
         for (var iterator = FastutilIterators.fastIterator(renderTargets); iterator.hasNext(); ) {
             var entry = iterator.next();
             int index = entry.getIntKey();
-            PackRenderTargetDirectives.RenderTargetSettings settings = entry.getValue();
-			Vector2i dimensions = packDirectives.getTextureScaleOverride(index, width, height);
-			var requestedFormat = settings.getInternalFormat();
-			var imageFormat = gles ? glesImageFormats.get("colorimg" + index) : null;
-			var target = RenderTarget.builder().setDimensions(dimensions.x, dimensions.y);
-			if (imageFormat != null) {
-				target.setGlesImageFormat(imageFormat);
-			} else {
-				var renderableFormat = requestedFormat.getColorRenderableFallback();
-				target.setInternalFormat(renderableFormat).setPixelFormat(renderableFormat.getPixelFormat());
-			}
-			targets[index] = target.build();
-			var actualFormat = targets[index].getInternalFormat();
-			if (actualFormat != requestedFormat) {
-				Iris.logger.info("Render target {} using fallback format {} (requested {})", index, actualFormat, requestedFormat);
-			}
-			Iris.logger.info("Render target colortex{}: format={} (gl=0x{}) size={}x{}", index, actualFormat, Integer.toHexString(actualFormat.getGlFormat()), dimensions.x, dimensions.y);
+            var imageFormat = gles ? glesImageFormats.get("colorimg" + index) : null;
+            colorFormats[index] = imageFormat == null ? entry.getValue().getInternalFormat().getColorRenderableFallback()
+                : imageFormat.getGlesImageFormat();
         }
 		this.currentDepthTexture = depthTexture;
 		this.currentDepthFormat = depthFormat;
@@ -117,36 +120,86 @@ public class RenderTargets {
 		fullClearRequired = true;
 
 		// Depth copies use the full world extent even when colortex0 has a custom size.
-		this.depthSourceFb = createDepthFramebuffer(currentDepthTexture);
-		this.noTranslucents = new DepthTexture(width, height, currentDepthFormat);
-		this.noHand = new DepthTexture(width, height, currentDepthFormat);
-		this.noTranslucentsDestFb = createDepthFramebuffer(noTranslucents.getTextureId());
-		this.noHandDestFb = createDepthFramebuffer(noHand.getTextureId());
+		try {
+			this.depthSourceFb = createDepthFramebuffer(currentDepthTexture);
+			this.noTranslucents = new DepthTexture(width, height, currentDepthFormat);
+			this.noHand = new DepthTexture(width, height, currentDepthFormat);
+			this.noTranslucentsDestFb = createDepthFramebuffer(noTranslucents.getTextureId());
+			this.noHandDestFb = createDepthFramebuffer(noHand.getTextureId());
+		} catch (RuntimeException | Error failure) {
+			release(failure);
+			throw failure;
+		}
 	}
 
 	public void destroy() {
-        final var ownedFramebuffersSize = ownedFramebuffers.size();
-        final Object[] ownedFramebuffersArray = ownedFramebuffers.elements();
-        for (int ownedIndex = 0; ownedIndex < ownedFramebuffersSize; ownedIndex++) {
-            GlFramebuffer owned = (GlFramebuffer) ownedFramebuffersArray[ownedIndex];
-			owned.destroy();
-		}
+		if (destroyed) return;
+		destroyed = true;
+		release(null);
+	}
 
+	private void release(@Nullable Throwable failure) {
+		for (GlFramebuffer framebuffer : ownedFramebuffers) {
+			PipelineConstruction.cleanup(failure, framebuffer::destroy);
+		}
 		for (RenderTarget target : targets) {
-			target.destroy();
+			if (target != null) PipelineConstruction.cleanup(failure, target::destroy);
 		}
-
-		noTranslucents.destroy();
-		noHand.destroy();
+		if (noHand != null) PipelineConstruction.cleanup(failure, noHand::destroy);
+		if (noTranslucents != null) PipelineConstruction.cleanup(failure, noTranslucents::destroy);
 	}
 
 	public int getRenderTargetCount() {
 		return targets.length;
 	}
 
-	public RenderTarget get(int index) {
+	public @Nullable RenderTarget get(int index) {
 		return targets[index];
 	}
+
+    public InternalTextureFormat getColorFormat(int index) {
+        return colorFormats[index];
+    }
+
+    public RenderTarget getOrCreate(int index) {
+        if (destroyed) throw new IllegalStateException("Cannot allocate a render target after pipeline destruction");
+        if (index < 0 || index >= targets.length) {
+            throw new IllegalArgumentException("Invalid colortex index " + index + ", expected 0.." + (targets.length - 1));
+        }
+        if (targets[index] != null) return targets[index];
+
+        Vector2i size = packDirectives.getTextureScaleOverride(index, cachedWidth, cachedHeight);
+        var format = colorFormats[index];
+        var imageFormat = RenderSystem.isGLES() ? packDirectives.getGlesImageFormats().get("colorimg" + index) : null;
+        var builder = RenderTarget.builder().setDimensions(size.x, size.y);
+        if (imageFormat != null) {
+            builder.setGlesImageFormat(imageFormat);
+        } else {
+            builder.setInternalFormat(format).setPixelFormat(format.getPixelFormat());
+        }
+        var directives = settings.get(index);
+        var target = fullClearRequired ? builder.build() : builder.buildCleared(directives.getClearColor(index));
+        targets[index] = target;
+        allocatedCount++;
+        if (format != directives.getInternalFormat()) {
+            Iris.logger.info("Render target {} using fallback format {} (requested {})", index, format, directives.getInternalFormat());
+        }
+        if (GLSMPerfDebug.isEnabled()) {
+            Iris.logger.info("[IrisRenderTargets] colortex{} format={} size={}x{} late={}", index, format, size.x, size.y, !fullClearRequired);
+        }
+        return target;
+    }
+
+    public void logAllocation(int fullClearPasses, int frameClearPasses) {
+        if (!GLSMPerfDebug.isEnabled()) return;
+        long texels = 0;
+        for (RenderTarget target : targets) {
+            if (target != null) texels += 2L * target.getWidth() * target.getHeight();
+        }
+        Iris.logger.info("[IrisRenderTargets] world={}x{} allocated={}/{} textures={} unused={} level0Texels={} fullClearPasses={} frameClearPasses={}",
+            cachedWidth, cachedHeight, allocatedCount, targets.length, 2 * allocatedCount, targets.length - allocatedCount,
+            texels, fullClearPasses, frameClearPasses);
+    }
 
     /** Resolves sampler and image bindings without redirecting the pack's persistent history attachments. */
     public int getColorTexture(int index, IntSet flipped) {
@@ -225,6 +278,7 @@ public class RenderTargets {
 
         if (sizeChanged) {
             for (int i = 0; i < targets.length; i++) {
+                if (targets[i] == null) continue;
                 targets[i].resize(packDirectives.getTextureScaleOverride(i, newWidth, newHeight), ownedFramebuffers);
             }
             cachedWidth = newWidth;
@@ -250,6 +304,32 @@ public class RenderTargets {
         framebuffer.noDrawBuffers();
         framebuffer.noReadBuffer();
         return framebuffer;
+    }
+
+    /** Programs can link at different times, including terrain and vertex replay variants. */
+    public void requireDepthCopies(boolean beforeTranslucents, boolean beforeHand) {
+        needsPreTranslucentDepth |= beforeTranslucents;
+        needsPreHandDepth |= beforeHand;
+    }
+
+    public void capturePreTranslucentDepth() {
+        if (preTranslucentDepthCopied) return;
+        if (needsPreTranslucentDepth || WorldViewBridge.temporalActive() || IrisGlDebug.isCapturingPixels()) {
+            copyPreTranslucentDepth();
+            GLSMPerfDebug.count(GLSMPerfDebug.Source.DEPTHTEX1_COPY);
+        } else {
+            GLSMPerfDebug.count(GLSMPerfDebug.Source.DEPTHTEX1_SKIPPED);
+        }
+    }
+
+    public void capturePreHandDepth() {
+        if (preHandDepthCopied) return;
+        if (needsPreHandDepth || WorldViewBridge.temporalActive()) {
+            copyPreHandDepth();
+            GLSMPerfDebug.count(GLSMPerfDebug.Source.DEPTHTEX2_COPY);
+        } else {
+            GLSMPerfDebug.count(GLSMPerfDebug.Source.DEPTHTEX2_SKIPPED);
+        }
     }
 
 	public void copyPreTranslucentDepth() {
@@ -321,7 +401,7 @@ public class RenderTargets {
 		framebuffer.addDepthAttachment(currentDepthTexture);
 
 		// NB: Before OpenGL 3.0, all framebuffers are required to have a color attachment no matter what.
-		framebuffer.addColorAttachment(0, get(0).getMainTexture());
+		framebuffer.addColorAttachment(0, getOrCreate(0).getMainTexture());
 		framebuffer.noDrawBuffers();
 
 		return framebuffer;
@@ -442,12 +522,7 @@ public class RenderTargets {
 
     private void setupColorAttachments(GlFramebuffer framebuffer, IntSet stageWritesToMain, int[] drawBuffers) {
 		for (int i = 0; i < drawBuffers.length; i++) {
-			if (drawBuffers[i] >= getRenderTargetCount()) {
-				throw new IllegalStateException("Render target with index " + drawBuffers[i] + " is not supported, only "
-						+ getRenderTargetCount() + " render targets are supported.");
-			}
-
-			final RenderTarget target = this.get(drawBuffers[i]);
+			final RenderTarget target = getOrCreate(drawBuffers[i]);
 
 			final int textureId = stageWritesToMain.contains(drawBuffers[i]) ? target.getMainTexture() : target.getAltTexture();
 

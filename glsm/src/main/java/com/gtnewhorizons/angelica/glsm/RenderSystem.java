@@ -283,8 +283,7 @@ public class RenderSystem {
     }
 
     public static int getUniformLocation(int programId, String name) {
-        GLStateManager.rejectExitCapture();
-        return RENDER_BACKEND.getUniformLocation(programId, name);
+        return GLSMPrograms.uniformLocation(programId, name);
     }
 
     public static void texParameteriv(int texture, int target, int pname, IntBuffer params) {
@@ -393,7 +392,9 @@ public class RenderSystem {
 
     public static String getActiveUniform(int program, int index, int maxLength, IntBuffer sizeType) {
         GLStateManager.rejectExitCapture();
-        return RENDER_BACKEND.getActiveUniform(program, index, maxLength, sizeType);
+        String name = RENDER_BACKEND.getActiveUniform(program, index, maxLength, sizeType);
+        return GlslTransformUtils.usesLinkPrefix(name)
+            ? GlslTransformUtils.declaredUniform(name, CompatUniformManager.uniformAliases(program)) : name;
     }
 
     public static void readPixels(int x, int y, int width, int height, int format, int type, FloatBuffer pixels) {
@@ -419,8 +420,7 @@ public class RenderSystem {
     }
 
     public static void detachShader(int program, int shader) {
-        GLStateManager.rejectExitCapture();
-        RENDER_BACKEND.detachShader(program, shader);
+        GLSMPrograms.glDetachShader(program, shader);
     }
 
     public static void framebufferTexture2D(int fb, int fbtarget, int attachment, int target, int texture, int levels) {
@@ -670,7 +670,9 @@ public class RenderSystem {
         } else if (caps != null && RENDER_BACKEND.isOpenGL()) {
             if (!caps.OpenGL30 && !caps.GL_EXT_texture_array) targets &= ~(1 << TextureTargets.index(GL30.GL_TEXTURE_1D_ARRAY)
                 | 1 << TextureTargets.index(GL30.GL_TEXTURE_2D_ARRAY));
-            if (!caps.OpenGL31 && !caps.GL_ARB_texture_buffer_object) targets &= ~(1 << TextureTargets.index(GL31.GL_TEXTURE_BUFFER));
+            if (!caps.OpenGL31 && !caps.GL_ARB_texture_buffer_object && !caps.GL_EXT_texture_buffer_object) {
+                targets &= ~(1 << TextureTargets.index(GL31.GL_TEXTURE_BUFFER));
+            }
             if (!caps.OpenGL31 && !caps.GL_ARB_texture_rectangle) targets &= ~(1 << TextureTargets.index(GL31.GL_TEXTURE_RECTANGLE));
             if (!caps.OpenGL32 && !caps.GL_ARB_texture_multisample) targets &= ~(1 << TextureTargets.index(GL32.GL_TEXTURE_2D_MULTISAMPLE)
                 | 1 << TextureTargets.index(GL32.GL_TEXTURE_2D_MULTISAMPLE_ARRAY));
@@ -889,6 +891,11 @@ public class RenderSystem {
 
     public static boolean supportsSamplerObjects() {
         return supportsSamplerObjects;
+    }
+
+    /** Returns GLSM's tracked sampler so a temporary draw can restore it on every backend. */
+    public static int getBoundSampler(int unit) {
+        return samplers == null ? 0 : samplers[unit];
     }
 
     public static boolean supportsProgramBinary() {

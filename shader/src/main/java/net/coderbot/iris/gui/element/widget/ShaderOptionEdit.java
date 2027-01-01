@@ -28,11 +28,13 @@ final class ShaderOptionEdit {
 
     void preview(String value) {
         if (canPreview) {
+            settings.setPreviewing(true);
             setLive(settings.canApplyLive(name, value) ? value : original);
         }
     }
 
     void cancel() {
+        if (canPreview) settings.setPreviewing(false);
         setLive(original);
     }
 
@@ -47,6 +49,7 @@ final class ShaderOptionEdit {
     }
 
     void commit(String value, Map<String, String> queue, Runnable save, @Nullable Runnable reload) {
+        if (canPreview) settings.setPreviewing(false);
         if (!settings.isRealtime(name)) {
             queue.put(name, value);
             return;

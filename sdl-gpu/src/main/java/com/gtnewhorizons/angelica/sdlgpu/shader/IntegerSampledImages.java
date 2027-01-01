@@ -10,6 +10,7 @@ import org.lwjgl.util.spvc.Spv;
 
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
+import java.util.function.Function;
 
 /** SDL exposes integer images through read-only texture slots. Their GL sampler stays at its original binding. */
 public final class IntegerSampledImages {
@@ -111,7 +112,17 @@ public final class IntegerSampledImages {
 
     static ByteBuffer split(ByteBuffer module, int mask, int resourceSet, int firstStorageBinding) {
         if (mask == 0) return module;
-        long optimizer = SPVOptimizer.spvOptimizerCreate(optimizerEnvironment(module));
+        return transform(module.asIntBuffer(), true, words -> {
+            ByteBuffer copy = MemoryUtilities.memAlloc(words.remaining() * Integer.BYTES);
+            IntBuffer output = copy.asIntBuffer();
+            copyWithResourceTypesFirst(words, output);
+            moveImages(output, mask, resourceSet, firstStorageBinding);
+            return copy;
+        }, "--split-combined-image-sampler");
+    }
+
+    static ByteBuffer transform(IntBuffer input, boolean validateInput, Function<IntBuffer, ByteBuffer> emit, String... passes) {
+        long optimizer = SPVOptimizer.spvOptimizerCreate(optimizerEnvironment(input));
         long options = SPV.spvOptimizerOptionsCreate();
         var errors = new StringBuilder();
         try (MemoryStack stack = MemoryStack.stackPush();
@@ -122,22 +133,19 @@ public final class IntegerSampledImages {
                  }
              })) {
             SPVOptimizer.spvOptimizerSetMessageConsumer(optimizer, consumer);
-            if (!SPVOptimizer.spvOptimizerRegisterPassFromFlag(optimizer, "--split-combined-image-sampler"))
-                throw new IllegalStateException("SPIRV-Tools cannot separate integer images from their samplers");
+            SPV.spvOptimizerOptionsSetRunValidator(options, validateInput);
+            for (String pass : passes) {
+                if (!SPVOptimizer.spvOptimizerRegisterPassFromFlag(optimizer, pass))
+                    throw new IllegalStateException("SPIRV-Tools cannot register " + pass);
+            }
             var result = stack.callocPointer(1);
-            int status = SPVOptimizer.spvOptimizerRun(optimizer, module.asIntBuffer(), result, options);
+            int status = SPVOptimizer.spvOptimizerRun(optimizer, input, result, options);
             if (status != SPV.SPV_SUCCESS) {
-                throw new IllegalArgumentException("SPIRV-Tools failed to separate integer images from their samplers ("
-                    + status + "): " + errors);
+                throw new IllegalArgumentException("SPIRV-Tools failed to apply " + String.join(" ", passes) + " (" + status + "): " + errors);
             }
             var binary = SPVBinary.create(result.get(0));
             try {
-                IntBuffer words = binary.code();
-                ByteBuffer copy = MemoryUtilities.memAlloc(words.remaining() * Integer.BYTES);
-                IntBuffer output = copy.asIntBuffer();
-                copyWithResourceTypesFirst(words, output);
-                moveImages(output, mask, resourceSet, firstStorageBinding);
-                return copy;
+                return emit.apply(binary.code());
             } finally {
                 SPV.spvBinaryDestroy(binary);
             }
@@ -147,8 +155,8 @@ public final class IntegerSampledImages {
         }
     }
 
-    private static int optimizerEnvironment(ByteBuffer module) {
-        int version = module.asIntBuffer().get(1);
+    static int optimizerEnvironment(IntBuffer module) {
+        int version = module.get(1);
         if ((version & 0x00ff0000) != 0x00010000) {
             throw new IllegalArgumentException("Unsupported SPIR-V version 0x" + Integer.toHexString(version));
         }

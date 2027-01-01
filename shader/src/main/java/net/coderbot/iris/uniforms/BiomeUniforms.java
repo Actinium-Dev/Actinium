@@ -13,6 +13,26 @@ import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.world.biome.Biome;
+import net.minecraft.world.biome.BiomeBeach;
+import net.minecraft.world.biome.BiomeDesert;
+import net.minecraft.world.biome.BiomeEnd;
+import net.minecraft.world.biome.BiomeForest;
+import net.minecraft.world.biome.BiomeForestMutated;
+import net.minecraft.world.biome.BiomeHell;
+import net.minecraft.world.biome.BiomeHills;
+import net.minecraft.world.biome.BiomeJungle;
+import net.minecraft.world.biome.BiomeMesa;
+import net.minecraft.world.biome.BiomeMushroomIsland;
+import net.minecraft.world.biome.BiomeOcean;
+import net.minecraft.world.biome.BiomePlains;
+import net.minecraft.world.biome.BiomeRiver;
+import net.minecraft.world.biome.BiomeSavanna;
+import net.minecraft.world.biome.BiomeSavannaMutated;
+import net.minecraft.world.biome.BiomeSnow;
+import net.minecraft.world.biome.BiomeStoneBeach;
+import net.minecraft.world.biome.BiomeSwamp;
+import net.minecraft.world.biome.BiomeTaiga;
+import net.minecraft.world.biome.BiomeVoid;
 import net.minecraftforge.common.BiomeDictionary;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -32,8 +52,8 @@ public class BiomeUniforms {
     private static long cachedWorldTime = -1;
     private static BlockPos cachedPlayerPos = BlockPos.ORIGIN;
 
-    public static void addBiomeUniforms(UniformHolder uniforms, boolean useLegacyIds) {
-        uniforms.uniform1i(PER_TICK, "biome", () -> getBiomeId(getCachedBiome(), useLegacyIds))
+    public static void addBiomeUniforms(UniformHolder uniforms, VanillaBiomeList ids, boolean useLegacyIds) {
+        uniforms.uniform1i(PER_TICK, "biome", () -> ids.getBiomeId(getCachedBiome(), useLegacyIds))
                 .uniform1i(PER_TICK, "biome_category", BiomeUniforms::getBiomeCategory)
                 .uniform1i(PER_TICK, "biome_precipitation", BiomeUniforms::getBiomePrecipitation)
                 .uniform1f(PER_TICK, "rainfall", BiomeUniforms::getBiomeRainfall)
@@ -100,14 +120,8 @@ public class BiomeUniforms {
     }
 
     public static int getBiomeId() {
-        return getBiomeId(getCachedBiome(), true);
-    }
-
-    static int getBiomeId(Biome biome, boolean useLegacyIds) {
-        if (biome == null) {
-            return 0;
-        }
-        return Biome.getIdForBiome(useLegacyIds ? biome : VanillaBiomeList.getMergedBiome(biome));
+        Biome biome = getCachedBiome();
+        return biome == null ? 0 : Biome.getIdForBiome(biome);
     }
 
     private static final Reference2ObjectMap<Class<? extends Biome>, BiomeCategories> VANILLA_CLASS_MAP = createVanillaClassMap();
@@ -117,109 +131,60 @@ public class BiomeUniforms {
     }
 
     private static int determineBiomeCategory(Biome biome) {
-        final Biome lookupBiome = biome;
-
-        BiomeCategories category = null;
-
-        // Tier 1: Hardcoded vanilla biome IDs
+        BiomeCategories category;
         if (isVanillaBiome(biome)) {
-            category = getVanillaBiomeCategory(Biome.getIdForBiome(lookupBiome));
-
-            if (category != null) {
-                return category.ordinal();
-            }
-
-            // Tier 2: forge BiomeDictionary detection
-            if (BiomeDictionary.hasAnyType(biome)) {
-                category = detectBiomeByBiomeDictionary(biome);
-            }
+            category = getVanillaBiomeCategory(Biome.getIdForBiome(biome));
+            if (category != null) return category.ordinal();
         }
 
-        if (category != null) {
-            return category.ordinal();
+        // getTypes synthesizes guesses for untagged biomes. Only consult it after a mod supplied types.
+        if (biome.getRegistryName() != null && BiomeDictionary.hasAnyType(biome)) {
+            category = detectBiomeByBiomeDictionary(biome);
+            if (category != null) return category.ordinal();
         }
 
-        // Tier 3: Class-based detection for vanilla biome types
         category = detectVanillaBiomeByClass(biome);
         if (category != null) {
             return category.ordinal();
         }
 
-        // Tier 4: Modded biome detection (BiomesOPlenty, Realistic World Gen, lotr)
         category = detectModdedBiome(biome);
         if (category != null) {
             return category.ordinal();
         }
 
-        // Tier 5: Name pattern matching
         category = detectBiomeByName(biome);
         if (category != null) {
             return category.ordinal();
         }
 
-        // Tier 6: Temperature/rainfall heuristics
         category = detectBiomeByProperties(biome);
         if (category != null) {
             return category.ordinal();
         }
 
-        // Default: NONE
         return BiomeCategories.NONE.ordinal();
     }
 
     private static BiomeCategories getVanillaBiomeCategory(int biomeID) {
         return switch (biomeID) {
-            // OCEAN
-            case 0, 10, 24 -> BiomeCategories.OCEAN; // ocean, frozenOcean, deepOcean
-
-            // PLAINS
-            case 1 -> BiomeCategories.PLAINS; // plains
-
-            // DESERT
-            case 2, 17 -> BiomeCategories.DESERT; // desert, desertHills
-
-            // EXTREME_HILLS (Vanilla mountains)
-            case 3, 20, 34 -> BiomeCategories.EXTREME_HILLS; // extremeHills, extremeHillsEdge, extremeHillsPlus
-
-            // FOREST
-            case 4, 18, 27, 28, 29 ->
-                    BiomeCategories.FOREST; // forest, forestHills, birchForest, birchForestHills, roofedForest
-
-            // TAIGA
-            case 5, 19, 30, 31, 32, 33 ->
-                    BiomeCategories.TAIGA; // taiga, taigaHills, coldTaiga, coldTaigaHills, megaTaiga, megaTaigaHills
-
-            // SWAMP
-            case 6 -> BiomeCategories.SWAMP; // swampland
-
-            // RIVER
-            case 7, 11 -> BiomeCategories.RIVER; // river, frozenRiver
-
-            // NETHER
-            case 8 -> BiomeCategories.NETHER; // hell
-
-            // THE_END
-            case 9 -> BiomeCategories.THE_END; // sky
-
-            // ICY
-            case 12, 13 -> BiomeCategories.ICY; // icePlains, iceMountains
-
-            // MUSHROOM
-            case 14, 15 -> BiomeCategories.MUSHROOM; // mushroomIsland, mushroomIslandShore
-
-            // BEACH
-            case 16, 25, 26 -> BiomeCategories.BEACH; // beach, stoneBeach, coldBeach
-
-            // JUNGLE
-            case 21, 22, 23 -> BiomeCategories.JUNGLE; // jungle, jungleHills, jungleEdge
-
-            // SAVANNA
-            case 35, 36 -> BiomeCategories.SAVANNA; // savanna, savannaPlateau
-
-            // MESA
-            case 37, 38, 39 -> BiomeCategories.MESA; // mesa, mesaPlateau_F, mesaPlateau
-
-            default -> null; // Not a vanilla biome or unknown
+            case 0, 10, 24 -> BiomeCategories.OCEAN;
+            case 1 -> BiomeCategories.PLAINS;
+            case 2, 17 -> BiomeCategories.DESERT;
+            case 3, 20, 34 -> BiomeCategories.EXTREME_HILLS;
+            case 4, 18, 27, 28, 29 -> BiomeCategories.FOREST;
+            case 5, 19, 30, 31, 32, 33 -> BiomeCategories.TAIGA;
+            case 6 -> BiomeCategories.SWAMP;
+            case 7, 11 -> BiomeCategories.RIVER;
+            case 8 -> BiomeCategories.NETHER;
+            case 9 -> BiomeCategories.THE_END;
+            case 12, 13 -> BiomeCategories.ICY;
+            case 14, 15 -> BiomeCategories.MUSHROOM;
+            case 16, 25, 26 -> BiomeCategories.BEACH;
+            case 21, 22, 23 -> BiomeCategories.JUNGLE;
+            case 35, 36 -> BiomeCategories.SAVANNA;
+            case 37, 38, 39 -> BiomeCategories.MESA;
+            default -> null;
         };
     }
 
@@ -245,44 +210,40 @@ public class BiomeUniforms {
             return category;
         }
 
-        // Fallback if mixin didn't apply (shouldn't happen)
         return determineBiomeCategory(biome);
     }
 
     private static Reference2ObjectMap<Class<? extends Biome>, BiomeCategories> createVanillaClassMap() {
         final Reference2ObjectMap<Class<? extends Biome>, BiomeCategories> map = new Reference2ObjectOpenHashMap<>();
-        // Most specific first (subclasses before superclasses)
-        map.put(net.minecraft.world.biome.BiomeStoneBeach.class, BiomeCategories.BEACH);
-        map.put(net.minecraft.world.biome.BiomeBeach.class, BiomeCategories.BEACH);
-        map.put(net.minecraft.world.biome.BiomeMushroomIsland.class, BiomeCategories.MUSHROOM);
-        map.put(net.minecraft.world.biome.BiomeOcean.class, BiomeCategories.OCEAN);
-        map.put(net.minecraft.world.biome.BiomePlains.class, BiomeCategories.PLAINS);
-        map.put(net.minecraft.world.biome.BiomeDesert.class, BiomeCategories.DESERT);
-        map.put(net.minecraft.world.biome.BiomeHills.class, BiomeCategories.EXTREME_HILLS);
-        map.put(net.minecraft.world.biome.BiomeForest.class, BiomeCategories.FOREST);
-        map.put(net.minecraft.world.biome.BiomeForestMutated.class, BiomeCategories.FOREST);
-        map.put(net.minecraft.world.biome.BiomeTaiga.class, BiomeCategories.TAIGA);
-        map.put(net.minecraft.world.biome.BiomeSwamp.class, BiomeCategories.SWAMP);
-        map.put(net.minecraft.world.biome.BiomeRiver.class, BiomeCategories.RIVER);
-        map.put(net.minecraft.world.biome.BiomeHell.class, BiomeCategories.NETHER);
-        map.put(net.minecraft.world.biome.BiomeEnd.class, BiomeCategories.THE_END);
-        map.put(net.minecraft.world.biome.BiomeSnow.class, BiomeCategories.ICY);
-        map.put(net.minecraft.world.biome.BiomeJungle.class, BiomeCategories.JUNGLE);
-        map.put(net.minecraft.world.biome.BiomeSavanna.class, BiomeCategories.SAVANNA);
-        map.put(net.minecraft.world.biome.BiomeSavannaMutated.class, BiomeCategories.SAVANNA);
-        map.put(net.minecraft.world.biome.BiomeMesa.class, BiomeCategories.MESA);
-        map.put(net.minecraft.world.biome.BiomeVoid.class, BiomeCategories.NONE);
+        map.put(BiomeStoneBeach.class, BiomeCategories.BEACH);
+        map.put(BiomeBeach.class, BiomeCategories.BEACH);
+        map.put(BiomeMushroomIsland.class, BiomeCategories.MUSHROOM);
+        map.put(BiomeOcean.class, BiomeCategories.OCEAN);
+        map.put(BiomePlains.class, BiomeCategories.PLAINS);
+        map.put(BiomeDesert.class, BiomeCategories.DESERT);
+        map.put(BiomeHills.class, BiomeCategories.EXTREME_HILLS);
+        map.put(BiomeForest.class, BiomeCategories.FOREST);
+        map.put(BiomeForestMutated.class, BiomeCategories.FOREST);
+        map.put(BiomeTaiga.class, BiomeCategories.TAIGA);
+        map.put(BiomeSwamp.class, BiomeCategories.SWAMP);
+        map.put(BiomeRiver.class, BiomeCategories.RIVER);
+        map.put(BiomeHell.class, BiomeCategories.NETHER);
+        map.put(BiomeEnd.class, BiomeCategories.THE_END);
+        map.put(BiomeSnow.class, BiomeCategories.ICY);
+        map.put(BiomeJungle.class, BiomeCategories.JUNGLE);
+        map.put(BiomeSavanna.class, BiomeCategories.SAVANNA);
+        map.put(BiomeSavannaMutated.class, BiomeCategories.SAVANNA);
+        map.put(BiomeMesa.class, BiomeCategories.MESA);
+        map.put(BiomeVoid.class, BiomeCategories.NONE);
         return map;
     }
 
     private static BiomeCategories detectVanillaBiomeByClass(Biome biome) {
-        // Direct class lookup (O(1) for exact matches)
         final BiomeCategories direct = VANILLA_CLASS_MAP.get(biome.getClass());
         if (direct != null) {
             return direct;
         }
 
-        // Fallback: instanceof checks for subclasses (modded biomes extending vanilla)
         for (var iterator = FastutilIterators.fastIterator(VANILLA_CLASS_MAP); iterator.hasNext(); ) {
             var entry = iterator.next();
             if (entry.getKey().isInstance(biome)) {
@@ -303,8 +264,6 @@ public class BiomeUniforms {
 
         final String name = biomeName.toLowerCase(Locale.ROOT);
 
-        // Priority order matters - check more specific terms first
-
         if (name.contains("nether")) return BiomeCategories.NETHER;
         if (name.contains("end")) return BiomeCategories.THE_END;
 
@@ -320,11 +279,9 @@ public class BiomeUniforms {
         if (name.contains("mesa") || name.contains("badlands")) return BiomeCategories.MESA;
         if (name.contains("desert")) return BiomeCategories.DESERT;
 
-        // Mountain detection - for modded biomes
         if (name.contains("mountain") || name.contains("peak") || name.contains("alpine") ||
             name.contains("cliff") || name.contains("crag")) return BiomeCategories.MOUNTAIN;
 
-        // Ice/Snow detection
         if (name.contains("ice") || name.contains("frozen") || name.contains("snow") ||
             name.contains("arctic") || name.contains("tundra") || name.contains("glacier")) return BiomeCategories.ICY;
 
@@ -343,37 +300,30 @@ public class BiomeUniforms {
         final float temp = biome.getDefaultTemperature();
         final float rain = biome.getRainfall();
 
-        // Very cold biomes with snow
         if (temp <= 0.0F && biome.isSnowyBiome()) {
             return BiomeCategories.ICY;
         }
 
-        // Hot, dry biomes
         if (temp >= 2.0F && !biome.canRain()) {
             return BiomeCategories.DESERT;
         }
 
-        // Warm, dry biomes (savanna-like)
         if (temp >= 1.0F && rain <= 0.1F && !biome.canRain()) {
             return BiomeCategories.SAVANNA;
         }
 
-        // Wet biomes with high rainfall
         if (rain >= 0.85F && temp >= 0.5F && temp <= 1.0F) {
             return BiomeCategories.SWAMP;
         }
 
-        // Cold forested biomes
         if (temp >= 0.0F && temp <= 0.4F && rain >= 0.4F) {
             return BiomeCategories.TAIGA;
         }
 
-        // Temperate forested biomes
         if (temp >= 0.4F && temp <= 0.9F && rain >= 0.5F) {
             return BiomeCategories.FOREST;
         }
 
-        // Default to plains for temperate, moderate biomes
         if (temp >= 0.4F && temp <= 1.0F && rain >= 0.3F && rain <= 0.6F) {
             return BiomeCategories.PLAINS;
         }
@@ -381,38 +331,23 @@ public class BiomeUniforms {
         return null;
     }
 
-    /**
-     * Use the forge BiomeDictionary when available
-     */
     private static BiomeCategories detectBiomeByBiomeDictionary(Biome biome) {
-        if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.SAVANNA)) {
-            return BiomeCategories.SAVANNA;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.JUNGLE)) {
-            return BiomeCategories.JUNGLE;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.NETHER)) {
-            return BiomeCategories.NETHER;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.END)) {
-            return BiomeCategories.THE_END;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.MUSHROOM)) {
-            return BiomeCategories.MUSHROOM;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.OCEAN)) {
-            return BiomeCategories.OCEAN;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.RIVER)) {
-            return BiomeCategories.RIVER;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.MESA)) {
-            return BiomeCategories.MESA;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.FOREST)) {
-            return BiomeCategories.FOREST;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.PLAINS)) {
-            return BiomeCategories.PLAINS;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.MOUNTAIN)) {
-            return BiomeCategories.MOUNTAIN;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.SWAMP)) {
-            return BiomeCategories.SWAMP;
-        } else if (BiomeDictionary.hasType(biome, BiomeDictionary.Type.SANDY)) {
-            return BiomeCategories.DESERT;
-        }
-
+        var types = BiomeDictionary.getTypes(biome);
+        if (types.contains(BiomeDictionary.Type.NETHER)) return BiomeCategories.NETHER;
+        if (types.contains(BiomeDictionary.Type.END)) return BiomeCategories.THE_END;
+        if (types.contains(BiomeDictionary.Type.VOID)) return BiomeCategories.NONE;
+        if (types.contains(BiomeDictionary.Type.SAVANNA)) return BiomeCategories.SAVANNA;
+        if (types.contains(BiomeDictionary.Type.JUNGLE)) return BiomeCategories.JUNGLE;
+        if (types.contains(BiomeDictionary.Type.MUSHROOM)) return BiomeCategories.MUSHROOM;
+        if (types.contains(BiomeDictionary.Type.OCEAN)) return BiomeCategories.OCEAN;
+        if (types.contains(BiomeDictionary.Type.RIVER)) return BiomeCategories.RIVER;
+        if (types.contains(BiomeDictionary.Type.BEACH)) return BiomeCategories.BEACH;
+        if (types.contains(BiomeDictionary.Type.MESA)) return BiomeCategories.MESA;
+        if (types.contains(BiomeDictionary.Type.SWAMP)) return BiomeCategories.SWAMP;
+        if (types.contains(BiomeDictionary.Type.FOREST)) return BiomeCategories.FOREST;
+        if (types.contains(BiomeDictionary.Type.MOUNTAIN)) return BiomeCategories.MOUNTAIN;
+        if (types.contains(BiomeDictionary.Type.PLAINS)) return BiomeCategories.PLAINS;
+        if (types.contains(BiomeDictionary.Type.SANDY)) return BiomeCategories.DESERT;
         return null;
     }
 

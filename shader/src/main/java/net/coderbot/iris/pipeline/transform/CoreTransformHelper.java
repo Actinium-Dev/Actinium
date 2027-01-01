@@ -2,8 +2,10 @@ package net.coderbot.iris.pipeline.transform;
 
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
+import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedGlslHelpers;
 import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
+import com.gtnewhorizons.angelica.glsm.ffp.ProjectedShadowInstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.ffp.TemplateAtlasInstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
@@ -235,7 +237,8 @@ class CoreTransformHelper {
                         } catch (NumberFormatException failure) {
                             throw new IllegalStateException("Model instance variant requires literal storage-buffer bindings: " + text, failure);
                         }
-                        if (binding == 6 || !projectedShadow && binding == 7) {
+                        if (projectedShadow ? binding == ProjectedShadowInstancedAttribs.STORAGE_BINDING
+                            : binding == InstancedAttribs.CUBE_PART_BINDING || binding == InstancedAttribs.CUBE_DESCRIPTION_BINDING) {
                             throw new IllegalStateException("Model instance storage binding conflicts with shader buffer " + binding);
                         }
                     }

@@ -10,6 +10,7 @@ import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineCache;
 import com.gtnewhorizons.angelica.sdlgpu.resource.MappedRange;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PackState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.PixelUploadWorkspace;
+import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.LogicOpVariant;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.UniformStaging;
@@ -48,6 +49,8 @@ public final class ContextState extends ThreadRegistry.Owned {
 
     // Voxelization and vertex replay use GL bindings 16 to 20 before SDL remaps them to dense slots.
     public static final int MAX_INDEXED_BUFFERS = 32;
+    // Storage aliases in SPIR-V are addressed in whole words. Uniform views are byte slices.
+    public static final int STORAGE_BUFFER_OFFSET_ALIGNMENT = Integer.BYTES;
     public static final int MAX_IMAGE_UNITS = 8;
     public static final int MAX_SAMPLERS = 16;
     public static final int MAX_TEXTURE_UNITS = 32;
@@ -165,6 +168,9 @@ public final class ContextState extends ThreadRegistry.Owned {
     public boolean primitiveRestartEnabled;
     public boolean fixedIndexRestart;
     public boolean firstProvoking;
+    public int patchVertices = 3;
+    public final float[] patchOuter = {1, 1, 1, 1};
+    public final float[] patchInner = {1, 1};
     public int primitiveRestartSentinel;
 
     public boolean viewportDirty = true;
@@ -315,6 +321,7 @@ public final class ContextState extends ThreadRegistry.Owned {
     public int boundCopyReadBuffer;
     public int boundCopyWriteBuffer;
     public int boundSSBO;
+    public int boundTextureBuffer;
     public int boundPixelUnpackBuffer;
     public int boundPixelPackBuffer;
 
@@ -330,15 +337,45 @@ public final class ContextState extends ThreadRegistry.Owned {
             case GL31.GL_COPY_READ_BUFFER -> boundCopyReadBuffer;
             case GL31.GL_COPY_WRITE_BUFFER -> boundCopyWriteBuffer;
             case GL43.GL_SHADER_STORAGE_BUFFER -> boundSSBO;
+            case GL31.GL_TEXTURE_BUFFER -> boundTextureBuffer;
             default -> 0;
         };
     }
     public final int[] boundUboByIndex = new int[MAX_INDEXED_BUFFERS];
-    public final int[] uboRangeOffset = new int[MAX_INDEXED_BUFFERS];
-    public final int[] uboRangeSize = new int[MAX_INDEXED_BUFFERS];
+    public final long[] uboRangeOffset = new long[MAX_INDEXED_BUFFERS];
+    public final long[] uboRangeSize = new long[MAX_INDEXED_BUFFERS];
+    final ByteBuffer[] gpuUniformBlocks = new ByteBuffer[MAX_INDEXED_BUFFERS];
+    int gpuUniformSlots;
     public final int[] boundSsboByIndex = new int[MAX_INDEXED_BUFFERS];
     public final long[] ssboRangeOffset = new long[MAX_INDEXED_BUFFERS];
     public final long[] ssboRangeSize = new long[MAX_INDEXED_BUFFERS];
+    /** Explicit application ranges. Internal substitutions temporarily reset their size to zero. */
+    public int rangedStorageSlots;
+    /** Render-pass input for the current draw, indexed by active ranged storage binding. */
+    public final long[] graphicsRangeHandles = new long[MAX_INDEXED_BUFFERS];
+
+    /** Mask only the queried GL bindings whose byte ranges cannot contain a complete D3D12 raw word. */
+    public int emptyStorageSlots(ResourceManager resources, int queried) {
+        int empty = 0;
+        for (int remaining = queried; remaining != 0; remaining &= remaining - 1) {
+            int slot = Integer.numberOfTrailingZeros(remaining);
+            int buffer = boundSsboByIndex[slot];
+            if (buffer == 0) continue;
+            long size = resources.getBufferSize(buffer) - ssboRangeOffset[slot];
+            if (ssboRangeSize[slot] != 0) size = Math.min(size, ssboRangeSize[slot]);
+            if (size < Integer.BYTES) empty |= 1 << slot;
+        }
+        return empty;
+    }
+
+    public boolean usesStorageRange(int[] slots) {
+        if (rangedStorageSlots == 0) return false;
+        for (int slot : slots) {
+            if (slot >= 0 && slot < MAX_INDEXED_BUFFERS && ssboRangeSize[slot] != 0) return true;
+        }
+        return false;
+    }
+
     public final int[] boundStorageTextureByUnit = new int[MAX_IMAGE_UNITS];
     public final int[] boundStorageTextureLevel = new int[MAX_IMAGE_UNITS];
     public final boolean[] boundStorageTextureLayered = new boolean[MAX_IMAGE_UNITS];
@@ -397,6 +434,7 @@ public final class ContextState extends ThreadRegistry.Owned {
     public long computeBatchPass;
     public ShaderManager.ProgramObject computeBatchProgram;
     public int computeBatchRwBufCount = -1;
+    public int computeBatchEmptyStorageSlots;
     public int computeBatchRwTexCount = -1;
     public final long[] computeBatchRwBufs = new long[MAX_INDEXED_BUFFERS];
     public final long[] computeBatchRwTexs = new long[MAX_IMAGE_UNITS];
@@ -446,6 +484,9 @@ public final class ContextState extends ThreadRegistry.Owned {
 
     public int boundFboId;
     public int boundReadFboId;
+    public int minimumFbo;
+    /** Preserve the original raster coordinates during an image reduction. */
+    public int minimumSourceFbo = -1;
     public int defaultFboId;
     public int defaultReadBuffer = GL11.GL_BACK;
     public GLContextState mirroredContext;

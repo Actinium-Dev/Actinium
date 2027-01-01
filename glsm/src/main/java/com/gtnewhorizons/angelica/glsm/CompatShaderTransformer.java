@@ -130,6 +130,14 @@ public class CompatShaderTransformer {
 
     /** Produces desktop core GLSL before the backend translates it to the target shading language. */
     public static String transform(String source, boolean isFragment) {
+        Matcher version = VERSION_PATTERN.matcher(source);
+        if (minGlslVersion() >= 400 || version.find() && Integer.parseInt(version.group(1)) >= 400) {
+            source = GlslTransformUtils.prepareForUpload(source);
+        }
+        return transformPrepared(source, isFragment);
+    }
+
+    static String transformPrepared(String source, boolean isFragment) {
         final boolean needsTransform = needsTransformation(source);
         String result;
         if (!needsTransform) {
@@ -150,11 +158,10 @@ public class CompatShaderTransformer {
      * Prepare only the CPU translation of a known legacy source. No shader capture, GL calls or
      * backend callbacks belong on a worker. Never cache the fallback for a failed translation.
      */
-    public static boolean prewarm(String rawSource, boolean fragment) {
+    public static boolean prewarm(String source, boolean fragment) {
         if (postTransformListener != null) return false;
-        String source = GlslTransformUtils.renameReservedWords(rawSource, minGlslVersion());
         if (!needsTransformation(source)) return false;
-        resolve(source, fragment, null);
+        resolve(GlslTransformUtils.prepareForUpload(source), fragment, null);
         return true;
     }
 
@@ -182,7 +189,11 @@ public class CompatShaderTransformer {
     static ShaderDiskCache.Key diskKey(String source, boolean isFragment) {
         // Previously evaluated conditionals may have selected the wrong branch, even without a normal scale.
         final String layer;
-        if (source.contains("define") && CONDITIONAL_DIRECTIVE.matcher(source).find()) {
+        if (GlslTransformUtils.hasSampleQualifier(source)) {
+            layer = "compat7";
+        } else if (GlslTransformUtils.hasUserNames(source)) {
+            layer = "compat6";
+        } else if (source.contains("define") && CONDITIONAL_DIRECTIVE.matcher(source).find()) {
             layer = "compat5";
         } else if (source.contains("gl_NormalScale")) {
             layer = "compat4";
@@ -212,16 +223,15 @@ public class CompatShaderTransformer {
 
         final int targetVersion = Math.max(declaredVersion, minGlslVersion());
 
-        source = stripGlesPrecisionGuards(source);
+        source = stripGlesPrecisionGuards(GlslTransformUtils.protectUserNames(source));
         final SeparatedSource separatedSource = separatePreprocessorPreamble(source, targetVersion);
         source = MAIN_VOID_PARAMETERS_PATTERN.matcher(separatedSource.shader()).replaceAll("main()");
 
-        // Pre-parse reserved word renaming — prevents ANTLR parse failures
         source = GlslTransformUtils.replaceTexture(source);
         source = GlslTransformUtils.renameParseBreakingTextureFunctions(source);
         source = GlslTransformUtils.renameReservedWords(source, targetVersion);
 
-        final ShaderParser.ParsedShader parsedShader = ShaderParser.parseShader(source);
+        final ShaderParser.ParsedShader parsedShader = GlslTransformUtils.parseShader(source);
         if (parsedShader.preParser().getNumberOfSyntaxErrors() > 0
                 || parsedShader.parser().getNumberOfSyntaxErrors() > 0) {
             // ANTLR recovers from syntax errors silently; transforming the recovered tree emits
@@ -322,10 +332,8 @@ public class CompatShaderTransformer {
             result.append(GlslTransformUtils.getFormattedShader(tree, header));
         });
 
-        // Restore pre-parse renames, except where the emitted version reserves the original word
         String output = GlslTransformUtils.restoreReservedWords(result.toString(), targetVersion);
-
-        // Core profile: attribute → in, varying → out (vertex) / in (fragment)
+        output = GlslTransformUtils.restoreUserNames(output);
         output = fixupQualifiers(output, isFragment);
 
         if (listener != null && treeRef[0] != null) {

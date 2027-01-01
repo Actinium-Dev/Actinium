@@ -2,6 +2,9 @@ package com.dhj.actinium.render.fps;
 
 import com.dhj.actinium.render.world.WorldRenderFrames;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.gui.option.DisplayColorSpace;
+import net.coderbot.iris.gui.option.IrisVideoSettings;
+import net.coderbot.iris.pipeline.DeferredWorldRenderingPipeline;
 import net.coderbot.iris.rendertarget.IRenderTargetExt;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.WorldClient;
@@ -62,10 +65,15 @@ public final class GuiWorldFrames {
     }
 
     public static void finishWorldPass() {
+        Minecraft mc = Minecraft.getMinecraft();
+        // Reused images already contain the display transform and must not be converted a second time.
+        if (!reused && Iris.enabled && isDisplayTarget(mc.getFramebuffer()) && OpenGlHelper.isFramebufferEnabled()
+                && Iris.getPipelineManager().getPipelineNullable() instanceof DeferredWorldRenderingPipeline pipeline) {
+            pipeline.finalizeGameRendering(mc.getFramebuffer());
+        }
         if (rendering == null) return;
         Scene scene = rendering;
         rendering = null;
-        Minecraft mc = Minecraft.getMinecraft();
         if (mc.world == null || !scene.equals(Scene.current(mc))) return;
         if (cache == null || cache.width != scene.width || cache.height != scene.height) {
             if (cache != null) cache.close();
@@ -146,7 +154,8 @@ public final class GuiWorldFrames {
 
     private record Scene(WorldClient world, int dimension, Framebuffer framebuffer, int target, int colorTexture,
                          int colorVersion, int width, int height, int displayWidth, int displayHeight,
-                         boolean anaglyph, int shaderRevision, long worldRevision, ShaderGroup postProcessing) {
+                         boolean anaglyph, int shaderRevision, DisplayColorSpace colorSpace,
+                         long worldRevision, ShaderGroup postProcessing) {
         static Scene current(Minecraft mc) {
             Framebuffer fb = mc.getFramebuffer();
             boolean offscreen = OpenGlHelper.isFramebufferEnabled();
@@ -155,7 +164,8 @@ public final class GuiWorldFrames {
             return new Scene(mc.world, mc.world.provider.getDimension(), fb, offscreen ? fb.framebufferObject : 0,
                 fb.framebufferTexture, version, offscreen ? fb.framebufferWidth : mc.displayWidth,
                 offscreen ? fb.framebufferHeight : mc.displayHeight, mc.displayWidth, mc.displayHeight,
-                mc.gameSettings.anaglyph, revision, WorldRenderFrames.revision(), mc.entityRenderer.getShaderGroup());
+                mc.gameSettings.anaglyph, revision, IrisVideoSettings.colorSpace, WorldRenderFrames.revision(),
+                mc.entityRenderer.getShaderGroup());
         }
     }
 }

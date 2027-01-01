@@ -1,6 +1,7 @@
 package com.dhj.actinium.render.terrain.voxelization;
 
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
+import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkFadeUniform;
 
 /** Receives the vertex ranges of one complete terrain pass before compute dispatch. */
 interface ShadowVoxelizationSink {
@@ -11,7 +12,7 @@ interface ShadowVoxelizationSink {
     void range(int vertexOffset, int vertexCount);
 
     /** Uploads the collected ranges and completes their compute encoder. */
-    void flush();
+    void flush(ChunkFadeUniform fade, long timestamp, long durationNanos);
 
     /** Clears the pass while retaining reusable storage. */
     void discard();

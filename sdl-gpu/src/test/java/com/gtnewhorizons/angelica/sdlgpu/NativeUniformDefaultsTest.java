@@ -10,12 +10,16 @@ import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL43;
+import org.lwjgl.opengl.GL44;
 
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 class NativeUniformDefaultsTest extends MipSamplingFixture {
     private static final String VERTEX = """
@@ -106,6 +110,184 @@ class NativeUniformDefaultsTest extends MipSamplingFixture {
         } finally {
             ShaderManager.clearPrewarmCache();
             ShaderDiskCache.resetForTesting();
+        }
+    }
+
+    @Test
+    void namedComputeBlockIsNotAnOrdinaryUniform() {
+        int program = sampledProgram(Stage.COMPUTE, """
+            layout(std140, binding = 3) uniform Factors { vec4 tint; };
+            """, "tint");
+        int buffer = backend.genBuffers();
+        try {
+            backend.bindBufferBase(GL31.GL_UNIFORM_BUFFER, 3, buffer);
+            backend.bufferData(GL31.GL_UNIFORM_BUFFER, new float[]{.25f, .5f, .75f, 1}, GL15.GL_STATIC_DRAW);
+            assertSample(Stage.COMPUTE, .25f, .5f, .75f, 1);
+            assertEquals(-1, backend.getUniformLocation(program, "tint"));
+        } finally {
+            backend.bindBufferBase(GL31.GL_UNIFORM_BUFFER, 3, 0);
+            backend.deleteBuffers(buffer);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Stage.class, names = {"VERTEX", "FRAGMENT"})
+    void consecutiveDrawsObserveCoherentUniformWritesWithoutRebinding(Stage stage) {
+        colorTarget();
+        sampledProgram(stage, "layout(std140,binding=3) uniform Paint { vec4 tint; };", "tint");
+        int buffer = backend.genBuffers();
+        int target = GL31.GL_UNIFORM_BUFFER;
+        try {
+            backend.bindBufferBase(target, 3, buffer);
+            int flags = GL44.GL_MAP_PERSISTENT_BIT | GL44.GL_MAP_COHERENT_BIT | GL30.GL_MAP_WRITE_BIT;
+            backend.bufferStorage(target, 16L, flags);
+            var mapped = backend.mapBufferRange(target, 0, 16, flags).asFloatBuffer();
+            for (int i = 0; i < 2; i++) {
+                mapped.clear().put(new float[]{1 + 4 * i, 2 + 4 * i, 3 + 4 * i, 4 + 4 * i});
+                backend.viewport(i, 0, 1, 1);
+                backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+            }
+            var pixels = BufferUtils.createFloatBuffer(8);
+            backend.readPixels(0, 0, 2, 1, GL11.GL_RGBA, GL11.GL_FLOAT, pixels);
+            backend.unmapBuffer(target);
+            float[] values = new float[8];
+            pixels.rewind().get(values);
+            assertArrayEquals(new float[]{1, 2, 3, 4, 5, 6, 7, 8}, values);
+        } finally {
+            backend.bindBufferBase(target, 3, 0);
+            backend.deleteBuffers(buffer);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Stage.class)
+    void implicitBlocksStartAtBindingZeroRegardlessOfCompilerOrdering(Stage stage) {
+        if (stage != Stage.COMPUTE) colorTarget();
+        int program = sampledProgram(stage, """
+            layout(std140) uniform Color { vec4 tint; };
+            layout(std140) uniform UserDefaultUniformBlock { vec4 offset; } shift;
+            uniform float gain = 0.5;
+            """, "tint * gain + shift.offset");
+        int buffer = backend.genBuffers();
+        try {
+            backend.bindBufferBase(GL31.GL_UNIFORM_BUFFER, 0, buffer);
+            backend.bufferData(GL31.GL_UNIFORM_BUFFER, new float[]{1, 2, 3, 4}, GL15.GL_STATIC_DRAW);
+            assertEquals(2, backend.getProgrami(program, GL31.GL_ACTIVE_UNIFORM_BLOCKS));
+            assertSample(stage, 1.5f, 3f, 4.5f, 6f);
+        } finally {
+            backend.bindBufferBase(GL31.GL_UNIFORM_BUFFER, 0, 0);
+            backend.deleteBuffers(buffer);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Stage.class)
+    void namedBlocksKeepSeparateBindingsAlongsideOrdinaryUniforms(Stage stage) {
+        if (stage != Stage.COMPUTE) colorTarget();
+        String declarations = """
+            layout(std140, binding = 3) uniform Factors { vec4 tint; };
+            layout(std140, binding = 5) uniform Offset { vec4 offset; } extra;
+            uniform float gain = 0.5;
+            """;
+        String expression = "tint * gain + extra.offset";
+        int program = sampledProgram(stage, declarations, expression);
+        int factors = backend.getUniformBlockIndex(program, "Factors");
+        int offset = backend.getUniformBlockIndex(program, "Offset");
+        assertNotEquals(-1, factors);
+        assertNotEquals(-1, offset);
+        assertNotEquals(factors, offset);
+        assertEquals(-1, backend.getUniformBlockIndex(program, "extra"));
+        assertEquals(-1, backend.getUniformBlockIndex(program, "unknown"));
+        assertEquals(-1, backend.getUniformLocation(program, "tint"));
+        assertEquals(-1, backend.getUniformLocation(program, "extra.offset"));
+
+        int a = backend.genBuffers();
+        int b = backend.genBuffers();
+        try {
+            backend.bindBufferBase(GL31.GL_UNIFORM_BUFFER, 3, a);
+            backend.bufferData(GL31.GL_UNIFORM_BUFFER, new float[]{1, 0, 1, 0}, GL15.GL_STATIC_DRAW);
+            backend.bindBufferBase(GL31.GL_UNIFORM_BUFFER, 5, b);
+            backend.bufferData(GL31.GL_UNIFORM_BUFFER, new float[]{0, 1, 0, 1}, GL15.GL_STATIC_DRAW);
+            assertSample(stage, .5f, 1, .5f, 1);
+            backend.uniformBlockBinding(program, factors, 5);
+            backend.uniformBlockBinding(program, offset, 3);
+            backend.uniformBlockBinding(program, -1, 0);
+            assertEquals(GL11.GL_INVALID_VALUE, backend.getError());
+            backend.uniformBlockBinding(program, offset, backend.getInteger(GL31.GL_MAX_UNIFORM_BUFFER_BINDINGS));
+            assertEquals(GL11.GL_INVALID_VALUE, backend.getError());
+            assertEquals(GL11.GL_NO_ERROR, backend.getError());
+            backend.uniform1f(backend.getUniformLocation(program, "gain"), .25f);
+            assertSample(stage, 1, .25f, 1, .25f);
+            sampledProgram(stage, declarations, expression);
+            assertSample(stage, .5f, 1, .5f, 1);
+            backend.useProgram(program);
+            assertSample(stage, 1, .25f, 1, .25f);
+            backend.linkProgram(program);
+            assertEquals(GL11.GL_TRUE, backend.getProgrami(program, GL20.GL_LINK_STATUS), () -> backend.getProgramInfoLog(program, 4096));
+            assertSample(stage, .5f, 1, .5f, 1);
+        } finally {
+            backend.bindBufferBase(GL31.GL_UNIFORM_BUFFER, 3, 0);
+            backend.bindBufferBase(GL31.GL_UNIFORM_BUFFER, 5, 0);
+            backend.deleteBuffers(a);
+            backend.deleteBuffers(b);
+        }
+    }
+
+    @Test
+    void partialPersistentMappingPreservesUniformDataBeforeAndAfterUnmap() {
+        colorTarget();
+        sampledProgram(Stage.FRAGMENT, "layout(std140,binding=3) uniform Paint { vec4 tint; };", "tint");
+        int buffer = backend.genBuffers();
+        int target = GL31.GL_UNIFORM_BUFFER;
+        try {
+            backend.bindBufferBase(target, 3, buffer);
+            int flags = GL44.GL_MAP_PERSISTENT_BIT | GL44.GL_MAP_COHERENT_BIT | GL30.GL_MAP_WRITE_BIT | GL30.GL_MAP_READ_BIT;
+            var bytes = BufferUtils.createByteBuffer(16);
+            bytes.asFloatBuffer().put(new float[]{1, 2, 3, 4});
+            backend.bufferStorage(target, bytes, flags);
+            var mapped = backend.mapBufferRange(target, 4, 8, flags).asFloatBuffer();
+            assertEquals(2, mapped.get(0));
+            mapped.put(1, 9);
+            assertSample(Stage.FRAGMENT, 1, 2, 9, 4);
+            backend.getBufferSubData(target, 0, bytes);
+            assertEquals(9, bytes.getFloat(8));
+            backend.unmapBuffer(target);
+            assertSample(Stage.FRAGMENT, 1, 2, 9, 4);
+        } finally {
+            backend.bindBufferBase(target, 3, 0);
+            backend.deleteBuffers(buffer);
+        }
+    }
+
+    @Test
+    void blockQueriesOnUnlinkedProgramsDoNotExposeRejectedStageBindings() {
+        int program = backend.createProgram();
+        int shader = backend.createShader(GL20.GL_VERTEX_SHADER);
+        try {
+            assertEquals(-1, backend.getUniformBlockIndex(program, "Factors"));
+            assertEquals(GL11.GL_NO_ERROR, backend.getError());
+            assertEquals(-1, backend.getUniformBlockIndex(shader, "Factors"));
+            assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+            backend.uniformBlockBinding(shader, 0, 1);
+            assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+            assertEquals(-1, backend.getUniformBlockIndex(0, "Factors"));
+            assertEquals(GL11.GL_INVALID_VALUE, backend.getError());
+            String block = "layout(std140, binding=%d) uniform Factors { vec4 tint; };\n";
+            attach(program, GL20.GL_VERTEX_SHADER, "#version 430 core\n" + block.formatted(2)
+                + "void main() { gl_Position = tint; }");
+            attach(program, GL20.GL_FRAGMENT_SHADER, "#version 430 core\n" + block.formatted(3)
+                + "out vec4 color; void main() { color = tint; }");
+            backend.linkProgram(program);
+            assertEquals(GL11.GL_FALSE, backend.getProgrami(program, GL20.GL_LINK_STATUS));
+            assertEquals(-1, backend.getUniformBlockIndex(program, "Factors"));
+            assertEquals(0, backend.getProgrami(program, GL31.GL_ACTIVE_UNIFORM_BLOCKS));
+            assertEquals(0, backend.getProgrami(program, GL31.GL_ACTIVE_UNIFORM_BLOCK_MAX_NAME_LENGTH));
+            assertEquals(GL11.GL_NO_ERROR, backend.getError());
+            backend.uniformBlockBinding(program, 0, 1);
+            assertEquals(GL11.GL_INVALID_VALUE, backend.getError());
+        } finally {
+            backend.deleteShader(shader);
+            backend.deleteProgram(program);
         }
     }
 

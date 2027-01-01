@@ -22,9 +22,6 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
-/**
- * Verifies the public configuration contract used to classify terrain render passes.
- */
 class TerrainRenderPassTest {
     /**
      * Explicit depth writes must remain observable independently from the legacy pass shape.
@@ -66,9 +63,6 @@ class TerrainRenderPassTest {
         assertEquals(writesDepth, pass.writesDepth());
     }
 
-    /**
-     * Main terrain pass classification must preserve opaque, cutout, translucent, and water semantics.
-     */
     @ParameterizedTest(name = "main {0} maps to {1}")
     @MethodSource("mainPassSemantics")
     void classifiesMainPassSemantics(
@@ -87,9 +81,6 @@ class TerrainRenderPassTest {
         assertEquals(expectedShaderPass, expected.getName());
     }
 
-    /**
-     * Shadow pass classification must use explicit depth writes, including shadow water.
-     */
     @ParameterizedTest(name = "shadow {0} maps to {1}")
     @MethodSource("shadowPassSemantics")
     void classifiesShadowPassSemantics(
@@ -110,7 +101,7 @@ class TerrainRenderPassTest {
 
     private static Stream<Arguments> mainPassSemantics() {
         return Stream.of(
-                Arguments.of("opaque", true, false, false, TerrainRenderPass.Semantic.SOLID, IrisTerrainPass.GBUFFER_SOLID, "gbuffers_terrain"),
+                Arguments.of("opaque", true, false, false, TerrainRenderPass.Semantic.SOLID, IrisTerrainPass.GBUFFER_SOLID, "gbuffers_terrain_solid"),
                 Arguments.of("cutout", true, false, true, TerrainRenderPass.Semantic.CUTOUT, IrisTerrainPass.GBUFFER_CUTOUT, "gbuffers_terrain_cutout"),
                 Arguments.of("translucent", false, true, false, TerrainRenderPass.Semantic.TRANSLUCENT, IrisTerrainPass.GBUFFER_TRANSLUCENT, "gbuffers_water"),
                 Arguments.of("water", true, true, false, TerrainRenderPass.Semantic.WATER, IrisTerrainPass.GBUFFER_TRANSLUCENT, "gbuffers_water")
@@ -136,8 +127,8 @@ class TerrainRenderPassTest {
 
     private static Stream<Arguments> shadowPassSemantics() {
         return Stream.of(
-                Arguments.of("shadow", true, false, false, TerrainRenderPass.Semantic.SOLID, IrisTerrainPass.SHADOW, "shadow"),
-                Arguments.of("shadow_cutout", true, false, true, TerrainRenderPass.Semantic.CUTOUT, IrisTerrainPass.SHADOW_CUTOUT, "shadow"),
+                Arguments.of("shadow", true, false, false, TerrainRenderPass.Semantic.SOLID, IrisTerrainPass.SHADOW, "shadow_solid"),
+                Arguments.of("shadow_cutout", true, false, true, TerrainRenderPass.Semantic.CUTOUT, IrisTerrainPass.SHADOW_CUTOUT, "shadow_cutout"),
                 Arguments.of("shadow_water", true, true, false, TerrainRenderPass.Semantic.WATER, IrisTerrainPass.SHADOW_TRANSLUCENT, "shadow_water")
         );
     }

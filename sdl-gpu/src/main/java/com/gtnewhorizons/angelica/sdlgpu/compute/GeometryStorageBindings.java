@@ -1,13 +1,13 @@
 package com.gtnewhorizons.angelica.sdlgpu.compute;
 
-import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
-import com.gtnewhorizons.angelica.sdlgpu.compute.GeometryDispatcher.BufferReadback;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
+import com.gtnewhorizons.angelica.sdlgpu.resource.BufferParams;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeStorageAliases;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ComputeStorageAliases.Range;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.ComputeBindingMap;
+import com.gtnewhorizons.angelica.spirv.transform.BufferSamplers;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.sdl.SDL_GPUBufferLocation;
 import org.lwjgl.system.MemoryStack;
@@ -24,10 +24,10 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
 
 /** Temporarily substitutes internal SSBOs and materializes GL ranges for SDL whole-buffer bindings. */
-final class GeometryStorageBindings implements AutoCloseable {
+public final class GeometryStorageBindings implements AutoCloseable {
     private record Binding(int slot, int buffer, long offset, long size) {}
-    private record View(int source, int temporary, long offset, int size, boolean writable) {}
-    private record Request(int slot, int source, long offset, int size, int usage) {
+    private record View(int slot, int source, int temporary, long offset, long size, boolean writable) {}
+    private record Request(int slot, int source, long offset, long size, int usage) {
         long end() { return offset + size; }
         boolean writes() { return usage == SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE; }
     }
@@ -35,48 +35,15 @@ final class GeometryStorageBindings implements AutoCloseable {
     private final ContextState st;
     private final FrameManager frames;
     private final ResourceManager resources;
-    private final BufferReadback readback;
     private final List<Binding> saved = new ArrayList<>();
     private final List<View> views = new ArrayList<>();
     private int privateSlots;
-    ByteBuffer[] uniformBlocks;
-    private boolean[] ownedUniformBlocks;
     ComputeStorageAliases aliases;
 
-    GeometryStorageBindings(ContextState st, FrameManager frames, ResourceManager resources, BufferReadback readback) {
+    GeometryStorageBindings(ContextState st, FrameManager frames, ResourceManager resources) {
         this.st = st;
         this.frames = frames;
         this.resources = resources;
-        this.readback = readback;
-    }
-
-    private void prepareUniformBlocks(ComputeBindingMap map) {
-        int[] slots = map.uboGlSlots();
-        for (int i = 0; i < slots.length; i++) {
-            if (map.uboIsDefaultBlock()[i]) continue;
-            int slot = slots[i];
-            int buffer = st.boundUboByIndex[slot];
-            long handle = resources.getBufferHandle(buffer);
-            if (handle == 0) continue;
-            int offset = st.uboRangeOffset[slot];
-            long bytes = resources.getBufferSize(buffer) - offset;
-            if (st.uboRangeSize[slot] > 0) bytes = Math.min(bytes, st.uboRangeSize[slot]);
-            if (map.uboSizes()[i] > 0) bytes = Math.min(bytes, map.uboSizes()[i]);
-            if (offset < 0 || bytes <= 0) throw new IllegalArgumentException("Invalid geometry UBO range at binding " + slot);
-            int size = Math.toIntExact(bytes);
-            if (uniformBlocks == null) uniformBlocks = new ByteBuffer[slots.length];
-            if (ownedUniformBlocks == null) ownedUniformBlocks = new boolean[slots.length];
-            final ByteBuffer view = frames.uniformBlockView(st, slot, map.uboSizes()[i]);
-            if (view != null && view.remaining() >= size) {
-                uniformBlocks[i] = view;
-                ownedUniformBlocks[i] = false;
-            } else {
-                var block = uniformBlocks[i] = MemoryUtilities.memAlloc(size);
-                readback.read(handle, offset, size, block);
-                block.flip();
-                ownedUniformBlocks[i] = true;
-            }
-        }
     }
 
     void bind(int slot, int buffer) {
@@ -93,8 +60,16 @@ final class GeometryStorageBindings implements AutoCloseable {
     }
 
     void prepare(ComputeBindingMap map, boolean lengthQuery) {
+        prepareStorage(map, map.roSsboGlSlots(), lengthQuery, false);
+    }
+
+    void prepareComputeRanges(ComputeBindingMap map, int[] readers) {
+        prepareStorage(map, readers, true, true);
+    }
+
+    private void prepareStorage(ComputeBindingMap map, int[] readers, boolean lengthQuery, boolean rangesOnly) {
         List<Request> requests = new ArrayList<>();
-        collect(requests, map.roSsboGlSlots(), SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ);
+        collect(requests, readers, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ);
         collect(requests, map.rwSsboGlSlots(), SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE);
         requests.sort(Comparator.comparingInt(Request::source).thenComparingLong(Request::offset));
         List<Range> ranges = new ArrayList<>();
@@ -109,11 +84,16 @@ final class GeometryStorageBindings implements AutoCloseable {
                 last++;
             }
             List<Request> group = requests.subList(first, last);
+            // A base binding can overlap a range on the same buffer and must share its writes.
+            if (rangesOnly && group.stream().noneMatch(r -> st.ssboRangeSize[r.slot] != 0)) {
+                first = last;
+                continue;
+            }
             Request writer = group.stream().filter(Request::writes).findFirst().orElse(null);
             if (group.size() > 1 && writer != null) {
-                materialize(writer.slot, head.source, head.offset, Math.toIntExact(end - head.offset), writer.usage, false);
+                materialize(writer.slot, head.source, head.offset, end - head.offset, writer.usage, false);
                 for (Request r : group) {
-                    ranges.add(new Range(r.slot, writer.slot, Math.toIntExact(r.offset - head.offset), lengthQuery ? r.size : 0));
+                    ranges.add(new Range(r.slot, writer.slot, r.offset - head.offset, lengthQuery ? r.size : 0));
                 }
             } else {
                 for (Request r : group) materialize(r.slot, r.source, r.offset, r.size, r.usage, lengthQuery);
@@ -121,7 +101,6 @@ final class GeometryStorageBindings implements AutoCloseable {
             first = last;
         }
         if (!ranges.isEmpty()) aliases = new ComputeStorageAliases(map, ranges);
-        prepareUniformBlocks(map);
     }
 
     void prepareRaster(int[] slots, boolean lengthQuery) {
@@ -130,21 +109,59 @@ final class GeometryStorageBindings implements AutoCloseable {
         for (Request r : requests) materialize(r.slot, r.source, r.offset, r.size, r.usage, lengthQuery);
     }
 
-    private void collect(List<Request> requests, int[] slots, int usage) {
-        for (int slot : slots) {
-            if ((privateSlots & (1 << slot)) != 0) continue;
-            int source = st.boundSsboByIndex[slot];
-            if (source == 0) continue;
-            long length = resources.getBufferSize(source);
-            long offset = st.ssboRangeOffset[slot];
-            int size = Math.toIntExact(st.ssboRangeSize[slot] == 0 ? length : st.ssboRangeSize[slot]);
-            if (offset < 0 || size <= 0 || offset > length - size)
-                throw new IllegalArgumentException("Invalid SSBO range at geometry binding " + slot);
-            requests.add(new Request(slot, source, offset, size, usage));
+    /** Copies shader-visible bytes before the render pass. Exact buffers live until frame submission. */
+    public static void prepareGraphicsRanges(ContextState st, FrameManager frames, ResourceManager resources) {
+        var program = st.boundProgramObj;
+        if (program == null || !program.linked) return;
+        int[] vertex = program.vertexGraphicsBindingMap.roSsboGlSlots();
+        int[] fragment = program.fragmentGraphicsBindingMap.roSsboGlSlots();
+        if (!st.usesStorageRange(vertex) && !st.usesStorageRange(fragment)) return;
+        frames.endRenderPassIfActive(FrameManager.PASS_END_COPY);
+        frames.endCopyPassIfActive();
+        try (var views = new GeometryStorageBindings(st, frames, resources)) {
+            views.prepareStageRanges(vertex);
+            views.prepareStageRanges(fragment);
+        } finally {
+            frames.endCopyPassIfActive();
         }
     }
 
-    private void materialize(int slot, int source, long offset, int size, int flags, boolean lengthQuery) {
+    private void prepareStageRanges(int[] slots) {
+        for (int slot : slots) {
+            // A substitution for the other stage has already cleared this slot's range.
+            if (slot < 0 || slot >= ContextState.MAX_INDEXED_BUFFERS || st.ssboRangeSize[slot] == 0) continue;
+            Request r = request(slot, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ);
+            materialize(slot, r.source, r.offset, r.size, r.usage, true);
+            st.graphicsRangeHandles[slot] = resources.getBufferHandle(st.boundSsboByIndex[slot]);
+        }
+    }
+
+    private void collect(List<Request> requests, int[] slots, int usage) {
+        for (int slot : slots) {
+            if (slot >= BufferSamplers.FIRST_BINDING) continue;
+            if ((privateSlots & (1 << slot)) != 0) continue;
+            if (st.boundSsboByIndex[slot] == 0) continue;
+            Request request = request(slot, usage);
+            if (request.size != 0) requests.add(request);
+        }
+    }
+
+    private Request request(int slot, int usage) {
+        int source = st.boundSsboByIndex[slot];
+        long length = resources.getBufferSize(source);
+        long offset = st.ssboRangeOffset[slot];
+        long requested = st.ssboRangeSize[slot];
+        long size = requested == 0 ? length : Math.min(requested, length - offset);
+        // A zero-byte base store has a valid descriptor and contributes no interval to copy or alias.
+        if (requested == 0 && length == 0 && resources.getBufferHandle(source) != 0)
+            return new Request(slot, source, 0, 0, usage);
+        if (offset < 0 || offset >= length || size <= 0)
+            throw new IllegalArgumentException("SSBO binding " + slot + " has no data at offset " + offset
+                + " in buffer " + source + " of " + length + " bytes (requested " + requested + ")");
+        return new Request(slot, source, offset, size, usage);
+    }
+
+    private void materialize(int slot, int source, long offset, long size, int flags, boolean lengthQuery) {
         boolean write = flags == SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
         int usage = resources.getBufferUsage(source);
         long length = resources.getBufferSize(source);
@@ -154,9 +171,9 @@ final class GeometryStorageBindings implements AutoCloseable {
             long handle = lengthQuery ? resources.createExactStorageBuffer(temporary, flags, size)
                 : resources.createBuffer(temporary, flags, size);
             if (handle == 0)
-                throw new IllegalStateException("Failed to create geometry SSBO view at binding " + slot);
+                throw new IllegalStateException("Failed to create SSBO view at binding " + slot);
         }
-        View view = new View(source, temporary, offset, size, write);
+        View view = new View(slot, source, temporary, offset, size, write);
         views.add(view);
         if (temporary != 0) {
             transfer(view, false);
@@ -175,13 +192,17 @@ final class GeometryStorageBindings implements AutoCloseable {
                 if (first < end) {
                     int count = Math.toIntExact(end - first);
                     var mapped = mapping.staging.slice(Math.toIntExact(mapping.stagingIndex(first)), count);
-                    readback.read(resources.getBufferHandle(view.source), Math.toIntExact(first), count, mapped);
+                    readStorage(resources.getBufferHandle(view.source), BufferParams.sdlBytes(first), mapped);
                 }
             }
             written.accept(view.source);
             resources.dropArrayShadow(view.source);
             resources.dropEboShadow(view.source);
         }
+    }
+
+    private void readStorage(long handle, int offset, ByteBuffer target) {
+        frames.readBuffer(handle, offset, target.remaining(), target);
     }
 
     private void transfer(View view, boolean back) {
@@ -192,28 +213,29 @@ final class GeometryStorageBindings implements AutoCloseable {
         }
         long pass = copyPass();
         try (var stack = MemoryStack.stackPush()) {
-            var original = SDL_GPUBufferLocation.calloc(stack).buffer(handle).offset((int) view.offset);
+            var original = SDL_GPUBufferLocation.calloc(stack).buffer(handle).offset(BufferParams.sdlBytes(view.offset));
             var temporary = SDL_GPUBufferLocation.calloc(stack).buffer(resources.getBufferHandle(view.temporary));
-            SDL_CopyGPUBufferToBuffer(pass, back ? temporary : original, back ? original : temporary, view.size, false);
+            SDL_CopyGPUBufferToBuffer(pass, back ? temporary : original, back ? original : temporary,
+                BufferParams.sdlBytes(view.size), false);
             st.frameUses.add(handle);
         }
     }
 
     private long copyPass() {
         long pass = frames.ensureCopyPass();
-        if (pass == 0) throw new IllegalStateException("No copy pass for geometry SSBO range");
+        if (pass == 0) throw new IllegalStateException("No copy pass for SSBO range");
         return pass;
     }
 
     private void transferCpuStore(View view, boolean back) {
         ByteBuffer shadow = resources.getUboShadow(view.source);
-        if (shadow == null) throw new IllegalStateException("Missing geometry SSBO store for buffer " + view.source);
+        if (shadow == null) throw new IllegalStateException("Missing SSBO store for buffer " + view.source);
         int offset = Math.toIntExact(view.offset);
-        var range = shadow.slice(offset, view.size);
+        var range = shadow.slice(offset, Math.toIntExact(view.size));
         long temporary = resources.getBufferHandle(view.temporary);
         var mapping = resources.getPersistentMapping(view.source);
         if (back) {
-            readback.read(temporary, 0, view.size, range);
+            readStorage(temporary, 0, range);
             st.uboRangeGen++;
         } else {
             resources.uploadToBuffer(copyPass(), range, temporary, 0, false);
@@ -231,20 +253,31 @@ final class GeometryStorageBindings implements AutoCloseable {
         }
     }
 
-    @Override
-    public void close() {
-        if (uniformBlocks != null && ownedUniformBlocks != null) {
-            for (int i = 0; i < uniformBlocks.length; i++) {
-                if (ownedUniformBlocks[i] && uniformBlocks[i] != null) MemoryUtilities.memFree(uniformBlocks[i]);
-            }
+    /** Page changes replace the vertex input while shader-pack ranges keep their exact SDL views. */
+    int readBuffer(int slot) {
+        for (int i = 0; i < views.size(); i++) {
+            View view = views.get(i);
+            if (view.slot == slot && view.temporary != 0) return view.temporary;
         }
+        return st.boundSsboByIndex[slot];
+    }
+
+    /** Expose the original GL bindings while the encoder still owns its temporary buffers. */
+    void restoreBindings() {
+        if (saved.isEmpty()) return;
         for (int i = saved.size() - 1; i >= 0; i--) {
             Binding b = saved.get(i);
             st.boundSsboByIndex[b.slot] = b.buffer;
             st.ssboRangeOffset[b.slot] = b.offset;
             st.ssboRangeSize[b.slot] = b.size;
         }
-        if (!saved.isEmpty()) st.ssboBindGen++;
+        saved.clear();
+        st.ssboBindGen++;
+    }
+
+    @Override
+    public void close() {
+        restoreBindings();
         for (View view : views) if (view.temporary != 0) resources.deleteBuffer(view.temporary);
     }
 }

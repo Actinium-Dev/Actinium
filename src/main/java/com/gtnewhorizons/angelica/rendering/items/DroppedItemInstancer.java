@@ -8,6 +8,7 @@ import com.dhj.actinium.render.FastLitItemDisplayListCache;
 import com.dhj.actinium.render.GuiGlStateBoundary;
 import com.dhj.actinium.render.ItemVertexAlphaOverrides;
 import com.dhj.actinium.render.RenderingState;
+import com.dhj.actinium.render.iris.InlineGlintRendering;
 import com.dhj.actinium.render.world.DynamicMotion;
 import com.dhj.actinium.resourcepack.item.ItemPackRendering;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
@@ -38,6 +39,8 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.gbuffer_overrides.matching.SpecialCondition;
 import net.coderbot.iris.layer.GbufferPrograms;
 import net.coderbot.iris.pipeline.HandRenderer;
+import net.coderbot.iris.uniforms.CapturedRenderingState;
+import net.coderbot.iris.uniforms.GlintMode;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.RenderItem;
 import net.minecraft.client.renderer.Tessellator;
@@ -439,8 +442,10 @@ public final class DroppedItemInstancer {
             return bail(BailReason.MATERIAL, drawsBefore);
         }
         final boolean held = glintMaterial == EntityMaterials.ITEM_GLINT;
-        final boolean glint = (held || AngelicaConfig.glintWorld()) && stack.hasEffect();
-        if (glint && (!batcher.canQueueSkippedItemGlint(glintMaterial)
+        final boolean enchanted = (held || AngelicaConfig.glintWorld()) && stack.hasEffect();
+        final GlintMode inlineGlint = enchanted ? InlineGlintRendering.queuedItem(stack) : GlintMode.NONE;
+        final boolean separateGlint = enchanted && inlineGlint == GlintMode.NONE;
+        if (separateGlint && (!batcher.canQueueSkippedItemGlint(glintMaterial)
             || (batcher.isShadowPass() && GLSMRasterizer.getPolygonState().getOffsetClamp() != 0)
             || (held && (!ItemGlint.canResetStencil() || !ItemGlint.layersCoverSamePixels())))) {
             return bail(BailReason.GLINT, drawsBefore);
@@ -460,13 +465,16 @@ public final class DroppedItemInstancer {
         }
         final TemplateBuffer[] layers = layered ? mesh.layerTemplates(writer) : null;
         final int[] tintColors = layered ? geometry.layerColors(colors, -1, stack) : null;
-        final TemplateBuffer glintTemplate = glint ? owner.glintTemplate(writer, faces) : null;
-        if (glint && glintTemplate == null) {
+        final TemplateBuffer glintTemplate = separateGlint ? owner.glintTemplate(writer, faces) : null;
+        if (separateGlint && glintTemplate == null) {
             return bail(BailReason.GLINT, drawsBefore);
         }
 
+        final CapturedRenderingState state = CapturedRenderingState.INSTANCE;
+        final GlintMode previous = state.getInlineGlint();
         GLSMMatrices.glPushMatrix();
         try {
+            if (inlineGlint != previous) state.setInlineGlint(inlineGlint);
             GLSMMatrices.glTranslatef(-0.5F, -0.5F, -0.5F);
             if (layered) {
                 for (int i = 0; i < layers.length; i++) {
@@ -482,7 +490,8 @@ public final class DroppedItemInstancer {
             }
             instanced++;
             geometry.markSpritesActive();
-            if (glint) {
+            if (inlineGlint != GlintMode.NONE) InlineGlintRendering.recordDraw(inlineGlint, true);
+            if (separateGlint) {
                 if (batcher.queueSkippedItemGlint(glintTemplate, glintMaterial, ITEM_GLINT_COLOR)) {
                     glintInstanced += 2;
                     BatchEligibility.onPartQueued();
@@ -496,6 +505,7 @@ public final class DroppedItemInstancer {
                 SkippedGlintBlock.applyItemGlintExitState();
             }
         } finally {
+            if (inlineGlint != previous) state.setInlineGlint(previous);
             GLSMMatrices.glPopMatrix();
         }
         return SKIP;

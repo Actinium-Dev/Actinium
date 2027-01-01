@@ -39,6 +39,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderListIterable;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.RenderVisualsService;
 import dhj.embeddedt.embeddium.impl.render.chunk.multidraw.BatchAssembler;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
+import dhj.embeddedt.embeddium.impl.render.chunk.shader.ChunkFadeUniform;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegionManager;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegionTestFactory;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
@@ -147,6 +148,37 @@ class ShadowVoxelizerGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void reusesEachVisibleAnimationSampleForTheReplayAndTheReversedTerrainDraw() {
+        var list = populate(0, TRANSLUCENT);
+        RenderRegion region = list.getRegion();
+        var moving = new RenderSection(region, 0, 0, 0, 0);
+        var still = new RenderSection(region, 1, 0, 0, 0);
+        region.addSection(moving);
+        region.addSection(still);
+        var sink = new RangeCollector();
+        var queries = new ArrayList<RenderSection>();
+        var draws = ShadowVoxelizerImpl.walkPass(new RenderLists(List.of(list)), TRANSLUCENT, CAMERA, CAMERA,
+            false, sink, null, (section, offset) -> {
+                queries.add(section);
+                if (section != moving) return false;
+                offset[0] = queries.size();
+                offset[1] = -7.25f;
+                offset[2] = 3.5f;
+                return true;
+            });
+        assertEquals(List.of(still, moving), queries);
+        float[] translation = new float[3];
+        assertFalse(draws.getSectionOffset(still, translation));
+        assertTrue(draws.getSectionOffset(moving, translation));
+        assertEquals(2, queries.size());
+        assertEquals(2, sink.offsets.size());
+        var base = sink.offsets.getFirst();
+        var animated = sink.offsets.getLast();
+        assertEquals((region.getOriginX() - CAMERA.intX) - CAMERA.fracX, base[0]);
+        for (int i = 0; i < 3; i++) assertEquals(base[i] + translation[i], animated[i]);
+    }
+
+    @Test
     void selectedSectionRetainsSharedVoxelRangesAndInvocationOffsets() throws Exception {
         boolean previousDebug = DebugCapabilities.isAvailable();
         DebugCapabilities.install(true);
@@ -163,8 +195,8 @@ class ShadowVoxelizerGLTest extends GLStateManagerIntegrationFixture {
             }
             RangeCollector sink = new RangeCollector();
             VoxelizationCapture capture = new VoxelizationCapture();
-            ShadowVoxelizerImpl.walkPass(new RenderLists(lists), SOLID, CAMERA, CAMERA, false, sink, capture);
-            try (CaptureScope scope = capture.open(SOLID.name())) {
+            ShadowVoxelizerImpl.walkPass(new RenderLists(lists), SOLID, CAMERA, CAMERA, false, sink, capture, null);
+            try (CaptureScope scope = capture.open(SOLID.name(), true)) {
                 assertTrue(scope.selected());
                 assertEquals(RenderSubject.Kind.PASS, session.context().subject().kind());
             }
@@ -289,7 +321,7 @@ class ShadowVoxelizerGLTest extends GLStateManagerIntegrationFixture {
             sink.region(region, region.getResources().getGeometryPage(0), 0, 0, 0);
             sink.range(0, 4);
 
-            assertThrows(IllegalStateException.class, sink::flush,
+            assertThrows(IllegalStateException.class, () -> sink.flush(new ChunkFadeUniform(-1), 0, 0),
                 "the OpenGL backend refuses the SDL encoder after the sink has uploaded and bound its buffers");
 
             assertEquals(genericBuffer, GLSMQueries.glGetInteger(GL43.GL_SHADER_STORAGE_BUFFER_BINDING));
@@ -423,7 +455,7 @@ class ShadowVoxelizerGLTest extends GLStateManagerIntegrationFixture {
                 regionVertices.add(vertex);
             }
         }
-        @Override public void flush() { }
+        @Override public void flush(ChunkFadeUniform fade, long timestamp, long durationNanos) { }
         @Override public void discard() { }
         @Override public void delete() { }
     }

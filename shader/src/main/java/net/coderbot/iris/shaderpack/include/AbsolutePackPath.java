@@ -1,12 +1,11 @@
 package net.coderbot.iris.shaderpack.include;
 
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.regex.Pattern;
 
-// TODO: Write tests for this
 public class AbsolutePackPath {
 	private final String path;
 
@@ -57,8 +56,10 @@ public class AbsolutePackPath {
 			throw new IllegalArgumentException("Not an absolute path: " + path);
 		}
 
-		String[] segments = path.split(Pattern.quote("/"));
-        ObjectArrayList<String> parsedSegments = new ObjectArrayList<>();
+		if (!path.endsWith("/") && !path.contains("//") && !path.contains("/.")) return path;
+
+		String[] segments = path.split("/");
+		ObjectArrayList<String> parsedSegments = new ObjectArrayList<>();
 
 		for (String segment : segments) {
 			if (segment.isEmpty() || segment.equals(".")) {
@@ -79,10 +80,10 @@ public class AbsolutePackPath {
 		}
 
 		StringBuilder normalized = new StringBuilder();
-        final var parsedSegmentsSize = parsedSegments.size();
-        final Object[] parsedSegmentsArray = parsedSegments.elements();
-        for (int segmentIndex = 0; segmentIndex < parsedSegmentsSize; segmentIndex++) {
-            String segment = (String) parsedSegmentsArray[segmentIndex];
+		final var parsedSegmentsSize = parsedSegments.size();
+		final Object[] parsedSegmentsArray = parsedSegments.elements();
+		for (int segmentIndex = 0; segmentIndex < parsedSegmentsSize; segmentIndex++) {
+			String segment = (String) parsedSegmentsArray[segmentIndex];
 			normalized.append('/');
 			normalized.append(segment);
 		}

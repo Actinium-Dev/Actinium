@@ -1,6 +1,5 @@
 package net.coderbot.iris.postprocess;
 
-import com.google.common.primitives.Ints;
 import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
 import com.gtnewhorizons.angelica.glsm.GLSMBlend;
 import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
@@ -20,13 +19,12 @@ import net.coderbot.iris.debug.IrisGlDebug;
 import net.coderbot.iris.debug.ShaderRenderCaptures;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import net.coderbot.iris.features.FeatureFlags;
-import net.coderbot.iris.gl.GlResource;
 import net.coderbot.iris.gl.blending.BlendModeOverride;
-import net.coderbot.iris.gl.blending.BufferBlendOverride;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
 import net.coderbot.iris.gl.image.GlImage;
 import net.coderbot.iris.gl.program.ComputeProgram;
+import net.coderbot.iris.gl.program.LinkedProgram;
 import net.coderbot.iris.gl.program.Program;
 import net.coderbot.iris.gl.program.ProgramBuilder;
 import net.coderbot.iris.gl.program.ProgramSamplers;
@@ -36,9 +34,9 @@ import net.coderbot.iris.gl.state.FogMode;
 import net.coderbot.iris.gl.texture.TextureAccess;
 import net.coderbot.iris.gl.texture.TextureType;
 import net.coderbot.iris.pipeline.PatchedShaderPrinter;
+import net.coderbot.iris.pipeline.PipelineConstruction;
 import net.coderbot.iris.pipeline.WorldRenderingPipeline;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
-import net.coderbot.iris.pipeline.transform.PreRasterComputeDispatcher;
 import net.coderbot.iris.pipeline.transform.RwImageStoreExtractor;
 import net.coderbot.iris.pipeline.transform.TransformPatcher;
 import net.coderbot.iris.rendertarget.FinalPassInputs;
@@ -83,7 +81,7 @@ public class FinalPassRenderer {
 	private final Pass finalPass;
     private final ComputeProgram[] finalComputes;
     private final int temporalImageUnits;
-    private final ObjectArrayList<GlResource> ownedPrograms = new ObjectArrayList<>();
+    private final PassPrograms ownedPrograms;
     private final ObjectArrayList<SwapPass> swapPasses = new ObjectArrayList<>();
 	private final GlFramebuffer baseline;
 	@Nullable private final Program integerColorCopy;
@@ -117,6 +115,7 @@ public class FinalPassRenderer {
 		this.noiseTexture = context.noiseTexture();
 		this.renderTargets = context.renderTargets();
         this.customUniforms = context.customUniforms();
+        this.ownedPrograms = new PassPrograms(customUniforms);
 		this.customImages = context.customImages();
 		this.irisCustomTextures = context.irisCustomTextures();
 		this.pipeline = context.pipeline();
@@ -159,11 +158,7 @@ public class FinalPassRenderer {
             }
             GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
         } catch (RuntimeException | Error failure) {
-            try {
-                releaseResources();
-            } catch (RuntimeException | Error cleanup) {
-                if (cleanup != failure) failure.addSuppressed(cleanup);
-            }
+            releaseResources(failure);
             throw failure;
         }
     }
@@ -174,15 +169,14 @@ public class FinalPassRenderer {
         ProgramDirectives directives = source.getDirectives();
         pass.sourceName = source.getName();
         pass.program = createProgramFromTransformed(source, transformed, flipped, flippedAtLeastOnce, shadows);
-        String preComputeSource = transformed.get(PatchShaderType.COMPUTE);
-        pass.preRasterMode = RwImageStoreExtractor.parseSentinel(preComputeSource);
-        if (pass.preRasterMode != null) {
-            pass.preRasterCompute = buildPreRasterCompute(source.getName(), preComputeSource, flipped, flippedAtLeastOnce, shadows);
+        String replaySource = transformed.get(PatchShaderType.COMPUTE);
+        if (RwImageStoreExtractor.parseSentinel(replaySource) != null) {
+            pass.replay = ownedPrograms.replay(buildReplayProgram(source.getName(), replaySource, flipped, flippedAtLeastOnce, shadows), replaySource);
         }
         pass.stageReadsFromAlt = flipped;
         pass.mipmappedBuffers = directives.getMipmappedBuffers();
-        pass.blendModeOverride = directives.getBlendModeOverride().orElse(null);
-        pass.bufferBlendOverrides = createBufferBlendOverrides(directives, directives.getDrawBuffers());
+
+        pass.blend = new FullscreenBlend(directives);
         IrisGlDebug.logFullscreenProgram("FINAL", pass.sourceName, pass.program.getProgramId(), directives.getDrawBuffers());
         return pass;
     }
@@ -202,33 +196,6 @@ public class FinalPassRenderer {
 			pipeline != null ? pipeline.getTextureMap() : null);
 	}
 
-    private static ObjectArrayList<BufferBlendOverride> createBufferBlendOverrides(ProgramDirectives directives, int[] drawBuffers) {
-        ObjectArrayList<BufferBlendOverride> overrides = new ObjectArrayList<>();
-		directives.getBufferBlendOverrides().forEach(information -> {
-			int drawBuffer = Ints.indexOf(drawBuffers, information.getIndex());
-			if (drawBuffer >= 0) {
-				overrides.add(new BufferBlendOverride(drawBuffer, information.getBlendMode()));
-			}
-		});
-		return overrides;
-	}
-
-	private static void applyBlendOverrides(Pass pass) {
-		if (pass.blendModeOverride != null) {
-			pass.blendModeOverride.apply();
-		} else if (!pass.bufferBlendOverrides.isEmpty()) {
-			BlendModeOverride.OFF.apply();
-		} else {
-			BlendModeOverride.restore();
-		}
-
-        final var passbufferBlendOverridesSize = pass.bufferBlendOverrides.size();
-        final Object[] passbufferBlendOverridesArray = pass.bufferBlendOverrides.elements();
-        for (int overrideIndex = 0; overrideIndex < passbufferBlendOverridesSize; overrideIndex++) {
-            BufferBlendOverride override = (BufferBlendOverride) passbufferBlendOverridesArray[overrideIndex];
-            override.apply();
-        }
-	}
 
     private int countImageUnits() {
         int count = 0;
@@ -237,8 +204,8 @@ public class FinalPassRenderer {
         }
         if (finalPass != null) {
             count = Math.max(count, finalPass.program.getActiveImages());
-            if (finalPass.preRasterCompute != null) {
-                count = Math.max(count, finalPass.preRasterCompute.getActiveImages());
+            if (finalPass.replay != null) {
+                count = Math.max(count, finalPass.replay.activeImages());
             }
         }
         return count;
@@ -252,7 +219,7 @@ public class FinalPassRenderer {
         int targetTexture;
 
         void refresh(RenderTargets targets) {
-            RenderTarget attachment = targets.get(target);
+            RenderTarget attachment = targets.getOrCreate(target);
             GlFramebuffer next = targets.createColorFramebuffer(IntSets.EMPTY_SET, new int[]{target});
             if (from != null) targets.destroyFramebuffer(from);
             from = next;
@@ -295,7 +262,7 @@ public class FinalPassRenderer {
         if (finalPass != null) {
             IrisGlDebug.markStage("final:draw");
             FullScreenQuadRenderer.INSTANCE.renderPass(quad -> renderRasterPass(quad, width, height));
-            if (finalPass.program.getActiveImages() > 0 || finalPass.preRasterCompute != null) {
+            if (finalPass.program.getActiveImages() > 0 || finalPass.replay != null) {
                 RenderSystem.imageMemoryBarrier(GL42.GL_FRAMEBUFFER_BARRIER_BIT | GL42.GL_TEXTURE_UPDATE_BARRIER_BIT);
             }
             IrisGlDebug.check("final:quad-end");
@@ -326,12 +293,17 @@ public class FinalPassRenderer {
                 temporalInputs.setupMipmapping(index);
             }
         }
-        if (finalPass.preRasterCompute != null) {
-            finalPass.preRasterTargetSizeLoc = PreRasterComputeDispatcher.dispatch(
-                finalPass.preRasterCompute, finalPass.preRasterMode, finalPass.preRasterTargetSizeLoc,
-                width, height, customUniforms);
+        try (var replay = finalPass.replay) {
+            if (replay != null) replay.beforeDraw(customUniforms, 0, 0, width, height, width, height);
+            drawQuad(quad);
         }
-        applyBlendOverrides(finalPass);
+        if (finalPass.replay != null) finalPass.replay.afterDraw(customUniforms, 0, 0, width, height, width, height);
+        IrisGlDebug.check("final:render-quad");
+        IrisGlDebug.logCurrentFramebufferSamples("final:" + finalPass.sourceName, 1);
+    }
+
+    private void drawQuad(FullScreenQuadRenderer quad) {
+        finalPass.blend.apply();
         finalPass.program.use();
         ShaderRenderCaptures.program("raster", finalPass.program.getProgramId(), 0);
         IrisGlDebug.check("final:use-program");
@@ -346,8 +318,6 @@ public class FinalPassRenderer {
         FullScreenQuadRenderer.uploadCompositeMatrices();
         IrisGlDebug.check("final:matrices");
         quad.renderQuad();
-        IrisGlDebug.check("final:render-quad");
-        IrisGlDebug.logCurrentFramebufferSamples("final:" + finalPass.sourceName, 1);
     }
 
     private void restoreFinalState() {
@@ -364,7 +334,8 @@ public class FinalPassRenderer {
             RenderSystem.bindImageTexture(i, 0, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
         }
         for (int i = 0; i < renderTargets.getRenderTargetCount(); i++) {
-            resetRenderTarget(renderTargets.get(i));
+            RenderTarget target = renderTargets.get(i);
+            if (target != null) resetRenderTarget(target);
         }
         for (int i = 0; i < SamplerLimits.get().getMaxTextureUnits(); i++) {
             GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0 + i);
@@ -473,9 +444,7 @@ public class FinalPassRenderer {
             """.formatted(unsigned ? "usampler2D" : "isampler2D");
         try (var builder = ProgramBuilder.begin("iris_copy_integer_color", vertex, null, fragment, IntSets.EMPTY_SET)) {
             builder.addDynamicSampler(TextureType.TEXTURE_2D, () -> baseline.getColorAttachment(0), "inputColor");
-            Program program = builder.build();
-            ownedPrograms.add(program);
-            return program;
+            return ownedPrograms.own(builder.build());
         }
     }
 
@@ -515,14 +484,14 @@ public class FinalPassRenderer {
         return buildProgram(builder, ProgramBuilder::build, flipped, flippedAtLeastOnceSnapshot, shadowTargetsSupplier);
     }
 
-    private ComputeProgram buildPreRasterCompute(String name, String computeSource, IntSet flipped,
+    private ComputeProgram buildReplayProgram(String name, String computeSource, IntSet flipped,
                                                  IntSet flippedAtLeastOnce, Supplier<ShadowRenderTargets> shadows) {
         PatchedShaderPrinter.debugPatchedShaders(name + "_pre_compute", null, null, null, computeSource);
         final ProgramBuilder builder;
         try {
             builder = ProgramBuilder.beginCompute(name + "_pre", computeSource, IrisSamplers.COMPOSITE_RESERVED_TEXTURE_UNITS);
         } catch (RuntimeException e) {
-            throw new IllegalStateException("Pre-raster compute compilation failed for " + name, e);
+            throw new IllegalStateException("Storage replay compilation failed for " + name, e);
         }
         return buildProgram(builder, ProgramBuilder::buildCompute, flipped, flippedAtLeastOnce, shadows);
     }
@@ -548,22 +517,15 @@ public class FinalPassRenderer {
         return programs.toArray(new ComputeProgram[0]);
     }
 
-    /** A later stage can fail before the final pass or compute array is assigned to the renderer. */
-    private <P extends GlResource> P buildProgram(ProgramBuilder builder, Function<ProgramBuilder, P> build,
+    private <P extends LinkedProgram> P buildProgram(ProgramBuilder builder, Function<ProgramBuilder, P> build,
                                                   IntSet flipped, IntSet flippedAtLeastOnce,
                                                   Supplier<ShadowRenderTargets> shadows) {
-        try (builder) {
-            customUniforms.assignTo(builder);
-            CommonUniforms.addDynamicUniforms(builder, FogMode.OFF);
-            addFinalTextures(builder, flipped, flippedAtLeastOnce, shadows);
-            P program = build.apply(builder);
-            ownedPrograms.add(program);
-            customUniforms.mapholderToPass(builder, program);
-            return program;
-        } catch (RuntimeException | Error failure) {
-            customUniforms.removePass(builder);
-            throw failure;
-        }
+        return ownedPrograms.build(builder, b -> {
+            customUniforms.assignTo(b);
+            CommonUniforms.addDynamicUniforms(b, FogMode.OFF);
+            addFinalTextures(b, flipped, flippedAtLeastOnce, shadows);
+            return build.apply(b);
+        });
     }
 
     /** Raster and compute stages must resolve the same current scene for both colortex and colorimg. */
@@ -590,30 +552,24 @@ public class FinalPassRenderer {
 
     private static final class Pass {
         Program program;
-        @Nullable ComputeProgram preRasterCompute;
-        @Nullable RwImageStoreExtractor.RwExtractMode preRasterMode;
-        int preRasterTargetSizeLoc = PreRasterComputeDispatcher.LOC_UNRESOLVED;
+        @Nullable FullscreenReplay replay;
         IntSet stageReadsFromAlt;
         IntSet mipmappedBuffers;
         String sourceName;
-        @Nullable
-        BlendModeOverride blendModeOverride;
-        ObjectArrayList<BufferBlendOverride> bufferBlendOverrides = new ObjectArrayList<>();
+        FullscreenBlend blend;
     }
 
     public void destroy() {
-        releaseResources();
+        releaseResources(null);
     }
 
-    private void releaseResources() {
-        for (GlResource program : ownedPrograms) {
-            customUniforms.removePass(program);
-            program.destroy();
+    public void releaseResources(@Nullable Throwable failure) {
+        ownedPrograms.release(failure);
+        for (SwapPass swap : swapPasses) {
+            PipelineConstruction.cleanup(failure, () -> renderTargets.destroyFramebuffer(swap.from));
         }
-        ownedPrograms.clear();
-        for (SwapPass swap : swapPasses) renderTargets.destroyFramebuffer(swap.from);
         swapPasses.clear();
-        if (baseline != null) renderTargets.destroyFramebuffer(baseline);
-        if (colorHolder != null) colorHolder.destroy();
+        if (baseline != null) PipelineConstruction.cleanup(failure, () -> renderTargets.destroyFramebuffer(baseline));
+        if (colorHolder != null) PipelineConstruction.cleanup(failure, colorHolder::destroy);
     }
 }

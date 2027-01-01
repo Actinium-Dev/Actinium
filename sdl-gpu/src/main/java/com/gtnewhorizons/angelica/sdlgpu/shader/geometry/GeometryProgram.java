@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.sdlgpu.shader.geometry;
 
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
+import com.gtnewhorizons.angelica.glsm.shader.FragmentDepthMinimum;
 import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess;
 import com.gtnewhorizons.angelica.glsm.shader.GlslVulkanPreprocess.Edit;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
@@ -8,6 +9,8 @@ import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineApplier;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager.ProgramObject;
+import com.gtnewhorizons.angelica.spirv.reflect.StageReflection;
+import com.gtnewhorizons.angelica.spirv.transform.OpaqueArrays;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import org.lwjgl.opengl.GL20;
@@ -16,14 +19,12 @@ import org.lwjgl.sdl.SDLError;
 import org.taumc.glsl.grammar.GLSLParser;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERSTAGE_FRAGMENT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_SHADERSTAGE_VERTEX;
 
-/** Owns the two compute executables and the raster executable of a linked geometry program. */
+/** Owns compute stages and the raster executable for vertex storage writes, tessellation or geometry. */
 public final class GeometryProgram implements AutoCloseable {
     private final ShaderManager shaders;
     private final ProgramObject owner;
@@ -31,22 +32,32 @@ public final class GeometryProgram implements AutoCloseable {
     private final GeometryShaderCompiler.Plan plan;
     private final GeometryShaderCompiler.Bindings bindings;
     private final GeometryVertexCompiler.Bindings vertexBindings;
+    private final TessellationShaderCompiler.Bindings patchBindings;
+    private final TessellationShaderCompiler.Plan tessellation;
     private final int vertexComputeProgram;
+    private final int controlProgram;
+    private final int evaluationProgram;
     private final int computeProgram;
     private final int rasterProgram;
-    private final boolean rasterUsesExternalBlock;
+    private final int minimumProgram;
+    private final String minimumImage;
     private final Int2ObjectOpenHashMap<int[]> uniformLocations = new Int2ObjectOpenHashMap<>();
 
     public GeometryProgram(ShaderManager shaders, ProgramObject owner, String vertexSource, String geometrySource,
                            String fragmentSource, GeometryShaderCompiler.Bindings bindings,
-                           GeometryVertexCompiler.Bindings vertexBindings) {
+                           GeometryVertexCompiler.Bindings vertexBindings, TessellationShaderCompiler.Plan tessellation,
+                           TessellationShaderCompiler.Bindings patchBindings, FragmentDepthMinimum minimum) {
         this.shaders = shaders;
         this.owner = owner;
         this.vertexSource = vertexSource;
         this.bindings = bindings;
         this.vertexBindings = vertexBindings;
-        plan = GeometryShaderCompiler.compile(vertexSource, geometrySource, fragmentSource, bindings);
-        String computeVertex = GeometryVertexCompiler.compile(vertexSource, plan.inputRecord(), owner.resolvedAttribLocations, vertexBindings);
+        this.tessellation = tessellation;
+        this.patchBindings = patchBindings;
+        plan = tessellation != null ? tessellation.raster() : geometrySource != null
+            ? GeometryShaderCompiler.compile(vertexSource, geometrySource, fragmentSource, bindings)
+            : GeometrySources.vertexOnly(vertexSource, fragmentSource, bindings);
+        String computeVertex = GeometryVertexCompiler.compile(vertexSource, vertexRecord(), owner.resolvedAttribLocations, vertexBindings);
         String rasterVertex = plan.vertexSource();
         String varying = plan.primitiveIdVarying();
         if (varying != null && fragmentSource.contains(varying)) {
@@ -56,35 +67,41 @@ public final class GeometryProgram implements AutoCloseable {
             rasterVertex = replaceIdentifier(index, varying, unique, new ArrayList<>());
             varying = unique;
         }
-        String rasterFragment = rasterFragment(fragmentSource, varying);
-        rasterUsesExternalBlock = GlslTransformUtils.parseFullQuiet(fragmentSource).external_declaration().stream()
-            .map(GLSLParser.External_declarationContext::declaration)
-            .anyMatch(d -> d != null && d.struct_declaration_list() != null
-                && ShaderIndex.hasStorageQualifier(d.type_qualifier(), "uniform"));
+        String rasterFragment = geometrySource == null && tessellation == null
+            ? plan.fragmentSource() : rasterFragment(plan.fragmentSource(), varying);
         vertexComputeProgram = shaders.createProgram();
-        computeProgram = shaders.createProgram();
+        controlProgram = tessellation != null && tessellation.controlSource() != null ? shaders.createProgram() : 0;
+        evaluationProgram = tessellation != null ? shaders.createProgram() : 0;
+        computeProgram = geometrySource != null ? shaders.createProgram() : 0;
         rasterProgram = shaders.createProgram();
+        minimumProgram = minimum == null ? 0 : shaders.createProgram();
+        minimumImage = minimum == null ? null : GlslVulkanPreprocess.targetName(minimum.image());
         try {
-            int vertex = attach(vertexComputeProgram, GL43.GL_COMPUTE_SHADER, computeVertex, "vertex compute");
-            link(vertexComputeProgram, "vertex compute", vertex);
-            int geometry = attach(computeProgram, GL43.GL_COMPUTE_SHADER, plan.computeSource(), "geometry compute");
-            link(computeProgram, "geometry compute", geometry);
-            int vertexShader = attach(rasterProgram, GL20.GL_VERTEX_SHADER, rasterVertex, "raster vertex");
-            int fragmentShader = attach(rasterProgram, GL20.GL_FRAGMENT_SHADER, rasterFragment, "raster fragment");
-            link(rasterProgram, "raster", vertexShader, fragmentShader);
-            ProgramObject raster = shaders.getProgram(rasterProgram);
-            var vs = raster.vertexResources;
-            var fs = raster.fragmentResources;
-            raster.sdlVertexShader = shaders.createSDLShader(raster.vertexSpirv, SDL_GPU_SHADERSTAGE_VERTEX,
-                vs.numSamplers(), vs.numUBOs(), vs.numStorageBuffers(), vs.numStorageTextures());
-            if (raster.sdlVertexShader == 0) throw new IllegalStateException("Raster vertex shader: " + SDLError.SDL_GetError());
-            raster.sdlFragmentShader = shaders.createSDLShader(raster.fragmentSpirv, SDL_GPU_SHADERSTAGE_FRAGMENT,
-                fs.numSamplers(), fs.numUBOs(), fs.numStorageBuffers(), fs.numStorageTextures());
-            if (raster.sdlFragmentShader == 0) throw new IllegalStateException("Raster fragment shader: " + SDLError.SDL_GetError());
+            linkCompute(vertexComputeProgram, "vertex compute", computeVertex);
+            if (controlProgram != 0) linkCompute(controlProgram, "tessellation control", tessellation.controlSource());
+            if (evaluationProgram != 0) linkCompute(evaluationProgram, "tessellation evaluation", tessellation.evaluationSource());
+            if (computeProgram != 0) linkCompute(computeProgram, "geometry compute", plan.computeSource());
+            linkRaster(rasterProgram, rasterVertex, rasterFragment);
+            if (minimum != null) linkRaster(minimumProgram, rasterVertex, minimum.minimumSource());
         } catch (RuntimeException | Error failure) {
             close();
             throw failure;
         }
+    }
+
+    private void linkRaster(int program, String vertex, String fragment) {
+        int vertexShader = attach(program, GL20.GL_VERTEX_SHADER, vertex, "raster vertex");
+        int fragmentShader = attach(program, GL20.GL_FRAGMENT_SHADER, fragment, "raster fragment");
+        link(program, "raster", vertexShader, fragmentShader);
+        ProgramObject raster = shaders.getProgram(program);
+        var vs = raster.vertexResources;
+        var fs = raster.fragmentResources;
+        raster.sdlVertexShader = shaders.createSDLShader(raster.vertexSpirv, SDL_GPU_SHADERSTAGE_VERTEX,
+            vs.numSamplers(), vs.numUBOs(), vs.numStorageBuffers(), vs.numStorageTextures());
+        if (raster.sdlVertexShader == 0) throw new IllegalStateException("Raster vertex shader: " + SDLError.SDL_GetError());
+        raster.sdlFragmentShader = shaders.createSDLShader(raster.fragmentSpirv, SDL_GPU_SHADERSTAGE_FRAGMENT,
+            fs.numSamplers(), fs.numUBOs(), fs.numStorageBuffers(), fs.numStorageTextures());
+        if (raster.sdlFragmentShader == 0) throw new IllegalStateException("Raster fragment shader: " + SDLError.SDL_GetError());
     }
 
     private static String rasterFragment(String source, String varying) {
@@ -125,22 +142,38 @@ public final class GeometryProgram implements AutoCloseable {
         for (int shader : attached) shaders.detachShader(program, shader);
     }
 
+    private void linkCompute(int program, String stage, String source) {
+        link(program, stage, attach(program, GL43.GL_COMPUTE_SHADER, source, stage));
+    }
+
     public GeometryShaderCompiler.Plan plan() { return plan; }
+    public boolean vertexOnly() { return tessellation == null && computeProgram == 0; }
+    public GeometryShaderCompiler.RecordLayout vertexRecord() {
+        return tessellation == null ? plan.inputRecord() : tessellation.inputRecord();
+    }
+    public TessellationShaderCompiler.Plan tessellation() { return tessellation; }
+    public TessellationShaderCompiler.Bindings patchBindings() { return patchBindings; }
+    public int controlProgram() { return controlProgram; }
+    public int evaluationProgram() { return evaluationProgram; }
     public GeometryShaderCompiler.Bindings bindings() { return bindings; }
     public GeometryVertexCompiler.Bindings vertexBindings() { return vertexBindings; }
     public String vertexSource() { return vertexSource; }
     public int vertexComputeProgram() { return vertexComputeProgram; }
     public int computeProgram() { return computeProgram; }
     public int rasterProgram() { return rasterProgram; }
+    public int minimumProgram() { return minimumProgram; }
+    public String minimumImage() { return minimumImage; }
 
     public boolean isDispatchUniform(String name) {
-        return name.equals(plan.primitiveBaseUniform()) || name.equals(plan.instanceBaseUniform())
-            || name.equals(plan.primitiveCountUniform()) || name.equals(plan.firstProvokingUniform());
+        return name.equals(plan.primitiveBaseUniform()) || name.equals(plan.primitiveOffsetUniform())
+            || name.equals(plan.instanceBaseUniform()) || name.equals(plan.primitiveCountUniform())
+            || name.equals(plan.firstProvokingUniform());
     }
 
-    /** Resolves the public uniform locations once after all three executables have linked. */
+    /** Resolves public uniform locations once after linking all stages. */
     public void linkUniforms() {
-        for (int id : new int[]{vertexComputeProgram, computeProgram, rasterProgram}) {
+        for (int id : new int[]{vertexComputeProgram, controlProgram, evaluationProgram, computeProgram, rasterProgram, minimumProgram}) {
+            if (id == 0) continue;
             ProgramObject stage = shaders.getProgram(id);
             int[] locations = new int[owner.uniformSlotCount];
             for (int i = 0; i < locations.length; i++) {
@@ -151,13 +184,8 @@ public final class GeometryProgram implements AutoCloseable {
         }
     }
 
-    /** Links sampler and image declarations using their original GL types and explicit bindings. */
-    public void linkOpaqueUniforms(String... stageSources) {
-        Map<String, String> types = new HashMap<>();
-        for (String source : stageSources) linkOpaqueDeclarations(source, types);
-    }
-
-    private void linkOpaqueDeclarations(String source, Map<String, String> types) {
+    /** Only active declarations can supply an explicit texture unit to the linked program. */
+    public void linkOpaqueBindings(String source, StageReflection stage) {
         var constants = new GeometryConstants();
         var tree = GlslTransformUtils.parseFullQuiet(source);
         for (var external : tree.external_declaration()) {
@@ -174,15 +202,23 @@ public final class GeometryProgram implements AutoCloseable {
                 }
             } else if (ShaderIndex.hasStorageQualifier(type.type_qualifier(), "uniform")) {
                 int unit = initialBinding(type.type_qualifier(), constants);
-                String declaredType = type.type_specifier().type_specifier_nonarray().getText();
+                if (unit < 0) continue;
                 for (var variable : variables) {
-                    String name = variable.IDENTIFIER().getText();
-                    boolean sampler = owner.allSamplerNames.contains(name);
-                    if (!sampler && !owner.allImageNames.contains(name)) continue;
-                    String previous = types.putIfAbsent(name, declaredType);
-                    if (previous != null && !previous.equals(declaredType))
-                        throw new IllegalArgumentException("Conflicting uniform " + name + ": " + previous + " and " + declaredType);
-                    if (unit >= 0) setInitialUnit(sampler ? owner.samplerTextureUnits : owner.imageTextureUnits, name, unit);
+                    String name = GlslVulkanPreprocess.targetName(variable.IDENTIFIER().getText());
+                    List<Integer> dimensions = variable.array_specifier() == null && type.type_specifier().array_specifier() == null
+                        ? List.of() : stage.opaqueDimensions(name);
+                    if (dimensions.isEmpty()) {
+                        if (stage.declarations().stream().anyMatch(field -> !field.structure() && field.name().equals(name)))
+                            setInitialUnit(owner.allSamplerNames.contains(name) ? owner.samplerTextureUnits : owner.imageTextureUnits, name, unit);
+                        continue;
+                    }
+                    int count = dimensions.stream().reduce(1, Math::multiplyExact);
+                    for (int i = 0; i < count; i++) {
+                        String element = OpaqueArrays.elementName(name, dimensions, i);
+                        if (!stage.activeOpaque(element)) continue;
+                        setInitialUnit(owner.allSamplerNames.contains(element) ? owner.samplerTextureUnits : owner.imageTextureUnits,
+                            element, unit + i);
+                    }
                 }
             }
         }
@@ -211,18 +247,6 @@ public final class GeometryProgram implements AutoCloseable {
         ProgramObject previous = state.boundProgramObj;
         state.boundProgramObj = target;
         try {
-            if (program == rasterProgram) {
-                if (rasterUsesExternalBlock) target.externalUboBinding = owner.externalUboBinding;
-            } else if (owner.externalUboBinding >= 0) {
-                // The host exposes one external uniform block at GL block index zero.
-                var map = target.computeBindingMap;
-                for (int i = 0; i < map.uboGlSlots().length; i++) {
-                    if (!map.uboIsDefaultBlock()[i]) {
-                        map.uboGlSlots()[i] = owner.externalUboBinding;
-                        break;
-                    }
-                }
-            }
             for (int slot = 0; slot < locations.length; slot++) {
                 int dest = locations[slot];
                 if (dest < 0) continue;
@@ -248,8 +272,11 @@ public final class GeometryProgram implements AutoCloseable {
 
     @Override
     public void close() {
+        if (minimumProgram != 0) shaders.releaseProgramFinal(minimumProgram);
         shaders.releaseProgramFinal(rasterProgram);
-        shaders.releaseProgramFinal(computeProgram);
+        if (computeProgram != 0) shaders.releaseProgramFinal(computeProgram);
+        if (evaluationProgram != 0) shaders.releaseProgramFinal(evaluationProgram);
+        if (controlProgram != 0) shaders.releaseProgramFinal(controlProgram);
         shaders.releaseProgramFinal(vertexComputeProgram);
     }
 }

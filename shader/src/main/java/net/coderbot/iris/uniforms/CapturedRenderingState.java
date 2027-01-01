@@ -1,10 +1,12 @@
 package net.coderbot.iris.uniforms;
 
+import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.objects.Object2IntFunction;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectMap;
 import lombok.Getter;
 import lombok.Setter;
@@ -21,6 +23,7 @@ import net.minecraft.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
+import org.joml.Vector3d;
 import org.joml.Vector4f;
 
 /**
@@ -107,11 +110,8 @@ public class CapturedRenderingState {
 		/** Records pushing ({@code true}) or popping ({@code false}) the entity and item scope. */
 		void recordEntityScope(boolean push);
 
-		/**
-		 * Records the entity color. Record only when the color differs from the tail of the
-		 * recorded stream.
-		 */
-		void recordEntityColor(float r, float g, float b, float a);
+		/** Records the overlay color and its independent core shader texture coordinates. */
+		void recordEntityColor(float r, float g, float b, float a, int overlayUv);
 
 		/** Records pushing ({@code true}) or popping ({@code false}) the entity color scope. */
 		void recordEntityColorScope(boolean push);
@@ -121,6 +121,9 @@ public class CapturedRenderingState {
 		 * Record only when the ID differs from the tail of the recorded stream.
 		 */
 		void recordItemId(int itemId);
+
+		/** Records the projection selected for the item or equipment base draw. */
+		void recordInlineGlint(GlintMode mode);
 
 		/**
 		 * Records the item stack being rendered. The recorded command has to store a copy of the
@@ -164,9 +167,18 @@ public class CapturedRenderingState {
 	private StateRecorder stateRecorder;
 	private final Matrix4f gbufferProjection = new Matrix4f();
 
+	/** The world clear runs before the first legacy setupFog call of the frame. */
+	@Getter
+	private final Vector3d fogColor = new Vector3d();
+
 	@Setter
     @Getter
     private float tickDelta;
+
+	@Getter
+	@Setter
+	private boolean blockOutlineVisible;
+
 	@Getter
     private int currentRenderedBlockEntity;
 	private final MultiListenerNotifier blockEntityIdListener = new MultiListenerNotifier();
@@ -178,14 +190,30 @@ public class CapturedRenderingState {
 
 	@Getter
 	private int currentRenderedItem = -1;
+	@Getter
+	private GlintMode inlineGlint = GlintMode.NONE;
 	private final MultiListenerNotifier itemIdListener = new MultiListenerNotifier();
 	private Runnable entityIdsListener = null;
 
     @Getter
+    private int textureReloadCount;
+
+    public void incrementTextureReloadCount() {
+        textureReloadCount++;
+    }
+
+    public void resetTextureReloadCount() {
+        textureReloadCount = 0;
+    }
+
+    @Getter
     private final Vector4f currentEntityColor = new Vector4f();
+    @Getter
+    private int overlayUv;
     private final MultiListenerNotifier entityColorListener = new MultiListenerNotifier();
 
 	private final IntArrayList itemStack = new IntArrayList();
+	private final ObjectArrayList<GlintMode> glintStack = new ObjectArrayList<>();
 	private final IntArrayList entityStack = new IntArrayList();
 	private final FloatArrayList entityColorStack = new FloatArrayList();
 
@@ -303,6 +331,7 @@ public class CapturedRenderingState {
 		}
 		entityStack.push(currentRenderedEntity);
 		itemStack.push(currentRenderedItem);
+		glintStack.push(inlineGlint);
 	}
 
 	public void popCurrentEntityAndItem() {
@@ -311,6 +340,7 @@ public class CapturedRenderingState {
 			recorder.recordEntityScope(false);
 		}
 		applyCurrentEntityAndItem(entityStack.popInt(), itemStack.popInt());
+		applyInlineGlint(glintStack.pop());
 	}
 
 	private void applyCurrentEntityAndItem(int entity, int item) {
@@ -338,13 +368,18 @@ public class CapturedRenderingState {
 		}
 	}
 
-    public void setCurrentEntityColor(float r, float g, float b, float a) {
+	public void setCurrentEntityColor(float r, float g, float b, float a) {
+		setEntityOverlay(r, g, b, a, 0);
+	}
+
+	/** Legacy renderers can supply any RGBA multiplier without selecting a vanilla overlay texel. */
+	public void setEntityOverlay(float r, float g, float b, float a, int uv) {
 		final StateRecorder recorder = this.stateRecorder;
 		if (recorder != null) {
-			recorder.recordEntityColor(r, g, b, a);
+			recorder.recordEntityColor(r, g, b, a, uv);
 		}
-		applyCurrentEntityColor(r, g, b, a);
-    }
+		applyEntityOverlay(r, g, b, a, uv);
+	}
 
 	public void pushCurrentEntityColor() {
 		final StateRecorder recorder = this.stateRecorder;
@@ -355,6 +390,7 @@ public class CapturedRenderingState {
 		entityColorStack.push(currentEntityColor.y);
 		entityColorStack.push(currentEntityColor.z);
 		entityColorStack.push(currentEntityColor.w);
+		entityColorStack.push(overlayUv);
 	}
 
 	public void popCurrentEntityColor() {
@@ -362,22 +398,23 @@ public class CapturedRenderingState {
 		if (recorder != null) {
 			recorder.recordEntityColorScope(false);
 		}
+		final int uv = (int) entityColorStack.popFloat();
 		final float a = entityColorStack.popFloat();
 		final float b = entityColorStack.popFloat();
 		final float g = entityColorStack.popFloat();
 		final float r = entityColorStack.popFloat();
-		applyCurrentEntityColor(r, g, b, a);
+		applyEntityOverlay(r, g, b, a, uv);
 	}
 
-	private void applyCurrentEntityColor(float r, float g, float b, float a) {
-		if (currentEntityColor.equals(r, g, b, a)) {
-			return;
-		}
-
+	private void applyEntityOverlay(float r, float g, float b, float a, int uv) {
+		boolean colorChanged = !currentEntityColor.equals(r, g, b, a);
+		boolean uvChanged = overlayUv != uv;
+		if (!colorChanged && !uvChanged) return;
 		ModelDrawInputs.invalidateCurrent();
+		overlayUv = uv;
 		this.currentEntityColor.set(r, g, b, a);
-
-		this.entityColorListener.run();
+		if (uvChanged) notifyEntityIdsChanged();
+		if (colorChanged) this.entityColorListener.run();
 	}
 
 	/** Pushes the entity, block entity and color scopes a nested renderer has to restore. */
@@ -462,6 +499,28 @@ public class CapturedRenderingState {
 		this.currentRenderedItem = item;
 
 		this.itemIdListener.run();
+		notifyEntityIdsChanged();
+	}
+
+	/** The last unsigned short holds the glint mode below two four-bit overlay coordinates. */
+	public long entityInfo(int item) {
+		return InstancedAttribs.packEntityInfo(currentRenderedEntity, currentRenderedBlockEntity, item)
+			| ((long) inlineGlint.ordinal() << 48) | ((long) overlayUv << 56);
+	}
+
+	public static int overlayUv(long info) {
+		return (int) (info >>> 56);
+	}
+
+	public void setInlineGlint(GlintMode mode) {
+		if (stateRecorder != null) stateRecorder.recordInlineGlint(mode);
+		applyInlineGlint(mode);
+	}
+
+	private void applyInlineGlint(GlintMode mode) {
+		if (inlineGlint == mode) return;
+		ModelDrawInputs.invalidateCurrent();
+		inlineGlint = mode;
 		notifyEntityIdsChanged();
 	}
 

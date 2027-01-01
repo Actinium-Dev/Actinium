@@ -59,18 +59,28 @@ public final class ShaderTransform {
 
     public static Transformed applyPrewarmTransformsFull(TransformOptions options, String source, int glShaderType,
                                                         PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass) {
-        final Transformed result = transformOrNull(options, source, glShaderType, "prewarm", perFrame, perPass);
-        return result != null ? result : new Transformed(source, Set.of(), Map.of(), Set.of());
+        return applyPrewarmTransformsFull(options, source, null, 0, glShaderType, perFrame, perPass, false);
     }
 
     public static Transformed applyPrewarmTransformsFull(TransformOptions options, String source,
                                                         GLSLParser.Translation_unitContext bodyTree, int headerLen,
                                                         int glShaderType, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass) {
-        return transform(options, source, headerLen, bodyTree, glShaderType, "prewarm", perFrame, perPass);
+        return applyPrewarmTransformsFull(options, source, bodyTree, headerLen, glShaderType, perFrame, perPass, false);
+    }
+
+    public static Transformed applyPrewarmTransformsFull(TransformOptions options, String source,
+                                                        GLSLParser.Translation_unitContext bodyTree, int headerLen,
+                                                        int glShaderType, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass,
+                                                        boolean relativeInstanceId) {
+        if (bodyTree != null) {
+            return transform(options, source, source, headerLen, bodyTree, glShaderType, "prewarm", perFrame, perPass, relativeInstanceId);
+        }
+        final Transformed result = transformOrNull(options, source, glShaderType, "prewarm", perFrame, perPass, relativeInstanceId);
+        return result != null ? result : new Transformed(source, Set.of(), Map.of(), Set.of());
     }
 
     public static Transformed transformOrNull(TransformOptions options, String source, int glShaderType, String debugName,
-                                              PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass) {
+                                              PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass, boolean relativeInstanceId) {
         final String preprocessed = preprocessed(options, source, glShaderType);
         final GLSLParser.Translation_unitContext root;
         try {
@@ -79,7 +89,7 @@ public final class ShaderTransform {
             LOG.warn("glsl-transformation-lib parse failed for '{}': {}", debugName, e.getMessage());
             return null;
         }
-        return transform(options, preprocessed, 0, root, glShaderType, debugName, perFrame, perPass);
+        return transform(options, source, preprocessed, 0, root, glShaderType, debugName, perFrame, perPass, relativeInstanceId);
     }
 
     public static String preprocessed(TransformOptions options, String source, int glShaderType) {
@@ -87,8 +97,24 @@ public final class ShaderTransform {
         return preprocessed != null ? preprocessed : source;
     }
 
-    private static Transformed transform(TransformOptions options, String source, int headerLen, GLSLParser.Translation_unitContext tree,
-                                         int glShaderType, String debugName, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass) {
+    // shaderc shares auto-assigned bindings across resource types. GL starts each unqualified SSBO at zero.
+    private static void bindStorageBlocks(ShaderIndex index, List<Edit> edits) {
+        declarations: for (var declaration : index.globalDeclarations()) {
+            if (declaration.struct_declaration_list() == null || !ShaderIndex.hasStorageQualifier(declaration.type_qualifier(), "buffer")) continue;
+            for (var qualifier : declaration.type_qualifier().single_type_qualifier()) {
+                if (qualifier.layout_qualifier() == null) continue;
+                for (var id : qualifier.layout_qualifier().layout_qualifier_id_list().layout_qualifier_id()) {
+                    if ("binding".equals(id.getStart().getText())) continue declarations;
+                }
+            }
+            int start = GlslVulkanPreprocess.startIdx(declaration);
+            edits.add(new Edit(start, start - 1, "layout(binding = 0) "));
+        }
+    }
+
+    private static Transformed transform(TransformOptions options, String original, String source, int headerLen, GLSLParser.Translation_unitContext tree,
+                                         int glShaderType, String debugName, PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass,
+                                         boolean relativeInstanceId) {
         final String body = source.substring(headerLen);
         final ShaderIndex index = new ShaderIndex(tree, body);
         final List<Edit> edits = new ObjectArrayList<>();
@@ -97,8 +123,9 @@ public final class ShaderTransform {
         if (injected) {
             PerFrameBlockInjector.collectEdits(index, perFrame, perPass, edits);
         }
-        final GlslVulkanPreprocess.Metadata meta = GlslVulkanPreprocess.collectEdits(index, glShaderType, debugName,
-            options.samplerlessReadonlyImages(), edits);
+        final GlslVulkanPreprocess.Metadata meta = GlslVulkanPreprocess.collectEdits(index, glShaderType,
+            options.samplerlessReadonlyImages(), relativeInstanceId, edits);
+        if (relativeInstanceId && stage == ShaderType.VERTEX) VertexDrawParameters.collectEdits(index, original, edits);
         if (stage == options.clipZStage()) {
             // At the same insertion point, gl_PerVertex must precede precise gl_Position.
             if (stage == ShaderType.VERTEX) ClipDistanceDeclaration.collectEdits(index, edits);
@@ -107,10 +134,15 @@ public final class ShaderTransform {
                     stage == ShaderType.GEOMETRY ? "EmitVertex()" : "main()", stage, debugName);
             }
         }
+        // A qualifier on the first declaration must follow injected uniforms and gl_PerVertex.
+        bindStorageBlocks(index, edits);
         final List<TextureDeclarations.Declaration> declarations = TextureDeclarations.collect(index);
         final Set<String> strippedSamplers = options.stripUnusedSamplers()
             ? SamplerStripper.collectEdits(index, declarations, edits) : Set.of();
         final boolean compute = stage == ShaderType.COMPUTE;
+        if ((compute || injected) && body.contains("samplerBuffer")) {
+            BufferSamplers.collectEdits(index, declarations, strippedSamplers, stage, edits);
+        }
         final boolean movedSamplers = (compute || injected) && SamplerOverflow.collectEdits(index, declarations, strippedSamplers,
             compute, debugName, options.samplerSlots(), options.textureSlots(), edits);
         if (stage == ShaderType.FRAGMENT && options.hoistDerivatives()) {
@@ -118,7 +150,7 @@ public final class ShaderTransform {
         }
         if (headerLen == 0) {
             if (movedSamplers && !meta.needsSamplerless()) GlslVulkanPreprocess.addSamplerlessExtension(index, edits);
-            return new Transformed(GlslVulkanPreprocess.applyEdits(source, edits), meta);
+            return new Transformed(meta.apply(index, edits), meta);
         }
         final boolean needsSamplerless = meta.needsSamplerless() || movedSamplers;
         if (edits.isEmpty() && !needsSamplerless) {
@@ -129,6 +161,6 @@ public final class ShaderTransform {
             final int nl = header.indexOf('\n');
             header = header.substring(0, nl) + "\n" + GlslVulkanPreprocess.SAMPLERLESS_EXTENSION + header.substring(nl);
         }
-        return new Transformed(header + GlslVulkanPreprocess.applyEdits(body, edits), meta);
+        return new Transformed(header + meta.apply(index, edits), meta);
     }
 }

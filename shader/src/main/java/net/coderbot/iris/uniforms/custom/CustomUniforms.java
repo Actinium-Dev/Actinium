@@ -4,6 +4,7 @@ import com.github.bsideup.jabel.Desugar;
 import com.google.common.collect.ImmutableMap;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
@@ -20,6 +21,7 @@ import kroppeb.stareval.function.Type;
 import kroppeb.stareval.parser.Parser;
 import kroppeb.stareval.resolver.ExpressionResolver;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.gl.program.ProgramUniforms;
 import net.coderbot.iris.gl.uniform.LocationalUniformHolder;
 import net.coderbot.iris.gl.uniform.UniformHolder;
 import net.coderbot.iris.parsing.IrisFunctions;
@@ -43,6 +45,7 @@ import java.util.OptionalInt;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 
@@ -51,6 +54,9 @@ public class CustomUniforms implements FunctionContext {
     private final Object2ObjectMap<String, Expression> variablesExpressions = new Object2ObjectLinkedOpenHashMap<>();
 	private final CustomUniformFixedInputUniformsHolder inputHolder;
     private final ObjectArrayList<CachedUniform> uniformOrder;
+    private ObjectArrayList<CachedUniform> updateOrder;
+    private Set<CachedUniform> active;
+    private boolean updated;
 	private final Map<Object, ProgramBindings> locationMap = new Object2ObjectOpenHashMap<>();
     private long uploadGeneration = 1;
     private long lastForeignDraw;
@@ -215,6 +221,7 @@ public class CustomUniforms implements FunctionContext {
         }
 
         this.uniformOrder = ordered;
+        this.updateOrder = ordered;
     }
 
 	private void addVariable(Expression expression, CachedUniform uniform) throws Exception {
@@ -228,23 +235,42 @@ public class CustomUniforms implements FunctionContext {
 		this.variablesExpressions.put(name, expression);
 	}
 
-	public void assignTo(LocationalUniformHolder targetHolder) {
-		Object2IntMap<CachedUniform> locations = new Object2IntOpenHashMap<>();
+    public void assignTo(LocationalUniformHolder targetHolder) {
+        register(targetHolder, collectLocations(targetHolder));
+    }
+
+    /** A failed terrain link must not retain the builder or advance newly used smooth inputs. */
+    public ProgramUniforms buildForPass(ProgramUniforms.Builder builder, Object pass) {
+        var locations = collectLocations(builder);
+        var uniforms = builder.buildUniforms();
+        register(pass, locations);
+        return uniforms;
+    }
+
+    private Object2IntMap<CachedUniform> collectLocations(LocationalUniformHolder targetHolder) {
+        Object2IntMap<CachedUniform> locations = new Object2IntOpenHashMap<>();
         final var uniformOrderSize = this.uniformOrder.size();
         final Object[] uniformOrderArray = this.uniformOrder.elements();
         for (int uniformIndex = 0; uniformIndex < uniformOrderSize; uniformIndex++) {
             CachedUniform uniform = (CachedUniform) uniformOrderArray[uniformIndex];
-			try {
-				OptionalInt location = targetHolder.location(uniform.getName(), Type.convert(uniform.getType()));
-				if (location.isPresent()) {
-					locations.put(uniform, location.getAsInt());
-				}
-			} catch (Exception e) {
-				throw new RuntimeException(uniform.getName(), e);
-			}
-		}
-		this.locationMap.put(targetHolder, new ProgramBindings(locations));
-	}
+            try {
+                OptionalInt location = targetHolder.location(uniform.getName(), Type.convert(uniform.getType()));
+                if (location.isPresent()) locations.put(uniform, location.getAsInt());
+            } catch (Exception e) {
+                throw new RuntimeException(uniform.getName(), e);
+            }
+        }
+        return locations;
+    }
+
+    private void register(Object pass, Object2IntMap<CachedUniform> locations) {
+        if (active != null && !active.containsAll(locations.keySet())) {
+            var used = new ObjectOpenHashSet<>(active);
+            used.addAll(locations.keySet());
+            selectInputs(used);
+        }
+        locationMap.put(pass, new ProgramBindings(locations));
+    }
 
 	public void mapholderToPass(LocationalUniformHolder holder, Object pass) {
 		locationMap.put(pass, locationMap.remove(holder));
@@ -263,11 +289,10 @@ public class CustomUniforms implements FunctionContext {
 
     public void update() {
         try {
-            final var uniformOrderSize = this.uniformOrder.size();
-            final Object[] uniformOrderArray = this.uniformOrder.elements();
-            for (int i = 0; i < uniformOrderSize; i++) {
-                ((CachedUniform) uniformOrderArray[i]).update();
-            }
+            final int count = updateOrder.size();
+            final Object[] inputs = updateOrder.elements();
+            for (int i = 0; i < count; i++) ((CachedUniform) inputs[i]).update();
+            updated = true;
         } finally {
             invalidateProgramUploads();
         }
@@ -310,21 +335,33 @@ public class CustomUniforms implements FunctionContext {
         }
     }
 
-    /** Setup runs before the first frame and its output persists until the pipeline is rebuilt. */
     public void initializeSetupInputs(Object pass, RealtimeSettings settings) {
+        initializeSetupInputs(Collections.singleton(pass), settings, name -> false);
+    }
+
+    /** The first frame clears images, so producers and consumers must run in the same setup batch. */
+    public boolean initializeSetupInputs(Collection<?> passes, RealtimeSettings settings, Predicate<String> needsFrame) {
         Set<CachedUniform> used = new ObjectOpenHashSet<>();
-        Collections.addAll(used, locationMap.get(pass).uniforms);
+        for (Object pass : passes) Collections.addAll(used, locationMap.get(pass).uniforms);
+        if (used.isEmpty()) return true;
         includeDependencies(used);
+        boolean ready = true;
+        for (CachedUniform uniform : used) {
+            String name = uniform.getName();
+            if (inputHolder.containsKey(name)) {
+                settings.requireReloadForUniform(name);
+                if (needsFrame.test(name)) ready = false;
+            }
+        }
+        if (!ready) return false;
         try {
             for (CachedUniform uniform : uniformOrder) {
-                if (used.contains(uniform)) {
-                    settings.requireReloadForUniform(uniform.getName());
-                    uniform.update();
-                }
+                if (used.contains(uniform)) uniform.update();
             }
         } finally {
             invalidateProgramUploads();
         }
+        return true;
     }
 
     public void optimise() {
@@ -339,6 +376,7 @@ public class CustomUniforms implements FunctionContext {
             for (CachedUniform uniform : uniformOrder) {
                 var dependencies = dependsOn.get(uniform);
                 if (uniform.getName().startsWith(RealtimeSettings.UNIFORM_PREFIX)
+                        || uniform.getName().equals(RealtimeSettings.ADJUSTING_UNIFORM)
                         || (dependencies != null && dependencies.stream().anyMatch(used::contains))) {
                     used.add(uniform);
                 }
@@ -347,14 +385,30 @@ public class CustomUniforms implements FunctionContext {
         for (var locations : locationMap.values()) {
             Collections.addAll(used, locations.uniforms);
         }
+        selectInputs(used);
+    }
+
+    // Terrain and instanced programs can link after the first update. Existing smooth() inputs must advance only once.
+    private void selectInputs(Set<CachedUniform> used) {
         includeDependencies(used);
-        uniformOrder.retainAll(used);
+        var order = new ObjectArrayList<CachedUniform>(used.size());
+        for (CachedUniform uniform : uniformOrder) {
+            if (!used.contains(uniform)) continue;
+            if (updated && active != null && !active.contains(uniform)) uniform.update();
+            order.add(uniform);
+        }
+        if (GLSMPerfDebug.isEnabled()) {
+            Iris.logger.info("[IrisCustomUniforms] total={} previous={} active={} afterFirstUpdate={}",
+                uniformOrder.size(), updateOrder.size(), order.size(), updated);
+        }
+        active = used;
+        updateOrder = order;
         viewportUniforms = null;
     }
 
     /** Retains the projection offset and its dependencies even when no shader samples it directly. */
     public Vector2fc retainTemporalJitter(String name) {
-        if (!(variables.get(name) instanceof Float2VectorCachedUniform jitter) || !uniformOrder.contains(jitter)) {
+        if (!(variables.get(name) instanceof Float2VectorCachedUniform jitter) || !updateOrder.contains(jitter)) {
             throw new IllegalArgumentException("actinium.temporal.jitter needs a valid vec2 uniform or variable: " + name);
         }
         temporalJitter = jitter;
@@ -367,7 +421,7 @@ public class CustomUniforms implements FunctionContext {
     public void refreshViewport() {
         if (viewportUniforms == null) {
             Set<CachedUniform> affected = new ObjectOpenHashSet<>();
-            for (CachedUniform uniform : uniformOrder) {
+            for (CachedUniform uniform : updateOrder) {
                 if (uniform == temporalJitter) continue;
                 var dependencies = dependsOn.get(uniform);
                 if (uniform == inputHolder.getUniform("viewWidth") || uniform == inputHolder.getUniform("viewHeight")
@@ -376,7 +430,7 @@ public class CustomUniforms implements FunctionContext {
                     affected.add(uniform);
                 }
             }
-            viewportUniforms = uniformOrder.stream().filter(affected::contains).toArray(CachedUniform[]::new);
+            viewportUniforms = updateOrder.stream().filter(affected::contains).toArray(CachedUniform[]::new);
         }
         try {
             for (CachedUniform uniform : viewportUniforms) uniform.update();
@@ -412,7 +466,7 @@ public class CustomUniforms implements FunctionContext {
 
     private void refreshForReadout(CachedUniform uniform, Set<CachedUniform> refreshed) {
         // Re-evaluating a live expression would advance smooth() twice in the same frame.
-        if (!refreshed.add(uniform) || uniformOrder.contains(uniform)) return;
+        if (!refreshed.add(uniform) || active == null || active.contains(uniform)) return;
         var dependencies = dependsOn.get(uniform);
         if (dependencies != null) {
             for (CachedUniform dependency : dependencies) refreshForReadout(dependency, refreshed);

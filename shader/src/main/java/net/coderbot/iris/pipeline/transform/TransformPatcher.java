@@ -57,13 +57,14 @@ public class TransformPatcher {
     }
 
     /** Shader targets can share a GL version while requiring different rewrites. */
-    private record TransformCapabilities(boolean gles, boolean spirv, int maxSourceVersion, boolean ssbo,
+    private record TransformCapabilities(boolean gles, boolean spirv, int maxSourceVersion, boolean tessellation, boolean ssbo,
                                          boolean imageLoadStore, boolean emulatedClipDistance, boolean clipDistanceMask,
                                          boolean deduplicateSamplers, boolean zeroInit, boolean graphicsWrites,
                                          boolean computeAtomics) {
         static TransformCapabilities current() {
             return new TransformCapabilities(RenderSystem.isGLES(), RenderSystem.requiresSpirvShaders(),
-                RenderSystem.getMaxShaderSourceVersion(), RenderSystem.supportsSSBO(), RenderSystem.supportsImageLoadStore(),
+                RenderSystem.getMaxShaderSourceVersion(), RenderSystem.supportsTesselation(),
+                RenderSystem.supportsSSBO(), RenderSystem.supportsImageLoadStore(),
                 RenderSystem.isClipDistanceEmulated(), RenderSystem.requiresClipDistanceMask(),
                 RenderSystem.requiresSamplerAliasDedup(), RenderSystem.requiresLocalZeroInit(),
                 RenderSystem.supportsGraphicsStageStorageWrites(), BackendManager.RENDER_BACKEND.supportsComputeImageAtomics());
@@ -163,6 +164,12 @@ public class TransformPatcher {
     }
 
     private static Map<PatchShaderType, String> transform(ProgramSource source, Parameters parameters) {
+        if (source.getTessControlSource().isPresent() && source.getTessEvalSource().isEmpty()) {
+            throw new ShaderCompileException(source.getName() + ".tcs", "Tessellation control requires an evaluation shader");
+        }
+        if (RenderSystem.isGLES() && source.getTessEvalSource().isPresent() && source.getTessControlSource().isEmpty()) {
+            throw new ShaderCompileException(source.getName() + ".tes", "OpenGL ES requires a matching tessellation control shader");
+        }
         return transform(source.getName(), source.getVertexSource().orElse(null), source.getGeometrySource().orElse(null),
             source.getTessControlSource().orElse(null), source.getTessEvalSource().orElse(null), source.getFragmentSource().orElse(null),
             parameters, glesImageFormats(source.getParent()));
@@ -170,6 +177,11 @@ public class TransformPatcher {
 
     private static Map<String, InternalTextureFormat> glesImageFormats(ProgramSet programs) {
         return RenderSystem.isGLES() && programs != null ? programs.getPackDirectives().getGlesImageFormats() : Map.of();
+    }
+
+    private static Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap(ProgramSource source) {
+        ProgramSet programs = source.getParent();
+        return programs == null ? null : programs.getPackDirectives().getTextureMap();
     }
 
     private static Map<PatchShaderType, String> transform(@Nullable String name, String vertex, String geometry, String tessControl, String tessEval,
@@ -300,13 +312,19 @@ public class TransformPatcher {
     }
 
     public static Map<PatchShaderType, String> patchAttributes(String vertex, String geometry, String tessControl, String tessEval, String fragment, InputAvailability inputs) {
-        return transform(vertex, geometry, tessControl, tessEval, fragment, new AttributeParameters(Patch.ATTRIBUTES, geometry != null, hasTesselation(tessControl, tessEval), inputs, Instancing.NONE));
+        return patchAttributesInstanced(vertex, geometry, tessControl, tessEval, fragment, inputs, Instancing.NONE);
     }
 
     public static Map<PatchShaderType, String> patchAttributes(ProgramSource source, InputAvailability inputs,
                                                                Instancing instancing, boolean clipDiscard) {
+        return patchAttributes(source, inputs, instancing, clipDiscard, AttributeParameters.LineMode.NONE);
+    }
+
+    private static Map<PatchShaderType, String> patchAttributes(ProgramSource source, InputAvailability inputs,
+                                                                Instancing instancing, boolean clipDiscard, AttributeParameters.LineMode mode) {
         return transform(source, new AttributeParameters(Patch.ATTRIBUTES, source.getGeometrySource().isPresent(),
-            source.getTessControlSource().isPresent() || source.getTessEvalSource().isPresent(), inputs, instancing, clipDiscard));
+            source.getTessControlSource().isPresent(), source.getTessEvalSource().isPresent(), inputs,
+            instancing, clipDiscard, mode, textureMap(source)));
     }
 
     /**
@@ -319,18 +337,13 @@ public class TransformPatcher {
     }
 
     public static Map<PatchShaderType, String> patchAttributesInstanced(String vertex, String geometry, String tessControl, String tessEval, String fragment, InputAvailability inputs, Instancing instancing, boolean clipDiscard) {
-        return transform(vertex, geometry, tessControl, tessEval, fragment, new AttributeParameters(Patch.ATTRIBUTES, geometry != null, hasTesselation(tessControl, tessEval), inputs, instancing, clipDiscard));
+        return transform(vertex, geometry, tessControl, tessEval, fragment, new AttributeParameters(Patch.ATTRIBUTES,
+            geometry != null, tessControl != null, tessEval != null, inputs, instancing, clipDiscard, AttributeParameters.LineMode.NONE));
     }
 
     public static Map<PatchShaderType, String> patchLine(ProgramSource source, InputAvailability inputs,
                                                         boolean clipDiscard, AttributeParameters.LineMode mode) {
-        return transform(source, new AttributeParameters(Patch.ATTRIBUTES, source.getGeometrySource().isPresent(),
-            source.getTessControlSource().isPresent() || source.getTessEvalSource().isPresent(), inputs,
-            Instancing.NONE, clipDiscard, mode));
-    }
-
-    private static boolean hasTesselation(String tessControl, String tessEval) {
-        return tessControl != null || tessEval != null;
+        return patchAttributes(source, inputs, Instancing.NONE, clipDiscard, mode);
     }
 
     public static Map<PatchShaderType, String> patchAttributes(String vertex, String geometry, String fragment, InputAvailability inputs) {
@@ -346,8 +359,7 @@ public class TransformPatcher {
     }
 
     public static Map<PatchShaderType, String> patchCeleritasTerrain(ProgramSource source, boolean chunkFade) {
-        return transform(source.getName(), source.getVertexSource().orElse(null), source.getGeometrySource().orElse(null), null, null,
-            source.getFragmentSource().orElse(null), new CeleritasTerrainParameters(Patch.CELERITAS_TERRAIN, chunkFade), glesImageFormats(source.getParent()));
+        return transform(source, new CeleritasTerrainParameters(Patch.CELERITAS_TERRAIN, chunkFade, textureMap(source)));
     }
 
     public static Map<PatchShaderType, String> patchComposite(String vertex, String geometry, String fragment) {
@@ -404,26 +416,30 @@ public class TransformPatcher {
         if (RenderSystem.isGLES() && source.getParent() != null) {
             return patchCompute(source.getName(), code, stage, textureMap, glesImageFormats(source.getParent()));
         }
-        return renderTargets == null ? patchCompute(source.getName(), code, stage, textureMap)
-            : patchCompute(source.getName(), code, stage, textureMap, renderTargets);
+        if (!RenderSystem.requiresSpirvShaders() && !RenderSystem.isGLES()) {
+            return patchCompute(source.getName(), code, stage, textureMap);
+        }
+        var formats = new HashMap<String, InternalTextureFormat>();
+        if (renderTargets != null) {
+            for (int i = 0; i < renderTargets.getRenderTargetCount(); i++) {
+                formats.put("colorimg" + i, renderTargets.getColorFormat(i));
+            }
+        }
+        var programs = source.getParent();
+        if (programs != null) {
+            var shadows = programs.getPackDirectives().getShadowDirectives().getColorSamplingSettings();
+            int count = programs.shadowColorBufferCount();
+            for (int i = 0; i < count; i++) formats.put("shadowcolorimg" + i, shadows.get(i).getFormat());
+        }
+        var images = programs == null ? RwImageStoreExtractor.activeCustomImages() : programs.getPack().getCustomImages();
+        for (ImageInformation image : images.values()) formats.put(image.name(), image.internalTextureFormat());
+        return patchCompute(source.getName(), code, stage, textureMap, formats);
     }
 
     public static String patchCompute(String name, String compute, TextureStage stage,
                                       Object2ObjectMap<Tri<String, TextureType, TextureStage>, String> textureMap,
                                       RenderTargets renderTargets) {
-        if (!RenderSystem.requiresSpirvShaders() && !RenderSystem.isGLES()) {
-            return patchCompute(name, compute, stage, textureMap);
-        }
-
-        final Map<String, InternalTextureFormat> colorImageFormats = new HashMap<>();
-        for (int i = 0; i < renderTargets.getRenderTargetCount(); i++) {
-            final var target = renderTargets.get(i);
-            if (target != null) colorImageFormats.put("colorimg" + i, target.getInternalFormat());
-        }
-        for (ImageInformation image : RwImageStoreExtractor.activeCustomImages().values()) {
-            colorImageFormats.put(image.name(), image.internalTextureFormat());
-        }
-        return patchCompute(name, compute, stage, textureMap, colorImageFormats);
+        return patchCompute(new ComputeSource(name, compute, null), stage, textureMap, renderTargets);
     }
 
     static String patchCompute(String name, String compute, TextureStage stage,

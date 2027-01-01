@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -62,6 +63,35 @@ class GeometryOpaqueUniformLinkTest {
         }
     }
 
+    @Test
+    void inactiveGeometryResourceLeavesTheVertexBindingIntact() {
+        int program = shaders.createProgram();
+        try {
+            attach(program, GL20.GL_VERTEX_SHADER, """
+                #version 460 core
+                layout(binding = 3) uniform sampler2D tex;
+                void main() { gl_Position = textureLod(tex, vec2(0), 0); }
+                """);
+            attach(program, GL32.GL_GEOMETRY_SHADER, """
+                #version 460 core
+                layout(points) in;
+                layout(points, max_vertices=1) out;
+                layout(binding = 2) uniform samplerCube tex;
+                void main() { gl_Position = gl_in[0].gl_Position; EmitVertex(); }
+                """);
+            attach(program, GL20.GL_FRAGMENT_SHADER, """
+                #version 460 core
+                out vec4 color;
+                void main() { color = vec4(1); }
+                """);
+            shaders.linkProgram(program);
+            assertTrue(shaders.isLinked(program), () -> shaders.getProgramInfoLog(program));
+            assertEquals(3, shaders.getProgram(program).samplerTextureUnits.getInt("tex"));
+        } finally {
+            shaders.releaseProgramFinal(program);
+        }
+    }
+
     private void attach(int program, int stage, String type, String body) {
         String qualifier = switch (type) {
             case "image2D" -> "layout(r32f) readonly ";
@@ -75,6 +105,10 @@ class GeometryOpaqueUniformLinkTest {
         };
         String source = "#version 460 core\n#define RESOURCE " + type + "\n" + qualifier
             + "uniform RESOURCE tex;\nvec4 sampleValue(){ return " + value + "; }\n" + body;
+        attach(program, stage, source);
+    }
+
+    private void attach(int program, int stage, String source) {
         int shader = shaders.createShader(stage);
         try {
             shaders.shaderSource(shader, source);

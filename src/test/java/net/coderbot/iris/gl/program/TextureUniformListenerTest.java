@@ -2,6 +2,7 @@ package net.coderbot.iris.gl.program;
 
 import com.google.common.collect.ImmutableList;
 import com.gtnewhorizons.angelica.client.rendering.TextureTracker;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import net.coderbot.iris.gl.state.StateUpdateNotifiers;
 import net.coderbot.iris.gl.state.ValueUpdateNotifier;
 import net.coderbot.iris.gl.uniform.DynamicLocationalUniformHolder;
@@ -13,6 +14,7 @@ import net.coderbot.iris.gl.uniform.UniformUpdateFrequency;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -20,18 +22,23 @@ import java.util.OptionalInt;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.mockStatic;
 
 class TextureUniformListenerTest {
+    private MockedStatic<RenderSystem> uploads;
+
     @BeforeEach
     void prepareNotifier() {
         TextureTracker.INSTANCE.onBindTexture();
         ProgramUniforms.clearActiveUniforms();
+        uploads = mockStatic(RenderSystem.class);
     }
 
     @AfterEach
     void removeListeners() {
         ProgramUniforms.clearActiveUniforms();
         StateUpdateNotifiers.bindTextureNotifier.setListener(null);
+        uploads.close();
     }
 
     @Test
@@ -61,6 +68,9 @@ class TextureUniformListenerTest {
 
         assertEquals(3, firstReads.get());
         assertEquals(3, secondReads.get());
+        uploads.verify(() -> RenderSystem.uniform1i(0, 0));
+        uploads.verify(() -> RenderSystem.uniform1i(1, 0));
+        uploads.verifyNoMoreInteractions();
     }
 
     @Test

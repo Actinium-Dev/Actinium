@@ -2,10 +2,12 @@ package com.gtnewhorizons.angelica.sdlgpu;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
+import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackendCandidates;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.streaming.InstanceUploadBuffer;
+import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -30,6 +32,9 @@ import org.lwjgl.opengl.GL44;
 import org.lwjgl.sdl.SDLHints;
 import org.lwjgl.sdl.SDLInit;
 
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
@@ -38,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("sdl-gpu-device")
@@ -221,6 +227,44 @@ class NativeBufferOrderTest {
     private void draw(int x) {
         half(x);
         backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+    }
+
+    @Test
+    void validatesStorageBeforeAllocationAndExposesTheExactArrayLength() throws IOException {
+        int buffer = newBuffer(SSBO);
+        long maximum = backend.getInteger64(GL43.GL_MAX_SHADER_STORAGE_BLOCK_SIZE);
+        assertThrows(IllegalArgumentException.class, () -> backend.bufferStorage(SSBO, maximum + 1, 0));
+        byte[] seed = {1, 2, 3, 4, 5};
+        int bytes = 5 * Integer.BYTES;
+        backend.bufferStorage(SSBO, bytes, GL44.GL_DYNAMIC_STORAGE_BIT);
+        assertEquals(bytes, backend.getBoundBufferSize(SSBO));
+        try (var input = new DataInputStream(new ByteArrayInputStream(seed))) {
+            backend.initializeShaderStorage(bytes, seed.length, input);
+        }
+        int program = backend.createProgram();
+        try {
+            attach(program, GL43.GL_COMPUTE_SHADER, """
+                #version 430 core
+                layout(local_size_x=1) in;
+                layout(std430, binding=2) buffer Storage { uint result; uint payload[]; };
+                void main() { result = uint(payload.length()); }
+                """);
+            link(program);
+            backend.useProgram(program);
+            backend.bindBufferBase(SSBO, 2, buffer);
+            backend.dispatchCompute(1, 1, 1);
+            ByteBuffer actual = BufferUtils.createByteBuffer(bytes);
+            backend.getBufferSubData(SSBO, 0, actual);
+            assertEquals(4, actual.getInt(0));
+            assertEquals(seed[4], actual.get(4));
+            for (int i = seed.length; i < bytes; i++) assertEquals(0, actual.get(i));
+            backend.initializeShaderStorage(bytes, 0, null);
+            backend.getBufferSubData(SSBO, 0, actual.clear());
+            for (int i = 0; i < bytes; i++) assertEquals(0, actual.get(i));
+        } finally {
+            backend.useProgram(0);
+            backend.deleteProgram(program);
+        }
     }
 
     @Test
@@ -690,6 +734,68 @@ class NativeBufferOrderTest {
         assertHalves(GREEN, BLUE);
     }
 
+    private enum InstanceDraw { DIRECT, ARRAYS_INDIRECT, ELEMENTS_INDIRECT }
+
+    @ParameterizedTest
+    @EnumSource(InstanceDraw.class)
+    void baseInstanceAdvancesAttributesButKeepsLocalInstanceIds(InstanceDraw draw) {
+        int program = backend.createProgram();
+        ShaderManager.clearPrewarmCache();
+        try {
+            String vertex = """
+                #version 430 core
+                layout(location=0) in uint side;
+                layout(location=1) in uint material;
+                out vec4 color;
+                void main() {
+                    vec2 p = vec2(gl_VertexID & 1, gl_VertexID & 2);
+                    gl_Position = vec4(p.x + float(side) - 1.0, p.y - 1.0, 0, 1);
+                    color = vec4(float(gl_InstanceID) / 255.0, float(material), float(side), 1);
+                }
+                """;
+            if (draw == InstanceDraw.ARRAYS_INDIRECT) {
+                ShaderManager.prewarmSpirv(vertex, GL20.GL_VERTEX_SHADER);
+            } else if (draw == InstanceDraw.ELEMENTS_INDIRECT) {
+                int header = vertex.indexOf('\n') + 1;
+                var body = GlslTransformUtils.parseFullQuiet(vertex.substring(header));
+                ShaderManager.prewarmSpirv(vertex, body, header, GL20.GL_VERTEX_SHADER);
+            }
+            attach(program, GL20.GL_VERTEX_SHADER, vertex);
+            attach(program, GL20.GL_FRAGMENT_SHADER, FRAGMENT);
+            link(program);
+            backend.useProgram(program);
+            backend.disable(GL11.GL_SCISSOR_TEST);
+            int attributes = store(VBO, words(0, 0, 1, 0, 0, 1, 1, 1));
+            backend.bindVertexBuffer(0, attributes, 0, 2 * Integer.BYTES);
+            backend.vertexBindingDivisor(0, 1);
+            for (int i = 0; i < 2; i++) {
+                backend.vertexAttribIFormat(i, 1, GL11.GL_UNSIGNED_INT, i * Integer.BYTES);
+                backend.vertexAttribBinding(i, 0);
+                backend.enableVertexAttribArray(i);
+            }
+            store(EBO, words(0, 1, 2, 3));
+            switch (draw) {
+                case DIRECT -> backend.drawElementsInstancedBaseVertexBaseInstance(
+                    GL11.GL_TRIANGLE_STRIP, 4, GL11.GL_UNSIGNED_INT, 0, 2, 0, 2);
+                case ARRAYS_INDIRECT -> {
+                    store(GL40.GL_DRAW_INDIRECT_BUFFER, words(4, 2, 0, 2));
+                    backend.multiDrawArraysIndirect(GL11.GL_TRIANGLE_STRIP, 0, 1, 0);
+                }
+                case ELEMENTS_INDIRECT -> {
+                    store(GL40.GL_DRAW_INDIRECT_BUFFER, words(4, 2, 0, 0, 2));
+                    backend.multiDrawElementsIndirect(GL11.GL_TRIANGLE_STRIP, GL11.GL_UNSIGNED_INT, 0, 1, 0);
+                }
+            }
+            assertHalves(GREEN, 0x01ffffff);
+            backend.drawElementsInstanced(GL11.GL_TRIANGLE_STRIP, 4, GL11.GL_UNSIGNED_INT, 0, 2);
+            assertHalves(BLACK, 0x0100ffff);
+        } finally {
+            backend.useProgram(0);
+            backend.deleteProgram(program);
+            ShaderManager.clearPrewarmCache();
+        }
+    }
+
     @Test
     void indirectDrawsReadPrecedingCommandWrites() {
         colorBuffer(GREEN, GREEN, GREEN, BLACK, BLUE, BLUE, BLUE);
@@ -759,9 +865,10 @@ class NativeBufferOrderTest {
         assertTrue(backend.unmapBuffer(target));
     }
 
-    @Test
-    void gpuWrittenIndirectCommandsReadTheComputeResult() {
-        final int commands = store(SSBO, words(3, 1, 0, 0, 0));
+    @ParameterizedTest
+    @ValueSource(ints = {SSBO, GL40.GL_DRAW_INDIRECT_BUFFER})
+    void gpuWrittenIndirectCommandsReadTheComputeResult(int allocationTarget) {
+        final int commands = store(allocationTarget, words(3, 1, 0, 0, 0));
         backend.bindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, commands);
         assertIndirectWords(3, 1, 0, 0, 0);
         backend.bindBufferBase(SSBO, 2, commands);
@@ -770,6 +877,19 @@ class NativeBufferOrderTest {
         backend.dispatchCompute(1, 1, 1);
         backend.memoryBarrier(GL43.GL_COMMAND_BARRIER_BIT);
         assertIndirectWords(9, 1, 0, 0, 0);
+    }
+
+    @Test
+    void dispatchUsesGroupCountsWrittenAfterIndirectAllocation() {
+        int commands = store(GL43.GL_DISPATCH_INDIRECT_BUFFER, words(1, 1, 1));
+        backend.bindBufferBase(SSBO, 2, commands);
+        ssbo(3, 2);
+        backend.useProgram(compute);
+        backend.dispatchCompute(1, 1, 1);
+        backend.memoryBarrier(GL43.GL_COMMAND_BARRIER_BIT);
+        int sum = ssbo(2, 0);
+        backend.dispatchComputeIndirect(0);
+        assertEquals(6, readWord(sum));
     }
 
     private void assertIndirectWords(int... expected) {
@@ -867,7 +987,41 @@ class NativeBufferOrderTest {
     }
 
     @Test
-    void computeWritesShaderPackBuffersAlongsideVoxelizationInputs() {
+    void extendedProductsWriteBothHalvesInGlslOrder() {
+        int program = backend.createProgram();
+        try {
+            attach(program, GL43.GL_COMPUTE_SHADER, """
+                #version 430 core
+                layout(local_size_x = 1) in;
+                layout(std430, binding = 2) readonly buffer Factors { uvec2 a; uvec2 b; };
+                layout(std430, binding = 3) writeonly buffer Products { uvec2 data[]; };
+                void main() {
+                    ivec2 hi, lo;
+                    imulExtended(ivec2(a), ivec2(b), hi, lo);
+                    umulExtended(a, b, data[0], data[1]);
+                    data[2] = uvec2(hi);
+                    data[3] = uvec2(lo);
+                }
+                """);
+            link(program);
+            backend.useProgram(program);
+            int a = 0x8000ffff, b = Integer.MAX_VALUE;
+            backend.bindBufferBase(SSBO, 2, store(SSBO, words(-1, a, -1, b)));
+            backend.bindBufferBase(SSBO, 3, store(SSBO, words(new int[8])));
+            backend.dispatchCompute(1, 1, 1);
+            long unsigned = Integer.toUnsignedLong(a) * b;
+            long signed = (long) a * b;
+            assertBufferWords(SSBO, -2, (int) (unsigned >>> 32), 1, (int) unsigned,
+                0, (int) (signed >>> 32), 1, (int) signed);
+        } finally {
+            backend.useProgram(0);
+            backend.deleteProgram(program);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void computeWritesShaderPackBuffersAlongsideVoxelizationInputs(boolean voxelize) {
         int program = backend.createProgram();
         try {
             attach(program, GL43.GL_COMPUTE_SHADER, """
@@ -888,13 +1042,28 @@ class NativeBufferOrderTest {
             backend.useProgram(program);
             int first = ssbo(0, 0);
             int middle = ssbo(8, 0);
-            int last = ssbo(backend.getInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS) - 1, 0);
+            int last = ssbo(12, 0);
             ssbo(16, 23);
             ssbo(17, 41);
-            backend.dispatchCompute(1, 1, 1);
+            backend.bindBuffer(EBO, last);
+            assertBufferWords(EBO, 0);
+            assertBufferWords(EBO, 0);
+            if (voxelize) {
+                long pass = backend.beginVoxelizationBatch(16);
+                assertTrue(pass != 0);
+                try {
+                    backend.voxelizeRegion(pass, false, 0, 0, 0, 0, 1, 1);
+                } finally {
+                    backend.endVoxelizationBatch(pass);
+                }
+            } else {
+                backend.dispatchCompute(1, 1, 1);
+            }
+            backend.memoryBarrier(GL43.GL_BUFFER_UPDATE_BARRIER_BIT);
             assertAll(
                 () -> assertEquals(23, readWord(first)),
                 () -> assertEquals(41, readWord(middle)),
+                () -> assertBufferWords(EBO, 64),
                 () -> assertEquals(64, readWord(last)));
         } finally {
             backend.useProgram(0);
