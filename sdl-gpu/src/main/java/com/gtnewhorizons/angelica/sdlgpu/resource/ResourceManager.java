@@ -191,7 +191,10 @@ public final class ResourceManager {
     private final AtomicInteger nextSamplerId = new AtomicInteger(1);
     private final AtomicInteger nextFboId = new AtomicInteger(1);
 
-    private final Int2ObjectOpenHashMap<ContextState.VAOState> vaoStates = new Int2ObjectOpenHashMap<>();
+    // Shared drawables can still create or delete these entries after the splash screen closes.
+    private final ConcurrentHashMap<Integer, ContextState.VAOState> vaoStates = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Integer, TextureSamplerState> texSamplerStates = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Integer, TextureSamplerState> samplerObjectStates = new ConcurrentHashMap<>();
     private final Int2ObjectOpenHashMap<PersistentMapping> persistentMappings = new Int2ObjectOpenHashMap<>();
     private final Int2ObjectOpenHashMap<MappedRange> plainMappings = new Int2ObjectOpenHashMap<>();
     private MappedRange[] plainMappingPool = new MappedRange[4];
@@ -209,8 +212,6 @@ public final class ResourceManager {
 
     private record EboSplitKey(int glId, long version, int indexType, int sentinel) {}
     private final ConcurrentHashMap<EboSplitKey, EBOSplitScanner.EboSplit[]> splitCache = new ConcurrentHashMap<>();
-    private final Int2ObjectOpenHashMap<TextureSamplerState> texSamplerStates = new Int2ObjectOpenHashMap<>();
-    private final Int2ObjectOpenHashMap<TextureSamplerState> samplerObjectStates = new Int2ObjectOpenHashMap<>();
     private final Int2ObjectOpenHashMap<FboState> fboStates = new Int2ObjectOpenHashMap<>();
     private final Int2ObjectOpenHashMap<PboStaging> pboStagingData = new Int2ObjectOpenHashMap<>();
 
@@ -1405,13 +1406,15 @@ public final class ResourceManager {
         }
     }
 
-
-    private <V> V getOrCreateLocked(Int2ObjectOpenHashMap<V> map, int key, Supplier<V> factory) {
+    private <V> V getState(ConcurrentHashMap<Integer, V> map, int key) {
+        if (fastRead()) return map.get(key);
         rLock.lock();
-        try {
-            final V s = map.get(key);
-            if (s != null) return s;
-        } finally { rLock.unlock(); }
+        try { return map.get(key); } finally { rLock.unlock(); }
+    }
+
+    private <V> V getOrCreateLocked(ConcurrentHashMap<Integer, V> map, int key, Supplier<V> factory) {
+        final V existing = getState(map, key);
+        if (existing != null) return existing;
         wLock.lock();
         try {
             V s = map.get(key);
@@ -1424,8 +1427,7 @@ public final class ResourceManager {
     }
 
     public ContextState.VAOState getVao(int glId) {
-        rLock.lock();
-        try { return vaoStates.get(glId); } finally { rLock.unlock(); }
+        return getState(vaoStates, glId);
     }
     public ContextState.VAOState getOrCreateVao(int glId) {
         return getOrCreateLocked(vaoStates, glId, VAO_FACTORY);
@@ -1931,18 +1933,14 @@ public final class ResourceManager {
         return getOrCreateLocked(texSamplerStates, textureGlId, TEX_SAMPLER_FACTORY);
     }
     public TextureSamplerState getTexSamplerState(int textureGlId) {
-        if (fastRead()) return texSamplerStates.get(textureGlId);
-        rLock.lock();
-        try { return texSamplerStates.get(textureGlId); } finally { rLock.unlock(); }
+        return getState(texSamplerStates, textureGlId);
     }
 
     public TextureSamplerState getOrCreateSamplerObject(int samplerGlId) {
         return getOrCreateLocked(samplerObjectStates, samplerGlId, TEX_SAMPLER_FACTORY);
     }
     public TextureSamplerState getSamplerObject(int samplerGlId) {
-        if (fastRead()) return samplerObjectStates.get(samplerGlId);
-        rLock.lock();
-        try { return samplerObjectStates.get(samplerGlId); } finally { rLock.unlock(); }
+        return getState(samplerObjectStates, samplerGlId);
     }
     public long getSamplerHandle(int samplerGlId) {
         if (fastRead()) return samplerHandles.get(samplerGlId);
