@@ -145,23 +145,23 @@ public class VintageBlockRenderer {
         this.renderedAnyQuad = false;
 
         IBakedModel model = this.preparedModel;
-        if (model == null) {
+        boolean hasPreparedModel = model != null;
+        if (!hasPreparedModel) {
             if (blockAccess.getWorldType() != WorldType.DEBUG_ALL_BLOCK_STATES) {
                 state = state.getActualState(blockAccess, pos);
             }
             model = this.shapes.getModelForState(state);
         }
         if (MissingModelCompat.isMissingModel(model)) {
-            // Missing models have no renderable quads; Forge's fancy variant lazily renders a
-            // "missing" label through the font renderer, which requires a GL context and crashes
-            // when chunk meshes are built on worker threads.
             return;
         }
         this.currentBlockAccess = blockAccess;
         this.currentMetadata = state.getBlock().getMetaFromState(state);
         this.currentShaderMetadata = BlockMaterialMapping.resolveShaderMetadata(state, pos, blockAccess, this.currentMetadata);
         IBlockState actualState = state;
-        state = state.getBlock().getExtendedState(state, blockAccess, pos);
+        if (!hasPreparedModel) {
+            state = state.getBlock().getExtendedState(state, blockAccess, pos);
+        }
         this.currentState = state;
         this.currentWaterloggedWater = FarmersFutureDelightCompat.usesWaterIdentity(state, model, layer);
         this.currentShaderBlockId = resolveShaderBlockId(state, pos);
@@ -285,10 +285,8 @@ public class VintageBlockRenderer {
     }
 
     /**
-     * Renders a block model the {@code BlockRendererDispatcher} already resolved, so model
-     * selection stays with the dispatcher while the geometry still goes through the fast mesher.
-     * The state is the one the dispatcher derived ({@code getActualState}), matching what
-     * {@code BlockModelRenderer#renderModel} receives.
+     * Renders the model and extended state passed by {@code BlockRendererDispatcher} to
+     * {@code BlockModelRenderer#renderModel}.
      *
      * @return whether any quad list was handed to {@code renderQuadList}
      */
