@@ -3,6 +3,8 @@ package dhj.embeddedt.embeddium.api.render.chunk;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkTaskOutput;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.function.IntPredicate;
+
 /**
  * One admission's client state, shared across capture, execution and publication.
  * The renderer owns the task, cancellation token, native buffers and collector completion.
@@ -58,9 +60,24 @@ public interface TerrainWork {
         return null;
     }
 
+    /** The actual deferred block count and candidate layer count are known only after BUILD. */
+    default @Nullable TerrainScope enterCapture(int blocks, int layers, boolean important) {
+        return enter(Phase.CAPTURE);
+    }
+
     /** Add cells requiring main-thread capture to the section mask. Existing deferred cells must remain set. */
     default boolean deferBlocks(long[] mask, boolean deferred) {
         return deferred;
+    }
+
+    /**
+     * Add capture cells using the frozen base snapshot. The predicate accepts a mask bit index
+     * (y << 8 | z << 4 | x), and returns true only for canonical air with no stored base fluid.
+     * Client-owned attachments and block entities must also be checked before excluding a cell.
+     * The predicate is borrowed only for this callback.
+     */
+    default boolean deferBlocks(long[] mask, boolean deferred, IntPredicate confirmedBaseAir) {
+        return deferBlocks(mask, deferred);
     }
 
     /** Check the completed result and resolve owner-thread metadata before staging. */

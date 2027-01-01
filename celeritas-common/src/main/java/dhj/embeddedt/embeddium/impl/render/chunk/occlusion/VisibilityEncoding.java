@@ -57,6 +57,11 @@ public class VisibilityEncoding {
         return foldOutgoingDirections(visibilityData);
     }
 
+    // Every pair of faces escaped by one connected air component can see one another.
+    static long encodeConnectedFaces(int faces) {
+        return createMask(faces) & (faces * 0x010101010101L);
+    }
+
     private static long createMask(int incoming) {
         var expanded = (0b0000001_0000001_0000001_0000001_0000001_0000001L * Integer.toUnsignedLong(incoming));
         return (expanded & 0b00000001_00000001_00000001_00000001_00000001_00000001L) * 0xFF;

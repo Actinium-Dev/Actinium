@@ -109,24 +109,21 @@ public class SectionVisibilityBuilder {
         // callers (computeOccluderBoxes()) still need. Clone it into scratch space instead of mutating
         // this.blocks in place; opaque cells start pre-marked since the fill must not pass through them.
         BitSet visited = (BitSet) this.blocks.clone();
-        BitSet escapedFaces = new BitSet(GraphDirection.COUNT);
         IntArrayFIFOQueue queue = new IntArrayFIFOQueue();
         for (int i : INDICES_TO_INITIATE_FLOODFILL) {
             if (!visited.get(i)) {
-                escapedFaces.clear();
-                queue.clear();
-                exploreFrom(visited, escapedFaces, queue, i);
-                for (int dir = escapedFaces.nextSetBit(0); dir >= 0; dir = escapedFaces.nextSetBit(dir+1)) {
-                    for (int dir2 = escapedFaces.nextSetBit(0); dir2 >= 0; dir2 = escapedFaces.nextSetBit(dir2+1)) {
-                        resultEncoding |= 1L << VisibilityEncoding.bit(dir, dir2);
-                    }
+                int escapedFaces = exploreFrom(visited, queue, i);
+                resultEncoding |= VisibilityEncoding.encodeConnectedFaces(escapedFaces);
+                if (resultEncoding == VisibilityEncoding.EVERYTHING) {
+                    break;
                 }
             }
         }
         return resultEncoding;
     }
 
-    private static void exploreFrom(BitSet visited, BitSet escapedFaces, IntArrayFIFOQueue queue, int startIndex) {
+    private static int exploreFrom(BitSet visited, IntArrayFIFOQueue queue, int startIndex) {
+        int escapedFaces = GraphDirectionSet.NONE;
         queue.enqueue(startIndex);
         visited.set(startIndex, true);
         while (!queue.isEmpty()) {
@@ -140,10 +137,11 @@ public class SectionVisibilityBuilder {
                     }
                 } else {
                     // We moved out of the section, mark this as an escaping face
-                    escapedFaces.set(dir);
+                    escapedFaces |= GraphDirectionSet.of(dir);
                 }
             }
         }
+        return escapedFaces;
     }
 
     private static int getNeighborIndex(int idx, int dir) {

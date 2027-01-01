@@ -11,19 +11,24 @@ import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL42;
 
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 
 import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
 
 /** Splits only at selected member boundaries while the native emitter owns its bindings. */
 public final class TerrainSubmission {
+    private final TerrainCommands owner;
     private final TerrainBatch batch;
     private final TerrainDrawObserver observer;
     private final Kind kind;
     private DirectMultiDrawBatch direct;
     private int indirect;
     private int issued;
+    private boolean aborted;
+    private BooleanSupplier current;
 
-    TerrainSubmission(TerrainBatch batch, TerrainDrawObserver observer, Kind kind) {
+    TerrainSubmission(TerrainCommands owner, TerrainBatch batch, TerrainDrawObserver observer, Kind kind) {
+        this.owner = owner;
         this.batch = batch;
         this.observer = observer;
         this.kind = kind;
@@ -38,31 +43,45 @@ public final class TerrainSubmission {
 
     public void direct(DirectMultiDrawBatch source, Emitter emitter) {
         direct = source;
-        issue(emitter);
+        issue(emitter, null);
     }
 
     public void indirect(int buffer, Emitter emitter) {
-        indirect = buffer;
-        issue(emitter);
+        indirect(buffer, emitter, null);
     }
 
-    private void issue(Emitter emitter) {
+    public void indirect(int buffer, Emitter emitter, BooleanSupplier current) {
+        indirect = buffer;
+        this.current = current;
+        issue(emitter, current);
+    }
+
+    private void issue(Emitter emitter, BooleanSupplier current) {
         if (issued != 0) throw new IllegalStateException("Terrain batch already issued");
         for (int i = 0; i < batch.memberCount(); i++) {
             var member = batch.member(i);
             if (!observer.observe(i, member)) continue;
-            issueUntil(emitter, member.firstCommand());
+            if (!issueUntil(emitter, current, member.firstCommand())) return;
             try (var scope = observer.beginMember(i, member)) {
-                issueUntil(emitter, member.firstCommand() + member.commandCount());
+                if (!issueUntil(emitter, current, member.firstCommand() + member.commandCount())) return;
             }
         }
-        issueUntil(emitter, batch.commandCount());
+        issueUntil(emitter, current, batch.commandCount());
     }
 
-    private void issueUntil(Emitter emitter, int end) {
-        if (end == issued) return;
+    private boolean issueUntil(Emitter emitter, BooleanSupplier current, int end) {
+        if (end == issued) return true;
+        if (!owner.readyToSubmit() || current != null && !current.getAsBoolean()) {
+            aborted = true;
+            return false;
+        }
         emitter.draw(issued, end - issued);
         issued = end;
+        return true;
+    }
+
+    boolean aborted() {
+        return aborted;
     }
 
     boolean fullyIssued() {
@@ -75,6 +94,7 @@ public final class TerrainSubmission {
             observer.unsupported();
             return;
         }
+        if (!owner.commandStorageAvailable() || current != null && !current.getAsBoolean()) return;
         var commands = new Commands(this);
         try {
             observer.complete(commands);
@@ -94,6 +114,9 @@ public final class TerrainSubmission {
         private TerrainSubmission source() {
             if (owner != Thread.currentThread() || source == null) {
                 throw new IllegalStateException("Outside terrain command callback");
+            }
+            if (!source.owner.commandStorageAvailable() || source.current != null && !source.current.getAsBoolean()) {
+                throw new IllegalStateException("Terrain command storage changed during observation");
             }
             return source;
         }

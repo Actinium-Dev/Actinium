@@ -7,7 +7,9 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayFIFOQueue;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3ic;
 
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -18,8 +20,8 @@ import java.util.function.Supplier;
  * and the bookkeeping that keeps lattice mutations off that thread while a search is running.
  *
  * <p>One {@link RenderListManager} per pass (terrain, and optionally shadow) submits its searches here. All searches
- * run on one single-thread executor in submission order, which is what lets the shadow search consume the root set
- * produced by the terrain search submitted just before it.
+ * run in submission order so that the shadow search can consume the terrain search's root set. At the join point
+ * the render thread can take a search the executor has not claimed yet.
  */
 public final class SectionGraph {
     private final SectionLattice lattice;
@@ -30,6 +32,8 @@ public final class SectionGraph {
     // Number of submitted searches that have not been joined. While non-zero, structural mutations are forbidden
     // and metadata updates are deferred.
     private int inFlight;
+    @Nullable
+    private Search<?> lastSearch;
 
     // Tasks deferred by submitUpdateTask() while a search is in flight. Drained on the render thread by
     // runDeferredTasks() once every search has been joined.
@@ -75,7 +79,7 @@ public final class SectionGraph {
     }
 
     /**
-     * Run a search task, on the search thread when {@code async} is set and an executor exists, otherwise inline.
+     * Queue an asynchronous search when possible, otherwise run inline.
      * The caller must pair every submission with {@link #onSearchJoined()} after joining the returned future.
      */
     <T> CompletableFuture<T> submit(Supplier<T> task, boolean async) {
@@ -83,7 +87,10 @@ public final class SectionGraph {
 
         try {
             if (async && this.executor != null) {
-                return CompletableFuture.supplyAsync(task, this.executor);
+                Search<T> search = new Search<>(this.lastSearch, task);
+                this.executor.execute(search);
+                this.lastSearch = search;
+                return search;
             }
             return CompletableFuture.completedFuture(task.get());
         } catch (RuntimeException | Error failure) {
@@ -96,7 +103,55 @@ public final class SectionGraph {
         if (this.inFlight <= 0) {
             throw new IllegalStateException("No search in flight");
         }
-        this.inFlight--;
+        if (--this.inFlight == 0) {
+            this.lastSearch = null;
+        }
+    }
+
+    static final class Search<T> extends CompletableFuture<T> implements Runnable {
+        @Nullable
+        private Search<?> previous;
+        @Nullable
+        private Supplier<T> task;
+
+        Search(@Nullable Search<?> previous, Supplier<T> task) {
+            this.previous = previous;
+            this.task = task;
+        }
+
+        @Override
+        public T join() {
+            if (!isDone()) run();
+            return super.join();
+        }
+
+        @Override
+        public void run() {
+            final Supplier<T> action;
+            synchronized (this) {
+                action = this.task;
+                if (action == null) return;
+                this.task = null;
+            }
+            // The executor can reach the shadow work while the render thread is still searching terrain.
+            // Wait outside the claim lock.
+            Search<?> earlier = this.previous;
+            this.previous = null;
+            if (earlier != null && !earlier.isDone()) {
+                try {
+                    earlier.join();
+                } catch (CompletionException | CancellationException ignored) {
+                    // The earlier pass reports its failure to its own RenderListManager.
+                }
+            }
+            if (!isDone()) {
+                try {
+                    complete(action.get());
+                } catch (Throwable failure) {
+                    completeExceptionally(failure instanceof CompletionException ? failure : new CompletionException(failure));
+                }
+            }
+        }
     }
 
     /**

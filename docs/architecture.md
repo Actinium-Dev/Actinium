@@ -146,7 +146,7 @@ debugger 附属包验证扩展发现，并检查 addon 不包含主模组类。
 - 根项目通过 `mergeEmbeddedLibraryClasses` 将内嵌子项目的输出合并进原始 JAR（`DuplicatesStrategy.FAIL`）。`jar` 写入 `build/intermediates/unmapped`，`remapJar` 生成 `-thin.jar`，`shadowRemapJar` 写入 `build/intermediates/shadow-remapped`；`downgradeJar` 将 Java 8 基础产物写入 `build/intermediates/java8`。`distributionJar` 合并版本化计算实现，独占 `build/libs/Actinium-<version>.jar` 的最终分发路径。
 - 必须在配置阶段填写 manifest 的版本、coremod、AT 与内含依赖属性，禁止放入 `jar.doFirst`；否则 `jar` 跳过执行、仅重新打包 Shadow 产物时会丢失 coremod 声明。
 - `apiElements`、`runtimeElements` 与 Maven publication 的主归档统一引用 `distributionJar` 的输出及任务依赖。已禁用的 `shadowJar` 不提供发布变体；sources 和 javadocs 按原开关保留。
-- GLSM 的 `vector25` source set 使用 Java 25 编译，经单独 Shadow relocation 后放入 `META-INF/versions/25`，避开 Java 8 降级。基础与版本化 `NumericKernels` 使用相同公开签名；Java 25/26 已解析 `jdk.incubator.vector` 模块时选择向量实现，普通启动使用标量实现。模块参数由用户提供。
+- GLSM 的 `vector25` source set 使用 Java 25 编译，经单独 Shadow relocation 后放入 `META-INF/versions/25`，避开 Java 8 降级。基础与版本化 `NumericKernels` 使用相同公开签名；Java 25/26/27 已解析 `jdk.incubator.vector` 模块时选择向量实现，普通启动使用标量实现。模块参数由用户提供。
 - SDL 的外部 Minecraft 编译文件通过 `sharedMinecraftCompileClasspath(excludedFilePrefixes)` 获取，生产与测试均传入 `['lwjglx-']` 排除相应外部文件。必须在提取外部文件时应用排除规则，禁止过滤整个 `JavaCompile.classpath`；否则会丢失标准项目依赖并使 IDE 模块引用消失。
 - `moltenvk` 通过自己的 `distJar` 生成独立分发产物，不进入主 jar。
 
@@ -542,8 +542,9 @@ HUD 在 `RenderTickEvent.END` 绘制，此时 StellarCore/Gnetum 的 HUD 缓存�
 
 - **`world/`**：`WorldSlice`（世界状态切片，离线程拷贝 blockState/biome/light）、
   `BiomeLookup`（切片 biome 查询，越界坐标夹到快照边缘而非越界索引）、`EmptyBlockAccess`。
-- **`world/biome/`**：`BiomeColorCache`（生物群系颜色缓存，override 基类 `postProcessColor` hook
-  在 blur 后按世界坐标注入 `BiomeColorNoise` 位置噪声）。
+- **`world/biome/`**：每个 `WorldSlice` 独占一个 `BiomeColorCache`。`copyData` 开始新快照时使各高度、各颜色解析器的缓存失效。延迟建网移交整个切片，接收方继续使用同一份颜色缓存。
+  零半径按坐标首次取色，重复查询复用最终颜色。开启混色后，每个用到的高度和解析器采样边长为 `20 + 2r` 的区域，横向和纵向滑窗分别保留原有整数取整规则，最终只保存含两格邻边的 `20 × 20` 区域。
+  `BiomeColorNoise` 在混色后按需应用，同一切片的各高度和解析器共享 X/Z 噪声值。普通 `IBlockAccess` 由 `BiomeColorSampler` 逐次读取世界数据，混色窗口累加后只做一次整除，线程内可复用采样坐标和最近一次噪声值。
 - **`world/cloned/`**：`ActiniumBlockAccess`、`ChunkRenderContext`、`ClonedChunkSection`、
   `ClonedChunkSectionCache` —— 克隆区块段数据，供离线构建线程使用（依赖 `compat/fluidlogged`）。
 
@@ -712,15 +713,19 @@ OpenGL 优先使用 SSBO 读取顶点，其次使用 buffer texture。两种方�
 每个地形 pass 都有独立的可见条目与 indirect 命令区间，本地的 `water` 和 `translucent` 排序 pass
 分别准备、派发和选择，避免漏画或重复绘制。阴影 pass 使用自身列表并跳过玩家视锥的第二次剔除。
 `VintageRenderSectionManager` 持有剔除器并负责其生命周期，主地形 setup 只标记待准备状态，阴影后的
-首次主地形绘制再执行一次全 pass 准备，避免阴影列表使命中准备失效。compute 调用保存并恢复 program
+首次主地形绘制再执行一次全 pass 准备，避免阴影列表使命中准备失效。
+单独追加绘制某个 pass 时，所有 GPU 命令区间失效，仅轮换该 pass 的 CPU 记录。
+下一次遍历仍按区段实例、分配范围和槽位核对成员，正在绘制或执行提交回调的记录由外层持有。
+compute 调用保存并恢复 program
 与 UBO/SSBO 索引绑定；世界卸载和客户端退出、切回 `CPU_ONLY`、以及新渲染器构造时能力探测失败，
 都释放镜像、暂存区和 GL 缓冲。切回 `CPU_ONLY` 后再次选择 `COMPUTE` 时，`GpuCulling.culler()`
 重建 compute 程序与缓冲，镜像从空表重新分配槽位。
 
 ### 遮挡搜索的并发调用规则
 
-地形 pass 与阴影 pass 共享同一个 `occlusion.SectionLattice` 与单条搜索线程
-（`lists.SectionGraph` 的单线程 executor）。一次可见性搜索会读写 lattice 的平行数组
+地形 pass 与阴影 pass 共享同一个 `occlusion.SectionLattice` 和 `lists.SectionGraph` 的单线程执行器。
+渲染线程在 join 时可以领取尚未开始的搜索。每项搜索只允许一个线程领取，阴影搜索必须等待前面的
+地形搜索结束，即使两个任务由不同线程领取。一次可见性搜索会读写 lattice 的平行数组
 （`visitState`/`sectionMeta`/`regionOfCell`/`latticeSection`），因此自搜索提交到 join 期间
 这些数组必须保持结构稳定：
 

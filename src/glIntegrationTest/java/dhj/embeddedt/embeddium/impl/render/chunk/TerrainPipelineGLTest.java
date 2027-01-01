@@ -55,6 +55,7 @@ import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
 import dhj.embeddedt.embeddium.impl.util.task.CancellationToken;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector3d;
@@ -63,6 +64,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
@@ -500,6 +502,27 @@ class TerrainPipelineGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void passSnapshotsFollowUploadsAndStorageRemovalWithoutChangingPublishedLists() {
+        sections.water = first;
+        var lists = prepareView();
+        var region = first.getRegion();
+        var live = region.getPasses();
+        var collected = new ReferenceOpenHashSet<TerrainRenderPass>();
+        region.collectPasses(collected);
+        assertTrue(region.hasSortedPass());
+        assertTrue(collected.contains(WATER));
+        assertTrue(collected.contains(SORTED));
+        sections.water = null;
+        rebuild();
+        collected.clear();
+        region.collectPasses(collected);
+        assertFalse(live.contains(WATER));
+        assertFalse(collected.contains(WATER));
+        assertTrue(collected.contains(SORTED));
+        assertTrue(lists.hasPass(WATER));
+    }
+
+    @Test
     void staleRemovalAtAnAliasedHeightCannotDetachTheVisibleOwner() {
         rebuild();
         var original = policy.range(first);
@@ -522,11 +545,16 @@ class TerrainPipelineGLTest extends GLStateManagerIntegrationFixture {
         assertNull(second.getTranslucencySortStates().get(WATER));
         assertThrows(UnsupportedOperationException.class, sources::clear);
         var original = policy.access.range(first, WATER);
+        var storage = first.getRegion().getStorage(WATER);
+        var arena = storage.getGeometryArena(first.getSectionIndex());
+        assertTrue(storage.matchesTerrainRange(first, original, arena));
         sections.sort(first);
         sections.uploadChunks();
         var water = policy.access.range(first, WATER);
         var sorted = policy.range(first);
         assertNotEquals(original.indexId(), water.indexId());
+        assertFalse(storage.matchesTerrainRange(first, original, arena));
+        assertTrue(storage.matchesTerrainRange(first, water, arena));
         assertEquals(original.geometryId(), water.geometryId());
         assertNotEquals(sorted.indexCount(), water.indexCount());
         sections.beginTerrainView(VIEW, 2, false, false, true);
@@ -534,10 +562,14 @@ class TerrainPipelineGLTest extends GLStateManagerIntegrationFixture {
         sections.endTerrainSetup(false);
         var camera = VIEW.getTransform();
         try (var borrow = sections.prepareTerrainIndices(sections.getRenderLists(), camera)) {
-            assertTrue(policy.access.range(first, WATER).indexId() < 0);
+            assertFalse(storage.matchesTerrainRange(first, water, arena));
+            var temporary = policy.access.range(first, WATER);
+            assertTrue(temporary.indexId() < 0);
+            assertTrue(storage.matchesTerrainRange(first, temporary, arena));
             assertTrue(policy.range(first).indexId() < 0);
             assertNull(policy.access.range(second, WATER));
         }
+        assertTrue(storage.matchesTerrainRange(first, water, arena));
         assertEquals(water, policy.access.range(first, WATER));
         assertEquals(sorted, policy.range(first));
         draws.alsoObserve = SORTED;
@@ -545,6 +577,28 @@ class TerrainPipelineGLTest extends GLStateManagerIntegrationFixture {
         assertTrue(draws.range.indexId() < 0);
         assertEquals(sorted, draws.otherRange);
         assertEquals(water, policy.access.range(first, WATER));
+    }
+
+    @Test
+    void cachedDrawRangesRejectRelocationBeforeRebaseAndAcceptTheMovedAllocation() {
+        rebuild();
+        var region = first.getRegion();
+        var storage = region.getStorage(SORTED);
+        var arena = storage.getGeometryArena(first.getSectionIndex());
+        var indices = region.getResources().getIndexArena();
+        var original = policy.range(first);
+        assertTrue(storage.matchesTerrainRange(first, original, arena));
+        try (var commands = RenderDevice.INSTANCE.createCommandList()) {
+            indices.ensureCapacity(commands, indices.getDeviceAllocatedMemory() / Integer.BYTES + 1);
+            assertTrue(region.pendingTerrainRebase());
+            assertFalse(storage.matchesTerrainRange(first, original, arena));
+            var moved = policy.range(first);
+            assertNotEquals(original.indexBuffer(), moved.indexBuffer());
+            assertTrue(storage.matchesTerrainRange(first, moved, arena));
+            region.refresh(commands);
+            assertFalse(storage.matchesTerrainRange(first, original, arena));
+            assertTrue(storage.matchesTerrainRange(first, moved, arena));
+        }
     }
 
     @Test
@@ -722,6 +776,110 @@ class TerrainPipelineGLTest extends GLStateManagerIntegrationFixture {
     }
 
     @Test
+    void visibleGeometryCanCoverSharedIndicesButNeverBypassTheFinalOwnershipCheck() {
+        sections.solid = true;
+        try (var commands = RenderDevice.INSTANCE.createCommandList()) {
+            var renderer = new ObservedRenderer(policy);
+            try {
+                var lists = prepareView();
+                var camera = VIEW.getTransform();
+                var matrices = new ChunkRenderMatrices(new Matrix4f(), new Matrix4f());
+                policy.acceptVisible = true;
+                policy.skipDraws = true;
+                renderer.render(matrices, commands, lists, SORTED, camera, camera);
+                assertTrue(policy.drawEvents.isEmpty());
+                renderer.render(matrices, commands, lists, SOLID, camera, camera);
+                assertTrue(policy.drawEvents.contains("backend"));
+                policy.drawEvents.clear();
+                policy.duringBegin = () -> ++policy.epoch;
+                renderer.render(matrices, commands, lists, SOLID, camera, camera);
+                assertEquals(List.of("begin", "end"), policy.drawEvents);
+                policy.drawEvents.clear();
+                lists = sections.getRenderLists();
+                policy.duringBegin = () -> first.getRegion().getStorage(SOLID).removeMeshes(first.getSectionIndex());
+                renderer.render(matrices, commands, lists, SOLID, camera, camera);
+                assertEquals(List.of("begin", "end"), policy.drawEvents);
+            } finally {
+                renderer.delete(commands);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = MultiDrawMode.class, names = {"DIRECT", "INDIRECT", "INDIVIDUAL"})
+    void anAllocationRemovedByAnAllowCallbackRejectsTheWholeBatch(MultiDrawMode mode) {
+        assumeTrue(MultiDrawModeResolver.resolve(mode) == mode);
+        String old = System.setProperty("actinium.chunkMultiDrawMode", mode.id());
+        try (var commands = RenderDevice.INSTANCE.createCommandList()) {
+            var renderer = new ObservedRenderer(policy);
+            try {
+                var lists = prepareView();
+                var camera = VIEW.getTransform();
+                var matrices = new ChunkRenderMatrices(new Matrix4f(), new Matrix4f());
+                var storage = first.getRegion().getStorage(SORTED);
+                policy.duringAllow = () -> storage.removeMeshes(first.getSectionIndex());
+                renderer.render(matrices, commands, lists, SORTED, camera, camera);
+                assertTrue(lists.terrainCurrent());
+                assertNull(policy.range(first));
+                assertNotNull(policy.range(second));
+                assertTrue(policy.drawEvents.isEmpty());
+            } finally {
+                renderer.delete(commands);
+            }
+        } finally {
+            restoreMode(old);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = MultiDrawMode.class, names = {"DIRECT", "INDIRECT", "INDIVIDUAL"})
+    void beginDrawInvalidationClosesTheScopeWithoutSubmitting(MultiDrawMode mode) {
+        assumeTrue(MultiDrawModeResolver.resolve(mode) == mode);
+        String old = System.setProperty("actinium.chunkMultiDrawMode", mode.id());
+        try (var commands = RenderDevice.INSTANCE.createCommandList()) {
+            var renderer = new ObservedRenderer(policy);
+            try {
+                var lists = prepareView();
+                var camera = VIEW.getTransform();
+                policy.duringBegin = () -> policy.epoch++;
+                renderer.render(new ChunkRenderMatrices(new Matrix4f(), new Matrix4f()), commands, lists, SORTED, camera, camera);
+                assertEquals(List.of("begin", "end"), policy.drawEvents);
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            } finally {
+                renderer.delete(commands);
+            }
+        } finally {
+            restoreMode(old);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Kind.class, names = {"DIRECT", "INDIRECT", "INDIVIDUAL"})
+    void memberCallbackInvalidationStopsTheRemainingNativeCommands(Kind kind) {
+        assumeTrue(BackendManager.RENDER_BACKEND.supportsDrawObservation());
+        var mode = MultiDrawMode.valueOf(kind.name());
+        assumeTrue(MultiDrawModeResolver.resolve(mode) == mode);
+        String old = System.setProperty("actinium.chunkMultiDrawMode", mode.id());
+        try (var commands = RenderDevice.INSTANCE.createCommandList()) {
+            var renderer = new ObservedRenderer(policy);
+            try {
+                var lists = prepareView();
+                var camera = VIEW.getTransform();
+                policy.observe = kind;
+                policy.duringMember = () -> policy.epoch++;
+                renderer.render(new ChunkRenderMatrices(new Matrix4f(), new Matrix4f()), commands, lists, SORTED, camera, camera);
+                assertEquals(List.of("begin", "backend", "open1", "close1", "end"), policy.drawEvents);
+                assertNull(policy.borrowed);
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            } finally {
+                renderer.delete(commands);
+            }
+        } finally {
+            restoreMode(old);
+        }
+    }
+
+    @Test
     void unloadingOneRendererKeepsTheOtherRenderersComputeSlotsAtTheSameCoordinates() {
         assumeTrue(GpuCulling.hardwareAvailability() == GpuCulling.Availability.AVAILABLE);
         var previousMode = GpuCulling.mode();
@@ -845,7 +1003,9 @@ class TerrainPipelineGLTest extends GLStateManagerIntegrationFixture {
                 sections.onSectionAdded(x, 0, 0);
                 policy.access.offer(policy.access.section(x, 0, 0));
             }
+            sections.water = first;
             var lists = prepareView();
+            assertTrue(lists.hasPass(WATER));
             var region = first.getRegion();
             var other = policy.access.section(-1, 0, 0).getRegion();
             assertEquals(2, lists.getNumRegions());
@@ -861,6 +1021,7 @@ class TerrainPipelineGLTest extends GLStateManagerIntegrationFixture {
                 policy.compute = true;
                 var tessellation = region.getResources().getTessellation(SORTED.tessellationKey());
                 assertNotNull(tessellation);
+                TerrainBatch.Member previous = null;
                 for (int frame = 0; frame < 2; frame++) {
                     if (frame == 1 && BackendManager.RENDER_BACKEND.supportsDrawObservation()) policy.observe = Kind.COMPUTE;
                     culler.prepareAllPasses(matrices, lists, camera, camera, false);
@@ -879,6 +1040,9 @@ class TerrainPipelineGLTest extends GLStateManagerIntegrationFixture {
                             assertEquals(policy.observe == null ? List.of("begin", "end", "batch", "begin", "end", "batch")
                                 : List.of("begin", "complete", "end", "batch", "begin", "complete", "end", "batch"),
                                 policy.drawEvents);
+                            assertNotNull(policy.lastComputeMember);
+                            if (frame != 0) assertSame(previous, policy.lastComputeMember);
+                            previous = policy.lastComputeMember;
                             assertEquals(List.of(0, 2), policy.computeBases.stream().sorted().toList());
                             policy.computeBases.clear();
                             assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
@@ -903,9 +1067,206 @@ class TerrainPipelineGLTest extends GLStateManagerIntegrationFixture {
                     } finally {
                         culler.endPass();
                     }
+                    if (frame == 0) {
+                        // A second sorted pass walks its own list after the epoch changed.
+                        culler.beginRenderPass(matrices, lists, WATER, camera, camera, false);
+                        try {
+                            assertTrue(culler.isComputeActiveThisPass());
+                            assertNotNull(culler.batchForRegion(region));
+                        } finally {
+                            culler.endPass();
+                        }
+                    }
                 }
                 culler.prepareAllPasses(matrices, lists, camera, camera, false);
                 assertFalse(culler.isComputeActiveThisPass());
+            } finally {
+                culler.delete();
+                renderer.delete(commands);
+            }
+        } finally {
+            GpuCulling.setMode(previousMode);
+            restoreMode(old);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aMirrorChangeBeforeDispatchOrInsideDrawVetoRejectsTheCommands(boolean insideVeto) {
+        assumeTrue(GpuCulling.hardwareAvailability() == GpuCulling.Availability.AVAILABLE);
+        var previousMode = GpuCulling.mode();
+        String old = System.setProperty("actinium.chunkMultiDrawMode", MultiDrawMode.INDIRECT.id());
+        GpuCulling.setMode(GpuCullingMode.COMPUTE);
+        try (var commands = RenderDevice.INSTANCE.createCommandList()) {
+            var lists = prepareView();
+            var region = first.getRegion();
+            var storage = region.getStorage(SORTED);
+            var mirror = GpuCulling.sectionMeta();
+            var camera = VIEW.getTransform();
+            var matrices = new ChunkRenderMatrices(new Matrix4f(), new Matrix4f(), true);
+            var renderer = new ObservedRenderer(policy);
+            var culler = new GpuTerrainCuller(GpuCulling.culler(), mirror);
+            try {
+                policy.skipDraws = true;
+                renderer.render(matrices, commands, lists, SORTED, camera, camera);
+                policy.skipDraws = false;
+                policy.compute = true;
+                var tessellation = region.getResources().getTessellation(SORTED.tessellationKey());
+                assertNotNull(tessellation);
+                if (insideVeto) culler.prepareAllPasses(matrices, lists, camera, camera, false);
+                culler.beginRenderPass(matrices, lists, SORTED, camera, camera, false);
+                try {
+                    assertTrue(culler.isComputeActiveThisPass());
+                    var batch = culler.batchForRegion(region);
+                    assertNotNull(batch);
+                    Runnable remove = () -> mirror.removeOwned(storage, first.getSectionIndex());
+                    if (insideVeto) policy.duringAllow = remove;
+                    else remove.run();
+                    renderer.begin(SORTED);
+                    try {
+                        batch.execute(commands, tessellation, GlPrimitiveType.TRIANGLES);
+                    } finally {
+                        renderer.end(SORTED);
+                    }
+                    if (!insideVeto) assertFalse(culler.isComputeActiveThisPass());
+                    assertNull(policy.duringAllow);
+                    assertTrue(policy.drawEvents.isEmpty());
+                    assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+                } finally {
+                    culler.endPass();
+                }
+            } finally {
+                culler.delete();
+                renderer.delete(commands);
+            }
+        } finally {
+            GpuCulling.setMode(previousMode);
+            restoreMode(old);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void pendingArenaRelocationRejectsCommandsUntilTheNextUploadRebasesThem(boolean compute) {
+        if (compute) assumeTrue(GpuCulling.hardwareAvailability() == GpuCulling.Availability.AVAILABLE);
+        var previousMode = GpuCulling.mode();
+        var mode = compute ? MultiDrawMode.INDIRECT : MultiDrawMode.DIRECT;
+        String old = System.setProperty("actinium.chunkMultiDrawMode", mode.id());
+        GpuCulling.setMode(compute ? GpuCullingMode.COMPUTE : GpuCullingMode.CPU_ONLY);
+        try (var commands = RenderDevice.INSTANCE.createCommandList()) {
+            var lists = prepareView();
+            var region = first.getRegion();
+            var indices = region.getResources().getIndexArena();
+            var camera = VIEW.getTransform();
+            var matrices = new ChunkRenderMatrices(new Matrix4f(), new Matrix4f(), true);
+            var renderer = new ObservedRenderer(policy);
+            var culler = compute ? new GpuTerrainCuller(GpuCulling.culler(), GpuCulling.sectionMeta()) : null;
+            try {
+                policy.skipDraws = true;
+                renderer.render(matrices, commands, lists, SORTED, camera, camera);
+                policy.skipDraws = false;
+                policy.compute = compute;
+                if (compute) culler.beginRenderPass(matrices, lists, SORTED, camera, camera, false);
+                indices.ensureCapacity(commands, indices.getDeviceAllocatedMemory() / Integer.BYTES + 1);
+                assertTrue(region.pendingTerrainRebase());
+                if (compute) {
+                    assertTrue(culler.isComputeActiveThisPass());
+                    var batch = culler.batchForRegion(region);
+                    assertNotNull(batch);
+                    renderer.begin(SORTED);
+                    try {
+                        batch.execute(commands, region.getResources().getTessellation(SORTED.tessellationKey()), GlPrimitiveType.TRIANGLES);
+                    } finally {
+                        renderer.end(SORTED);
+                        culler.endPass();
+                    }
+                    assertFalse(culler.isComputeActiveThisPass());
+                } else {
+                    renderer.render(matrices, commands, lists, SORTED, camera, camera);
+                }
+                assertTrue(policy.drawEvents.isEmpty());
+
+                sections.sort(first);
+                sections.uploadChunks();
+                assertFalse(region.pendingTerrainRebase());
+                lists = sections.getRenderLists();
+                if (compute) {
+                    policy.skipDraws = true;
+                    renderer.render(matrices, commands, lists, SORTED, camera, camera);
+                    policy.skipDraws = false;
+                    culler.prepareAllPasses(matrices, lists, camera, camera, false);
+                    culler.beginRenderPass(matrices, lists, SORTED, camera, camera, false);
+                    var batch = culler.batchForRegion(region);
+                    assertNotNull(batch);
+                    renderer.begin(SORTED);
+                    try {
+                        batch.execute(commands, region.getResources().getTessellation(SORTED.tessellationKey()), GlPrimitiveType.TRIANGLES);
+                    } finally {
+                        renderer.end(SORTED);
+                        culler.endPass();
+                    }
+                    assertEquals(List.of("begin", "end", "batch"), policy.drawEvents);
+                } else {
+                    renderer.render(matrices, commands, lists, SORTED, camera, camera);
+                    assertEquals(List.of("begin", "backend", "end", "batch", "submitted", "submitted"), policy.drawEvents);
+                }
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            } finally {
+                if (culler != null) culler.delete();
+                renderer.delete(commands);
+            }
+        } finally {
+            GpuCulling.setMode(previousMode);
+            restoreMode(old);
+        }
+    }
+
+    @Test
+    void repeatedMaterialDrawRetainsThePreparedOffsetOnlyForTheSameView() {
+        assumeTrue(GpuCulling.hardwareAvailability() == GpuCulling.Availability.AVAILABLE);
+        var previousMode = GpuCulling.mode();
+        String old = System.setProperty("actinium.chunkMultiDrawMode", MultiDrawMode.INDIRECT.id());
+        GpuCulling.setMode(GpuCullingMode.COMPUTE);
+        try (var commands = RenderDevice.INSTANCE.createCommandList()) {
+            sections.water = first;
+            var lists = prepareView();
+            var region = first.getRegion();
+            var camera = VIEW.getTransform();
+            var matrices = new ChunkRenderMatrices(new Matrix4f(), new Matrix4f(), true);
+            var renderer = new ObservedRenderer(policy);
+            var culler = new GpuTerrainCuller(GpuCulling.culler(), GpuCulling.sectionMeta());
+            try {
+                policy.skipDraws = true;
+                renderer.render(matrices, commands, lists, WATER, camera, camera);
+                policy.skipDraws = false;
+                policy.compute = true;
+                var tessellation = region.getResources().getTessellation(WATER.tessellationKey());
+                assertNotNull(tessellation);
+                culler.prepareAllPasses(matrices, lists, camera, camera, false);
+                for (int i = 0; i < 4; ++i) {
+                    if (i == 2) culler.prepareAllPasses(matrices, lists, camera, camera, false);
+                    var draw = i == 3
+                        ? new ChunkRenderMatrices(new Matrix4f().scale(0.5f), new Matrix4f(), true) : matrices;
+                    culler.beginRenderPass(draw, lists, WATER, camera, camera, false);
+                    try {
+                        renderer.begin(WATER);
+                        try {
+                            var batch = culler.batchForRegion(region);
+                            assertNotNull(batch);
+                            batch.execute(commands, tessellation, GlPrimitiveType.TRIANGLES);
+                        } finally {
+                            renderer.end(WATER);
+                        }
+                    } finally {
+                        culler.endPass();
+                    }
+                }
+                // The translucent pass precedes water in the shared buffer. A new
+                // projection requires an independent walk, whose write offset is zero.
+                assertEquals(List.of(2, 2, 2, 0), policy.computeBases);
+                assertEquals(List.of("begin", "end", "batch", "begin", "end", "batch",
+                                     "begin", "end", "batch", "begin", "end", "batch"), policy.drawEvents);
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
             } finally {
                 culler.delete();
                 renderer.delete(commands);
@@ -945,6 +1306,7 @@ class TerrainPipelineGLTest extends GLStateManagerIntegrationFixture {
         final List<String> drawEvents = new ArrayList<>();
         final List<String> rebuildEvents = new ArrayList<>();
         final List<Integer> computeBases = new ArrayList<>();
+        TerrainBatch.Member lastComputeMember;
         final IllegalStateException failure = new IllegalStateException("publication interrupted");
         RuntimeException recoverable;
         TerrainAccess access;
@@ -954,6 +1316,10 @@ class TerrainPipelineGLTest extends GLStateManagerIntegrationFixture {
         RenderSection fail;
         RenderSection failAdmission;
         Runnable duringPublication;
+        Runnable duringAllow;
+        boolean acceptVisible;
+        Runnable duringBegin;
+        Runnable duringMember;
         RenderSection rejectDraw;
         Kind observe;
         int failClose = -1;
@@ -980,20 +1346,36 @@ class TerrainPipelineGLTest extends GLStateManagerIntegrationFixture {
         @Override public long viewEpoch() { return epoch; }
 
         @Override
+        public boolean acceptsVisibleGeometry(TerrainView view, TerrainRenderPass pass) {
+            return acceptVisible;
+        }
+
+        @Override
         public boolean allowDraw(TerrainView view, RenderSection section, TerrainRenderPass pass, TerrainRange range) {
+            if (duringAllow != null) {
+                var action = duringAllow;
+                duringAllow = null;
+                if (compute) assertFalse(Thread.holdsLock(GpuCulling.sectionMeta()));
+                action.run();
+            }
             return !skipDraws && section != rejectDraw;
         }
 
         @Override
         public TerrainScope beginDraw(TerrainView view, TerrainRenderPass pass, TerrainBatch batch) {
-            assertEquals(observe == Kind.ANIMATED ? 1 : 2, batch.memberCount());
+            assertEquals(observe == Kind.ANIMATED || pass == WATER ? 1 : 2, batch.memberCount());
             for (int i = 0; i < batch.memberCount(); i++) {
                 var member = batch.member(i);
-                assertEquals(range(member.section()), member.range());
+                assertEquals(access.range(member.section(), pass), member.range());
                 assertEquals(compute, member.computeSlot() >= 0);
                 assertEquals(i, member.firstCommand());
             }
             drawEvents.add("begin");
+            if (duringBegin != null) {
+                var action = duringBegin;
+                duringBegin = null;
+                action.run();
+            }
             if (observe != null) return new TerrainDrawObserver() {
                 @Override public boolean observe(int index, TerrainBatch.Member member) {
                     assertSame(batch.member(index), member);
@@ -1003,6 +1385,11 @@ class TerrainPipelineGLTest extends GLStateManagerIntegrationFixture {
 
                 @Override public TerrainScope beginMember(int index, TerrainBatch.Member member) {
                     drawEvents.add("open" + index);
+                    if (duringMember != null) {
+                        var action = duringMember;
+                        duringMember = null;
+                        action.run();
+                    }
                     return () -> {
                         drawEvents.add("close" + index);
                         if (failClose == index) throw failure;
@@ -1044,11 +1431,13 @@ class TerrainPipelineGLTest extends GLStateManagerIntegrationFixture {
         @Override
         public void submitted(TerrainView view, TerrainRenderPass pass, TerrainBatch batch) {
             assertEquals("end", drawEvents.get(drawEvents.size() - 1));
-            assertEquals(observe == Kind.ANIMATED ? 1 : 2, batch.commandCount());
+            assertEquals(observe == Kind.ANIMATED || pass == WATER ? 1 : 2, batch.commandCount());
             assertEquals(batch.commandCount(), batch.memberCount());
             assertEquals(compute, batch.member(0).computeSlot() >= 0);
-            if (compute) computeBases.add(batch.commandBase());
-            else assertEquals(0, batch.commandBase());
+            if (compute) {
+                computeBases.add(batch.commandBase());
+                lastComputeMember = batch.member(0);
+            } else assertEquals(0, batch.commandBase());
             drawEvents.add("batch");
             if (!compute) TerrainPipeline.super.submitted(view, pass, batch);
         }

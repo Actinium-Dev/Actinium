@@ -12,6 +12,7 @@ import java.util.TreeSet;
 import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /** Render-thread ownership starts when a batch leaves the worker inbox. No extension runs inside its lock. */
 final class NormalCaptures {
@@ -22,6 +23,7 @@ final class NormalCaptures {
     private long nextArrival;
     private Scores current, previous;
     private int important, unmanaged;
+    private Row oldest;
     private Row inspection;
     private final AtomicBoolean cancelled = new AtomicBoolean();
     private final ArrayList<Row> boundary = new ArrayList<>();
@@ -32,20 +34,22 @@ final class NormalCaptures {
     void receive(PriorityBlockingQueue<DeferredSectionMesh> inbox) {
         if (inbox.isEmpty()) return;
         inbox.drainTo(incoming);
-        for (int i = 0; i < incoming.size(); i++) {
-            var row = new Row(incoming.get(i), nextArrival++);
+        int count = incoming.size();
+        Object[] meshes = incoming.elements();
+        for (int i = 0; i < count; i++) {
+            var row = new Row((DeferredSectionMesh) meshes[i], nextArrival++);
             queue.add(row);
             if (row.mesh.terrainTask == null) unmanaged++;
             else {
                 row.mesh.terrainTask.watchCaptureCancellation(cancelled);
                 if (row.mesh.terrainTask.type().isImportant()) important++;
             }
-            if (inspection == null) {
-                inspection = row.next = row.previous = row;
+            if (oldest == null) {
+                oldest = inspection = row.next = row.previous = row;
             } else {
-                row.next = inspection;
-                row.previous = inspection.previous;
-                row.previous.next = inspection.previous = row;
+                row.next = oldest;
+                row.previous = oldest.previous;
+                row.previous.next = oldest.previous = row;
             }
             if (current != null) current.offer(row);
             if (previous != null) previous.offer(row);
@@ -57,11 +61,19 @@ final class NormalCaptures {
         return queue.size();
     }
 
-    /** New arrivals join behind the cursor, so even a never-selected capture gets a turn. */
-    void discardObsolete(int limit, DeferredMeshScheduler scheduler) {
+    long arrivalBoundary() {
+        return nextArrival;
+    }
+
+    boolean hasBefore(long boundary) {
+        return oldest != null && oldest.arrival < boundary;
+    }
+
+    /** Rotate through retained captures even when none of them can be selected by rank. */
+    void discardObsolete(boolean inspectAll, DeferredMeshScheduler scheduler) {
         if (inspection == null) return;
         boolean cancellation = cancelled.get() && cancelled.getAndSet(false);
-        if (!cancellation && queue.size() <= limit) {
+        if (!cancellation && !inspectAll) {
             Row row = inspection;
             inspection = row.next;
             if (row.obsolete()) {
@@ -91,7 +103,14 @@ final class NormalCaptures {
     }
 
     @Nullable DeferredSectionMesh poll(@Nullable TerrainOrder order) {
+        Row chosen = next(order, false);
+        return chosen == null ? null : take(chosen);
+    }
+
+    /** Peek without detaching the ranked or oldest row so it can wait for the next frame intact. */
+    @Nullable Row next(@Nullable TerrainOrder order, boolean preferOldest) {
         if (queue.isEmpty()) return null;
+        if (preferOldest) return oldest;
         Row chosen = queue.first();
         if (order != null && chosen.mesh.terrainTask != null) {
             try {
@@ -100,9 +119,25 @@ final class NormalCaptures {
                 DeferredMeshScheduler.LOGGER.error("Could not rank deferred meshes for capture", failure);
             }
         }
+        return chosen;
+    }
+
+    DeferredSectionMesh take(Row chosen) {
         queue.remove(chosen);
         forget(chosen);
         return chosen.mesh;
+    }
+
+    /** Detach only the admissions needed by an immediate view. */
+    void takeMatching(Predicate<DeferredSectionMesh> selected, ObjectArrayList<DeferredSectionMesh> batch) {
+        var iterator = queue.iterator();
+        while (iterator.hasNext()) {
+            Row row = iterator.next();
+            if (!selected.test(row.mesh)) continue;
+            iterator.remove();
+            forget(row);
+            batch.add(row.mesh);
+        }
     }
 
     private Row select(Row first, TerrainOrder order) {
@@ -215,6 +250,7 @@ final class NormalCaptures {
             row.mesh.terrainTask.watchCaptureCancellation(null);
             if (row.mesh.terrainTask.type().isImportant()) important--;
         }
+        if (oldest == row) oldest = row.next == row ? null : row.next;
         if (inspection == row) inspection = row.next == row ? null : row.next;
         row.next.previous = row.previous;
         row.previous.next = row.next;
@@ -224,7 +260,7 @@ final class NormalCaptures {
         if (queue.isEmpty()) previous = current = null;
     }
 
-    private static final class Row {
+    static final class Row {
         final DeferredSectionMesh mesh;
         final long arrival;
         long primary, secondary, temporary;

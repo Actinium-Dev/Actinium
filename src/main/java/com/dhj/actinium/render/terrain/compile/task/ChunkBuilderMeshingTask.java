@@ -59,6 +59,7 @@ import net.minecraft.util.ReportedException;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
 import net.minecraftforge.client.ForgeHooksClient;
+import net.minecraftforge.fluids.BlockFluidClassic;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3d;
 import net.minecraftforge.client.MinecraftForgeClient;
@@ -226,6 +227,7 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
         long[] deferredMask = buildContext.getDeferredMask();
         ChunkBuildBuffers buffers = buildContext.buffers;
         ChunkBuildBuffers handoffBuffers = null;
+        int deferredLayerCount = 0;
 
         if (handoff) {
             handoffBuffers = Objects.requireNonNull(this.scheduler, "Deferred meshing scheduler").acquireBuffers();
@@ -233,6 +235,8 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
             buffers = handoffBuffers;
         }
 
+        ChunkBuildOutput output = null;
+        Throwable buildFailure = null;
         try {
             buffers.init(renderData, this.render.getSectionIndex());
 
@@ -316,6 +320,7 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
                                     this.deferredRenders.add(new DeferredRender(
                                             new DeferredBlock(x, y, z, block, deferredPasses, deferredMaterial),
                                             blockState));
+                                    deferredLayerCount += Integer.bitCount(deferredPasses);
                                 }
                             } else if (FluidloggedCompat.IS_LOADED) {
                                 FluidloggedCompat.renderFluidState(slice, blockPos, blockState, buildContext, dispatcher);
@@ -344,9 +349,14 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
             }
             renderData.visibilityData = occluder.computeVisibilityEncoding();
 
-            if (handoff) {
+            if (cancellationToken.isCancelled()) {
+                return null;
+            }
+
+            // The mask is conservative. Only an actual deferred render transfers the snapshot and scratch buffers.
+            if (!this.deferredRenders.isEmpty()) {
                 DeferredSectionMesh mesh = this.createHandoffMesh(buildContext, buffers, cancellationToken,
-                        System.nanoTime() - start);
+                        System.nanoTime() - start, deferredLayerCount);
                 handoffBuffers = null;
                 if (this.terrainTask() != null) {
                     this.terrainHandoff = mesh;
@@ -363,12 +373,32 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
                 return null;
             }
 
-            return this.finalizeSection(buffers, renderData);
+            output = this.finalizeSection(buffers, renderData);
+            return output;
+        } catch (RuntimeException | Error failure) {
+            buildFailure = failure;
+            throw failure;
         } finally {
             buildContext.setHandoffBuffers(null);
 
             if (handoffBuffers != null) {
-                Objects.requireNonNull(this.scheduler, "Deferred meshing scheduler").releaseBuffers(handoffBuffers);
+                try {
+                    Objects.requireNonNull(this.scheduler, "Deferred meshing scheduler").releaseBuffers(handoffBuffers);
+                } catch (RuntimeException | Error cleanup) {
+                    if (buildFailure != null) {
+                        if (buildFailure != cleanup) buildFailure.addSuppressed(cleanup);
+                    } else {
+                        // A direct completion owns independent mesh allocations, even if returning its scratch fails.
+                        if (output != null) {
+                            try {
+                                output.delete();
+                            } catch (RuntimeException | Error discardFailure) {
+                                if (discardFailure != cleanup) cleanup.addSuppressed(discardFailure);
+                            }
+                        }
+                        throw cleanup;
+                    }
+                }
             }
         }
     }
@@ -402,9 +432,9 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
             return deferred;
         }
         TerrainWork work = terrainTask.work();
-        if (!deferred) return work.deferBlocks(mask, false);
+        if (!deferred) return work.deferBlocks(mask, false, worldSlice.confirmedBaseAir());
         long[] required = buildContext.saveDeferredMask();
-        work.deferBlocks(mask, true);
+        work.deferBlocks(mask, true, worldSlice.confirmedBaseAir());
         for (int i = 0; i < mask.length; i++) mask[i] |= required[i];
         return true;
     }
@@ -413,12 +443,12 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
     private boolean renderBlockLayer(Block block, IBlockState blockState, BlockPos blockPos,
                                      ActiniumBlockAccess slice, net.minecraft.util.BlockRenderLayer layer,
                                      boolean shaderLayerOverride, VintageChunkBuildContext buildContext) {
-        if (InvalidFluidRenderState.shouldSkip(blockState, slice, blockPos)) {
+        if (block instanceof BlockFluidClassic && InvalidFluidRenderState.shouldSkip(blockState, slice, blockPos)) {
             return false;
         }
-        BlockRendererDispatcher dispatcher = Minecraft.getMinecraft().getBlockRendererDispatcher();
 
         if (shaderLayerOverride) {
+            BlockRendererDispatcher dispatcher = Minecraft.getMinecraft().getBlockRendererDispatcher();
             ForgeHooksClient.setRenderLayer(layer);
             if (blockState.getRenderType() == EnumBlockRenderType.MODEL
                     && CtmLayerCompat.requiresSourceLayers(blockState, slice, blockPos, layer)) {
@@ -465,7 +495,8 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
         }
 
         ForgeHooksClient.setRenderLayer(layer);
-        this.renderThroughDispatcher(dispatcher, blockState, blockPos, slice, layer, true, buildContext);
+        this.renderThroughDispatcher(Minecraft.getMinecraft().getBlockRendererDispatcher(), blockState, blockPos, slice,
+                layer, true, buildContext);
         return true;
     }
 
@@ -529,7 +560,8 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
 
     /** Moves the section snapshot of a build thread's context into a mesh and returns that mesh. */
     private DeferredSectionMesh createHandoffMesh(VintageChunkBuildContext buildContext, ChunkBuildBuffers buffers,
-                                                  CancellationToken cancellationToken, long workerNanos) {
+                                                  CancellationToken cancellationToken, long workerNanos,
+                                                  int deferredLayerCount) {
         DeferredMeshScheduler scheduler = Objects.requireNonNull(this.scheduler, "Deferred meshing scheduler");
         DeferredSlice snapshot = buildContext.swapWorldSlice(scheduler.acquireSlice());
         long priority = (long) this.render.getSquaredDistanceFromBlockCenter(
@@ -538,7 +570,8 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
         this.handoffToken = cancellationToken;
 
         boolean blocking = this.important || this.terrainTask() != null && this.terrainTask().blocking();
-        return new DeferredSectionMesh(this, cancellationToken, buffers, snapshot, blocking, priority, workerNanos);
+        return new DeferredSectionMesh(this, cancellationToken, buffers, snapshot, blocking, priority, workerNanos,
+                this.deferredRenders.size(), deferredLayerCount);
     }
 
     /** {@return whether this mesh must be dropped instead of being captured or finished} */
@@ -613,7 +646,6 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
                 ComponentModelHiderCompat.endBuild();
             }
 
-            mesh.mainNanos = System.nanoTime() - start;
             return null;
         } catch (ReportedException ex) {
             return new ChunkJobResult.Failure<>(fillCrashInfo(ex.getCrashReport(), slice, blockPos));
@@ -622,9 +654,13 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
                     CrashReport.makeCrashReport(ex, "Encountered exception while capturing deferred chunk meshes"),
                     slice, blockPos));
         } finally {
-            buildContext.setHandoffBuffers(null);
-            buildContext.discardVanillaBuffers();
-            buildContext.swapWorldSlice(previousSlice);
+            try {
+                buildContext.setHandoffBuffers(null);
+                buildContext.discardVanillaBuffers();
+                buildContext.swapWorldSlice(previousSlice);
+            } finally {
+                mesh.mainNanos = System.nanoTime() - start;
+            }
         }
     }
 

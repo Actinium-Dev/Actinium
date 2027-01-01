@@ -29,6 +29,7 @@ import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
@@ -73,12 +74,22 @@ public final class DeferredMeshScheduler {
     private final Set<DeferredSectionMesh> inFlight = ConcurrentHashMap.newKeySet();
     private final Runnable runNext = this::runNext;
     private final AtomicInteger pending = new AtomicInteger();
+    private final AtomicInteger pendingNormalCapture = new AtomicInteger();
     private final AtomicBoolean normalCaptureQueued = new AtomicBoolean();
     private final int minFree;
 
     private volatile boolean destroyed;
     @Nullable
     private volatile TerrainPipeline terrainPipeline;
+    private volatile boolean frameCaptures;
+    private long lastCaptureFrame = Long.MIN_VALUE;
+    private boolean frameCaptureActive;
+    private boolean captureInProgress;
+    private boolean timeBudgeted;
+    private long captureDeadline;
+    private long retainedBoundary;
+    private boolean preferOldest;
+    private double nanosPerCaptureUnit;
 
     /**
      * @param config render pass configuration of the pooled build buffers
@@ -105,6 +116,58 @@ public final class DeferredMeshScheduler {
         this.captures = new ObjectPool<>(DeferredCapture::new, DeferredCapture::dispose, workers * CAPTURES_PER_WORKER);
     }
 
+    /** Bind the managed renderer before its first worker submission. Native renderers keep their existing dispatch. */
+    public void bindFrameCaptures(TerrainPipeline pipeline) {
+        this.terrainPipeline = pipeline;
+        this.frameCaptures = true;
+    }
+
+    /** Freeze the normal inbox on the first terrain setup of a real game loop, or once per loading-screen setup. */
+    public boolean beginFrameCapture(long frame) {
+        if (!this.frameCaptures || this.destroyed || this.frameCaptureActive
+            || frame >= 0 && frame == this.lastCaptureFrame) return false;
+        this.lastCaptureFrame = frame;
+        this.frameCaptureActive = true;
+        try {
+            boolean previouslyTimed = this.timeBudgeted;
+            this.captureDeadline = this.terrainPipeline.captureDeadlineNanos();
+            this.timeBudgeted = this.captureDeadline != 0;
+            if (this.waiting != null || !this.normal.isEmpty()) this.receiveNormal();
+            if (this.timeBudgeted) {
+                this.retainedBoundary = 0;
+            } else if (previouslyTimed && this.waiting != null) {
+                // A provider can switch between managed and native requests without replacing the renderer.
+                this.waiting.discardObsolete(true, this);
+                this.retainedBoundary = this.waiting.arrivalBoundary();
+            }
+            if (!this.timeBudgeted && !this.hasRetainedTail()) this.resetCaptureEstimate();
+            return true;
+        } catch (RuntimeException | Error failure) {
+            this.frameCaptureActive = false;
+            throw failure;
+        }
+    }
+
+    public void endFrameCapture(boolean batch) {
+        if (batch) this.frameCaptureActive = false;
+    }
+
+    /** Account for deferred meshes no longer present in the builder's scheduling queue. */
+    public int normalRebuildBudget(int builderBudget) {
+        return this.timeBudgeted || this.hasRetainedTail()
+                ? Math.max(0, builderBudget - this.pendingNormalCapture.get()) : builderBudget;
+    }
+
+    private boolean hasRetainedTail() {
+        return this.retainedBoundary != 0 && this.waiting != null && this.waiting.hasBefore(this.retainedBoundary);
+    }
+
+    private void resetCaptureEstimate() {
+        this.retainedBoundary = 0;
+        this.preferOldest = false;
+        this.nanosPerCaptureUnit = 0;
+    }
+
     /** {@return pooled buffers for a section that is being captured on the render thread} */
     public ChunkBuildBuffers acquireBuffers() {
         return this.buffers.acquire();
@@ -116,18 +179,19 @@ public final class DeferredMeshScheduler {
     }
 
     /**
-     * Returns buffers taken by {@link #acquireBuffers()} when the build failed before it could hand
-     * a mesh over. Buffers that travel with a mesh are released by {@link #release(DeferredSectionMesh)}
-     * instead, so this is only for the abort path of a build.
+     * Returns scratch buffers that did not transfer to a mesh, including direct completion when
+     * a conservative deferred mask produced no render-thread work.
      */
     public void releaseBuffers(ChunkBuildBuffers buffers) {
-        buffers.resetForTask();
-        this.buffers.release(buffers);
+        Throwable failure = releaseBuffers(buffers, null);
+        if (failure != null) throw asReleaseFailure(failure);
     }
 
     /** Queues a mesh for its render-thread capture and counts it as pending. */
     public void submit(DeferredSectionMesh mesh) {
         this.pending.incrementAndGet();
+        boolean managedNormal = this.frameCaptures && !mesh.important;
+        if (managedNormal) this.pendingNormalCapture.incrementAndGet();
         if (mesh.terrainTask != null && this.terrainPipeline == null) {
             this.terrainPipeline = mesh.terrainTask.pipeline();
         }
@@ -140,9 +204,10 @@ public final class DeferredMeshScheduler {
             }
         } catch (RuntimeException | Error failure) {
             this.pending.decrementAndGet();
+            if (managedNormal) this.pendingNormalCapture.decrementAndGet();
             throw failure;
         }
-        if (!mesh.important) {
+        if (!mesh.important && !this.frameCaptures) {
             try {
                 this.scheduleNextNormalCapture();
             } catch (RuntimeException | Error failure) {
@@ -194,6 +259,31 @@ public final class DeferredMeshScheduler {
             }
         }
 
+        collector.awaitCompletion(this.builder);
+    }
+
+    /** An immediate view must not borrow the context currently capturing another section. */
+    public boolean canRunVisible() {
+        return !this.captureInProgress && !this.destroyed;
+    }
+
+    /** Capture the current view's previously submitted ordinary work without extending the frozen frame batch. */
+    public void runVisible(Set<TerrainTask> selected) {
+        if (!this.canRunVisible()) return;
+        ObjectArrayList<DeferredSectionMesh> batch = new ObjectArrayList<>();
+        Predicate<DeferredSectionMesh> matches = mesh -> selected.contains(mesh.terrainTask);
+        if (this.waiting != null) this.waiting.takeMatching(matches, batch);
+        for (DeferredSectionMesh mesh : this.normal) {
+            if (matches.test(mesh) && this.normal.remove(mesh)) batch.add(mesh);
+        }
+        if (batch.isEmpty()) return;
+        batch.sort(NEAREST_FIRST);
+        TerrainOrder order = this.captureOrder(true);
+        if (reorders(order)) this.rankCaptureSlots(batch, order);
+        ChunkJobCollector collector = new ChunkJobCollector(Integer.MAX_VALUE, this.resultSink);
+        for (DeferredSectionMesh mesh : batch) {
+            this.run(mesh, collector, order);
+        }
         collector.awaitCompletion(this.builder);
     }
 
@@ -320,17 +410,77 @@ public final class DeferredMeshScheduler {
         }
     }
 
-    /**
-     * Advances pool trimming and important work, bounds the normal queue, then allows one normal
-     * capture in a later queue pass.
-     */
+    /** Native scheduler update. */
     public void update() {
+        update(false);
+    }
+
+    /** Advance important work every setup; managed normal work consumes only the frame's frozen inbox. */
+    public void update(boolean frameBatch) {
         trimPools();
         runImportant();
+        if (this.frameCaptures) {
+            if (frameBatch && !this.destroyed) this.runFrameCaptures();
+            return;
+        }
         trimNormalQueue();
 
         if (!this.destroyed && (!this.normal.isEmpty() || waiting != null && waiting.size() != 0)) {
             scheduleNextNormalCapture();
+        }
+    }
+
+    /** Capture a prefix of the frozen inbox, retaining complete sections across frame deadlines. */
+    private void runFrameCaptures() {
+        NormalCaptures ready = this.waiting;
+        if (ready == null || ready.size() == 0) return;
+        boolean preserve = this.timeBudgeted || this.hasRetainedTail();
+        ready.discardObsolete(!preserve && ready.size() > this.minFree, this);
+        TerrainOrder order = this.captureOrder(false);
+        TerrainOrder ranking = reorders(order) ? order : null;
+        long deadline = this.captureDeadline;
+        int limit = deadline == 0 ? this.minFree : Integer.MAX_VALUE;
+        int captured = 0;
+        while (captured < limit && !this.destroyed) {
+            if (deadline != 0 && captured != 0 && deadline - System.nanoTime() <= 0) break;
+            var row = ready.next(ranking, preserve && captured == 0 && this.preferOldest);
+            if (row == null) break;
+            boolean firstProgress = deadline != 0 && captured == 0;
+            boolean overdue = false;
+            if (deadline != 0) {
+                long remaining = deadline - System.nanoTime();
+                overdue = remaining <= 0 || this.nanosPerCaptureUnit * row.mesh.captureUnits() > remaining;
+                if (!firstProgress && overdue) break;
+                if (firstProgress) {
+                    if (row.obsolete()) {
+                        ready.take(row);
+                        this.discardInvalid(row.mesh, row.failure);
+                        continue;
+                    }
+                    if (!this.terrainPipeline.allowCaptureProgress(overdue)) break;
+                }
+            }
+            DeferredSectionMesh mesh = ready.take(row);
+            if (this.discardObsolete(mesh)) continue;
+            long started = preserve ? System.nanoTime() : 0;
+            boolean attempted = run(mesh, null, order, firstProgress, overdue);
+            if (preserve) {
+                if (!attempted) {
+                    if (deadline == 0) captured++;
+                    continue;
+                }
+                long elapsed = Math.max(mesh.mainNanos, System.nanoTime() - started);
+                double rate = (double) elapsed / mesh.captureUnits();
+                if (this.nanosPerCaptureUnit == 0) this.nanosPerCaptureUnit = rate;
+                else this.nanosPerCaptureUnit += (rate - this.nanosPerCaptureUnit) * 0.25;
+                // Reserve the first capture of alternating productive frames for the oldest waiter.
+                if (captured == 0) this.preferOldest = !this.preferOldest;
+            }
+            captured++;
+        }
+        if (!this.timeBudgeted && !this.hasRetainedTail()) {
+            this.resetCaptureEstimate();
+            ready.trim(this.minFree, ranking, this::retryTrimmed);
         }
     }
 
@@ -342,7 +492,7 @@ public final class DeferredMeshScheduler {
         if (normal.isEmpty() && (waiting == null || waiting.size() == 0)) return;
         if (terrainPipeline != null) {
             NormalCaptures ready = receiveNormal();
-            ready.discardObsolete(minFree, this);
+            ready.discardObsolete(ready.size() > minFree, this);
             if (ready.size() > minFree) {
                 TerrainOrder order = captureOrder(false);
                 ready.trim(minFree, reorders(order) ? order : null, this::retryTrimmed);
@@ -529,18 +679,27 @@ public final class DeferredMeshScheduler {
      * happens on the render thread, so it must not let an exception escape: a capture that throws or
      * a build executor that already shut down becomes a failure result instead of aborting the frame.
      */
-    private void run(DeferredSectionMesh mesh, @Nullable ChunkJobCollector collector, @Nullable TerrainOrder order) {
-        ChunkJobResult<ChunkBuildOutput> failure;
+    private boolean run(DeferredSectionMesh mesh, @Nullable ChunkJobCollector collector, @Nullable TerrainOrder order) {
+        return run(mesh, collector, order, false, false);
+    }
 
+    private boolean run(DeferredSectionMesh mesh, @Nullable ChunkJobCollector collector, @Nullable TerrainOrder order,
+                        boolean firstProgress, boolean overdue) {
+        ChunkJobResult<ChunkBuildOutput> failure;
+        boolean previousCapture = this.captureInProgress;
+        this.captureInProgress = true;
         try {
-            failure = captureAndSubmit(mesh, collector, order);
+            failure = captureAndSubmit(mesh, collector, order, firstProgress, overdue);
         } catch (Throwable t) {
             failure = new ChunkJobResult.Failure<>(t);
+        } finally {
+            this.captureInProgress = previousCapture;
         }
 
         if (failure != null && mesh.terrainTask == null) {
             deliver(failure, collector);
         }
+        return mesh.captureAttempted;
     }
 
     /**
@@ -551,7 +710,7 @@ public final class DeferredMeshScheduler {
      */
     @Nullable
     private ChunkJobResult.Failure<ChunkBuildOutput> captureAndSubmit(DeferredSectionMesh mesh,
-            @Nullable ChunkJobCollector collector, @Nullable TerrainOrder order) {
+            @Nullable ChunkJobCollector collector, @Nullable TerrainOrder order, boolean firstProgress, boolean overdue) {
         ChunkJobResult.Failure<ChunkBuildOutput> failure = null;
         boolean scheduled = false;
 
@@ -559,15 +718,19 @@ public final class DeferredMeshScheduler {
             if (!this.destroyed && !mesh.isObsolete()) {
                 if (order != null && mesh.terrainTask != null) order.claimed(mesh.terrainTask.work());
                 mesh.capture = this.captures.acquire();
+                if (firstProgress) this.terrainPipeline.captureProgress(overdue);
+                mesh.captureAttempted = true;
                 failure = captureFailure(mesh);
 
                 if (failure == null && (mesh.terrainTask == null || !mesh.isObsolete())) {
                     mesh.captureEvent("deferred_capture_completed", Map.of());
                     DeferredFinishTask task = new DeferredFinishTask(mesh, this, collector);
                     this.inFlight.add(mesh);
+                    this.transferNormalCapture(mesh);
                     ChunkJobTyped<DeferredFinishTask, ChunkBuildOutput> job =
                             this.builder.scheduleTask(task, mesh.important, FINISH_PRIORITY, task);
                     scheduled = true;
+                    if (mesh.terrainTask != null) mesh.terrainTask.bindDeferredFinish(job);
 
                     if (collector != null) {
                         collector.addSubmittedJob(job);
@@ -657,11 +820,19 @@ public final class DeferredMeshScheduler {
         try {
             failure = this.releaseResources(mesh);
         } finally {
+            this.transferNormalCapture(mesh);
             this.pending.decrementAndGet();
         }
 
         if (failure != null) {
             throw asReleaseFailure(failure);
+        }
+    }
+
+    private void transferNormalCapture(DeferredSectionMesh mesh) {
+        if (this.frameCaptures && !mesh.important && !mesh.normalTransferred) {
+            mesh.normalTransferred = true;
+            this.pendingNormalCapture.decrementAndGet();
         }
     }
 

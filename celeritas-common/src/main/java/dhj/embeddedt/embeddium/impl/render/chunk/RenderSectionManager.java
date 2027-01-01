@@ -25,10 +25,13 @@ import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkSortOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkTaskOutput;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.GlobalChunkBuildContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkBuilder;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJob;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobCollector;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobMetricsTracker;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobResult;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobTyped;
 import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderSortTask;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderTask;
@@ -36,7 +39,6 @@ import dhj.embeddedt.embeddium.impl.render.chunk.data.BuiltRenderSectionData;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.BuiltSectionMeshParts;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.MinecraftBuiltRenderSectionData;
 import dhj.embeddedt.embeddium.impl.render.chunk.fog.FogService;
-import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderList;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.RenderListManager;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.SectionGraph;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.SectionTicker;
@@ -56,7 +58,6 @@ import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
 import dhj.embeddedt.embeddium.impl.render.viewport.frustum.ShadowSearchFrustum;
 import dhj.embeddedt.embeddium.impl.util.PositionUtil;
-import dhj.embeddedt.embeddium.impl.util.iterator.ByteIterator;
 import dhj.embeddedt.embeddium.impl.util.suppliers.ExpiringSupplier;
 import grondag.bitraster.AbstractRasterizer;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceMap;
@@ -86,7 +87,6 @@ import org.joml.Vector3ic;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -180,6 +180,8 @@ public abstract class RenderSectionManager {
 
     // Set when updateChunks waited on rebuilds; cleared by the upload that applies their results.
     private boolean blockingResultsPending;
+    private boolean immediateWaitActive;
+    private int managedBlockDepth;
 
     // Shared by every section (one allocation, not one per section); installed on each RenderSection so its
     // packedMetadata changes fan out to the list manager mirror(s).
@@ -369,13 +371,18 @@ public abstract class RenderSectionManager {
     }
 
     public void managedBlock(BooleanSupplier isDone) {
-        while (!isDone.getAsBoolean()) {
-            Runnable task = this.asyncSubmittedTasks.poll();
-            if (task != null) {
-                task.run();
-            } else {
-                LockSupport.parkNanos("Wait", 100000L);
+        this.managedBlockDepth++;
+        try {
+            while (!isDone.getAsBoolean()) {
+                Runnable task = this.asyncSubmittedTasks.poll();
+                if (task != null) {
+                    task.run();
+                } else {
+                    LockSupport.parkNanos("Wait", 100000L);
+                }
             }
+        } finally {
+            this.managedBlockDepth--;
         }
     }
 
@@ -684,10 +691,6 @@ public abstract class RenderSectionManager {
 
     public abstract FogService getFogService();
 
-    private boolean hasTranslucencySortedSections() {
-        return this.getCurrentRenderListManager().getRenderLists().getPasses().stream().anyMatch(TerrainRenderPass::isSorted);
-    }
-
     protected abstract boolean isSectionVisuallyEmpty(int x, int y, int z);
 
     /** Supplies the host's dimension identity for copied diagnostic section subjects. */
@@ -824,61 +827,38 @@ public abstract class RenderSectionManager {
         var rebuildLists = renderListManager.getRebuildLists().byUpdateType();
         var allowImportant = allowImportantRebuilds();
         var translucentPass = this.renderPassConfiguration.defaultTranslucentMaterial().pass;
-        if (!this.hasTranslucencySortedSections()) {
-            return;
-        }
-        for (Iterator<ChunkRenderList> it = renderListManager.getRenderLists().iterator(); it.hasNext(); ) {
-            ChunkRenderList entry = it.next();
-            var region = entry.getRegion();
-            if (!region.hasSectionsInPass(translucentPass)
-                && (this.terrain == null || region.getPasses().stream().noneMatch(TerrainRenderPass::isSorted))) {
-                continue;
+        renderListManager.visitDynamicSort(translucentPass, section -> {
+            ChunkUpdateType update = ChunkUpdateType.getPromotionUpdateType(section.getPendingUpdate(), (allowImportant && this.shouldPrioritizeRebuild(section)) ? ChunkUpdateType.IMPORTANT_SORT : ChunkUpdateType.SORT);
+
+            if (update == null) {
+                // We wouldn't be able to resort this section anyway
+                return;
             }
-            ByteIterator sectionIterator = entry.sectionsNeedingDynamicSortIterator();
-            if (sectionIterator == null) {
-                continue;
+
+            double dx = cameraPosition.x - section.lastCameraX;
+            double dy = cameraPosition.y - section.lastCameraY;
+            double dz = cameraPosition.z - section.lastCameraZ;
+            double camDelta = (dx * dx) + (dy * dy) + (dz * dz);
+
+            if (camDelta < 1) {
+                return;
             }
-            while (sectionIterator.hasNext()) {
-                int index = sectionIterator.nextByteAsInt();
-                var section = this.terrain == null ? region.getSection(index) : entry.terrainSection(index);
 
-                // tree-sorted sections are retriggered by scheduleTreeSortedUpdates() instead
-                if (section == null || section.getSortMode() != RenderSection.SortMode.DYNAMIC) {
-                    continue;
-                }
+            boolean cameraChangedSection = camSectionX != PositionUtil.posToSectionCoord(section.lastCameraX) ||
+                    camSectionY != PositionUtil.posToSectionCoord(section.lastCameraY) ||
+                    camSectionZ != PositionUtil.posToSectionCoord(section.lastCameraZ);
 
-                ChunkUpdateType update = ChunkUpdateType.getPromotionUpdateType(section.getPendingUpdate(), (allowImportant && this.shouldPrioritizeRebuild(section)) ? ChunkUpdateType.IMPORTANT_SORT : ChunkUpdateType.SORT);
-
-                if (update == null) {
-                    // We wouldn't be able to resort this section anyway
-                    continue;
-                }
-
-                double dx = cameraPosition.x - section.lastCameraX;
-                double dy = cameraPosition.y - section.lastCameraY;
-                double dz = cameraPosition.z - section.lastCameraZ;
-                double camDelta = (dx * dx) + (dy * dy) + (dz * dz);
-
-                if (camDelta < 1) {
-                    continue;
-                }
-
-                boolean cameraChangedSection = camSectionX != PositionUtil.posToSectionCoord(section.lastCameraX) ||
-                        camSectionY != PositionUtil.posToSectionCoord(section.lastCameraY) ||
-                        camSectionZ != PositionUtil.posToSectionCoord(section.lastCameraZ);
-
-                if (!cameraChangedSection && !section.isAlignedWithSectionOnGrid(camSectionX, camSectionY, camSectionZ)) {
-                    continue;
-                }
-
-                section.setPendingUpdate(update);
-                rebuildLists.get(update).enqueue(Objects.requireNonNull(section));
-
-                section.lastCameraX = cameraPosition.x;
-                section.lastCameraY = cameraPosition.y;
-                section.lastCameraZ = cameraPosition.z;
+            if (!cameraChangedSection && !section.isAlignedWithSectionOnGrid(camSectionX, camSectionY, camSectionZ)) {
+                return;
             }
-        }
+
+            section.setPendingUpdate(update);
+            rebuildLists.get(update).enqueue(section);
+
+            section.lastCameraX = cameraPosition.x;
+            section.lastCameraY = cameraPosition.y;
+            section.lastCameraZ = cameraPosition.z;
+        });
     }
 
     public void updateChunks(boolean updateImmediately) {
@@ -932,6 +912,10 @@ public abstract class RenderSectionManager {
                 this.update(viewport, frame, spectator);
                 this.finishAllGraphUpdates();
             }
+            if (this.finishVisibleTerrainJobs()) {
+                this.uploadChunks();
+                if (this.needsUpdate()) continue;
+            }
             if (!this.rebuildListHasUpdates()) {
                 return;
             }
@@ -939,6 +923,43 @@ public abstract class RenderSectionManager {
             this.uploadChunks();
         }
         LOGGER.warn("Immediate terrain updates did not converge for frame {}", frame);
+    }
+
+    /** Join existing admissions visible in the current search before considering the rebuild lists drained. */
+    private boolean finishVisibleTerrainJobs() {
+        if (this.terrain == null || this.immediateWaitActive || this.managedBlockDepth != 0 || GlobalChunkBuildContext.get() != null
+            || !this.canFinishVisibleTerrain()) return false;
+        var selected = new ReferenceOpenHashSet<TerrainTask>();
+        var jobs = new ObjectArrayList<ChunkJob>();
+        for (RenderSection section : this.sectionByPosition.values()) {
+            if (section.getBuildCancellationToken() instanceof ChunkJobTyped<?, ?> job && !job.isCancelled()
+                && this.isSectionVisible(section.getChunkX(), section.getChunkY(), section.getChunkZ())) {
+                var work = job.terrainTask();
+                if (work != null && !work.type().isSort() && selected.add(work)) jobs.add(job);
+            }
+        }
+        if (jobs.isEmpty()) return false;
+        this.immediateWaitActive = true;
+        try {
+            this.builder.awaitExistingJobs(jobs);
+            this.finishVisibleTerrain(selected);
+            jobs.clear();
+            for (TerrainTask work : selected) {
+                ChunkJob finish = work.deferredFinish();
+                if (finish != null) jobs.add(finish);
+            }
+            this.builder.awaitExistingJobs(jobs);
+            return true;
+        } finally {
+            this.immediateWaitActive = false;
+        }
+    }
+
+    protected boolean canFinishVisibleTerrain() {
+        return true;
+    }
+
+    protected void finishVisibleTerrain(Set<TerrainTask> selected) {
     }
 
     private void submitChunkUpdates(boolean updateImmediately) {
@@ -960,7 +981,7 @@ public abstract class RenderSectionManager {
     }
 
     private void dispatchChunkUpdates(boolean updateImmediately, ChunkJobCollector blockingRebuilds) {
-        var deferredRebuilds = new ChunkJobCollector(this.builder.getSchedulingBudget(), this.buildResults::add);
+        var deferredRebuilds = new ChunkJobCollector(this.normalRebuildBudget(), this.buildResults::add);
 
         this.dispatchUpdates(blockingRebuilds, ChunkUpdateType.IMPORTANT_REBUILD, true);
         this.dispatchUpdates(blockingRebuilds, ChunkUpdateType.IMPORTANT_SORT, true);
@@ -972,6 +993,11 @@ public abstract class RenderSectionManager {
 
         var deferredSorts = new ChunkJobCollector(this.builder.getSortSchedulingBudget(), this.buildResults::add);
         this.dispatchUpdates(updateImmediately ? blockingRebuilds : deferredSorts, ChunkUpdateType.SORT, updateImmediately);
+    }
+
+    /** Number of normal build jobs that can be offered to the executor in this update. */
+    protected int normalRebuildBudget() {
+        return this.builder.getSchedulingBudget();
     }
 
     private void completeChunkUpdates(ChunkJobCollector blockingRebuilds) {

@@ -22,7 +22,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -241,6 +243,47 @@ class SectionLatticeWindowTest {
         VisibleChunkCollector restoredShadow = new VisibleChunkCollector(lattice, shadowLists.beginSearch(1), 5, 0, shadow.getBlockCoord());
         lattice.findShadowVisible(restoredShadow, camera, shadow, SEARCH_DISTANCE, 1, light, 5);
         assertEquals(Set.of(receiver, caster), drawnSections(restoredShadow.createRenderLists()));
+    }
+
+    @Test
+    void shadowSearchExpandsASectionAgainWhenALaterFaceOpensAnotherExit() {
+        SectionLattice lattice = new SectionLattice(0, 4, true, false);
+        RenderRegion region = TestRegions.create(0, 0, 0, 0);
+        RenderSection westReceiver = createSection(region, 0, 2, 0);
+        RenderSection lowerReceiver = createSection(region, 1, 0, 0);
+        RenderSection approach = createSection(region, 1, 1, 0);
+        RenderSection junction = createSection(region, 1, 2, 0);
+        RenderSection caster = createSection(region, 2, 2, 0);
+
+        BuiltRenderSectionData junctionData = new BuiltRenderSectionData();
+        junctionData.hasBlockGeometry = true;
+        junctionData.visibilityData = VisibilityEncoding.encode((from, to) ->
+                from == GraphDirection.WEST && to == GraphDirection.WEST
+                        || (from == GraphDirection.DOWN || from == GraphDirection.EAST)
+                        && (to == GraphDirection.DOWN || to == GraphDirection.EAST));
+        junction.setInfo(junctionData);
+        for (RenderSection section : List.of(westReceiver, lowerReceiver, approach, junction, caster)) {
+            region.addSection(section);
+            lattice.attach(section);
+        }
+
+        Viewport viewport = viewportAt(westReceiver);
+        lattice.ensureWindowCovers(viewport.getChunkCoord(), SEARCH_DISTANCE);
+        long[] roots = lattice.ensureVisibleCellsCapacity(2);
+        for (int i = 0; i < 2; i++) {
+            RenderSection receiver = i == 0 ? westReceiver : lowerReceiver;
+            int idx = lattice.indexOf(receiver.getChunkX(), receiver.getChunkY(), receiver.getChunkZ());
+            int xyz = lattice.packXyz(receiver.getChunkX(), receiver.getChunkY(), receiver.getChunkZ());
+            roots[i] = ((long) xyz << 32) | (idx & 0xFFFFFFFFL);
+        }
+        lattice.visibleCount = 2;
+
+        List<RenderSection> visited = new ArrayList<>();
+        lattice.findShadowVisible((idx, regionId, sectionIndex, x, y, z, meta, visible) -> {
+            assertTrue(visible);
+            visited.add(lattice.sectionAt(idx));
+        }, viewport, SEARCH_DISTANCE, 1, new Vector3f(1, 1, 0).normalize(), 1);
+        assertEquals(List.of(westReceiver, lowerReceiver, junction, approach, caster), visited);
     }
 
     private static Set<RenderSection> drawnSections(SortedRenderLists lists) {

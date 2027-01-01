@@ -417,19 +417,24 @@ public abstract class DefaultChunkRenderer extends ShaderChunkRenderer {
     private void drawWithObserver(CommandList commands, MultiDrawBatch batch, GlTessellation tessellation,
                                   GlPrimitiveType primitive, SortedRenderLists lists, TerrainRenderPass pass,
                                   boolean animated) {
-        try (var draw = batch.terrainCommands().beginDraw(lists, pass);
-             var observer = draw.openObserver()) {
-            if (observer instanceof TerrainDrawObserver members) {
-                Kind kind = animated ? Kind.ANIMATED : this.multiDrawMode == MultiDrawMode.INDIVIDUAL
-                    ? Kind.INDIVIDUAL : batch instanceof IndirectMultiDrawBatch ? Kind.INDIRECT : Kind.DIRECT;
-                draw.observe(members, kind);
+        var membership = batch.terrainCommands();
+        if (membership == null) return;
+        try (var draw = membership.beginDraw(lists, pass)) {
+            if (draw == null) return;
+            try (var observer = draw.openObserver()) {
+                if (observer instanceof TerrainDrawObserver members) {
+                    Kind kind = animated ? Kind.ANIMATED : this.multiDrawMode == MultiDrawMode.INDIVIDUAL
+                        ? Kind.INDIVIDUAL : batch instanceof IndirectMultiDrawBatch ? Kind.INDIRECT : Kind.DIRECT;
+                    draw.observe(members, kind);
+                }
+                if (!draw.readyToSubmit()) return;
+                if (animated) {
+                    this.individualEmitter.executeBatch(commands, tessellation, primitive, (DirectMultiDrawBatch) batch);
+                } else {
+                    this.executeBatch(commands, batch, tessellation, primitive);
+                }
+                draw.complete();
             }
-            if (animated) {
-                this.individualEmitter.executeBatch(commands, tessellation, primitive, (DirectMultiDrawBatch) batch);
-            } else {
-                this.executeBatch(commands, batch, tessellation, primitive);
-            }
-            draw.complete();
         }
     }
 

@@ -46,6 +46,7 @@ public class SectionRenderDataStorage {
     private @Nullable TerrainRow[] terrainRows;
     private @Nullable TerrainRow[] viewRows;
     private @Nullable TerrainRange[] drawRanges;
+    private long drawRevision;
 
     /** Enable transactional rows only for a renderer with a client policy. */
     private void setTerrainRetirement(TerrainRetirement retirement) {
@@ -85,6 +86,7 @@ public class SectionRenderDataStorage {
         if (selected == null && (viewRows == null || viewRows[slot] == null)) return;
         if (viewRows == null) viewRows = new TerrainRow[RenderRegion.REGION_SIZE];
         viewRows[slot] = selected;
+        drawRanges[slot] = null;
         var row = selected == null ? resident : selected;
         if (captureMeshes != null) captureMeshes[slot] = row.capture();
         invalidateCachedBatches();
@@ -102,17 +104,59 @@ public class SectionRenderDataStorage {
             || allocations[slot] != row.vertices() || indexAllocations[slot] != terrainRows[slot].indices()) return null;
         var vertices = row.vertices();
         var indices = row.indices();
-        if (vertices.getArena().isDeleted() || indices != null && indices.getArena().isDeleted()) return null;
-        int vertexBuffer = vertices.getArena().getBufferObject().handle();
-        int indexBuffer = indices == null ? 0 : indices.getArena().getBufferObject().handle();
+        var vertexArena = vertices.getArena();
+        var indexArena = indices == null ? null : indices.getArena();
+        if (vertexArena.isDeleted() || indexArena != null && indexArena.isDeleted()) return null;
+        int vertexBuffer = vertexArena.getBufferObject().handle();
+        int indexBuffer = indexArena == null ? 0 : indexArena.getBufferObject().handle();
+        var cached = drawRanges[slot];
+        boolean sameBuffers = cached != null && cached.geometryId() == row.geometryId() && cached.indexId() == row.indexId()
+            && cached.vertexBuffer() == vertexBuffer && cached.indexBuffer() == indexBuffer;
+        // Row changes clear this slot. Arena moves keep the region pending until all cached ranges are invalidated.
+        if (sameBuffers && !region.pendingTerrainRebase()) return cached;
         int baseVertex = vertices.getOffset() * verticesPerArenaElement;
         int firstIndex = indices == null ? 0 : indices.getOffset();
-        var cached = drawRanges[slot];
-        if (cached != null && cached.geometryId() == row.geometryId() && cached.indexId() == row.indexId()
-            && cached.vertexBuffer() == vertexBuffer && cached.indexBuffer() == indexBuffer
-            && cached.baseVertex() == baseVertex && cached.firstIndex() == firstIndex) return cached;
+        if (sameBuffers && cached.baseVertex() == baseVertex && cached.firstIndex() == firstIndex) return cached;
         return drawRanges[slot] = new TerrainRange(row.geometryId(), row.indexId(), vertexBuffer,
             indexBuffer, baseVertex, row.vertexCount(), firstIndex, indices == null ? 0 : indices.getLength());
+    }
+
+    /**
+     * Installed ranges certify their offsets until the row or the arena changes. During a migration the region
+     * marks all passes pending before returning to the caller, and rebase invalidates the cached ranges.
+     */
+    public boolean matchesTerrainRange(RenderSection section, TerrainRange expected, GlBufferArena page) {
+        if (region == null || page.isDeleted()) return false;
+        var resources = region.getResources();
+        var indexArena = resources == null ? null : resources.getIndexArena();
+        int indexBuffer = indexArena == null || indexArena.isDeleted() ? 0 : indexArena.getBufferObject().handle();
+        return matchesTerrainRange(section, expected, page, page.getBufferObject().handle(), indexArena,
+            indexBuffer, region.pendingTerrainRebase());
+    }
+
+    /** The caller resolves the page and index buffer once, at the same validation point for every member. */
+    public boolean matchesTerrainRange(RenderSection section, TerrainRange expected, GlBufferArena page,
+                                       int vertexBuffer, @Nullable GlBufferArena indexArena, int indexBuffer,
+                                       boolean pendingRebase) {
+        int slot = section.getSectionIndex();
+        var row = terrainDrawRow(slot);
+        if (row == null || row.owner() != section || section.getRegion() != region
+            || !section.ownsTerrainSlot() || section.terrainGeometryId() != expected.geometryId()
+            || getGeometryArena(slot) != page || expected.vertexBuffer() != vertexBuffer) return false;
+        if (expected.indexCount() == 0 ? expected.indexBuffer() != 0
+            : indexBuffer == 0 || expected.indexBuffer() != indexBuffer) return false;
+        if (drawRanges[slot] == expected && !pendingRebase) return true;
+
+        var resident = terrainRow(slot);
+        var index = row.indices();
+        // A restored row or a pending arena migration may carry an equal range without its old cached object.
+        return resident != null && row.geometryId() == expected.geometryId() && row.indexId() == expected.indexId()
+            && allocations[slot] == row.vertices() && indexAllocations[slot] == resident.indices()
+            && (index == null ? expected.indexCount() == 0 : index.getArena() == indexArena && indexBuffer != 0)
+            && expected.baseVertex() == row.vertices().getOffset() * verticesPerArenaElement
+            && expected.vertexCount() == row.vertexCount()
+            && expected.firstIndex() == (index == null ? 0 : index.getOffset())
+            && expected.indexCount() == (index == null ? 0 : index.getLength());
     }
 
     /** Freeze the input ranges before any row of the batch is modified. */
@@ -166,6 +210,7 @@ public class SectionRenderDataStorage {
         var rows = Objects.requireNonNull(terrainRows);
         if (rows[slot] != null) numAllocations--;
         rows[slot] = row;
+        drawRanges[slot] = null;
         if (viewRows != null) viewRows[slot] = null;
         allocations[slot] = row == null ? null : row.vertices();
         indexAllocations[slot] = row == null ? null : row.indices();
@@ -429,6 +474,7 @@ public class SectionRenderDataStorage {
     }
 
     public void onBufferResized() {
+        if (drawRanges != null) Arrays.fill(drawRanges, null);
         for (int sectionIndex = 0; sectionIndex < RenderRegion.REGION_SIZE; sectionIndex++) {
             this.updateMeshes(sectionIndex);
         }
@@ -584,6 +630,12 @@ public class SectionRenderDataStorage {
 
     public void invalidateCachedBatches() {
         this.cachedBatchesStale = true;
+        this.drawRevision++;
+    }
+
+    /** Shared by the CPU batch cache and the per-pass compute walk, including index borrows and arena rebases. */
+    public long drawRevision() {
+        return this.drawRevision;
     }
 
     private void retireStaleBatches(CommandList commands) {
@@ -671,6 +723,7 @@ public class SectionRenderDataStorage {
     }
 
     private void releaseRows() {
+        this.drawRevision++;
         for (var allocation : this.allocations) {
             if (allocation != null) {
                 release(allocation);

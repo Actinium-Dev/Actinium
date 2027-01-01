@@ -5,6 +5,7 @@ import dhj.embeddedt.embeddium.api.render.chunk.TerrainWork;
 import dhj.embeddedt.embeddium.api.render.chunk.TerrainWork.Outcome;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkSortOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkTaskOutput;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJob;
 import dhj.embeddedt.embeddium.impl.util.task.CancellationToken;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -28,6 +29,7 @@ public final class TerrainTask {
     private final long sourceGeometry;
     private final Queue<TerrainTask> abandoned;
     private volatile @Nullable CancellationToken token;
+    private @Nullable ChunkJob deferredFinish;
     private volatile @Nullable AtomicBoolean captureCancellation;
     private @Nullable Throwable failure;
     private volatile boolean finished;
@@ -58,6 +60,15 @@ public final class TerrainTask {
     public boolean blocking() { return blocking; }
     public long serial() { return serial; }
     public long sourceGeometry() { return sourceGeometry; }
+
+    /** The render owner retains the existing FINISH job for a possible immediate view. */
+    public void bindDeferredFinish(ChunkJob job) {
+        this.deferredFinish = job;
+    }
+
+    public @Nullable ChunkJob deferredFinish() {
+        return this.deferredFinish;
+    }
 
     /** Queue publication precedes returning the token to the render thread. */
     void bind(CancellationToken token) {
@@ -124,6 +135,7 @@ public final class TerrainTask {
     public void finish(Outcome outcome) {
         if (finished) return;
         finished = true;
+        this.deferredFinish = null;
         if (token != null && section.getBuildCancellationToken() == token) {
             section.setBuildCancellationToken(null);
         }

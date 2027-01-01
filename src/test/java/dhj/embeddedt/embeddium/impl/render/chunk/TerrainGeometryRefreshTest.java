@@ -2,32 +2,157 @@ package dhj.embeddedt.embeddium.impl.render.chunk;
 
 import dhj.embeddedt.embeddium.api.render.chunk.TerrainPipeline;
 import dhj.embeddedt.embeddium.api.render.chunk.TerrainView;
+import dhj.embeddedt.embeddium.impl.model.quad.properties.ModelQuadFacing;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.BuiltRenderSectionData;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.MinecraftBuiltRenderSectionData;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.RenderListManager;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.SectionGraph;
+import dhj.embeddedt.embeddium.impl.render.chunk.multidraw.BatchAssembler;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.AsyncOcclusionMode;
 import dhj.embeddedt.embeddium.impl.render.chunk.occlusion.VisibilityEncoding;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.TestRegions;
 import dhj.embeddedt.embeddium.impl.render.chunk.sorting.SortState;
+import dhj.embeddedt.embeddium.impl.render.chunk.sprite.GenericSectionSpriteTicker;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkMeshFormats;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
 import dhj.embeddedt.embeddium.impl.util.iterator.ByteIterator;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.joml.Vector3d;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class TerrainGeometryRefreshTest {
+    @Test
+    void everyFacingMaskReconstructsFromItsMaximalRuns() {
+        for (int mask = 0; mask <= ModelQuadFacing.ALL; mask++) {
+            long packed = BatchAssembler.packRuns(mask);
+            int previous = -2;
+            int result = 0;
+            for (int i = 0; i < BatchAssembler.runCount(packed); i++) {
+                int first = BatchAssembler.runFirst(packed, i);
+                int last = BatchAssembler.runLast(packed, i);
+                assertTrue(first > previous + 1 && first <= last && last < ModelQuadFacing.COUNT);
+                for (int bit = first; bit <= last; bit++) result |= 1 << bit;
+                previous = last;
+            }
+            assertEquals(mask, result);
+        }
+    }
+
+    @Test
+    void visibleSpriteCacheFollowsTheSelectedSlotsAndTheRegionRevision() {
+        try (var fixture = new Fixture(false)) {
+            var near = fixture.add(0, 10, geometry());
+            var far = fixture.add(1, 11, geometry());
+            fixture.publish(near, 12, details(near));
+            fixture.publish(far, 13, details(far));
+            fixture.lists.setTerrainPipeline(new TerrainPipeline() {
+                @Override
+                public boolean visible(TerrainView view, RenderSection section) {
+                    return section == (view.primary() ? near : far);
+                }
+            });
+            fixture.search(1);
+            fixture.lists.finishPreviousGraphUpdate();
+            var marked = new ObjectArrayList<RenderSection>();
+            var ticker = new GenericSectionSpriteTicker<RenderSection>(marked::add);
+            var outer = List.of(fixture.lists.getRenderLists().getRegion(0));
+            ticker.onTerrainListUpdated(outer);
+            ticker.tickVisibleRenders();
+            ticker.onTerrainListUpdated(outer);
+            ticker.tickVisibleRenders();
+            try (var ignored = fixture.lists.saveTerrainView()) {
+                fixture.lists.setTerrainView(new TerrainView(2, fixture.viewport, 2, false, false, true));
+                fixture.lists.invalidateTerrainLists(true);
+                ticker.onTerrainListUpdated(List.of(fixture.lists.getRenderLists().getRegion(0)));
+                ticker.tickVisibleRenders();
+            }
+            ticker.onTerrainListUpdated(outer);
+            ticker.tickVisibleRenders();
+            fixture.publish(near, 14, details(far));
+            fixture.lists.invalidateTerrainLists(true);
+            ticker.onTerrainListUpdated(List.of(fixture.lists.getRenderLists().getRegion(0)));
+            ticker.tickVisibleRenders();
+            assertEquals(List.of(near, near, far, near, far), marked);
+        }
+    }
+
+    @Test
+    void anEmptyRegionBecomesVisibleAfterPublicationAndRetiresItsLastSlot() {
+        try (var fixture = new Fixture(false)) {
+            var section = fixture.add(0, 0, RenderSection.EMPTY_DATA);
+            fixture.search(1);
+            fixture.lists.finishPreviousGraphUpdate();
+            assertFalse(fixture.region.hasVisualSections());
+            assertEquals(0, fixture.lists.getRenderLists().getNumRegions());
+            fixture.publish(section, 10, geometry());
+            fixture.lists.invalidateTerrainLists(true);
+            assertTrue(fixture.region.hasVisualSections());
+            var view = fixture.lists.getRenderLists().getRegion(0);
+            assertTrue(view.selects(section.getSectionIndex(), section, 10));
+            assertFalse(view.selects(section.getSectionIndex(), section, 0));
+            fixture.publish(section, 11, RenderSection.EMPTY_DATA);
+            fixture.lists.invalidateTerrainLists(true);
+            assertFalse(fixture.region.hasVisualSections());
+            assertEquals(0, fixture.lists.getRenderLists().getNumRegions());
+            fixture.graph.detachRenderSection(section);
+            fixture.region.removeSection(section);
+            fixture.publish(section, 12, geometry());
+            assertFalse(fixture.region.hasVisualSections());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void sortOnlyChecksLiveDynamicCandidatesAndReusesAnExistingSelection(boolean shadow) {
+        try (var fixture = new Fixture(shadow)) {
+            fixture.add(0, 10, geometry());
+            var first = fixture.add(1, 0, RenderSection.EMPTY_DATA);
+            var hidden = fixture.add(2, 20, geometry());
+            var last = fixture.add(3, 30, geometry());
+            var checks = new ObjectArrayList<RenderSection>();
+            fixture.lists.setTerrainPipeline(new TerrainPipeline() {
+                @Override
+                public boolean visible(TerrainView view, RenderSection section) {
+                    checks.add(section);
+                    return section != hidden;
+                }
+            });
+            fixture.search(1);
+            fixture.lists.finishPreviousGraphUpdate();
+            fixture.publish(first, 11, geometry());
+            fixture.sort(first);
+            fixture.sort(hidden);
+            fixture.sort(last);
+            fixture.passes.add(fixture.translucent);
+            fixture.lists.invalidateTerrainLists(true);
+            checks.clear();
+            var scheduled = new ObjectArrayList<RenderSection>();
+            fixture.lists.visitDynamicSort(fixture.translucent, scheduled::add);
+            assertEquals(List.of(first, hidden, last), checks);
+            assertEquals(List.of(first, last), scheduled);
+            var selected = fixture.lists.getRenderLists();
+            assertOrder(selected.getRegion(0).sectionsNeedingDynamicSortIterator(), first, last);
+            checks.clear();
+            scheduled.clear();
+            fixture.lists.visitDynamicSort(fixture.translucent, scheduled::add);
+            assertEquals(List.of(first, last), scheduled);
+            assertTrue(checks.isEmpty());
+            assertTrue(selected.terrainCurrent());
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void previousFrameVisibilityUsesNewlyPublishedGeometryBeforeTheNextSearchJoins(boolean shadow) {

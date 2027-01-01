@@ -118,6 +118,7 @@ final class TerrainAccessImpl implements TerrainAccess {
         var owner = section.terrain();
         if (owner.retired) return;
         owner.retired = true;
+        section.getRegion().onSectionDataChanged();
         offered.remove(section);
         try {
             pipeline.sectionRemoved(section);

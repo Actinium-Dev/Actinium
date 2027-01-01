@@ -34,6 +34,7 @@ public class ChunkJobTyped<TASK extends ChunkBuilderTask<OUTPUT>, OUTPUT>
 
     private volatile boolean cancelled;
     private volatile boolean started;
+    private volatile boolean delivered;
     private final long submittedFrame = RenderFrames.current();
     private final ProfilePoint profilePoint;
     private final TaskTrace profileTask;
@@ -70,8 +71,12 @@ public class ChunkJobTyped<TASK extends ChunkBuilderTask<OUTPUT>, OUTPUT>
     }
 
     @Nullable
-    TerrainTask terrainTask() {
+    public TerrainTask terrainTask() {
         return this.task.terrainTask();
+    }
+
+    boolean delivered() {
+        return this.delivered;
     }
 
     @Override
@@ -98,6 +103,8 @@ public class ChunkJobTyped<TASK extends ChunkBuilderTask<OUTPUT>, OUTPUT>
     public void execute(ChunkBuildContext context) {
         try (CaptureScope ignored = RenderCaptures.bind(renderCapture)) {
             executeCaptured(context);
+        } finally {
+            this.delivered = true;
         }
     }
 

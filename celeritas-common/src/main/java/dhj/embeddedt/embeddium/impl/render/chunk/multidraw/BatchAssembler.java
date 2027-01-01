@@ -44,6 +44,11 @@ public final class BatchAssembler {
 
     private static final boolean DEBUG_BLOCK_FACE_CULLING = false;
     private static final int RUN_COUNT_SHIFT = 32;
+    private static final long[] FACING_RUNS = new long[ModelQuadFacing.ALL + 1];
+
+    static {
+        for (int mask = 0; mask < FACING_RUNS.length; mask++) FACING_RUNS[mask] = encodeRuns(mask);
+    }
 
     /**
      * Batch-kind override installed by {@link #setBatchFactory}; {@code null} follows the mode.
@@ -440,6 +445,10 @@ public final class BatchAssembler {
      * Packs maximal consecutive set-bit runs as two four-bit facing values per run, followed by the run count.
      */
     public static long packRuns(int mask) {
+        return (mask & ~ModelQuadFacing.ALL) == 0 ? FACING_RUNS[mask] : encodeRuns(mask);
+    }
+
+    private static long encodeRuns(int mask) {
         long runs = 0L;
         int count = 0;
 
@@ -452,6 +461,7 @@ public final class BatchAssembler {
             runs |= (long) first << shift;
             runs |= (long) last << (shift + 4);
             count++;
+            if (last == Integer.SIZE - 1) break;
             mask &= ~(((1 << length) - 1) << first);
         }
 

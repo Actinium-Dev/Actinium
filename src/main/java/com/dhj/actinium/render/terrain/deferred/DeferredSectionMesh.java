@@ -6,7 +6,6 @@ import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureContext;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 import dhj.embeddedt.embeddium.api.render.chunk.TerrainScope;
-import dhj.embeddedt.embeddium.api.render.chunk.TerrainWork;
 import dhj.embeddedt.embeddium.api.shader.buffer.VanillaQuadContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildBuffers;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
@@ -34,10 +33,9 @@ import java.util.Map;
  * {@link DeferredCapture}; {@link #finish(ChunkBuildContext)} then runs on a build thread and
  * encodes the capture into the final mesh.</p>
  *
- * <p>Threading: all fields are written by the render thread before the finish job is submitted and
- * are read-only afterwards, except {@link #capture} and {@link #mainNanos}, which the scheduler
- * assigns before capture. The scheduler owns the buffers, slice and capture, so the mesh itself
- * never releases them.</p>
+ * <p>The worker publishes an immutable scan and section snapshot. The render thread writes the capture,
+ * timing and ownership flags before publishing the finish job. The scheduler owns and releases the
+ * buffers, slice and capture.</p>
  */
 public final class DeferredSectionMesh {
     /**
@@ -111,6 +109,12 @@ public final class DeferredSectionMesh {
     public final long priority;
     /** Time the build thread spent before it handed the mesh over. */
     public final long workerNanos;
+    /** Blocks and candidate render layers identified by the worker's frozen scan. */
+    public final int deferredBlocks, deferredLayers;
+
+    // Set before publishing a normal FINISH job, whose executor now accounts for this mesh.
+    boolean normalTransferred;
+    boolean captureAttempted;
 
     /** Raw geometry captured on the render thread; set by the scheduler before {@link #capture()}. */
     @Nullable
@@ -120,6 +124,12 @@ public final class DeferredSectionMesh {
 
     public DeferredSectionMesh(Handler handler, CancellationToken token, ChunkBuildBuffers buffers,
                                DeferredSlice slice, boolean important, long priority, long workerNanos) {
+        this(handler, token, buffers, slice, important, priority, workerNanos, 0, 0);
+    }
+
+    public DeferredSectionMesh(Handler handler, CancellationToken token, ChunkBuildBuffers buffers,
+                               DeferredSlice slice, boolean important, long priority, long workerNanos,
+                               int deferredBlocks, int deferredLayers) {
         this.handler = handler;
         this.terrainTask = handler instanceof ChunkBuilderTask<?> task ? task.terrainTask() : null;
         this.token = token;
@@ -128,6 +138,13 @@ public final class DeferredSectionMesh {
         this.important = important;
         this.priority = priority;
         this.workerNanos = workerNanos;
+        this.deferredBlocks = deferredBlocks;
+        this.deferredLayers = deferredLayers;
+    }
+
+    /** One unit for section setup, one per deferred block, and one per candidate layer. */
+    int captureUnits() {
+        return 1 + deferredBlocks + deferredLayers;
     }
 
     /** {@return whether this mesh must be dropped instead of being captured or finished} */
@@ -145,7 +162,7 @@ public final class DeferredSectionMesh {
         try (CaptureScope ignored = RenderCaptures.bind(renderCapture)) {
             TerrainCapture.event("deferred_capture_started", Map.of());
             try (TerrainScope scope = this.terrainTask == null ? null
-                    : this.terrainTask.work().enter(TerrainWork.Phase.CAPTURE)) {
+                    : this.terrainTask.work().enterCapture(this.deferredBlocks, this.deferredLayers, this.important)) {
                 result = this.handler.captureDeferred(this);
             }
         } catch (RuntimeException | Error scopeFailure) {

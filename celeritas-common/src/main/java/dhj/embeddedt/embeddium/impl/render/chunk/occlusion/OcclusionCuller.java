@@ -5,7 +5,6 @@ import dhj.embeddedt.embeddium.impl.common.util.MathUtil;
 import dhj.embeddedt.embeddium.impl.render.chunk.LocalSectionIndex;
 import dhj.embeddedt.embeddium.impl.render.chunk.PackedSectionMetadata;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.RenderVisualsService;
-import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
 import org.jetbrains.annotations.Nullable;
@@ -121,7 +120,6 @@ public class OcclusionCuller {
     private boolean rasterActive;
 
     private boolean isCameraInUnloadedSection;
-    private boolean isMultiRootSearch;
 
     // Lattice index of the camera section when it is the search root, else -1. It is visited inline, never tested.
     private int cameraSectionIndex;
@@ -168,11 +166,6 @@ public class OcclusionCuller {
 
         this.visitState = visitState;
 
-        // One inherited aperture per cell. Only cells reached this frame are read, so the buffer needs no clearing.
-        if (visitState != null && this.apertures.length < visitState.length) {
-            this.apertures = new long[visitState.length];
-        }
-
         if (recordVisible) {
             this.visibleCells = this.lattice.ensureVisibleCellsCapacity(installed);
         } else {
@@ -183,14 +176,11 @@ public class OcclusionCuller {
         this.regionCullCache.begin(viewport, searchDistance, numRegions);
 
         this.isCameraInUnloadedSection = false;
-        this.isMultiRootSearch = false;
         this.cameraSectionIndex = -1;
-        this.init(visitor, viewport, searchDistance, useOcclusionCulling, frame);
+        long[] activeApertures = this.init(visitor, viewport, searchDistance, useOcclusionCulling,
+                allowFrustumClamping, frame);
         if (this.isCameraInUnloadedSection) {
             useOcclusionCulling = false;
-        }
-        if (this.isMultiRootSearch) {
-            allowFrustumClamping = false;
         }
 
         this.rasterActive = this.rasterOccluder != null && useOcclusionCulling && viewport.getVpMatrix() != null;
@@ -201,7 +191,7 @@ public class OcclusionCuller {
             this.occludeCameraSection(viewport);
         }
 
-        this.process(visitor, viewport, searchDistance, useOcclusionCulling, allowFrustumClamping, frame);
+        this.process(visitor, viewport, searchDistance, useOcclusionCulling, activeApertures, frame);
 
         if (this.rasterActive) {
             this.rasterBudget.endFrame(this.visibleCount);
@@ -226,7 +216,7 @@ public class OcclusionCuller {
                          Viewport viewport,
                          float searchDistance,
                          boolean useOcclusionCulling,
-                         boolean allowFrustumClamping,
+                         long @Nullable [] apertures,
                          int frame)
     {
         final long[] visitState = this.visitState;
@@ -234,7 +224,6 @@ public class OcclusionCuller {
         final int[] regionOfCell = this.lattice.regionOfCell;
         final int[] delta = this.lattice.delta;
         final long[] queue = this.queue;
-        final long[] apertures = this.apertures;
         final long[] visibleCells = this.visibleCells;
         final int[] occluderBounds = this.lattice.occluderBounds;
         final int[][] occluderData = this.lattice.occluderData;
@@ -276,10 +265,7 @@ public class OcclusionCuller {
             int regionId = regionOfCell[idx];
             long sm = sectionMeta[idx];
             int compactMeta = PackedSectionMetadata.toCompactMeta(sm);
-            int regionX = regionOrigin(chunkX, RenderRegion.REGION_WIDTH_SH, RenderRegion.REGION_BLOCK_WIDTH);
-            int regionY = regionOrigin(chunkY, RenderRegion.REGION_HEIGHT_SH, RenderRegion.REGION_BLOCK_HEIGHT);
-            int regionZ = regionOrigin(chunkZ, RenderRegion.REGION_LENGTH_SH, RenderRegion.REGION_BLOCK_LENGTH);
-            int classification = cache.classify(regionId, regionX, regionY, regionZ);
+            int classification = cache.classifySection(regionId, chunkX, chunkY, chunkZ);
 
             // Fully-inside regions need no per-section tests and outside regions
             // are not traversed. Sections in a partial region are checked
@@ -301,7 +287,7 @@ public class OcclusionCuller {
             // and children inherit FULL.
             long aperture = FastFrustumClamping.FULL;
 
-            if (allowFrustumClamping && visible) {
+            if (apertures != null && visible) {
                 int relX = Math.abs(chunkX - camX);
                 int relY = Math.abs(chunkY - camY);
                 int relZ = Math.abs(chunkZ - camZ);
@@ -487,12 +473,13 @@ public class OcclusionCuller {
 
     // Visit each selected neighbour using both its linear array offset and
     // its packed-coordinate offset. The lattice border makes idx + delta safe.
-    private void visitNeighbors(long[] visitState, long[] queue, int[] delta, int idx, int xyz, int outgoing, long frameStamp) {
+    private void visitNeighbors(long[] visitState, long @Nullable [] apertures, long[] queue, int[] delta,
+                                int idx, int xyz, int outgoing, long frameStamp) {
         while (outgoing != 0) {
             int dir = Integer.numberOfTrailingZeros(outgoing);
             outgoing &= outgoing - 1;
 
-            this.tail = visit(visitState, this.apertures, queue, FastFrustumClamping.FULL,
+            this.tail = visit(visitState, apertures, queue, FastFrustumClamping.FULL,
                     idx + delta[dir], xyz + XYZ_STEP[dir], INCOMING[dir], frameStamp, this.tail);
         }
     }
@@ -501,18 +488,22 @@ public class OcclusionCuller {
      * Enqueues a new section if it has not yet been visited this frame. Successive visits record the additional
      * incoming directions and widen the tracked aperture.
      */
-    private static int visit(long[] visitState, long[] apertures, long[] queue, long aperture, int idx, int xyz, int incoming, long frameStamp, int tail) {
+    private static int visit(long[] visitState, long @Nullable [] apertures, long[] queue, long aperture, int idx, int xyz, int incoming, long frameStamp, int tail) {
         long state = visitState[idx];
 
         if (state < frameStamp) {
             state = frameStamp;
             queue[tail++] = ((long) xyz << 32) | (idx & 0xFFFFFFFFL);
-        } else {
+        } else if (state == SectionLattice.SENTINEL) {
+            return tail;
+        } else if (apertures != null) {
             aperture = FastFrustumClamping.hull(apertures[idx], aperture);
         }
 
         visitState[idx] = state | incoming;
-        apertures[idx] = aperture;
+        if (apertures != null) {
+            apertures[idx] = aperture;
+        }
 
         return tail;
     }
@@ -567,12 +558,6 @@ public class OcclusionCuller {
                 | (((dz - Math.max(dx, dy)) >>> 31) << 2);
 
         return ANGLE_REFINEMENT_MASKS[sel];
-    }
-
-    // Convert a section coordinate to the origin of its containing render
-    // region, in block coordinates.
-    static int regionOrigin(int chunkCoord, int shift, int blockSize) {
-        return (chunkCoord >> shift) * blockSize;
     }
 
     /**
@@ -682,11 +667,12 @@ public class OcclusionCuller {
      * inline; an out-of-height or unloaded camera is handled by scanning a
      * horizontal plane of nearby loaded sections.
      */
-    private void init(Visitor visitor,
-                      Viewport viewport,
-                      float searchDistance,
-                      boolean useOcclusionCulling,
-                      int frame)
+    private long @Nullable [] init(Visitor visitor,
+                                   Viewport viewport,
+                                   float searchDistance,
+                                   boolean useOcclusionCulling,
+                                   boolean allowFrustumClamping,
+                                   int frame)
     {
         var origin = viewport.getChunkCoord();
 
@@ -708,13 +694,24 @@ public class OcclusionCuller {
                     origin.y(), GraphDirectionSet.of(GraphDirection.UP) | GraphDirectionSet.of(GraphDirection.DOWN));
             this.isCameraInUnloadedSection = true;
         } else {
-            this.initWithinWorld(visitor, viewport, useOcclusionCulling, frame);
+            // A single root is required for all incoming apertures to be available before expansion.
+            long[] activeApertures = null;
+            if (allowFrustumClamping) {
+                if (this.apertures.length < this.visitState.length) {
+                    this.apertures = new long[this.visitState.length];
+                }
+                activeApertures = this.apertures;
+            }
+            this.initWithinWorld(visitor, viewport, useOcclusionCulling, activeApertures, frame);
+            return activeApertures;
         }
+        return null;
     }
 
     // The loaded camera section is the root: it is visited immediately, not
     // queued, and its visible paths seed the BFS with no incoming direction.
-    private void initWithinWorld(Visitor visitor, Viewport viewport, boolean useOcclusionCulling, int frame) {
+    private void initWithinWorld(Visitor visitor, Viewport viewport, boolean useOcclusionCulling,
+                                 long @Nullable [] apertures, int frame) {
         final long[] visitState = this.visitState;
         final long[] queue = this.queue;
         final int[] delta = this.lattice.delta;
@@ -729,7 +726,9 @@ public class OcclusionCuller {
         long frameStamp = SectionLattice.frameStamp(frame);
         visitState[idx] = frameStamp;
 
-        this.apertures[idx] = FastFrustumClamping.FULL;
+        if (apertures != null) {
+            apertures[idx] = FastFrustumClamping.FULL;
+        }
 
         // Visit the origin immediately; it is processed inline rather than
         // enqueued so the BFS starts with its neighbours.
@@ -755,7 +754,7 @@ public class OcclusionCuller {
             outgoing = GraphDirectionSet.ALL;
         }
 
-        this.visitNeighbors(visitState, queue, delta, idx, xyz, outgoing, frameStamp);
+        this.visitNeighbors(visitState, apertures, queue, delta, idx, xyz, outgoing, frameStamp);
     }
 
     /**
@@ -777,8 +776,6 @@ public class OcclusionCuller {
         var origin = viewport.getChunkCoord();
         var radius = MathUtil.mojfloor(searchDistance / 16.0f);
         long frameStamp = SectionLattice.frameStamp(frame);
-
-        this.isMultiRootSearch = true;
 
         // Layer 0: the section directly below/above the camera, if loaded and visible.
         this.tryVisitNode(visitState, queue, origin.x(), height, origin.z(), direction, frameStamp, viewport);
@@ -838,7 +835,7 @@ public class OcclusionCuller {
             return;
         }
 
-        this.tail = visit(visitState, this.apertures, queue, FastFrustumClamping.FULL,
+        this.tail = visit(visitState, null, queue, FastFrustumClamping.FULL,
                 idx, this.lattice.packXyz(x, y, z), direction, frameStamp, this.tail);
     }
 

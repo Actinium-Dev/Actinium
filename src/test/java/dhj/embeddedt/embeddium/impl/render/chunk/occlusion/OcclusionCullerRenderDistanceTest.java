@@ -64,21 +64,41 @@ class OcclusionCullerRenderDistanceTest {
         // distance may reject it.
         RegionCullCache cache = beginCache(8.0, 1024.0, 8.0);
 
-        assertEquals(RegionCullCache.PARTIAL_DISTANCE_IN, cache.classify(0, 0, 0, 0));
+        assertEquals(RegionCullCache.PARTIAL_DISTANCE_IN, cache.classifySection(0, 0, 0, 0));
     }
 
     @Test
     void regionBelowZeroInExtendedHeightWorldPassesDistanceTest() {
         RegionCullCache cache = beginCache(8.0, 64.0, 8.0);
 
-        assertEquals(RegionCullCache.PARTIAL_DISTANCE_IN, cache.classify(0, 0, -512, 0));
+        assertEquals(RegionCullCache.PARTIAL_DISTANCE_IN, cache.classifySection(0, 0, -32, 0));
     }
 
     @Test
     void horizontallyDistantRegionIsOutside() {
         RegionCullCache cache = beginCache(8.0, 64.0, 8.0);
 
-        assertEquals(RegionCullCache.OUTSIDE, cache.classify(0, 1024, 0, 0));
+        assertEquals(RegionCullCache.OUTSIDE, cache.classifySection(0, 64, 0, 0));
+    }
+
+    @Test
+    void negativeSectionsShareTheirRegionBoundsUntilTheNextSearch() {
+        int[] queries = {0};
+        RegionCullCache cache = new RegionCullCache();
+        Viewport viewport = new Viewport((minX, minY, minZ, maxX, maxY, maxZ) -> {
+            queries[0]++;
+            return maxX < 0;
+        }, new Vector3d(8, 8, 8));
+        cache.begin(viewport, 512.0f, 1);
+
+        assertEquals(RegionCullCache.PARTIAL_DISTANCE_IN, cache.classifySection(0, -1, -1, -1));
+        assertEquals(RegionCullCache.PARTIAL_DISTANCE_IN, cache.classifySection(0, -8, -4, -8));
+        assertEquals(1, queries[0]);
+
+        Viewport moved = new Viewport(viewport.getFrustum(), new Vector3d(-8, 8, 8));
+        cache.begin(moved, 512.0f, 1);
+        assertEquals(RegionCullCache.OUTSIDE, cache.classifySection(0, -1, -1, -1));
+        assertEquals(2, queries[0]);
     }
 
     // A frustum that reports everything visible keeps the region

@@ -412,6 +412,25 @@ public class ChunkBuilder {
         return true;
     }
 
+    /** Wait for already submitted visible jobs without changing their consumers or permits. */
+    public void awaitExistingJobs(ObjectArrayList<ChunkJob> submitted) {
+        if (submitted.isEmpty() || GlobalChunkBuildContext.get() != null) return;
+        int count = submitted.size();
+        Object[] jobs = submitted.elements();
+        if (!this.stealSubmittedTasks(submitted)) {
+            for (int i = 0; i < count; i++) {
+                ChunkJob job = (ChunkJob) jobs[i];
+                if (!job.isStarted() && !job.isCancelled()) this.tryStealTask(job);
+            }
+        }
+        for (int i = 0; i < count; i++) {
+            var typed = (ChunkJobTyped<?, ?>) jobs[i];
+            if (!typed.delivered() && !typed.isCancelled()) {
+                this.managedBlock(() -> typed.delivered() || typed.isCancelled());
+            }
+        }
+    }
+
     private void executeJobWithLocalContext(ChunkJob job) {
         var localContext = this.localContext;
         GlobalChunkBuildContext.bindMainThread(localContext);

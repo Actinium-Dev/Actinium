@@ -7,6 +7,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderList;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.SectionTicker;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -23,11 +24,13 @@ public class GenericSectionSpriteTicker<T> implements SectionTicker {
 
     // Scratch set for deduplicating a region's sprites while recomputing its cache entry
     private final ReferenceOpenHashSet<Object> scratch = new ReferenceOpenHashSet<>();
+    private final long[] selected = new long[(RenderRegion.REGION_SIZE + Long.SIZE - 1) / Long.SIZE];
 
     private int searchIndex;
 
     private static final class CachedRegionSprites {
         int revision;
+        long[] selection;
         Object[] sprites;
         int lastSeenSearch;
     }
@@ -52,18 +55,52 @@ public class GenericSectionSpriteTicker<T> implements SectionTicker {
     public void onTerrainListUpdated(List<ChunkRenderList> renderLists) {
         var visible = this.sprites;
         visible.clear();
-        for (int i = 0; i < renderLists.size(); i++) {
+        int search = ++this.searchIndex;
+        for (int i = 0, size = renderLists.size(); i < size; i++) {
             var list = renderLists.get(i);
-            for (int j = 0; j < list.getSectionsWithSpritesCount(); j++) {
+            int count = list.getSectionsWithSpritesCount();
+            if (count == 0) continue;
+            var region = list.getRegion();
+            var cached = regionCache.get(region);
+            if (cached == null) {
+                cached = new CachedRegionSprites();
+                regionCache.put(region, cached);
+            }
+            // Nested views can select different slots within the same unchanged region.
+            Arrays.fill(selected, 0);
+            for (int j = 0; j < count; j++) {
                 var section = list.terrainSpriteSection(j);
-                if (section == null || !(section.getBuiltContext() instanceof MinecraftBuiltRenderSectionData<?, ?> data)) continue;
+                if (section != null) {
+                    int index = section.getSectionIndex();
+                    selected[index >>> 6] |= 1L << index;
+                }
+            }
+            if (cached.revision != region.getDataRevision() || !Arrays.equals(selected, cached.selection)) {
+                this.recomputeSelected(region, cached);
+            }
+            cached.lastSeenSearch = search;
+            for (Object sprite : cached.sprites) visible.add((T) sprite);
+        }
+        if (search % PRUNE_INTERVAL == 0) {
+            this.regionCache.values().removeIf(entry -> search - entry.lastSeenSearch > PRUNE_INTERVAL);
+        }
+    }
+
+    private void recomputeSelected(RenderRegion region, CachedRegionSprites cached) {
+        for (int i = 0; i < selected.length; i++) {
+            for (long bits = selected[i]; bits != 0; bits &= bits - 1) {
+                var section = region.getSection((i << 6) + Long.numberOfTrailingZeros(bits));
+                if (!(section.getBuiltContext() instanceof MinecraftBuiltRenderSectionData<?, ?> data)) continue;
                 if (data.animatedSprites instanceof List<?> sprites) {
-                    for (int k = 0; k < sprites.size(); k++) visible.add((T) sprites.get(k));
+                    for (int k = 0, count = sprites.size(); k < count; k++) scratch.add(sprites.get(k));
                 } else {
-                    for (var sprite : data.animatedSprites) visible.add((T) sprite);
+                    scratch.addAll(data.animatedSprites);
                 }
             }
         }
+        if (cached.selection == null) cached.selection = selected.clone();
+        else System.arraycopy(selected, 0, cached.selection, 0, selected.length);
+        this.finishRegion(region, cached);
     }
 
     @Override
@@ -88,7 +125,8 @@ public class GenericSectionSpriteTicker<T> implements SectionTicker {
                 this.regionCache.put(region, cached);
             }
 
-            if (cached.revision != region.getDataRevision()) {
+            if (cached.selection != null || cached.revision != region.getDataRevision()) {
+                cached.selection = null;
                 this.recompute(region, cached);
             }
 
@@ -130,6 +168,10 @@ public class GenericSectionSpriteTicker<T> implements SectionTicker {
             }
         }
 
+        this.finishRegion(region, cached);
+    }
+
+    private void finishRegion(RenderRegion region, CachedRegionSprites cached) {
         cached.revision = region.getDataRevision();
         cached.sprites = scratch.isEmpty() ? NO_SPRITES : scratch.toArray();
         scratch.clear();

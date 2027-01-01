@@ -84,10 +84,15 @@ public abstract class MultiDrawBatch {
     }
 
     public void clear() {
+        invalidateTerrainCommands();
         this.terrain = null;
         this.size = 0;
         this.maxElementCount = 0;
         if (sectionCommands != null) sectionCommands.clear();
+    }
+
+    protected final void invalidateTerrainCommands() {
+        if (terrain != null) terrain.invalidate();
     }
 
     public abstract void delete(CommandList commandList);

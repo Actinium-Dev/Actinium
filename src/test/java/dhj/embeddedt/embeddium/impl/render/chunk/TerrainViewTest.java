@@ -41,6 +41,10 @@ class TerrainViewTest {
     private final TerrainView primary = new TerrainView(1, viewport, 1, true, false, false);
     private long epoch;
     private RenderRegion hiddenRegion;
+    private boolean reuseVisibility;
+    private int visibilityChecks;
+    private Runnable duringEpoch;
+    private int epochReads;
 
     TerrainViewTest() {
         lists.setTerrainPipeline(new TerrainPipeline() {
@@ -49,11 +53,25 @@ class TerrainViewTest {
                 return (section, type, work, priority, sequence) -> -section.getChunkX();
             }
 
-            @Override public long viewEpoch() { return epoch; }
+            @Override public long viewEpoch() {
+                epochReads++;
+                if (duringEpoch != null) {
+                    var action = duringEpoch;
+                    duringEpoch = null;
+                    action.run();
+                }
+                return epoch;
+            }
 
             @Override
             public boolean visible(TerrainView view, RenderSection section) {
+                visibilityChecks++;
                 return section.getRegion() != hiddenRegion && (epoch != 0 || (view.primary() ? section == near : section == far));
+            }
+
+            @Override
+            public boolean canReuseVisibility(TerrainView previous, TerrainView current) {
+                return reuseVisibility && previous.primary() && current.primary();
             }
         });
         lists.prepareSearchWindow(64, viewport);
@@ -80,6 +98,41 @@ class TerrainViewTest {
     }
 
     @Test
+    void unchangedSelectionRetainsTheCameraLifetimeAndRefreshesAfterAnyInputChange() {
+        reuseVisibility = true;
+        search(1);
+        var original = lists.getRenderLists();
+        int checks = visibilityChecks;
+        assertTrue(checks > 0);
+        var next = new TerrainView(2, viewport, 2, true, false, false);
+        lists.setTerrainView(next);
+        assertFalse(original.terrainCurrent());
+        var current = lists.getRenderLists();
+        assertNotSame(original, current);
+        assertSame(next, current.terrainView());
+        assertTrue(current.terrainCurrent());
+        assertSame(original.getRegion(0), current.getRegion(0));
+        assertEquals(checks, visibilityChecks);
+
+        lists.setTerrainView(new TerrainView(3, viewport, 3, false, false, true));
+        assertSame(far, lists.getRenderLists().getRegion(0).terrainSection(far.getSectionIndex()));
+        assertTrue(visibilityChecks > checks);
+        lists.setTerrainView(next);
+        lists.getRenderLists();
+        checks = visibilityChecks;
+        epoch++;
+        lists.setTerrainView(primary);
+        assertSame(far, lists.getRenderLists().getRegion(0).terrainSection(far.getSectionIndex()));
+        assertTrue(visibilityChecks > checks);
+
+        checks = visibilityChecks;
+        lists.setTerrainView(next);
+        lists.invalidateTerrainLists(true);
+        lists.getRenderLists();
+        assertTrue(visibilityChecks > checks);
+    }
+
+    @Test
     void anEpochChangeDerivesFromTheOriginalSearchAndInvalidatesPreparedCommands() {
         search(1);
         var first = lists.getRenderLists();
@@ -96,6 +149,24 @@ class TerrainViewTest {
         far.terrain().geometryId++;
         assertNull(second.getRegion(0).terrainSection(far.getSectionIndex()));
         assertSame(near, second.getRegion(0).terrainSection(near.getSectionIndex()));
+    }
+
+    @Test
+    void epochCallbackCannotCertifyAnUnpublishedViewAtTheSameEpoch() {
+        search(1);
+        var original = lists.getRenderLists();
+        int reads = epochReads;
+        assertTrue(original.terrainCurrent());
+        assertEquals(reads + 1, epochReads);
+
+        duringEpoch = () -> lists.setTerrainView(new TerrainView(2, viewport, 2, false, false, true));
+        assertFalse(original.terrainCurrent());
+        var next = lists.getRenderLists();
+        assertNotSame(original, next);
+        assertTrue(next.terrainCurrent());
+
+        duringEpoch = () -> lists.setTerrainPipeline(new TerrainPipeline() {});
+        assertFalse(next.terrainCurrent());
     }
 
     @ParameterizedTest

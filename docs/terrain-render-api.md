@@ -84,6 +84,14 @@ final class DrawCount implements TerrainPipeline {
 
 `CLAIM` 和普通 `DEFERRED` 可以通过 `rankKey()` 返回不可变排序依据的引用。同一引用必须让同一阶段内的同一排队任务得到相同分值。视点、路线或评分规则发生影响分值的变化时，应换用新引用。工作线程、阻塞收集器和普通延迟捕获分别缓存，缓存只复用评分。默认返回 `null`，每次选择都重新评估当前可排序的候选。普通捕获在裁减和领取间可复用同一评分，使用当前次序快照发出领取通知。
 
+`captureDeadlineNanos()` 可为普通延迟方块捕获提供本帧截止时间，使用 `System.nanoTime()` 的绝对时间域。Actinium 在渲染器本轮首次 terrain setup 冻结普通捕获队列时读取一次截止时间，后续同帧视图继续使用该批次的状态。返回 `0` 时按原有区段数量推进。非零截止时间启用按时间调度，在完整区段之间比较剩余时间与下一段的预测消耗。预测值根据实际捕获用时、待绘方块数和候选图层数更新。默认即使截止时间已经过去，每帧仍会推进至少一个有效普通任务，首次捕获在优先级和最早到达的待处理区段之间交替选择。
+
+多个渲染器可以通过 `allowCaptureProgress(overdue)` 和 `captureProgress(overdue)` 共用首次捕获的进度分配。第一项候选仍在冻结队列内时调用前者，返回 `false` 保留原候选到下一帧。`overdue` 表示截止时间已到，或预测消耗超过剩余时间。已获准且仍有效的候选在实际捕获前调用后者一次，扩展可在这里记录本帧使用的分配。两个回调均在渲染线程执行，默认允许并忽略通知。重要和同步捕获不受这两个回调限制。
+
+非零截止时间期间，本渲染器保留超出帧时间的有效捕获及其原快照。等待捕获的普通任务占用现有构建调度预算，进入编码阶段后由执行器计入其预算。返回 `0` 时普通批次恢复原数量上限，先处理已接收的有效尾部。尾部耗尽后，恢复原普通队列准入与裁减。池化资源的保留与释放继续独立执行。
+
+立即视图在当前可见性搜索完成后确认已经提交的可见任务。原任务尚未交付时等待其原执行器结果，若已交给普通捕获队列则定向捕获，再等待同一 admission 的编码结果并上传。不可见的普通捕获仍按原调度处理，立即视图无需重建已经拥有有效输入的区段。
+
 `beforeUpdate(shadow)` 适合处理输入变化和调用 `offer`。`admit` 在创建快照前执行。返回值决定这一次请求如何继续。
 
 | 返回值 | 行为 |
@@ -97,6 +105,8 @@ final class DrawCount implements TerrainPipeline {
 三个决策常量都不会收到任务回调。`wake` 必须使用原区段引用，输入来源负责记录哪个条件解除后应当唤醒它。
 
 ## 建网、排序与释放
+
+主线程进入延迟捕获时只调用一次 `enterCapture(blocks, layers, important)`。参数分别给出实际移交的方块数、候选渲染层数和本次移交的重要标志。默认实现调用 `enter(Phase.CAPTURE)`，返回的作用域覆盖整段捕获，正常返回或抛出异常都会关闭。
 
 一次建网先进入 `SNAPSHOT`，随后执行 `BUILD`。主线程捕获使用 `CAPTURE`，编码使用 `FINISH`，两者继续使用同一份 `TerrainWork`。单独更新透明索引时只进入 `SORT`。在工作线程合并延迟掩码时，区段内的位号为 `(y << 8) | (z << 4) | x`，每个坐标取低四位。`deferBlocks` 应按位添加并返回是否需要捕获。Actinium 保留原生要求延迟的所有位置。
 
@@ -124,11 +134,15 @@ final class DrawCount implements TerrainPipeline {
 
 `visible` 在搜索结果的基础上过滤区段。扩展改变可见性或绘制资格时必须更新 `viewEpoch()`。同一渲染器、视图、搜索结果和 epoch 共享派生列表。列表失效后，先前准备的计算剔除范围不能用于新一次提交。
 
+同一搜索结果和 epoch 下，`canReuseVisibility(previous, current)` 返回 `true` 时，新视图复用上一次的区段选择。仅当两次调用 `visible` 对全部区段的结果相同才可开启。默认每个视图重新筛选。新的视图仍独立准备命令、排序、检查实际绘制范围和发送提交回调。
+
 `enterView(view, pass, camera)` 包绕计算剔除准备或单个 pass 的绘制。准备全部 pass 时 `pass` 为 `null`。副视图的 `sortForView` 返回 `true` 时，只为最终列表中可重新排序的几何生成临时索引。准备和绘制按同一列表与相机复用这些范围。离开作用域时恢复主视图索引，发生异常时同样恢复。
 
 嵌套世界渲染退出时恢复外层相机、`ActiveRenderInfo` 的位置、旋转及缓冲区、`RenderingState` 的矩阵和相机参数、Iris 的投影和帧内插值，以及区段高度窗口、可见性和列表。若区段已经被替换，旧列表无法向该槽位提交绘制。启用[时序超分](world-rendering-extension.md)时，`WorldFrameHistory` 在递归视图外保存主视图的投影抖动，`TranslucencyLayers` 在递归视图退出时恢复绘制目标和视口。扩展仍须恢复自行修改的图形状态。
 
-Actinium 在绘制前检查命令范围、当前区域、几何页、索引绑定和计算剔除槽位。`allowDraw` 可否决任何一个成员，整个共享批次随之跳过。通过检查后，`beginDraw(view, pass, batch)` 返回的作用域包绕实际后端调用。绘制抛错也会关闭作用域。后端正常返回且作用域结束后，Actinium 调用一次 `submitted(view, pass, batch)`。其默认实现按顺序调用逐成员重载。覆盖批次重载时，只有显式调用 `TerrainPipeline.super.submitted(view, pass, batch)` 才会继续收到逐成员通知。
+Actinium 在绘制前检查命令范围、当前区域、几何页、索引绑定和计算剔除槽位。`allowDraw` 可否决任何一个成员，整个共享批次随之跳过。若主视图的非排序 pass 已在 `visible` 中检查全部绘制条件，扩展可让 `acceptsVisibleGeometry(view, pass)` 返回 `true`，跳过该批次的逐成员回调。扩展须在任何条件变化时更新 `viewEpoch()`。默认值为 `false`，阴影、门户、副视图和排序 pass 始终逐成员检查。
+
+通过检查后，`beginDraw(view, pass, batch)` 返回的作用域包绕实际后端调用。Actinium 在提交前复核视图和物理分配。绘制抛错也会关闭作用域。后端正常返回且作用域结束后，Actinium 调用一次 `submitted(view, pass, batch)`。其默认实现按顺序调用逐成员重载。覆盖批次重载时，只有显式调用 `TerrainPipeline.super.submitted(view, pass, batch)` 才会继续收到逐成员通知。
 
 `TerrainBatch` 在 `beginDraw` 到作用域关闭之间以及批次版 `submitted` 回调期间有效。使用 `memberCount()` 和 `member(i)` 按提交顺序读取。`Member.firstCommand()` 相对本批起点，`commandCount()` 是该成员占用的命令数。计算剔除路径的全局起点为 `batch.commandBase() + member.firstCommand()`，`computeSlot()` 是计算元数据槽位。CPU 生成的命令使用零起点和 `-1` 槽位。计算剔除保留的命令可能最终绘制零个元素。扩展需要像素覆盖率等信息时自行采集，观察期间必须保持绑定和绘制状态不变。
 

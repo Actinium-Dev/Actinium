@@ -5,10 +5,14 @@ import org.joml.Vector3i;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -19,6 +23,53 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class SectionGraphWindowPreparationTest {
     private static final float SEARCH_DISTANCE = 256.0F;
+
+    @Test
+    void joiningQueuedShadowAlsoRunsUnclaimedTerrainInOrderOnlyOnce() {
+        var calls = new AtomicInteger();
+        var terrain = new SectionGraph.Search<>(null, calls::incrementAndGet);
+        var shadow = new SectionGraph.Search<>(terrain, calls::incrementAndGet);
+        assertEquals(2, shadow.join());
+        terrain.run();
+        shadow.run();
+        assertEquals(1, terrain.join());
+        assertEquals(2, calls.get());
+    }
+
+    @Test
+    void executorCannotAdvanceShadowPastTerrainClaimedByTheJoiningThread() throws Exception {
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var calls = new AtomicInteger();
+        var terrain = new SectionGraph.Search<>(null, () -> {
+            started.countDown();
+            awaitUninterruptibly(release);
+            return calls.incrementAndGet();
+        });
+        var shadow = new SectionGraph.Search<>(terrain, calls::incrementAndGet);
+        var joining = CompletableFuture.supplyAsync(terrain::join);
+        try {
+            assertTrue(started.await(10, TimeUnit.SECONDS));
+            terrain.run();
+            var executor = CompletableFuture.runAsync(shadow);
+            release.countDown();
+            executor.get(10, TimeUnit.SECONDS);
+            assertEquals(1, joining.get(10, TimeUnit.SECONDS));
+            assertEquals(2, shadow.join());
+            assertEquals(2, calls.get());
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @Test
+    void failedTerrainReportsThroughItsOwnJoin() {
+        var cause = new IllegalStateException("terrain");
+        var terrain = new SectionGraph.Search<>(null, () -> { throw cause; });
+        var shadow = new SectionGraph.Search<>(terrain, () -> 1);
+        assertEquals(1, shadow.join());
+        assertSame(cause, assertThrows(CompletionException.class, terrain::join).getCause());
+    }
 
     @Test
     void windowCannotBePreparedWhileASearchIsInFlight() throws Exception {

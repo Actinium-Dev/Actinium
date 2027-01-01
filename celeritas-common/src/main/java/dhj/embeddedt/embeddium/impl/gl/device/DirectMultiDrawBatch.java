@@ -46,6 +46,7 @@ public class DirectMultiDrawBatch extends MultiDrawBatch {
     }
 
     public void delete() {
+        invalidateTerrainCommands();
         LWJGL.nmemAlignedFree(this.pElementPointer);
         LWJGL.nmemAlignedFree(this.pElementCount);
         LWJGL.nmemAlignedFree(this.pBaseVertex);

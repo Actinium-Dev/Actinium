@@ -23,6 +23,7 @@ import org.joml.Vector3ic;
 
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -140,7 +141,7 @@ public class RenderListManager {
     public void setTerrainView(@Nullable TerrainView view) {
         if (this.terrainView != view) {
             this.terrainView = view;
-            this.terrainLists = null;
+            if (view == null) this.terrainLists = null;
             this.debugStatistics = null;
         }
     }
@@ -163,17 +164,58 @@ public class RenderListManager {
             return this.renderLists;
         }
         long epoch = pipeline.viewEpoch();
-        if (this.terrainLists == null || this.terrainListsEpoch != epoch) {
-            this.terrainLists = this.renderLists.deriveTerrain(this, view, pipeline, epoch);
-            this.terrainListsEpoch = epoch;
-            this.debugStatistics = null;
-        }
+        var current = this.reuseTerrainLists(pipeline, view, epoch);
+        if (current != null) return current;
+        this.terrainLists = this.renderLists.deriveTerrain(this, view, pipeline, epoch);
+        this.terrainListsEpoch = epoch;
+        this.debugStatistics = null;
         return this.terrainLists;
+    }
+
+    private @Nullable SortedRenderLists reuseTerrainLists(TerrainPipeline pipeline, TerrainView view, long epoch) {
+        var previous = this.terrainLists;
+        if (previous != null && this.terrainListsEpoch == epoch) {
+            if (previous.terrainView() == view) return previous;
+            if (pipeline.canReuseVisibility(previous.terrainView(), view)) {
+                var current = previous.forView(view);
+                if (this.tickedTerrainLists == previous) this.tickedTerrainLists = current;
+                return this.terrainLists = current;
+            }
+        }
+        return null;
+    }
+
+    /** Sorting precedes the next search. Avoid deriving a full draw list which that search would immediately retire. */
+    public void visitDynamicSort(TerrainRenderPass translucentPass, Consumer<RenderSection> visitor) {
+        var pipeline = this.terrainPipeline;
+        var view = this.terrainView;
+        var selected = pipeline == null || view == null ? this.renderLists
+                : this.reuseTerrainLists(pipeline, view, pipeline.viewEpoch());
+        if (selected != null && !hasSortedPass(selected.getPasses())) return;
+        var source = selected != null ? selected : this.renderLists;
+        for (int i = 0, count = source.getNumRegions(); i < count; i++) {
+            var entry = source.getRegion(i);
+            var region = entry.getRegion();
+            if (!region.hasSectionsInPass(translucentPass)
+                    && (pipeline == null || !region.hasSortedPass())) continue;
+            if (selected == null) entry.visitDynamicSort(view, pipeline, visitor);
+            else entry.visitSelectedDynamicSort(visitor);
+        }
+    }
+
+    private static boolean hasSortedPass(Iterable<TerrainRenderPass> passes) {
+        for (var pass : passes) if (pass.isSorted()) return true;
+        return false;
     }
 
     boolean isCurrentTerrainLists(SortedRenderLists lists, long epoch) {
         var pipeline = this.terrainPipeline;
-        return this.terrainLists == lists && pipeline != null && pipeline.viewEpoch() == epoch;
+        var view = lists.terrainView();
+        if (this.terrainLists != lists || this.terrainView != view || pipeline == null
+                || pipeline != lists.terrainPipeline() || this.terrainListsEpoch != epoch) return false;
+        long invalidation = this.terrainInvalidation;
+        return pipeline.viewEpoch() == epoch && this.terrainPipeline == pipeline && this.terrainView == view
+                && this.terrainLists == lists && this.terrainListsEpoch == epoch && this.terrainInvalidation == invalidation;
     }
 
     /** Saves the enclosing search publication across nested viewport setup. */

@@ -245,6 +245,7 @@ public class RenderSection extends AbstractSection {
         long visibilityData = this.contextData != null ? this.contextData.visibilityData : VisibilityEncoding.NULL;
         boolean hasOccluderData = this.contextData != null && this.contextData.occluderBoxes != null;
 
+        if (this.region != null) this.region.updateVisualFlags(this, flags);
         this.writeMetadata(PackedSectionMetadata.withHasOccluderData(PackedSectionMetadata.withVisibilityData(
                 PackedSectionMetadata.withVisualsFlags(this.packedMetadata, flags), visibilityData), hasOccluderData));
     }

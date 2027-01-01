@@ -48,6 +48,7 @@ import com.dhj.actinium.render.translucency.TranslucentLayer;
 import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMQueries;
+import com.gtnewhorizons.angelica.glsm.profiling.RenderFrames;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexType;
 import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
@@ -72,6 +73,7 @@ import com.dhj.actinium.render.terrain.voxelization.ShadowVoxelizer;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 public class VintageRenderSectionManager extends RenderSectionManager {
     private final WorldClient world;
@@ -111,6 +113,7 @@ public class VintageRenderSectionManager extends RenderSectionManager {
             try {
                 this.openTerrainPipeline(access -> factory.open(world, access));
                 if (this.terrainPipeline() != null) {
+                    this.deferredScheduler.bindFrameCaptures(this.terrainPipeline());
                     this.terrainCameraRegistration = RenderWorldRecursionGuard.trackTerrainRenderer();
                 }
             } catch (RuntimeException | Error failure) {
@@ -259,15 +262,35 @@ public class VintageRenderSectionManager extends RenderSectionManager {
 
     @Override
     public void updateChunks(boolean updateImmediately) {
-        this.sectionCache.cleanup();
-        super.updateChunks(updateImmediately);
-        this.deferredScheduler.update();
-        FluxLoadingCompat.onRenderSectionManagerUpdateChunks();
+        boolean batch = this.deferredScheduler.beginFrameCapture(RenderFrames.current());
+        try {
+            this.sectionCache.cleanup();
+            super.updateChunks(updateImmediately);
+            this.deferredScheduler.update(batch);
+            FluxLoadingCompat.onRenderSectionManagerUpdateChunks();
+        } finally {
+            this.deferredScheduler.endFrameCapture(batch);
+        }
     }
 
     @Override
     protected void finishBlockingTerrain() {
         this.deferredScheduler.runImportant();
+    }
+
+    @Override
+    protected boolean canFinishVisibleTerrain() {
+        return this.deferredScheduler.canRunVisible();
+    }
+
+    @Override
+    protected void finishVisibleTerrain(Set<TerrainTask> selected) {
+        this.deferredScheduler.runVisible(selected);
+    }
+
+    @Override
+    protected int normalRebuildBudget() {
+        return this.deferredScheduler.normalRebuildBudget(super.normalRebuildBudget());
     }
 
     @Override

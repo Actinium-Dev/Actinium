@@ -1,5 +1,6 @@
 package com.dhj.actinium.render.terrain.deferred;
 
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainPipeline;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildBuffers;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
@@ -20,6 +21,8 @@ import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -197,6 +200,265 @@ class DeferredMeshSchedulerTest {
         assertEquals(0, this.scheduler.finishingCount());
         assertEquals(2, this.results.size());
         assertSame(farthestMesh.buffers, this.scheduler.acquireBuffers());
+    }
+
+    @Test
+    void managedFrameCapturesOnlyTheInboxFrozenAtSetupEntry() {
+        this.scheduler.bindFrameCaptures(new TerrainPipeline() {});
+        RecordingHandler first = handler();
+        RecordingHandler second = handler();
+        RecordingHandler late = handler();
+        submit(first, false, 10L);
+        submit(second, false, 20L);
+        first.beforeCapture = () -> submit(late, false, 1L);
+        assertTrue(this.mainThreadQueue.isEmpty(), "managed normals cannot enter the generic render queue");
+
+        boolean batch = this.scheduler.beginFrameCapture(10);
+        assertTrue(batch);
+        this.scheduler.update(batch);
+        this.scheduler.endFrameCapture(batch);
+        assertEquals(1, first.captures.get());
+        assertEquals(1, second.captures.get());
+        assertEquals(0, late.captures.get());
+
+        batch = this.scheduler.beginFrameCapture(10);
+        assertFalse(batch, "a second view in the same game loop cannot collect newly arrived normals");
+        this.scheduler.update(batch);
+        this.scheduler.endFrameCapture(batch);
+        assertEquals(0, late.captures.get());
+        assertTrue(this.mainThreadQueue.isEmpty());
+
+        batch = this.scheduler.beginFrameCapture(11);
+        assertTrue(batch);
+        this.scheduler.update(batch);
+        this.scheduler.endFrameCapture(batch);
+        assertEquals(1, late.captures.get());
+        runBuildJobs();
+        assertEquals(3, this.results.size());
+        assertEquals(0, scheduler.pendingCount());
+    }
+
+    @Test
+    void managedLoadingSetupCanAdvanceWithoutAGameLoopAndCannotReenterTheSameBatch() {
+        this.scheduler.bindFrameCaptures(new TerrainPipeline() {});
+        RecordingHandler first = handler();
+        RecordingHandler late = handler();
+        submit(first, false, 1L);
+        first.beforeCapture = () -> {
+            submit(late, false, 2L);
+            assertFalse(this.scheduler.beginFrameCapture(-1));
+        };
+
+        boolean batch = this.scheduler.beginFrameCapture(-1);
+        this.scheduler.update(batch);
+        this.scheduler.endFrameCapture(batch);
+        assertEquals(0, late.captures.get());
+
+        batch = this.scheduler.beginFrameCapture(-1);
+        assertTrue(batch);
+        this.scheduler.update(batch);
+        this.scheduler.endFrameCapture(batch);
+        assertEquals(1, late.captures.get());
+        runBuildJobs();
+        assertEquals(0, scheduler.pendingCount());
+    }
+
+    @Test
+    void managedFramePrefixKeepsTheNearestRemainingCapturesAtTheExistingCapacity() {
+        this.scheduler.bindFrameCaptures(new TerrainPipeline() {});
+        LongList captured = new LongArrayList();
+        RecordingHandler farthest = handler(captured);
+        submit(farthest, false, 50L);
+        submit(handler(captured), false, 30L);
+        submit(handler(captured), false, 10L);
+        submit(handler(captured), false, 40L);
+        submit(handler(captured), false, 20L);
+
+        boolean batch = this.scheduler.beginFrameCapture(1);
+        this.scheduler.update(batch);
+        this.scheduler.endFrameCapture(batch);
+        assertEquals(new LongArrayList(new long[]{10L, 20L}), captured);
+        assertEquals(1, farthest.retries.get());
+
+        batch = this.scheduler.beginFrameCapture(2);
+        this.scheduler.update(batch);
+        this.scheduler.endFrameCapture(batch);
+        assertEquals(new LongArrayList(new long[]{10L, 20L, 30L, 40L}), captured);
+        runBuildJobs();
+        assertEquals(4, this.results.size());
+        assertEquals(0, scheduler.pendingCount());
+    }
+
+    @Test
+    void expiredManagedDeadlineStillCapturesOneAndRetainsTheOldestAcrossNewArrivals() {
+        this.scheduler.bindFrameCaptures(new TerrainPipeline() {
+            @Override
+            public long captureDeadlineNanos() {
+                return System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(1);
+            }
+        });
+        LongList captured = new LongArrayList();
+        RecordingHandler nearest = handler(captured);
+        RecordingHandler oldest = handler(captured);
+        RecordingHandler tail = handler(captured);
+        RecordingHandler farthest = handler(captured);
+        RecordingHandler important = handler();
+        submit(nearest, false, 10L);
+        submit(oldest, false, 20L);
+        submit(tail, false, 30L);
+        submit(farthest, false, 40L);
+        submit(important, true, 1L);
+
+        boolean batch = this.scheduler.beginFrameCapture(1);
+        assertEquals(6, this.scheduler.normalRebuildBudget(10));
+        assertEquals(0, this.scheduler.normalRebuildBudget(2));
+        this.scheduler.update(batch);
+        this.scheduler.endFrameCapture(batch);
+        assertEquals(new LongArrayList(new long[]{10L}), captured);
+        assertEquals(1, important.finishes.get());
+        assertEquals(7, this.scheduler.normalRebuildBudget(10), "FINISH is already accounted for by the builder");
+        assertEquals(0, oldest.retries.get());
+        assertEquals(0, tail.retries.get());
+        assertEquals(0, farthest.retries.get(), "the deferred tail remains intact even above the old trim limit");
+
+        RecordingHandler newcomer = handler(captured);
+        submit(newcomer, false, 1L);
+        batch = this.scheduler.beginFrameCapture(1);
+        assertFalse(batch);
+        this.scheduler.update(batch);
+        this.scheduler.endFrameCapture(batch);
+        assertEquals(new LongArrayList(new long[]{10L}), captured);
+
+        batch = this.scheduler.beginFrameCapture(2);
+        this.scheduler.update(batch);
+        this.scheduler.endFrameCapture(batch);
+        assertEquals(new LongArrayList(new long[]{10L, 20L}), captured,
+            "the retained oldest capture receives the mandatory slot despite the nearer new arrival");
+        assertEquals(0, newcomer.captures.get());
+        assertEquals(0, tail.retries.get());
+        runBuildJobs();
+        assertEquals(3, this.scheduler.pendingCount());
+    }
+
+    @Test
+    void managedDeadlineUsesTheNextSectionsWorkAndMeasuredCaptureCostBeforeTakingIt() {
+        this.scheduler.bindFrameCaptures(new TerrainPipeline() {
+            @Override
+            public long captureDeadlineNanos() {
+                return System.nanoTime() + TimeUnit.MINUTES.toNanos(1);
+            }
+        });
+        RecordingHandler small = handler();
+        small.captureNanos = TimeUnit.SECONDS.toNanos(1);
+        this.scheduler.submit(new DeferredSectionMesh(small, token(), this.scheduler.acquireBuffers(),
+            ((RecordingDeferredSlice) this.scheduler.acquireSlice()).attachSnapshot(), false, 1L, WORKER_NANOS,
+            1, 1));
+        RecordingHandler large = handler();
+        DeferredSectionMesh mesh = new DeferredSectionMesh(large, token(), this.scheduler.acquireBuffers(),
+            ((RecordingDeferredSlice) this.scheduler.acquireSlice()).attachSnapshot(), false, 2L, WORKER_NANOS,
+            4096, 4096 * 4);
+        this.scheduler.submit(mesh);
+
+        boolean batch = this.scheduler.beginFrameCapture(1);
+        this.scheduler.update(batch);
+        this.scheduler.endFrameCapture(batch);
+        assertEquals(1, small.captures.get());
+        assertEquals(0, large.captures.get());
+        assertEquals(0, large.retries.get());
+
+        batch = this.scheduler.beginFrameCapture(2);
+        this.scheduler.update(batch);
+        this.scheduler.endFrameCapture(batch);
+        assertEquals(1, large.captures.get(), "a prediction exceeding the frame can never starve the first capture");
+        runBuildJobs();
+        assertEquals(2, this.results.size());
+        assertEquals(0, this.scheduler.pendingCount());
+    }
+
+    @Test
+    void missingDeadlineAfterTimePacingDoesNotTrimAlreadyRetainedCaptures() {
+        AtomicBoolean limited = new AtomicBoolean(true);
+        this.scheduler.bindFrameCaptures(new TerrainPipeline() {
+            @Override
+            public long captureDeadlineNanos() {
+                return limited.get() ? System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(1) : 0;
+            }
+        });
+        List<RecordingHandler> handlers = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            RecordingHandler handler = handler();
+            handlers.add(handler);
+            submit(handler, false, i);
+        }
+        boolean batch = this.scheduler.beginFrameCapture(1);
+        this.scheduler.update(batch);
+        this.scheduler.endFrameCapture(batch);
+
+        limited.set(false);
+        batch = this.scheduler.beginFrameCapture(2);
+        this.scheduler.update(batch);
+        this.scheduler.endFrameCapture(batch);
+        runBuildJobs();
+
+        assertTrue(handlers.stream().allMatch(handler -> handler.retries.get() == 0));
+        assertEquals(6, this.results.size() + this.scheduler.pendingCount(), "all six inputs remain accounted for");
+        assertEquals(3, this.scheduler.pendingCount());
+
+        for (int frame = 3; frame <= 4; frame++) {
+            batch = this.scheduler.beginFrameCapture(frame);
+            this.scheduler.update(batch);
+            this.scheduler.endFrameCapture(batch);
+            runBuildJobs();
+        }
+        assertEquals(6, this.results.size());
+
+        for (int i = 0; i < 5; i++) submit(handler(), false, i);
+        batch = this.scheduler.beginFrameCapture(5);
+        assertEquals(10, this.scheduler.normalRebuildBudget(10), "native admission resumes when the timed tail drains");
+        this.scheduler.update(batch);
+        this.scheduler.endFrameCapture(batch);
+        runBuildJobs();
+        assertEquals(2, this.scheduler.pendingCount(), "the native frame retains its existing bounded prefix");
+    }
+
+    @Test
+    void sharedProgressGateLeavesDeniedFirstCaptureQueuedUntilTheNextFrame() {
+        AtomicBoolean granted = new AtomicBoolean();
+        AtomicInteger progress = new AtomicInteger();
+        this.scheduler.bindFrameCaptures(new TerrainPipeline() {
+            @Override
+            public long captureDeadlineNanos() {
+                return System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(1);
+            }
+
+            @Override
+            public boolean allowCaptureProgress(boolean overdue) {
+                assertTrue(overdue);
+                return granted.get();
+            }
+
+            @Override
+            public void captureProgress(boolean overdue) {
+                assertTrue(overdue);
+                progress.incrementAndGet();
+            }
+        });
+        RecordingHandler first = handler();
+        submit(first, false, 1L);
+        first.beforeCapture = () -> assertEquals(1, progress.get());
+        boolean batch = this.scheduler.beginFrameCapture(1);
+        this.scheduler.update(batch);
+        this.scheduler.endFrameCapture(batch);
+        assertEquals(0, progress.get());
+        assertEquals(0, first.captures.get());
+        assertEquals(0, first.retries.get());
+
+        granted.set(true);
+        batch = this.scheduler.beginFrameCapture(2);
+        this.scheduler.update(batch);
+        this.scheduler.endFrameCapture(batch);
+        assertEquals(1, progress.get());
+        assertEquals(1, first.captures.get());
     }
 
     private static RecordingHandler handler(LongList captureOrder) {
@@ -720,6 +982,7 @@ class DeferredMeshSchedulerTest {
         private Runnable beforeCapture;
         private Runnable beforeFinish;
         private long priority;
+        private long captureNanos = MAIN_NANOS;
         private volatile Thread captureThread;
         private volatile Thread finishThread;
         private volatile DeferredSectionMesh capturedMesh;
@@ -741,7 +1004,7 @@ class DeferredMeshSchedulerTest {
             this.usedCapture = mesh.capture;
             this.captureOrder.add(this.priority);
             this.captures.incrementAndGet();
-            mesh.mainNanos = MAIN_NANOS;
+            mesh.mainNanos = this.captureNanos;
 
             if (this.beforeCapture != null) {
                 this.beforeCapture.run();

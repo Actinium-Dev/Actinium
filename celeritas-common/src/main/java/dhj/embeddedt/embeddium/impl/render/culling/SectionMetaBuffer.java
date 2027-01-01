@@ -5,8 +5,11 @@ import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import dhj.embeddedt.embeddium.impl.render.chunk.LocalSectionIndex;
 import dhj.embeddedt.embeddium.impl.render.chunk.multidraw.TerrainCommands;
+import dhj.embeddedt.embeddium.impl.gl.arena.GlBufferArena;
+import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderList;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.ChunkPrimitiveType;
+import dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataStorage;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataUnsafe;
 import org.jetbrains.annotations.Nullable;
 
@@ -44,6 +47,8 @@ public final class SectionMetaBuffer {
     private int capacity;
     private int highWaterMark;
     private boolean dirty;
+    private long uploadRevision;
+    private volatile long mutationRevision;
     private boolean resetWhenIdle;
 
     public SectionMetaBuffer() {
@@ -77,6 +82,7 @@ public final class SectionMetaBuffer {
         }
         this.writeSlot(slot, sectionOriginX, sectionOriginY, sectionOriginZ, dataPtr, sliceMask, layout, primitiveType);
         this.dirty = true;
+        this.mutationRevision++;
         return slot;
     }
 
@@ -98,6 +104,7 @@ public final class SectionMetaBuffer {
         this.zeroSlot(slot);
         this.freeSlots.add(slot);
         this.dirty = true;
+        this.mutationRevision++;
         if (this.resetWhenIdle && this.keyToSlot.isEmpty() && this.ownedSlots.isEmpty()) reset();
     }
 
@@ -114,6 +121,7 @@ public final class SectionMetaBuffer {
         if (slot < 0) slots[index] = slot = allocateSlot();
         writeSlot(slot, x, y, z, data, mask, layout, primitive);
         dirty = true;
+        mutationRevision++;
         return slot;
     }
 
@@ -126,6 +134,7 @@ public final class SectionMetaBuffer {
         zeroSlot(slot);
         freeSlots.add(slot);
         dirty = true;
+        mutationRevision++;
     }
 
     /** A reset can recycle a numeric slot before another renderer notices its cached slot is stale. */
@@ -135,21 +144,40 @@ public final class SectionMetaBuffer {
     }
 
     /** Resolve the storage once for all entries of a draw, without running client code under the mirror lock. */
-    public synchronized boolean ownsBatch(Object owner, TerrainCommands commands) {
+    public synchronized boolean ownsBatch(SectionRenderDataStorage owner, TerrainCommands commands) {
         int[] slots = ownedSlots == null ? null : ownedSlots.get(owner);
-        if (slots == null) return false;
+        int[] published = owner.getSlotCache();
+        if (slots == null || published == null) return false;
         var batch = commands.batch();
         for (int i = 0; i < batch.memberCount(); i++) {
             var member = batch.member(i);
-            if (member.computeSlot() < 0 || slots[member.section().getSectionIndex()] != member.computeSlot()) return false;
+            int index = member.section().getSectionIndex();
+            int slot = member.computeSlot();
+            if (slot < 0 || slots[index] != slot || published[index] != slot) return false;
         }
         return true;
+    }
+
+    /** Combine draw membership and mirror ownership in one traversal. Only native identity checks run under the lock. */
+    public synchronized boolean matchesDrawBatch(SectionRenderDataStorage owner, TerrainCommands commands,
+                                                 ChunkRenderList list, GlBufferArena page, int vertexBuffer,
+                                                 @Nullable GlBufferArena indexArena, int indexBuffer) {
+        int[] slots = ownedSlots == null ? null : ownedSlots.get(owner);
+        int[] published = owner.getSlotCache();
+        return slots != null && published != null && commands.matchesMembers(list, page, vertexBuffer,
+            indexArena, indexBuffer, slots, published);
+    }
+
+    /** Used after extension callbacks to detect slot changes even when the mirror has not been uploaded yet. */
+    public long mutationRevision() {
+        return mutationRevision;
     }
 
     public synchronized void releaseOwner(Object owner) {
         if (ownedSlots == null) return;
         int[] slots = ownedSlots.remove(owner);
         if (slots == null) return;
+        mutationRevision++;
         for (int slot : slots) {
             if (slot >= 0) {
                 zeroSlot(slot);
@@ -222,6 +250,14 @@ public final class SectionMetaBuffer {
         return this.dirty;
     }
 
+    synchronized long uploadRevision() {
+        return this.uploadRevision;
+    }
+
+    synchronized boolean unchangedSince(long revision) {
+        return !this.dirty && revision == this.uploadRevision;
+    }
+
     public synchronized int getHighWaterMark() {
         return this.highWaterMark;
     }
@@ -247,6 +283,7 @@ public final class SectionMetaBuffer {
             return false;
         }
         if (this.mirror == null || this.highWaterMark == 0 || this.mirrorView == null) {
+            this.uploadRevision++;
             this.dirty = false;
             return false;
         }
@@ -255,11 +292,14 @@ public final class SectionMetaBuffer {
         if (!sink.accept(this.mirrorView)) {
             return false;
         }
+        this.uploadRevision++;
         this.dirty = false;
         return true;
     }
 
     public synchronized void reset() {
+        this.uploadRevision++;
+        this.mutationRevision++;
         this.mirrorView = null;
         if (this.mirror != null) {
             MemoryUtilities.memFree(this.mirror);

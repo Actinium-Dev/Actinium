@@ -38,6 +38,20 @@ public interface TerrainPipeline extends AutoCloseable {
     default void beforeUpdate(boolean shadow) {
     }
 
+    /** Absolute System.nanoTime deadline for ordinary deferred captures in this frame, or zero for native pacing. */
+    default long captureDeadlineNanos() {
+        return 0;
+    }
+
+    /** Admit this renderer's first valid ordinary capture under a nonzero deadline. */
+    default boolean allowCaptureProgress(boolean overdue) {
+        return true;
+    }
+
+    /** Account for the admitted capture as it begins, before any model callbacks can enter another view. */
+    default void captureProgress(boolean overdue) {
+    }
+
     /** Capture ordering for one selection. CLAIM can run on a worker. Null preserves native ordering. */
     default @Nullable TerrainOrder order(TerrainOrder.Stage stage, boolean blocking) {
         return null;
@@ -68,6 +82,14 @@ public interface TerrainPipeline extends AutoCloseable {
         return true;
     }
 
+    /**
+     * Opt into reusing the previous section selection for this view. The search, mesh identities and
+     * viewEpoch must still match. Draw preparation, camera scopes and final vetoes use the new view.
+     */
+    default boolean canReuseVisibility(TerrainView previous, TerrainView current) {
+        return false;
+    }
+
     /** Bind a view for compute preparation (null pass) or for one draw pass. */
     default @Nullable TerrainScope enterView(TerrainView view, @Nullable TerrainRenderPass pass, CameraTransform camera) {
         return null;
@@ -75,6 +97,16 @@ public interface TerrainPipeline extends AutoCloseable {
 
     /** Request temporary camera-specific indices for a secondary view's resortable geometry. */
     default boolean sortForView(TerrainView view, TerrainRenderPass pass, CameraTransform camera) {
+        return false;
+    }
+
+    /**
+     * Opt into accepting the selected geometry of this primary, unsorted pass as a batch.
+     * A true result replaces per-member allowDraw calls. The selection must have checked
+     * every relevant policy condition and viewEpoch must invalidate it on any change.
+     * Physical range, slot, and buffer checks still run, including after beginDraw.
+     */
+    default boolean acceptsVisibleGeometry(TerrainView view, TerrainRenderPass pass) {
         return false;
     }
 

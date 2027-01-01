@@ -12,11 +12,13 @@ import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkTaskOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkBuilder;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJob;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobCollector;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobResult;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderTask;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.TestRegions;
 import dhj.embeddedt.embeddium.impl.util.task.CancellationToken;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceMaps;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -29,6 +31,8 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Queue;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -48,12 +52,18 @@ class TerrainHandoffTest {
     private final List<Integer> retries = new ArrayList<>();
     private Object rankingKey;
     private boolean reorder = true;
+    private boolean timedCaptures;
     private final ChunkBuilder builder = new ChunkBuilder(done -> {
         if (!done.getAsBoolean()) throw new AssertionError("A blocking finish lost its permit");
     }, () -> new ChunkBuildContext(null), -1);
     private final DeferredMeshScheduler scheduler = new DeferredMeshScheduler(null, builder, RecordingDeferredSlice::new,
         captures::add, captures::remove, results);
     private final TerrainPipeline pipeline = new TerrainPipeline() {
+        @Override
+        public long captureDeadlineNanos() {
+            return timedCaptures ? System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(1) : 0;
+        }
+
         @Override
         public TerrainOrder order(TerrainOrder.Stage stage, boolean blocking) {
             if (stage != TerrainOrder.Stage.DEFERRED) return null;
@@ -137,6 +147,77 @@ class TerrainHandoffTest {
         assertEquals(List.of(2, 1, 4, 3), claimed);
         assertEquals(4, results.size());
         assertEquals(0, scheduler.pendingCount());
+        assertEquals(0, scheduler.finishingCount());
+    }
+
+    @Test
+    void managedFrameBatchStillCompletesLateBlockingRebuildsBeforeTheNextGameLoop() {
+        scheduler.bindFrameCaptures(pipeline);
+        submit(1, false, null);
+        submit(2, false, null);
+        boolean batch = scheduler.beginFrameCapture(7);
+        assertTrue(batch);
+        submit(3, false, null);
+        submit(4, true, null, ChunkUpdateType.IMPORTANT_REBUILD);
+        submit(5, true, null); // An immediate blocking rebuild of the ordinary type.
+        scheduler.update(batch);
+        scheduler.endFrameCapture(batch);
+        assertEquals(List.of(4, 5, 2, 1), claimed);
+        assertTrue(captures.isEmpty());
+
+        batch = scheduler.beginFrameCapture(7);
+        assertFalse(batch);
+        submit(6, true, null);
+        scheduler.update(batch);
+        scheduler.endFrameCapture(batch);
+        assertEquals(List.of(4, 5, 2, 1, 6), claimed);
+
+        batch = scheduler.beginFrameCapture(8);
+        assertTrue(batch);
+        scheduler.update(batch);
+        scheduler.endFrameCapture(batch);
+        assertEquals(List.of(4, 5, 2, 1, 6, 3), claimed);
+        builder.tick();
+        assertEquals(6, results.size());
+        assertEquals(0, scheduler.pendingCount());
+        assertTrue(abandoned.isEmpty());
+    }
+
+    @Test
+    void immediateViewJoinsOnlyPreviouslySubmittedVisibleCapturesAndFinishes() {
+        reorder = false;
+        timedCaptures = true;
+        scheduler.bindFrameCaptures(pipeline);
+        Build finishing = submit(1, false, null);
+        Build waiting = submit(2, false, null);
+        Build invisible = submit(3, false, null);
+        boolean batch = scheduler.beginFrameCapture(1);
+        scheduler.update(batch);
+        scheduler.endFrameCapture(batch);
+        assertEquals(List.of(1), claimed);
+        assertTrue(results.isEmpty());
+
+        Build late = new Build(4, false, null, ChunkUpdateType.REBUILD);
+        var lateCollector = new ChunkJobCollector(1, results::add);
+        var lateJob = builder.scheduleTask(late, false, 4, lateCollector::onTerrainJobFinished);
+        late.terrainTask().bind(lateJob);
+        late.section.setBuildCancellationToken(lateJob);
+        lateCollector.addSubmittedJob(lateJob);
+        ObjectArrayList<ChunkJob> originalJobs = new ObjectArrayList<>();
+        originalJobs.add(lateJob);
+        builder.awaitExistingJobs(originalJobs);
+        assertTrue(late.events.contains("handoff"));
+
+        scheduler.runVisible(Set.of(finishing.terrainTask(), waiting.terrainTask(), late.terrainTask()));
+        assertEquals(List.of(1, 2, 4), claimed);
+        assertEquals(2, results.size());
+        originalJobs.clear();
+        originalJobs.add(finishing.terrainTask().deferredFinish());
+        builder.awaitExistingJobs(originalJobs);
+        assertEquals(3, results.size());
+        assertEquals(1, scheduler.pendingCount());
+        assertFalse(invisible.events.contains("captured"));
+        assertFalse(invisible.retried);
         assertEquals(0, scheduler.finishingCount());
     }
 

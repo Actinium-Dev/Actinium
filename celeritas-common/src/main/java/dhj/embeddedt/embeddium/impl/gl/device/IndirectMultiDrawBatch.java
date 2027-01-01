@@ -64,6 +64,7 @@ public final class IndirectMultiDrawBatch extends MultiDrawBatch {
 
     @Override
     public GlMutableBuffer detachBuffer() {
+        invalidateTerrainCommands();
         GlMutableBuffer buffer = this.bufferObject;
         this.bufferObject = null;
         return buffer;
@@ -120,6 +121,7 @@ public final class IndirectMultiDrawBatch extends MultiDrawBatch {
 
     @Override
     public void delete(CommandList commandList) {
+        invalidateTerrainCommands();
         if (this.pCommands != LWJGLServiceProvider.NULL) {
             LWJGL.nmemAlignedFree(this.pCommands);
             this.pCommands = LWJGLServiceProvider.NULL;
