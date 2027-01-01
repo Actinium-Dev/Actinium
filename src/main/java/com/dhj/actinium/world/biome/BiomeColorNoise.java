@@ -51,15 +51,12 @@ public final class BiomeColorNoise {
      * @return deterministic noise value in [-1, 1] for this position
      */
     public static float sample(float x, float z) {
-        // Widen to double before scaling so very large block coordinates (tens of millions) do
-        // not lose their low bits to float precision.
         double noiseX = x * BASE_FREQUENCY;
         double noiseZ = z * BASE_FREQUENCY;
 
         double combined = FIRST_OCTAVE_WEIGHT * valueNoise(noiseX, noiseZ)
                 + SECOND_OCTAVE_WEIGHT * valueNoise(noiseX * 2.0D, noiseZ * 2.0D);
 
-        // combined is in [0, 1]; remap to the symmetric [-1, 1] range.
         return (float) (combined * 2.0D - 1.0D);
     }
 
@@ -88,42 +85,19 @@ public final class BiomeColorNoise {
         return (color & 0xFF000000) | red << 16 | green << 8 | blue;
     }
 
-    /**
-     * Applies the noise to a tint color, using the per-resolver intensity configured in the
-     * quality settings. Vanilla's three color resolvers are recognized by identity (they are
-     * private singletons in {@link BiomeColorHelper}, exposed to this mod through the access
-     * transformer) and routed to their respective intensity fields.
-     *
-     * <p>Resolvers added by other mods are returned unchanged: their color semantics are unknown,
-     * so guessing an intensity for them would be speculative. Callers that run on the biome color
-     * cache path are expected to use this method too, keeping the noise decision in one place.</p>
-     *
-     * @param resolver the color resolver the tint was computed with
-     * @param x        world x coordinate of the block
-     * @param y        world y coordinate of the block; unused because the field is planar, kept
-     *                 so every tint call site can pass the full position
-     * @param z        world z coordinate of the block
-     * @param color    tint color produced by the resolver
-     * @return the noisy color, or the input color when the feature is disabled or the resolver is
-     *         unknown
-     */
+    /** Apply noise at the output position. Custom resolvers keep their own color semantics. */
     public static int applyForResolver(BiomeColorHelper.ColorResolver resolver, int x, int y, int z, int color) {
-        if (!ActiniumRuntime.options().quality.useBiomeColorNoise) {
-            return color;
-        }
+        float intensity = intensity(resolver);
+        return intensity > 0.0F ? apply(color, intensity, sample(x, z)) : color;
+    }
 
-        float intensity;
-        if (resolver == BiomeColorHelper.GRASS_COLOR) {
-            intensity = ActiniumRuntime.options().quality.biomeColorNoiseGrassIntensity;
-        } else if (resolver == BiomeColorHelper.FOLIAGE_COLOR) {
-            intensity = ActiniumRuntime.options().quality.biomeColorNoiseFoliageIntensity;
-        } else if (resolver == BiomeColorHelper.WATER_COLOR) {
-            intensity = ActiniumRuntime.options().quality.biomeColorNoiseWaterIntensity;
-        } else {
-            return color;
-        }
-
-        return apply(color, intensity, sample(x, z));
+    static float intensity(BiomeColorHelper.ColorResolver resolver) {
+        var quality = ActiniumRuntime.options().quality;
+        if (!quality.useBiomeColorNoise) return 0.0F;
+        if (resolver == BiomeColorHelper.GRASS_COLOR) return quality.biomeColorNoiseGrassIntensity;
+        if (resolver == BiomeColorHelper.FOLIAGE_COLOR) return quality.biomeColorNoiseFoliageIntensity;
+        if (resolver == BiomeColorHelper.WATER_COLOR) return quality.biomeColorNoiseWaterIntensity;
+        return 0.0F;
     }
 
     /**

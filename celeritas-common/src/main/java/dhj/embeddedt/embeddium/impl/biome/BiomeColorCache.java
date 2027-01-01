@@ -1,172 +1,186 @@
 package dhj.embeddedt.embeddium.impl.biome;
 
-import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
 import dhj.embeddedt.embeddium.impl.common.util.MathUtil;
 import dhj.embeddedt.embeddium.impl.util.color.BoxBlur;
 import dhj.embeddedt.embeddium.impl.util.color.BoxBlur.ColorBuffer;
 import dhj.embeddedt.embeddium.impl.util.position.PositionalSupplier;
 import dhj.embeddedt.embeddium.impl.util.position.SectionPos;
+import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
 
+import java.util.Arrays;
+
+/** A single snapshot owner may query the cache, including after a deferred mesh handoff. */
 public abstract class BiomeColorCache<BIOME, RESOLVER> {
     private static final int NEIGHBOR_BLOCK_RADIUS = 2;
+    protected static final int VOLUME_WIDTH = 16 + NEIGHBOR_BLOCK_RADIUS * 2;
     private final PositionalSupplier<BIOME> biomeData;
-
-    private final Reference2ReferenceOpenHashMap<RESOLVER, Slice[]> slices;
-    private long populateStamp;
-
-    private final int blendRadius;
-
-    private final ColorBuffer tempColorBuffer;
-
+    private final Reference2ReferenceOpenHashMap<RESOLVER, ResolverSlices> slices = new Reference2ReferenceOpenHashMap<>();
+    private final int blendRadius, sourceWidth, outputWidth;
+    private final ColorBuffer scratch;
+    private ColorBuffer source;
     private int minX, minY, minZ;
-    private int maxX, maxY, maxZ;
-
-    private final int sizeXZ, sizeY;
+    private long populateStamp = 1;
 
     public BiomeColorCache(PositionalSupplier<BIOME> biomeData, int blendRadius) {
+        this(biomeData, blendRadius, false);
+    }
+
+    /** Only callers that bound tint queries to the block volume can discard the filter border. */
+    protected BiomeColorCache(PositionalSupplier<BIOME> biomeData, int blendRadius, boolean volumeOnly) {
         this.biomeData = biomeData;
-        this.blendRadius = Math.min(14, blendRadius);
-
-        this.sizeXZ = 16 + ((NEIGHBOR_BLOCK_RADIUS + this.blendRadius) * 2);
-        this.sizeY = 16 + (NEIGHBOR_BLOCK_RADIUS * 2);
-
-        this.slices = new Reference2ReferenceOpenHashMap<>();
-        this.populateStamp = 1;
-
-        this.tempColorBuffer = new ColorBuffer(sizeXZ, sizeXZ);
+        this.blendRadius = MathUtil.clamp(blendRadius, 0, 14);
+        this.sourceWidth = VOLUME_WIDTH + this.blendRadius * 2;
+        this.outputWidth = volumeOnly ? VOLUME_WIDTH : this.sourceWidth;
+        this.scratch = this.blendRadius == 0 ? null : new ColorBuffer(sourceWidth, outputWidth);
     }
 
     public void update(SectionPos origin) {
-        this.minX = (origin.minX() - NEIGHBOR_BLOCK_RADIUS) - this.blendRadius;
-        this.minY = (origin.minY() - NEIGHBOR_BLOCK_RADIUS);
-        this.minZ = (origin.minZ() - NEIGHBOR_BLOCK_RADIUS) - this.blendRadius;
-
-        this.maxX = (origin.maxX() + NEIGHBOR_BLOCK_RADIUS) + this.blendRadius;
-        this.maxY = (origin.maxY() + NEIGHBOR_BLOCK_RADIUS);
-        this.maxZ = (origin.maxZ() + NEIGHBOR_BLOCK_RADIUS) + this.blendRadius;
-
+        int margin = (this.outputWidth - 16) / 2;
+        this.minX = origin.minX() - margin;
+        this.minY = origin.minY() - NEIGHBOR_BLOCK_RADIUS;
+        this.minZ = origin.minZ() - margin;
         this.populateStamp++;
     }
 
     public int getColor(RESOLVER resolver, int blockX, int blockY, int blockZ) {
-        var relX = MathUtil.clamp(blockX, this.minX, this.maxX) - this.minX;
-        var relY = MathUtil.clamp(blockY, this.minY, this.maxY) - this.minY;
-        var relZ = MathUtil.clamp(blockZ, this.minZ, this.maxZ) - this.minZ;
-
-        var sliceArray = this.slices.get(resolver);
-
-        if (sliceArray == null) {
-            sliceArray = this.initializeSlices();
-            this.slices.put(resolver, sliceArray);
+        int x = MathUtil.clamp(blockX, minX, minX + outputWidth - 1) - minX;
+        int y = MathUtil.clamp(blockY, minY, minY + VOLUME_WIDTH - 1) - minY;
+        int z = MathUtil.clamp(blockZ, minZ, minZ + outputWidth - 1) - minZ;
+        ResolverSlices layers = slices.get(resolver);
+        if (layers == null) {
+            layers = new ResolverSlices();
+            slices.put(resolver, layers);
+        }
+        Slice layer = layers.layers[y];
+        if (layer == null) {
+            layers.layers[y] = layer = new Slice(outputWidth);
+        }
+        if (layer.stamp != populateStamp) {
+            if (blendRadius > 0) {
+                populateBlended(resolver, minY + y, layers, layer.colors);
+            }
+            layer.postProcess = shouldPostProcessColors(resolver);
+            if (blendRadius == 0 || layer.postProcess) {
+                Arrays.fill(layer.ready, 0L);
+            }
+            layer.stamp = populateStamp;
+        }
+        if (blendRadius > 0 && !layer.postProcess) {
+            return layer.colors.get(x, z);
         }
 
-        var slice = sliceArray[relY];
-
-        if (slice.lastPopulateStamp < this.populateStamp) {
-            this.updateColorBuffers(relY, resolver, slice);
+        int index = z * outputWidth + x;
+        int word = index >>> 6;
+        long bit = 1L << (index & 63);
+        if ((layer.ready[word] & bit) == 0) {
+            int worldX = minX + x, worldY = minY + y, worldZ = minZ + z;
+            int color = blendRadius == 0 ? sample(resolver, worldX, worldY, worldZ) : layer.colors.get(x, z);
+            if (layer.postProcess) {
+                color = postProcessColor(resolver, worldX, worldY, worldZ, color);
+            }
+            layer.colors.set(x, z, color);
+            layer.ready[word] |= bit;
+            return color;
         }
-
-        var buffer = slice.getBuffer();
-
-        return buffer.get(relX, relZ);
+        return layer.colors.get(x, z);
     }
 
-    private Slice[] initializeSlices() {
-        var slice = new Slice[this.sizeY];
-
-        for (int y = 0; y < this.sizeY; y++) {
-            slice[y] = new Slice(this.sizeXZ);
-        }
-
-        return slice;
+    private int sample(RESOLVER resolver, int x, int y, int z) {
+        return resolveColor(resolver, biomeData.getAt(x, y, z), x, y, z);
     }
 
-    protected abstract int resolveColor(RESOLVER resolver, BIOME biome, int relativeX, int relativeY, int relativeZ);
+    protected abstract int resolveColor(RESOLVER resolver, BIOME biome, int worldX, int worldY, int worldZ);
 
-    /**
-     * Controls whether the color post-processing hook {@link #postProcessColor} should run over each populated
-     * slice. Returns {@code false} by default, so caches which do not need positional color adjustments skip
-     * the extra pass entirely.
-     *
-     * @return {@code true} to post-process the cached colors of every populated slice, {@code false} otherwise
-     */
+    /** Index of a requested output column, shared by every height and resolver of this snapshot. */
+    protected final int columnIndex(int worldX, int worldZ) {
+        return (worldZ - minZ) * outputWidth + (worldX - minX);
+    }
+
     protected boolean shouldPostProcessColors() {
         return false;
     }
 
-    /**
-     * Applies a positional adjustment to a biome color after biome blending (including box blur) has finished.
-     * This hook allows the host mod to adjust cached colors based on their world position, e.g. to implement
-     * biome color noise.
-     *
-     * <p>The returned color is cached in the color buffer and reused across mesh rebuilds, so this function
-     * must be a pure function of its arguments and must not depend on mutable external state.</p>
-     *
-     * <p>The hook runs for both the blurred path and the fast path where an entire slice resolved to a single
-     * uniform color (which skips blurring). This is the reason it is applied after the blur step.</p>
-     *
-     * @param color    the blended (or directly resolved, if no blur was applied) ARGB color
-     */
+    /** A resolver can bypass the per-position tracking when its adjustment is disabled. */
+    protected boolean shouldPostProcessColors(RESOLVER resolver) {
+        return shouldPostProcessColors();
+    }
+
+    /** Called once per requested position, after filtering, including on uniform layers. */
     protected int postProcessColor(RESOLVER resolver, int worldX, int worldY, int worldZ, int color) {
         return color;
     }
 
-    private void updateColorBuffers(int relY, RESOLVER resolver, Slice slice) {
-        int worldY = this.minY + relY;
+    private void populateBlended(RESOLVER resolver, int worldY, ResolverSlices layers, ColorBuffer output) {
+        int border = (sourceWidth - outputWidth) / 2;
+        if (border == 0) {
+            if (!fill(resolver, worldY, output, minX, minZ)) BoxBlur.blur(output, scratch, blendRadius);
+            return;
+        }
 
-        //? if <1.15
-        /*BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();*/
+        // A modded resolver can request another tint while we are still populating this input.
+        ColorBuffer input = source != null ? source : new ColorBuffer(sourceWidth, sourceWidth);
+        source = null;
+        try {
+            if (fill(resolver, worldY, input, minX - border, minZ - border)) {
+                output.copyFrom(input, border, border);
+                return;
+            }
 
+            // Resolver callbacks still run at every input position. Only identical fully sampled
+            // layers can reuse the numerical filter, before any height-dependent post-processing.
+            ColorBuffer previous = layers.blendInput;
+            if (layers.blendStamp == populateStamp && input.contentEquals(previous)) {
+                output.copyFrom(layers.blendOutput, 0, 0);
+                return;
+            }
+
+            BoxBlur.blurInterior(input, scratch, output, blendRadius);
+            if (layers.blendOutput == null) {
+                layers.blendOutput = new ColorBuffer(outputWidth, outputWidth);
+            }
+            layers.blendOutput.copyFrom(output, 0, 0);
+            layers.blendInput = input;
+            layers.blendStamp = populateStamp;
+            input = previous;
+        } finally {
+            if (input != null) source = input;
+        }
+    }
+
+    private boolean fill(RESOLVER resolver, int worldY, ColorBuffer input, int startX, int startZ) {
         int firstSeenColor = 0;
-
-        boolean uniqueColor = true;
-
-        for (int worldZ = this.minZ; worldZ <= this.maxZ; worldZ++) {
-            for (int worldX = this.minX; worldX <= this.maxX; worldX++) {
-                BIOME biome = this.biomeData.getAt(worldX, worldY, worldZ);
-
-                int relativeX = worldX - this.minX;
-                int relativeZ = worldZ - this.minZ;
-
-                int color = this.resolveColor(resolver, biome, worldX, worldY, worldZ);
-
+        boolean uniform = true;
+        for (int z = 0; z < sourceWidth; z++) {
+            for (int x = 0; x < sourceWidth; x++) {
+                int color = sample(resolver, startX + x, worldY, startZ + z);
+                // Preserve the legacy treatment of leading zero colors when deciding whether to blur.
                 if (firstSeenColor == 0) {
                     firstSeenColor = color;
                 } else if (firstSeenColor != color) {
-                    uniqueColor = false;
+                    uniform = false;
                 }
-
-                slice.buffer.set(relativeX, relativeZ, color);
+                input.set(x, z, color);
             }
         }
-
-        if (!uniqueColor && this.blendRadius > 0) {
-            BoxBlur.blur(slice.buffer, this.tempColorBuffer, this.blendRadius);
-        }
-
-        if (this.shouldPostProcessColors()) {
-            for (int worldZ = this.minZ; worldZ <= this.maxZ; worldZ++) {
-                for (int worldX = this.minX; worldX <= this.maxX; worldX++) {
-                    int relativeX = worldX - this.minX;
-                    int relativeZ = worldZ - this.minZ;
-                    slice.buffer.set(relativeX, relativeZ, this.postProcessColor(resolver, worldX, worldY, worldZ, slice.buffer.get(relativeX, relativeZ)));
-                }
-            }
-        }
-
-        slice.lastPopulateStamp = this.populateStamp;
+        return uniform;
     }
 
-    private static class Slice {
-        private final ColorBuffer buffer;
-        private long lastPopulateStamp;
+    private static final class ResolverSlices {
+        final Slice[] layers = new Slice[VOLUME_WIDTH];
+        ColorBuffer blendInput;
+        ColorBuffer blendOutput;
+        long blendStamp;
+    }
 
-        private Slice(int size) {
-            this.buffer = new ColorBuffer(size, size);
-        }
+    private static final class Slice {
+        final ColorBuffer colors;
+        final long[] ready;
+        long stamp;
+        boolean postProcess;
 
-        public ColorBuffer getBuffer() {
-            return this.buffer;
+        Slice(int width) {
+            colors = new ColorBuffer(width, width);
+            ready = new long[(width * width + 63) >>> 6];
         }
     }
 }
