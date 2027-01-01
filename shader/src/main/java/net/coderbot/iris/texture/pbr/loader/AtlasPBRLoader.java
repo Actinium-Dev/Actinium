@@ -92,6 +92,33 @@ public class AtlasPBRLoader implements PBRTextureLoader<TextureMap> {
     }
 
     @Nullable
+    private static AnimationMetadataSection baseAnimation(IResourceManager manager, ResourceLocation image) throws IOException {
+        // The stitched sprite may have renumbered the original frame indices.
+        try (IResource base = manager.getResource(image)) {
+            return base.getMetadata("animation");
+        } catch (FileNotFoundException e) {
+            Iris.logger.debug("No base image for PBR animation {}, using the map's frame order", image, e);
+            return null;
+        }
+    }
+
+    private static AnimationMetadataSection inheritedAnimation(@Nullable AnimationMetadataSection base, int frameCount) {
+        List<AnimationFrame> frames = new ObjectArrayList<>();
+        if (base == null) {
+            return new AnimationMetadataSection(frames, -1, -1, 1, false);
+        }
+        for (int i = 0; i < base.getFrameCount(); i++) {
+            int index = base.getFrameIndex(i);
+            if (index < 0 || index >= frameCount) {
+                // A shorter PBR strip plays in image order at the base's default speed.
+                return new AnimationMetadataSection(List.of(), -1, -1, base.getFrameTime(), false);
+            }
+            frames.add(new AnimationFrame(index, base.frameHasTime(i) ? base.getFrameTimeSingle(i) : -1));
+        }
+        return new AnimationMetadataSection(frames, -1, -1, base.getFrameTime(), base.isInterpolate());
+    }
+
+    @Nullable
     protected PBRTextureAtlasSprite createPBRSprite(TextureAtlasSprite sprite, IResourceManager resourceManager, TextureMap texMap, int atlasWidth, int atlasHeight, int mipLevel, PBRType pbrType) {
         final ResourceLocation spriteName = new ResourceLocation(sprite.getIconName());
         final ResourceLocation imageLocation = completeResourceLocation(texMap, spriteName);
@@ -99,19 +126,16 @@ public class AtlasPBRLoader implements PBRTextureLoader<TextureMap> {
 
         PBRTextureAtlasSprite pbrSprite = null;
 
-        try  {
-            // This is no longer closable. Not sure about this.
-            final IResource resource = resourceManager.getResource(pbrImageLocation);
+        try (IResource resource = resourceManager.getResource(pbrImageLocation)) {
             if (PBRType.hasDirectionalSiblings(pbrImageLocation, resourceManager)) {
-                // Looks like a cardinal-direction texture set (e.g. "_n"/"_s"/"_e"/"_w" for block faces),
-                // not an actual PBR map. Don't treat it as one.
                 return null;
             }
             NativeImage nativeImage = NativeImage.read(resource.getInputStream());
-            AnimationMetadataSection animationMetadata = (AnimationMetadataSection) resource.getMetadata("animation");
-            if (animationMetadata == null) {
-                final IResource resourceOriginal = resourceManager.getResource(imageLocation);
-                animationMetadata = (AnimationMetadataSection) resourceOriginal.getMetadata("animation");
+            AnimationMetadataSection animationMetadata = resource.getMetadata("animation");
+            if (animationMetadata == null && nativeImage.getHeight() > nativeImage.getWidth()
+                    && nativeImage.getHeight() % nativeImage.getWidth() == 0) {
+                animationMetadata = inheritedAnimation(baseAnimation(resourceManager, imageLocation),
+                    nativeImage.getHeight() / nativeImage.getWidth());
             }
 
             final Pair<Integer, Integer> frameSize = this.getFrameSize(nativeImage.getWidth(), nativeImage.getHeight(), animationMetadata);
@@ -123,8 +147,6 @@ public class AtlasPBRLoader implements PBRTextureLoader<TextureMap> {
                 final int imageWidth = nativeImage.getWidth();
                 final int imageHeight = nativeImage.getHeight();
 
-                // We can assume the following is always true as a result of getFrameSize's check:
-                // imageWidth % frameWidth == 0 && imageHeight % frameHeight == 0
                 final int targetImageWidth = imageWidth / frameWidth * targetFrameWidth;
                 final int targetImageHeight = imageHeight / frameHeight * targetFrameHeight;
 
@@ -135,7 +157,6 @@ public class AtlasPBRLoader implements PBRTextureLoader<TextureMap> {
                     scaledImage = ImageManipulationUtil.scaleBilinear(nativeImage, targetImageWidth, targetImageHeight);
                 }
 
-                // This is no longer closeable either
                 nativeImage = scaledImage;
 
                 frameWidth = targetFrameWidth;
@@ -183,7 +204,7 @@ public class AtlasPBRLoader implements PBRTextureLoader<TextureMap> {
 
         final AnimationMetadataSection sourceMetadata = source.animationMetadata;
 
-		int ticks = 0;
+		int ticks = source.tickCounter;
 		for (int f = 0; f < source.frameCounter; f++) {
 			ticks += sourceMetadata.getFrameTimeSingle(f);
 		}
@@ -212,7 +233,7 @@ public class AtlasPBRLoader implements PBRTextureLoader<TextureMap> {
 		}
 
 		target.frameCounter = targetFrame;
-		target.tickCounter = ticks + source.tickCounter;
+		target.tickCounter = ticks;
 	}
 
     private static boolean isAnimated(TextureAtlasSprite sprite) {
@@ -252,7 +273,6 @@ public class AtlasPBRLoader implements PBRTextureLoader<TextureMap> {
         /** Atlas sprite this PBR map was generated for, used to inherit its animation visibility. */
         protected final TextureAtlasSprite baseSprite;
 
-        // This feels super janky
         protected PBRTextureAtlasSprite(TextureAtlasSpriteInfo info, AnimationMetadataSection animationMetaDataSection, int atlasWidth, int atlasHeight, int x, int y, NativeImage nativeImage, int miplevel, TextureAtlasSprite baseSprite) {
             super(info.name().toString());
             this.baseSprite = baseSprite;
