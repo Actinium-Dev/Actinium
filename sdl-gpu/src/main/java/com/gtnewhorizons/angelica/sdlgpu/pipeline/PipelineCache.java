@@ -118,6 +118,7 @@ public final class PipelineCache {
     private boolean shaderDirty = true;
     private boolean inputDirty  = true;
     private boolean usesBlendConstants;
+    private boolean blendConstantsDirty = true;
 
     private long cachedOutputHash;
     private long cachedShaderHash;
@@ -233,7 +234,10 @@ public final class PipelineCache {
                 if (drawBuffers[i] < 0) disabled |= 1 << i;
             }
         }
-        disabledDrawSlots = disabled;
+        if (disabledDrawSlots != disabled) {
+            disabledDrawSlots = disabled;
+            markOutputDirty();
+        }
     }
 
     public boolean setDepthTargetFormat(int sdlFormat) {
@@ -382,7 +386,7 @@ public final class PipelineCache {
     public void markOutputDirty() {
         outputDirty = true;
         lastKey = 0L;
-        usesBlendConstants = computeUsesBlendConstants();
+        blendConstantsDirty = true;
     }
     public void markShaderDirty() { shaderDirty = true; lastKey = 0L; }
 
@@ -395,6 +399,10 @@ public final class PipelineCache {
     }
 
     public boolean usesBlendConstants() {
+        if (blendConstantsDirty) {
+            usesBlendConstants = computeUsesBlendConstants();
+            blendConstantsDirty = false;
+        }
         return usesBlendConstants;
     }
 
