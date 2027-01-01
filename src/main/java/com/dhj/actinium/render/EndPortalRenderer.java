@@ -4,6 +4,7 @@ import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.states.BlendState;
 import net.coderbot.iris.apiimpl.IrisApiV0Impl;
+import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.Tessellator;
@@ -127,12 +128,13 @@ public final class EndPortalRenderer {
             GLStateManager.disableLighting();
 
             boolean precomposed = false;
-            if (!fadeHook && EndPortalCompositeLogic.shouldPrecompose(shaderPackInUse, layers.size())) {
+            if (!fadeHook && shaderPackInUse && EndPortalCompositeLogic.shouldPrecompose(
+                layers.size(), CapturedRenderingState.INSTANCE.getCurrentRenderedBlockEntity())) {
                 int compositeTexture = EndPortalCompositeRenderer.texture(layers, Minecraft.getMinecraft().getTextureManager());
                 if (compositeTexture != 0) {
                     GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, compositeTexture);
                     GLStateManager.disableBlend();
-                    EndPortalBlockEntityIdScope.run(() -> drawComposite(x, y, z, shaderTriangles));
+                    drawComposite(x, y, z, shaderTriangles);
                     precomposed = true;
                 }
             }

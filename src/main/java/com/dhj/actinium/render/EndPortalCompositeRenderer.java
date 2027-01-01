@@ -73,7 +73,7 @@ public final class EndPortalCompositeRenderer {
      * Returns the precomposed texture, or zero when precomposition is unavailable.
      */
     static int texture(List<EndPortalLayers.Layer> layers, TextureManager textures) {
-        if (!EndPortalCompositeLogic.shouldPrecompose(true, layers.size()) || unavailable) {
+        if (unavailable) {
             return 0;
         }
 
