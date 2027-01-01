@@ -71,6 +71,17 @@ CTM 逻辑加载随后因 Gson 2.8.0 缺少静态 `JsonParser.parseReader(Reader
 执行真实 CTM 加载和 CEM 继承入口，验证内置与资源包自定义逻辑、外部 JPM 以及嵌套数据独立性。
 发布 Jar 的 50 个 Gson 成员引用均已核对为 Gson 2.8.0 中可公开访问的成员。
 
+### CTM 规则引用的贴图缺失
+
+在 Cleanroom 0.6.13-alpha 和 Actinium `beta-0.2.3` 下，资源包缺少
+`mcpatcher/ctm/random/cloth/11.png` 时，加载器仍将零帧贴图交给图集拼接。
+`TextureMap.finishLoading` 上传第 0 帧时抛出 `IndexOutOfBoundsException`，客户端启动中断。
+
+Forge 1.12.2 的 `TextureMap.loadTexture` 在自定义加载器返回 `true` 时跳过拼接。
+重定向贴图读取失败时，Actinium 记录错误并返回 `true`。随机纹理规则选到缺图时跳过这次替换。
+[回归测试](../../src/test/java/com/dhj/actinium/resourcepack/ctm/LegacyCtmPropertiesTest.java)覆盖缺图时的返回值。
+FCL 实机待验证原资源包组合下的启动和 F3+T 重载。
+
 ## 四种资源包格式的代码覆盖
 
 以下记录对应合并提交 `4ddab3720`，由资源包分支 `9d584293d6ae` 合入 `main` 的 `140749f91`。2026-11-29 完成合并后的代码复核，`./gradlew check --no-daemon` 通过，包含自动化测试、分发包结构、Forge 加载、shader 依赖与模块边界检查。

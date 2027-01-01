@@ -35,12 +35,11 @@ public class RedirectedTextureAtlasSprite extends TextureAtlasSprite {
 			int mipmapLevels = Minecraft.getMinecraft().gameSettings.mipmapLevels;
 			loadSpriteFrames(resource, mipmapLevels + 1);
 			generateMipmaps(mipmapLevels);
-			// In 1.12.2 Forge, returning true from a custom loader makes TextureMap skip stitching.
-			// Return false after loading so the sprite still goes through the normal stitch path.
 			return false;
 		} catch (IOException e) {
 			CtmRuleTypes.LOGGER.error("Failed to load redirected sprite '{}'", location, e);
-			return false;
+			// Forge 1.12 skips stitching on true, contrary to TextureAtlasSprite.load's Javadoc.
+			return true;
 		}
 	}
 }
