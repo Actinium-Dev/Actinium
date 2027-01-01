@@ -9,6 +9,13 @@
 本轮验证环境：Actinium `30c7ffb`、Java 25.0.3、Cleanroom 0.5.12-alpha、Distant Horizons 3.1.2-b、
 Windows 10、NVIDIA GeForce RTX 5070 Laptop GPU（驱动 610.74）。
 
+> 2027-01-01，[#564](https://github.com/Actinium-Dev/Actinium/issues/564)，Actinium `8e649e4c`，
+> Minecraft 1.12.2、Cleanroom 0.6.13-alpha、Windows、Java 25。
+> Farmer's Future Delight 1.8.5 将 `ModelShield.render()` 替换为 `FFDBraveryClient.renderShield(model, stack)`，
+> 导致原版盾牌注入失败。现在两处调用必须恰好命中一处。原版保留内联附魔光效，FFD 绘制期间暂停外层内联光效，结束后恢复。
+> 发行包字节码验证通过了原版、加载 FFD 但保留原版调用、执行 FFD 实际转换器三种场景。两处调用均缺失或同时存在时，
+> 注入检查均按预期失败。普通盾牌和附魔盾牌在开启及关闭光影时的手持和物品栏显示待游戏内复测。
+
 > 2027-01-01，Actinium `24d884c5`（基于 `c6eec951`），Minecraft 1.12.2、Windows、Java 25、LWJGL 3 OpenGL。
 > `check` 和五组 OpenGL 集成测试通过。以下场景待游戏内复测。
 >
