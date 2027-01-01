@@ -1,5 +1,6 @@
 package com.dhj.actinium.resourcepack.ctm;
 
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -75,8 +76,7 @@ public final class TerrainPackRules {
 
     public static BlockRenderLayer targetLayer(@Nullable Snapshot snapshot, IBlockState state, BlockRenderLayer fallback) {
         if (snapshot != null) {
-            for (int i = 0, count = snapshot.layers.size(); i < count; i++) {
-                var entry = snapshot.layers.get(i);
+            for (var entry : snapshot.layers) {
                 if (entry.matches().test(state)) {
                     return entry.layer();
                 }
@@ -98,8 +98,7 @@ public final class TerrainPackRules {
     public static List<OutputQuad> transform(@Nullable Snapshot snapshot, IBlockState state, IBlockAccess world,
             BlockPos pos, BlockRenderLayer sourceLayer, BlockRenderLayer targetLayer, @Nullable EnumFacing side,
             long seed, List<BakedQuad> quads, @Nullable PaneReplacement pane) {
-        if (snapshot == null || snapshot.rules.isEmpty() && snapshot.grass == null && snapshot.natural == null
-                && !snapshot.modelOverrides || quads.isEmpty()) {
+        if (snapshot == null || !snapshot.transformsFaces || quads.isEmpty()) {
             return null;
         }
         if (pane != null && side != null) return List.of();
@@ -128,7 +127,7 @@ public final class TerrainPackRules {
             for (BakedQuad probe : model.probes()) {
                 TextureAtlasSprite sprite = probe.getSprite();
                 context.reset();
-                for (Rule rule : snapshot.rules) {
+                for (Rule rule : snapshot.index.rules) {
                     if (!rule.matchesPass(basePass, sourceLayer) || !rule.matches(state, sprite, 0)) continue;
                     var generated = context.getExtraQuads();
                     generated.clear();
@@ -162,7 +161,7 @@ public final class TerrainPackRules {
     /** Preserves the neighboring block face visible through a Better Glass overlay. */
     public static boolean renderOverlaySeam(IBlockState state, IBlockAccess world, BlockPos pos, EnumFacing side) {
         Snapshot snapshot = snapshot();
-        return snapshot != null && !snapshot.overlays.isEmpty()
+        return snapshot != null && snapshot.overlays.length != 0
                 && renderOverlaySeam(snapshot, state, world.getBlockState(pos.offset(side)));
     }
 
@@ -300,8 +299,7 @@ public final class TerrainPackRules {
                 }
             }
         }
-        for (int i = 0, count = snapshot.overlays.size(); i < count; i++) {
-            Rule rule = snapshot.overlays.get(i);
+        for (Rule rule : snapshot.overlays) {
             if (input.getSprite() == null || !rule.matches(state, input.getSprite(), 0) || paneRim && rule.legacyPane) continue;
             output.resetPass();
             var context = output.context();
@@ -511,16 +509,16 @@ public final class TerrainPackRules {
 
     public static final class Snapshot {
         private final RuleIndex index;
-        private final List<Rule> rules;
-        private final List<TerrainCtmModule.LayerRule> layers;
+        private final TerrainCtmModule.LayerRule[] layers;
+        private final boolean transformsFaces;
         private final BetterGrass grass;
         private final NaturalTextures natural;
         private final Set<String> paneModelOverrides;
         private final boolean hasLegacyPaneRules;
         private final boolean linkedColumns;
         private final boolean modelOverrides;
-        private final List<Rule> overlays;
-        private final List<Rule> basePassRules;
+        private final Rule[] overlays;
+        private final Rule[] basePassRules;
         private final BetterGlass.Settings glass;
         final Map<String, CtmBakedModel.FaceOverride> itemRules;
         private final Map<String, TextureAtlasSprite> particleSprites;
@@ -558,16 +556,17 @@ public final class TerrainPackRules {
         private Snapshot(List<Rule> rules, List<TerrainCtmModule.LayerRule> layers, @Nullable BetterGrass grass,
                 @Nullable NaturalTextures natural, Set<String> paneModelOverrides, boolean modelOverrides,
                 Map<String, CtmBakedModel.FaceOverride> itemRules, BetterGlass.Settings glass) {
-            this.rules = List.copyOf(rules);
-            this.index = new RuleIndex(this.rules);
-            this.layers = List.copyOf(layers);
+            this.index = new RuleIndex(rules);
+            this.layers = layers.toArray(new TerrainCtmModule.LayerRule[0]);
+            this.transformsFaces = index.rules.length != 0 || grass != null || natural != null || modelOverrides;
             this.grass = grass;
             this.natural = natural;
             this.paneModelOverrides = paneModelOverrides;
             this.hasLegacyPaneRules = rules.stream().anyMatch(rule -> rule.legacyPane && rule.renderPass != Pass.OVERLAY);
             this.linkedColumns = rules.stream().anyMatch(Rule::linkedColumn);
-            this.overlays = rules.stream().filter(rule -> rule.renderPass == Pass.OVERLAY).toList();
-            this.basePassRules = rules.stream().filter(rule -> rule.renderPass != null && rule.renderPass != Pass.OVERLAY).toList();
+            this.overlays = rules.stream().filter(rule -> rule.renderPass == Pass.OVERLAY).toArray(Rule[]::new);
+            this.basePassRules = rules.stream().filter(rule -> rule.renderPass != null && rule.renderPass != Pass.OVERLAY)
+                    .toArray(Rule[]::new);
             this.glass = glass;
             this.modelOverrides = modelOverrides;
             this.itemRules = Map.copyOf(itemRules);
@@ -603,7 +602,7 @@ public final class TerrainPackRules {
         }
 
         Snapshot withLegacyPaneModelOverrides(ResourcePackIndex index) {
-            return hasLegacyPaneRules ? new Snapshot(rules, layers, grass, natural,
+            return hasLegacyPaneRules ? new Snapshot(Arrays.asList(this.index.rules), Arrays.asList(layers), grass, natural,
                     LegacyGlassPane.overriddenModels(index), modelOverrides, itemRules, glass) : this;
         }
 
@@ -613,7 +612,8 @@ public final class TerrainPackRules {
         }
 
         Snapshot withBetterGlass(BetterGlass.Settings settings) {
-            return new Snapshot(rules, layers, grass, natural, paneModelOverrides, modelOverrides, itemRules, settings);
+            return new Snapshot(Arrays.asList(index.rules), Arrays.asList(layers), grass, natural, paneModelOverrides,
+                    modelOverrides, itemRules, settings);
         }
 
         public BetterGlass.Settings glass() {
@@ -625,13 +625,13 @@ public final class TerrainPackRules {
         }
 
         public boolean usesPass(Pass pass) {
-            return rules.stream().anyMatch(rule -> rule.renderPass == pass);
+            for (Rule rule : index.rules) if (rule.renderPass == pass) return true;
+            return false;
         }
 
         @Nullable
         private Pass basePass(IBlockState state) {
-            for (int i = 0, count = basePassRules.size(); i < count; i++) {
-                Rule rule = basePassRules.get(i);
+            for (Rule rule : basePassRules) {
                 if (rule.predicates.affectsBlockStates() && rule.predicates.affectsBlockState(state)) {
                     return rule.renderPass;
                 }
@@ -640,8 +640,8 @@ public final class TerrainPackRules {
         }
 
         private boolean hasOverlay(IBlockState state) {
-            for (int i = 0, count = overlays.size(); i < count; i++) {
-                if (overlays.get(i).predicates.affectsBlockState(state)) return true;
+            for (Rule rule : overlays) {
+                if (rule.predicates.affectsBlockState(state)) return true;
             }
             return false;
         }
