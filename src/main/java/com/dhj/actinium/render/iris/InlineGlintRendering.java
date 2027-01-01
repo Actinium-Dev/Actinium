@@ -62,6 +62,11 @@ public final class InlineGlintRendering {
         draw(itemGlint(stack) ? GlintMode.ENTITY : GlintMode.NONE, original, shield);
     }
 
+    /** FFD draws its own glint pass, so neither pass should inherit an outer projection. */
+    public static void drawShieldWithOwnGlint(ModelShield shield, ItemStack stack, Operation<Void> original) {
+        draw(GlintMode.NONE, original, shield, stack);
+    }
+
     public static boolean drawElytra(ItemStack stack, ModelElytra model, Entity entity, float swing, float amount,
                                       float age, float yaw, float pitch, float scale, Operation<Void> original) {
         boolean inline = ArmorGlintBatching.isWorldGlintEnabled() && supported()

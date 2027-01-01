@@ -4,12 +4,15 @@ import com.dhj.actinium.render.ArmorGlintBatching;
 import com.dhj.actinium.resourcepack.item.ItemPackRendering;
 import com.gtnewhorizons.angelica.glsm.ffp.InstancedAttribs;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.uniforms.CapturedRenderingState;
 import net.coderbot.iris.uniforms.CapturedStateScope;
 import net.coderbot.iris.uniforms.GlintMode;
 import net.coderbot.iris.uniforms.RecordingStateRecorder;
 import net.minecraft.client.model.ModelBase;
+import net.minecraft.client.model.ModelShield;
 import net.minecraft.client.renderer.block.model.ItemCameraTransforms.TransformType;
+import net.minecraft.item.ItemStack;
 import net.minecraft.util.EnumHandSide;
 import org.junit.jupiter.api.Test;
 
@@ -40,6 +43,25 @@ class InlineGlintRenderingTest {
         assertArrayEquals(new Object[]{model, null, 1f, 2f, 3f, 4f, 5f, 6f}, calls.get(0));
         assertArrayEquals(new Object[]{model, null, 7f, 8f, 9f, 10f, 11f, 12f}, calls.get(1));
         assertArrayEquals(new Object[]{model, null, 13f, 14f, 15f, 16f, 17f, 18f}, calls.get(2));
+    }
+
+    @Test
+    void ffdDrawsTheShieldOnceWithoutInheritingInlineGlint() {
+        var state = CapturedRenderingState.INSTANCE;
+        var shield = new ModelShield();
+        var stack = ItemStack.EMPTY;
+        var calls = new ObjectArrayList<Object[]>();
+        try (var ignored = new CapturedStateScope()) {
+            state.setInlineGlint(GlintMode.ITEM);
+            InlineGlintRendering.drawShieldWithOwnGlint(shield, stack, arguments -> {
+                assertEquals(GlintMode.NONE, state.getInlineGlint());
+                calls.add(arguments);
+                return null;
+            });
+            assertEquals(GlintMode.ITEM, state.getInlineGlint());
+        }
+        assertEquals(1, calls.size());
+        assertArrayEquals(new Object[]{shield, stack}, calls.get(0));
     }
 
     @Test
