@@ -1,0 +1,17 @@
+{
+  "package": "com.dhj.actinium.mixin.mod.dh",
+  "required": true,
+  "refmap": "mixins.actinium-refmap.json",
+  "target": "@env(DEFAULT)",
+  "minVersion": "0.8.5",
+  "compatibilityLevel": "JAVA_8",
+  "client": [
+    "MixinLodBufferContainer",
+    "MixinGLBuffer",
+    "MixinGLVertexBuffer",
+    "MixinGlDhTerrainShaderProgram"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

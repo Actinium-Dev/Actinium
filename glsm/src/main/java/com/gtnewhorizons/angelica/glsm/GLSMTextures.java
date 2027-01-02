@@ -136,18 +136,23 @@ public final class GLSMTextures {
     }
 
     public static void glBindTexture(int target, int texture) {
+        bindTextureIfChanged(target, texture);
+    }
+
+    /** Reports whether the binding reached the backend, including forced state replays. */
+    public static boolean bindTextureIfChanged(int target, int texture) {
         DeferredTextureBinding.consume();
-        if (TextureTargets.isProxyTarget(target)) return;
+        if (TextureTargets.isProxyTarget(target)) return false;
         final GLContextState glCtx = ctx();
         final RecordMode mode = DisplayListManager.getRecordMode();
         if (mode != RecordMode.NONE) {
             DisplayListManager.recordBindTexture(target, texture);
-            if (mode == RecordMode.COMPILE) return;
+            if (mode == RecordMode.COMPILE) return false;
         }
         final int slot = TextureTargets.index(target);
         if (slot < 0) {
             GLStateManager.recordError(GL11.GL_INVALID_ENUM);
-            return;
+            return false;
         }
         final boolean caching = isCachingEnabled();
         final int activeUnit = caching ? glCtx.activeTextureUnit.getValue() : getActiveTextureUnitForServerState();
@@ -159,19 +164,20 @@ public final class GLSMTextures {
             && !GLSMTextureLifetime.isDeferredDelete(texture)) {
             if (bindings.lastSlot() != slot) mod(bindings).setBinding(texture, target);
             notifyTextureBindSync(target, activeUnit, texture);
-            return;
+            return false;
         }
 
         final long claim = GLSMTextureLifetime.claimForBind(texture, target);
         if (claim == GLSMTextureLifetime.BIND_REJECTED) {
             GLStateManager.recordError(GL11.GL_INVALID_OPERATION);
-            return;
+            return false;
         }
         if (texture > 0) TextureInfoCache.INSTANCE.getInfo(texture).setTarget(target);
 
         final int previous = caching ? bindings.getBindingAt(slot) : -1;
         final boolean changed = previous != texture || replay;
-        if (changed || BYPASS_CACHE || claim != GLSMTextureLifetime.DEFERRED_ABSENT) {
+        final boolean bind = changed || BYPASS_CACHE || claim != GLSMTextureLifetime.DEFERRED_ABSENT;
+        if (bind) {
             if (caching && (activeUnit != 0 || target != GL11.GL_TEXTURE_2D)) beforeUncapturedStateChange();
             glCtx.invalidateModelDrawInputs();
             recordGpuCommand(GpuCommandType.TEXTURE_BIND, target, texture);
@@ -197,6 +203,7 @@ public final class GLSMTextures {
         }
         notifyTextureBindSync(target, activeUnit, texture);
         GLSMTextureLifetime.finishRescue(target, texture, claim);
+        return bind;
     }
 
     /** Reports a 2D bind to the pipeline host; other targets stay outside the fixed-function texture model. */

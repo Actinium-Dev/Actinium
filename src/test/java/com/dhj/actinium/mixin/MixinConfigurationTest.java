@@ -73,6 +73,7 @@ class MixinConfigurationTest {
         "mixins.actinium.obscuretooltips.json",
         "mixins.actinium.dragoncore.json",
         "mixins.actinium.dragoncore.early.json",
+        "mixins.actinium.dh.json",
         "mixins.actinium.dsurround.json",
         "mixins.actinium.mekanism.json",
         "mixins.actinium.mekceumoremachine.json",

@@ -3,6 +3,7 @@ package com.gtnewhorizons.angelica.glsm.profiling;
 /** Instantaneous workload values, separate from cumulative counters. */
 public enum ProfileGauge {
     CHUNK_QUEUE_LENGTH, CHUNK_WORKERS_BUSY,
+    DH_RECORD_PAGES, DH_RECORD_USED_TEXELS, DH_RECORD_CAPACITY_TEXELS,
     /** Values from the last completed entity replay frame. */
     ENTITY_REPLAY_REPLAYED,
     ENTITY_REPLAY_SHARED_PARTS,

@@ -12,10 +12,7 @@ class MixinLateTest {
     void selectsExactConfigsForLoadedMods() {
         assertEquals(Set.of(), Set.copyOf(MixinLate.configsFor(modId -> false, className -> false)));
 
-        // The lumenized config is gated on the embedded bloom class, not on a mod id:
-        // it loads when the class is present even with no matching mod (GTCEu provides the
-        // same class without a "lumenized" mod id), and stays off when only the mod id matches
-        // but the class is absent.
+        // GTCEu embeds the bloom class without registering the lumenized mod id.
         assertEquals(
             Set.of("mixins.actinium.lumenized.json"),
             Set.copyOf(MixinLate.configsFor(modId -> false, "gregtech.client.utils.BloomEffectUtil"::equals))
@@ -124,6 +121,7 @@ class MixinLateTest {
                 "mixins.actinium.architecturecraft.json",
                 "mixins.actinium.obscuretooltips.json",
                 "mixins.actinium.dragoncore.json",
+                "mixins.actinium.dh.json",
                 "mixins.actinium.dsurround.json",
                 "mixins.actinium.mekanism.json",
                 "mixins.actinium.mekceumoremachine.json",
@@ -138,6 +136,14 @@ class MixinLateTest {
             ),
             Set.copyOf(MixinLate.configsFor(modId -> true, className -> true))
         );
+    }
+
+    @Test
+    void terrainRecordsRequireDhAndItsModelTable() {
+        String table = "com.seibel.distanthorizons.common.render.openGl.terrain.GlModelQuadTable";
+        assertEquals(List.of(), MixinLate.configsFor("distanthorizons"::equals, name -> false));
+        assertEquals(List.of(), MixinLate.configsFor(id -> false, table::equals));
+        assertEquals(List.of("mixins.actinium.dh.json"), MixinLate.configsFor("distanthorizons"::equals, table::equals));
     }
 
     @Test
