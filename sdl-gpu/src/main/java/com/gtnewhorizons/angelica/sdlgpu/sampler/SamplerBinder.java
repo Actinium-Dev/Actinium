@@ -4,6 +4,7 @@ import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager.FrameState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FormatMap;
+import com.gtnewhorizons.angelica.sdlgpu.resource.PixelOps;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.TextureSamplerState;
 import com.gtnewhorizons.angelica.sdlgpu.shader.LogicOpVariant;
@@ -66,26 +67,26 @@ public final class SamplerBinder {
         final int[] units = SamplerLookup.resolvedUnits(program, fragment);
         final int[] targets = SamplerLookup.resolvedTargets(st, program, fragment);
         for (int slot = 0; slot < units.length && slot < targets.length; slot++) {
-            final int texture = st.boundTextureAt(units[slot], targets[slot]);
-            promoteTexture(st, texture);
-            if (views != null) views.prepare(st, texture);
+            prepareTexture(st, st.boundTextureAt(units[slot], targets[slot]));
         }
         if (views != null && program.hasReadMovedSamplers) {
             for (int unit : SamplerLookup.movedSamplerUnits(program, fragment)) views.prepare(st, st.boundTexture(unit, GL11.GL_TEXTURE_2D));
         }
     }
 
-    private void promoteTexture(ContextState st, int id) {
-        if (id == 0 || !requiresSeparateSamplerLayout()) return;
-        final var meta = resourceManager.getTextureMeta(id);
-        // Integer samplers use SDL storage slots after IntegerSampledImages.split.
-        if (meta == null || (meta.usage() & SDL_GPU_TEXTUREUSAGE_SAMPLER) != 0 || ResourceManager.isIntegerFormat(meta.sdlFormat())) return;
-        final long before = resourceManager.getTextureHandle(id);
-        if (resourceManager.ensureTextureUsage(id, SDL_GPU_TEXTUREUSAGE_SAMPLER) != before) st.samplerBindGen++;
-    }
-
     public void prepareTexture(ContextState st, int id) {
-        promoteTexture(st, id);
+        if (id == 0) return;
+        if (requiresSeparateSamplerLayout()) {
+            final var meta = resourceManager.getTextureMeta(id);
+            if (meta == null) return;
+            // Integer samplers use SDL storage slots after IntegerSampledImages.split.
+            if ((meta.usage() & SDL_GPU_TEXTUREUSAGE_SAMPLER) == 0 && !ResourceManager.isIntegerFormat(meta.sdlFormat())) {
+                final long before = resourceManager.getTextureHandle(id);
+                if (resourceManager.ensureTextureUsage(id, SDL_GPU_TEXTUREUSAGE_SAMPLER) != before) st.samplerBindGen++;
+            }
+            // A single mip already covers every possible range, but stencil can still need a separate view.
+            if (meta.levels() == 1 && !PixelOps.isDepthStencilFormat(meta.sdlFormat())) return;
+        }
         if (views != null) views.prepare(st, id);
     }
 
@@ -204,13 +205,15 @@ public final class SamplerBinder {
         final long[] lastSmp = fragment ? st.lastFragSamplerSmp : st.lastVertSamplerSmp;
         final int lastProg = fragment ? st.lastFragSamplerProgram : st.lastVertSamplerProgram;
         final boolean programChanged = st.boundProgram != lastProg || fragment && variant != st.lastFragSamplerVariant;
-        boolean anyChanged = programChanged;
+        int first = raw;
+        int end = 0;
         for (int i = 0; i < raw; i++) {
             if (i >= baseCount) {
                 final long dst = st.logicOpScratch[variant.dstLocation[i - baseCount]];
                 final long dstSampler = resourceManager.getOrCreateDefaultSampler();
                 if (programChanged || dst != lastTex[i] || dstSampler != lastSmp[i]) {
-                    anyChanged = true;
+                    first = Math.min(first, i);
+                    end = i + 1;
                     final long elemAddr = bindingsBase + (long) i * SDL_GPUTextureSamplerBinding.SIZEOF;
                     MemoryAccess.putAddress(elemAddr + SDL_GPUTextureSamplerBinding.TEXTURE, dst);
                     MemoryAccess.putAddress(elemAddr + SDL_GPUTextureSamplerBinding.SAMPLER, dstSampler);
@@ -228,7 +231,8 @@ public final class SamplerBinder {
             }
             final long sampler = getSamplerForUnit(st, glUnit, glTexId);
             if (programChanged || texHandle != lastTex[i] || sampler != lastSmp[i]) {
-                anyChanged = true;
+                first = Math.min(first, i);
+                end = i + 1;
                 final long elemAddr = bindingsBase + (long) i * SDL_GPUTextureSamplerBinding.SIZEOF;
                 MemoryAccess.putAddress(elemAddr + SDL_GPUTextureSamplerBinding.TEXTURE, texHandle);
                 MemoryAccess.putAddress(elemAddr + SDL_GPUTextureSamplerBinding.SAMPLER, sampler);
@@ -236,13 +240,14 @@ public final class SamplerBinder {
                 lastSmp[i] = sampler;
             }
         }
-        if (anyChanged) {
+        if (first < end) {
+            bindings.position(first).limit(end);
             if (fragment) {
-                SDL_BindGPUFragmentSamplers(renderPass, 0, bindings);
+                SDL_BindGPUFragmentSamplers(renderPass, first, bindings);
                 st.lastFragSamplerProgram = st.boundProgram;
                 st.lastFragSamplerVariant = variant;
             } else {
-                SDL_BindGPUVertexSamplers(renderPass, 0, bindings);
+                SDL_BindGPUVertexSamplers(renderPass, first, bindings);
                 st.lastVertSamplerProgram = st.boundProgram;
             }
         }

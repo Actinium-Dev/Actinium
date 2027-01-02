@@ -11,6 +11,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
@@ -18,6 +19,7 @@ import org.lwjgl.opengl.GL43;
 
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -124,6 +126,53 @@ class NativeSamplerBindingsTest extends MipSamplingFixture {
             ShaderManager.clearPrewarmCache();
             ShaderDiskCache.resetForTesting();
         }
+    }
+
+    @Test
+    void rebindingOneTexturePreservesOtherSamplersInBothStages() {
+        textures();
+        backend.activeTexture(GL13.GL_TEXTURE3);
+        int replacement = backend.getInteger(GL11.GL_TEXTURE_BINDING_2D);
+        backend.texParameteri(TARGET, GL12.GL_TEXTURE_MAX_LEVEL, 0);
+        backend.activeTexture(GL13.GL_TEXTURE2);
+        backend.texParameteri(TARGET, GL12.GL_TEXTURE_MAX_LEVEL, 0);
+
+        int program = backend.createProgram();
+        attach(program, GL20.GL_VERTEX_SHADER, """
+            #version 460 core
+            layout(location=0) in vec2 position;
+            layout(binding=0) uniform sampler2D lightmap;
+            layout(binding=2) uniform sampler2D records;
+            flat out vec2 values;
+            void main() {
+                gl_Position = vec4(position, 0, 1);
+                values = vec2(texelFetch(lightmap, ivec2(0), 0).r, texelFetch(records, ivec2(0), 0).r);
+            }
+            """);
+        attach(program, GL20.GL_FRAGMENT_SHADER, """
+            #version 460 core
+            layout(binding=1) uniform sampler2D atlas;
+            layout(binding=2) uniform sampler2D records;
+            flat in vec2 values;
+            out vec4 color;
+            void main() {
+                color = vec4(values, texelFetch(atlas, ivec2(0), 0).r, texelFetch(records, ivec2(0), 0).r);
+            }
+            """);
+        use(program);
+        backend.viewport(0, 0, 1, 1);
+        backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+        backend.bindTexture(TARGET, replacement);
+        backend.viewport(1, 0, 1, 1);
+        backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+        backend.activeTexture(GL13.GL_TEXTURE0);
+
+        float[] expected = {.125f, .375f, .25f, .375f, .125f, .5f, .25f, .5f};
+        var pixels = BufferUtils.createByteBuffer(expected.length * Float.BYTES);
+        backend.readPixels(0, 0, 2, 1, GL11.GL_RGBA, GL11.GL_FLOAT, pixels);
+        float[] actual = new float[expected.length];
+        pixels.asFloatBuffer().get(actual);
+        assertArrayEquals(expected, actual, 1e-6f);
     }
 
     @Test

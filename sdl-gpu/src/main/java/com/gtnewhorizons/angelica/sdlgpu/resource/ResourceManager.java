@@ -339,7 +339,7 @@ public final class ResourceManager {
     }
 
     public void recordTextureTarget(int texture, int target) {
-        if (texture == 0) return;
+        if (texture == 0 || (fastRead() && textureTargets.get(texture) == target)) return;
         wLock.lock();
         try { textureTargets.put(texture, target); } finally { wLock.unlock(); }
     }

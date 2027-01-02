@@ -89,11 +89,11 @@ public final class SampledTextureViews {
         int base = Math.clamp(params.baseLevel, 0, meta.levels() - 1);
         int last = params.maxLevel < 0 ? meta.levels() - 1 : Math.clamp(params.maxLevel, base, meta.levels() - 1);
         boolean stencil = params.depthStencilMode == GL11.GL_STENCIL_INDEX && PixelOps.isDepthStencilFormat(meta.sdlFormat());
-        View view = views.get(source);
         if (base == 0 && last == meta.levels() - 1 && !stencil) {
-            if (view != null) release(source);
+            if (!views.isEmpty()) release(source);
             return;
         }
+        View view = views.get(source);
         int levels = last - base + 1;
         int format = stencil ? SDL_GPU_TEXTUREFORMAT_R8_UINT : meta.sdlFormat();
         if (view == null || view.base != base || view.meta.levels() != levels || view.meta.sdlFormat() != format) {
@@ -140,13 +140,13 @@ public final class SampledTextureViews {
     public long handle(int id) {
         long source = resources.getTextureHandle(id);
         resources.markTextureUsed(source);
-        if (!active) return source;
+        if (views.isEmpty()) return source;
         View view = views.get(source);
         return view == null ? source : view.texture;
     }
 
     public TextureMeta sampledMeta(int id) {
-        View view = selected.contains(id) ? views.get(resources.getTextureHandle(id)) : null;
+        View view = !views.isEmpty() && selected.contains(id) ? views.get(resources.getTextureHandle(id)) : null;
         return view == null ? resources.getTextureMeta(id) : view.meta;
     }
 
