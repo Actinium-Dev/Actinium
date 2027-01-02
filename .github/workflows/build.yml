@@ -76,3 +76,9 @@ jobs:
         path: build/libs/actinium-kosmickrisp-*.jar
         archive: false
         if-no-files-found: error
+    - name: Upload LWJGL Vulkan JAR
+      uses: actions/upload-artifact@v7
+      with:
+        path: build/libs/actinium-lwjgl-vulkan-*.jar
+        archive: false
+        if-no-files-found: error
