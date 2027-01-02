@@ -46,10 +46,21 @@ public class CtmCachingPredicates implements CachingPredicates {
 		return false;
 	}
 
+	private static final class Baked extends CtmCachingPredicates implements CachingPredicates.Indexed {
+		Baked(ResourceLocation id) {
+			super(Set.of(id));
+		}
+
+		@Override
+		public Set<ResourceLocation> requiredSprites() {
+			return spriteIdSet;
+		}
+	}
+
 	public static class Factory<T extends CtmDefinition> implements CachingPredicates.Factory<T> {
 		@Override
 		public CachingPredicates createPredicates(T properties, Function<ResourceLocation, TextureAtlasSprite> spriteGetter) {
-			return new CtmCachingPredicates(Set.of(properties.getResourceId()));
+			return new Baked(properties.getResourceId());
 		}
 	}
 }

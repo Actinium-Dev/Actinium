@@ -7,6 +7,8 @@ import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexEncode
 import dhj.embeddedt.embeddium.impl.util.QuadUtil;
 import org.joml.Vector3f;
 
+import java.util.Arrays;
+
 public class TranslucentQuadRecorder {
     private static final int EXPECTED_QUADS = 1000;
 
@@ -34,7 +36,17 @@ public class TranslucentQuadRecorder {
     }
 
     public SortState getSortState() {
-        return TranslucentSorter.analyze(this.toQuadSet());
+        if (quadCenters.isEmpty()) return SortState.NONE;
+        return TranslucentSorter.analyzeInput(new RecordedQuads(quadFacings.size(), quadCenters.elements(),
+                quadBounds.elements(), quadNormals.elements(), quadDots.elements(), quadFacings.elements()));
+    }
+
+    private record RecordedQuads(int count, float[] centers, float[] bounds, float[] normals, float[] dots,
+                                 byte[] facings) implements QuadInput {
+        @Override
+        public float[] retainedCenters() {
+            return Arrays.copyOf(centers, count * 3);
+        }
     }
 
     public void clear() {

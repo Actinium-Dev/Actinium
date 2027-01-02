@@ -35,6 +35,7 @@ import com.dhj.actinium.world.cloned.ClonedChunkSectionCache;
 import com.dhj.actinium.world.cloned.DeferredSlice;
 
 import java.util.Arrays;
+import java.util.function.IntPredicate;
 
 /** A pooled snapshot owned by one chunk build task at a time. */
 public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, WorldHeight.View {
@@ -43,7 +44,8 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
     private static final int SLICE_LENGTH = SECTION_BLOCK_LENGTH + 2 * NEIGHBOR_BLOCK_RADIUS;
     private static final int SLICE_SIZE = SLICE_LENGTH * SLICE_LENGTH * SLICE_LENGTH;
 
-    private static final int NEIGHBOR_CHUNK_RADIUS = MathHelper.roundUp(NEIGHBOR_BLOCK_RADIUS, 16) >> 4;
+    /** The snapshot cache and the slice must address the same neighborhood. */
+    public static final int NEIGHBOR_CHUNK_RADIUS = MathHelper.roundUp(NEIGHBOR_BLOCK_RADIUS, 16) >> 4;
 
     private static final int SECTION_LENGTH = 1 + (NEIGHBOR_CHUNK_RADIUS * 2);
 
@@ -56,6 +58,7 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
     private static final IBlockState EMPTY_BLOCK_STATE = Blocks.AIR.getDefaultState();
 
     private static final int SECTION_TABLE_ARRAY_SIZE = TABLE_LENGTH * TABLE_LENGTH * TABLE_LENGTH;
+    private static final int CENTER_SECTION_INDEX = getLocalSectionIndex(NEIGHBOR_CHUNK_RADIUS, NEIGHBOR_CHUNK_RADIUS, NEIGHBOR_CHUNK_RADIUS);
 
     private final World world;
     private WorldHeight height;
@@ -65,6 +68,7 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
     private final IBlockState[] blockStates = new IBlockState[SLICE_SIZE];
     // Fluid state arrays are shared with the cloned sections.
     private final Object[][] fluidStatesArrays;
+    private final IntPredicate confirmedBaseAir = this::isConfirmedBaseAir;
 
     private final ClonedChunkSection[] sections = new ClonedChunkSection[SECTION_TABLE_ARRAY_SIZE];
 
@@ -98,30 +102,23 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
             return null;
         }
 
-        final int minChunkX = origin.x() - NEIGHBOR_CHUNK_RADIUS;
-        final int minChunkY = origin.y() - NEIGHBOR_CHUNK_RADIUS;
-        final int minChunkZ = origin.z() - NEIGHBOR_CHUNK_RADIUS;
-
-        final int maxChunkX = origin.x() + NEIGHBOR_CHUNK_RADIUS;
-        final int maxChunkY = origin.y() + NEIGHBOR_CHUNK_RADIUS;
-        final int maxChunkZ = origin.z() + NEIGHBOR_CHUNK_RADIUS;
-
         ClonedChunkSection[] sections = new ClonedChunkSection[SECTION_TABLE_ARRAY_SIZE];
 
         var terrain = TerrainPackRules.snapshot();
         var columns = terrain != null && terrain.usesLinkedColumns()
                 ? LinkedRandomColumns.capture(world, origin, height.minY()) : null;
 
-        for (int chunkX = minChunkX; chunkX <= maxChunkX; chunkX++) {
-            for (int chunkZ = minChunkZ; chunkZ <= maxChunkZ; chunkZ++) {
-                for (int chunkY = minChunkY; chunkY <= maxChunkY; chunkY++) {
-                    sections[getLocalSectionIndex(chunkX - minChunkX, chunkY - minChunkY, chunkZ - minChunkZ)] =
-                            sectionCache.acquire(chunkX, chunkY, chunkZ);
-                }
+        try {
+            sectionCache.acquireSlice(origin, sections);
+            return new ChunkRenderContext(sectionCache, origin, sections, DynamicLights.snapshot(world), columns);
+        } catch (RuntimeException | Error failure) {
+            try {
+                sectionCache.release(sections);
+            } catch (RuntimeException | Error cleanup) {
+                if (failure != cleanup) failure.addSuppressed(cleanup);
             }
+            throw failure;
         }
-
-        return new ChunkRenderContext(sectionCache, origin, sections, DynamicLights.snapshot(world), columns);
     }
 
     @Override
@@ -163,10 +160,10 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
         // The task retains its array, but the slice now owns the section references.
         System.arraycopy(context.getSections(), 0, this.sections, 0, SECTION_TABLE_ARRAY_SIZE);
         this.sectionCache = context.getSectionCache();
+        context.transferOwnership();
         this.height = this.sectionCache.worldHeight();
         this.dynamicLights = context.dynamicLights();
         this.linkedColumns = context.linkedColumns();
-        context.transferOwnership();
 
         this.volumeBox.minX = origin.minX() - NEIGHBOR_BLOCK_RADIUS;
         this.volumeBox.minY = Math.max(this.height.minY(), origin.minY() - NEIGHBOR_BLOCK_RADIUS);
@@ -313,6 +310,27 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
 
     public IBlockState getBlockStateRelative(int x, int y, int z) {
         return this.getBlockState(x + this.baseX, y + this.baseY, z + this.baseZ);
+    }
+
+    /** The deferred-mask callback borrows the already unpacked center snapshot. */
+    public IntPredicate confirmedBaseAir() {
+        return this.confirmedBaseAir;
+    }
+
+    private boolean isConfirmedBaseAir(int bit) {
+        return isCenterAir(this.blockStates, this.volumeBox, this.origin, bit)
+                && (this.fluidStatesArrays == null
+                || this.fluidStatesArrays[CENTER_SECTION_INDEX][bit] == FluidloggedCompat.getEmptyFluidState());
+    }
+
+    /** Only Y can be clipped by world bounds. Rows outside the copied volume have no air evidence. */
+    static boolean isCenterAir(IBlockState[] states, StructureBoundingBox box, SectionPos origin, int bit) {
+        if ((bit & ~0xfff) != 0) throw new IndexOutOfBoundsException("Invalid section cell: " + bit);
+        int y = origin.minY() + (bit >>> 8);
+        if (y < box.minY || y > box.maxY) return false;
+        int x = origin.minX() + (bit & 15);
+        int z = origin.minZ() + ((bit >>> 4) & 15);
+        return states[blockIndex(box, x, y, z)] == EMPTY_BLOCK_STATE;
     }
 
     @Override

@@ -43,8 +43,8 @@ public class ProcessingContextImpl implements QuadProcessor.ProcessingContext {
 	public void reset() {
 		extraQuads.clear();
 		List<ProcessingDataKey<?>> allResettable = ProcessingDataKeyRegistryImpl.INSTANCE.getAllResettable();
-		for (ProcessingDataKey<?> key : allResettable) {
-			resetData(key);
+		for (int i = 0, count = allResettable.size(); i < count; i++) {
+			resetData(allResettable.get(i));
 		}
 	}
 

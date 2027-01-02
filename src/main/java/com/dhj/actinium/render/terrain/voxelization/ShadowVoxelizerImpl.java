@@ -15,6 +15,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataStorage;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataUnsafe;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderList;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderListIterable;
+import dhj.embeddedt.embeddium.impl.render.chunk.lists.SortedRenderLists;
 import dhj.embeddedt.embeddium.impl.render.chunk.multidraw.BatchAssembler;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
@@ -89,13 +90,13 @@ final class ShadowVoxelizerImpl implements ShadowVoxelizer {
         int regions = lists.getNumRegions();
         for (int index = 0; index < regions; index++) {
             ChunkRenderList list = lists.getRegion(pass.isReverseOrder() ? regions - index - 1 : index);
-            walkRegion(list, pass, occlusionCamera, camera, useBlockFaceCulling && pass.allowsBlockFaceCulling() && !pass.isSorted(),
-                sink, capture, samples);
+            walkRegion(lists, list, pass, occlusionCamera, camera,
+                useBlockFaceCulling && pass.allowsBlockFaceCulling() && !pass.isSorted(), sink, capture, samples);
         }
         return samples;
     }
 
-    private static void walkRegion(ChunkRenderList list, TerrainRenderPass pass, CameraTransform occlusionCamera,
+    private static void walkRegion(ChunkRenderListIterable lists, ChunkRenderList list, TerrainRenderPass pass, CameraTransform occlusionCamera,
                                    CameraTransform camera, boolean useBlockFaceCulling, ShadowVoxelizationSink sink,
                                    @Nullable VoxelizationCapture capture, @Nullable AnimationOffsets animations) {
         RenderRegion region = list.getRegion();
@@ -105,7 +106,6 @@ final class ShadowVoxelizerImpl implements ShadowVoxelizer {
             return;
         }
         SectionRenderDataUnsafe.Strategy strategy = storage.getStrategy();
-        byte[] sections = list.getSectionsWithGeometry();
         RenderRegion.GeometryPage bound = null;
         int count = list.getSectionsWithGeometryCount();
         float baseX = (region.getOriginX() - camera.intX) - camera.fracX;
@@ -113,11 +113,25 @@ final class ShadowVoxelizerImpl implements ShadowVoxelizer {
         float baseZ = (region.getOriginZ() - camera.intZ) - camera.fracZ;
         float boundX = 0, boundY = 0, boundZ = 0;
         for (int index = 0; index < count; index++) {
-            int section = sections[pass.isReverseOrder() ? count - index - 1 : index] & 0xFF;
+            int section = list.geometrySectionIndex(pass.isReverseOrder() ? count - index - 1 : index);
             int slices = BatchAssembler.facingMask(region, occlusionCamera, section, useBlockFaceCulling)
                     & storage.getSliceMask(section);
             if (slices == 0) continue;
-            float[] offset = animations == null ? null : animations.sample(region.getSection(section));
+            float[] offset;
+            if (storage.tracksTerrain()) {
+                if (!(lists instanceof SortedRenderLists sorted) || sorted.terrainPipeline() == null
+                    || sorted.terrainView() == null || !sorted.terrainCurrent()) return;
+                var owner = list.terrainSection(section);
+                if (owner == null) continue;
+                var range = storage.terrainRange(owner);
+                if (range == null) continue;
+                boolean allowed = sorted.terrainPipeline().allowDraw(sorted.terrainView(), owner, pass, range);
+                offset = allowed && animations != null ? animations.sample(owner) : null;
+                if (!sorted.terrainCurrent() || region.getStorage(pass) != storage || region.getResources() != resources) return;
+                if (!allowed || list.terrainSection(section) != owner || !range.equals(storage.terrainRange(owner))) continue;
+            } else {
+                offset = animations == null ? null : animations.sample(region.getSection(section));
+            }
             float x = offset == null ? baseX : baseX + offset[0];
             float y = offset == null ? baseY : baseY + offset[1];
             float z = offset == null ? baseZ : baseZ + offset[2];

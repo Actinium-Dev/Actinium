@@ -21,7 +21,7 @@
 | 静态透明面 | 真实 primitive/顶点数减少，冷扫描与重建成本单列 | 主视图和 shadow、纹理动画/写入/mipmap/filter 变化、资源 reload |
 | API 与其它域 | 外部相同输入走两后端，静态物品/文本复用减少重建 | 动态 tint、字形、终点坐标、GUI 顺序与资源生命周期 |
 
-离线基准按生产输入同时计入准备、分组、源与 pose 收集、写入/复制、upload、prepare、draw 和完成回收。CPU 数值测试覆盖 Java 25/26 的最终分发 JAR，在有无 Vector 模块两种状态下执行。同一设备单独运行 Gradle/native/JMH，结果记录实际执行的层级。
+离线基准按生产输入同时计入准备、分组、源与 pose 收集、写入/复制、upload、prepare、draw 和完成回收。CPU 数值测试覆盖 Java 25/26/27 的最终分发 JAR，在有无 Vector 模块两种状态下执行。Java 27 使用独立任务 `numericVectorTest27` 和 `verifyDistributedNumericKernels27`，默认 `check` 继续使用 Java 25/26。同一设备单独运行 Gradle/native/JMH，结果记录实际执行的层级。
 
 源码计时中 `EntityGatherer` 在原 `entities-loop-total` 起点之前，原计时又包含最终 flush。新增诊断从 gather 前开始，分别记录收集、可见性、renderer、pose、packing、最终 flush 和 backend 编码。每段按帧或批次计时，逐 part/cube 只累加 primitive 计数。GL 状态查询、像素回读与 JFR 独立于主要帧率对照。真实纹理绑定按 backend 调用计数，逻辑皮肤选择另计。
 

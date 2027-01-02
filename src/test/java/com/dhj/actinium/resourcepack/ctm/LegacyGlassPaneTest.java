@@ -93,9 +93,16 @@ class LegacyGlassPaneTest {
         var general = new ArrayList<>(sides);
         general.add(top);
         general.add(bottom);
+        var unculled = LegacyGlassPane.identify(state, Set.of(), general, face -> List.of());
+        var split = LegacyGlassPane.identify(state, Set.of(), sides,
+                face -> face == EnumFacing.UP ? List.of(top) : face == EnumFacing.DOWN ? List.of(bottom) : List.of());
+        assertNotNull(unculled);
+        assertNotNull(split);
+        assertSame(unculled.connections(), split.connections());
+        general.set(1, general.getFirst());
+        assertNull(LegacyGlassPane.identify(state, Set.of(), general, face -> List.of()));
+        general.set(1, sides.get(1));
         assertNotNull(LegacyGlassPane.identify(state, Set.of(), general, face -> List.of()));
-        assertNotNull(LegacyGlassPane.identify(state, Set.of(), sides,
-                face -> face == EnumFacing.UP ? List.of(top) : face == EnumFacing.DOWN ? List.of(bottom) : List.of()));
     }
 
     @Test

@@ -10,6 +10,11 @@ import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebugHooks;
 import dhj.embeddedt.embeddium.api.render.chunk.ChunkAnimationProvider;
 import dhj.embeddedt.embeddium.api.render.chunk.ChunkAnimationProviderHolder;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainAccess;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainPipeline;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainScope;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainView;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainWork;
 import dhj.embeddedt.embeddium.impl.common.util.MathUtil;
 import dhj.embeddedt.embeddium.impl.common.util.TimeUtil;
 import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
@@ -20,10 +25,13 @@ import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkSortOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkTaskOutput;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.GlobalChunkBuildContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkBuilder;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJob;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobCollector;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobMetricsTracker;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobResult;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobTyped;
 import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderSortTask;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderTask;
@@ -31,7 +39,6 @@ import dhj.embeddedt.embeddium.impl.render.chunk.data.BuiltRenderSectionData;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.BuiltSectionMeshParts;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.MinecraftBuiltRenderSectionData;
 import dhj.embeddedt.embeddium.impl.render.chunk.fog.FogService;
-import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderList;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.RenderListManager;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.SectionGraph;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.SectionTicker;
@@ -51,7 +58,6 @@ import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
 import dhj.embeddedt.embeddium.impl.render.viewport.frustum.ShadowSearchFrustum;
 import dhj.embeddedt.embeddium.impl.util.PositionUtil;
-import dhj.embeddedt.embeddium.impl.util.iterator.ByteIterator;
 import dhj.embeddedt.embeddium.impl.util.suppliers.ExpiringSupplier;
 import grondag.bitraster.AbstractRasterizer;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceMap;
@@ -81,7 +87,6 @@ import org.joml.Vector3ic;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -91,6 +96,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 public abstract class RenderSectionManager {
@@ -114,6 +121,12 @@ public abstract class RenderSectionManager {
     private final Thread renderThread = Thread.currentThread();
 
     private final RenderRegionManager regions;
+    private @Nullable TerrainAccessImpl terrain;
+    private @Nullable TerrainView mainView;
+    private @Nullable TerrainView shadowView;
+    private @Nullable TerrainView pendingView;
+    private long nextView;
+    private boolean separateView;
 
     private final Long2ReferenceMap<RenderSection> sectionByPosition = new Long2ReferenceOpenHashMap<>();
 
@@ -167,6 +180,8 @@ public abstract class RenderSectionManager {
 
     // Set when updateChunks waited on rebuilds; cleared by the upload that applies their results.
     private boolean blockingResultsPending;
+    private boolean immediateWaitActive;
+    private int managedBlockDepth;
 
     // Shared by every section (one allocation, not one per section); installed on each RenderSection so its
     // packedMetadata changes fan out to the list manager mirror(s).
@@ -231,18 +246,143 @@ public abstract class RenderSectionManager {
 
     protected abstract AsyncOcclusionMode getAsyncOcclusionMode();
 
+    /** Called once by the host after its world and snapshot cache are ready. */
+    protected final void openTerrainPipeline(Function<TerrainAccess, TerrainPipeline> factory) {
+        var access = new TerrainAccessImpl(this, factory);
+        if (access.pipeline == null) return;
+        this.terrain = access;
+        this.builder.setTerrainPipeline(access.pipeline);
+        this.regions.enableTerrainTransactions(new RenderRegionManager.TerrainPublication() {
+            @Override
+            public void publish(Collection<ChunkJobResult.Success<? extends ChunkTaskOutput>> outputs,
+                                Consumer<Throwable> rollbackRows) {
+                publishTerrain(outputs, rollbackRows);
+            }
+
+            @Override
+            public void retry(TerrainTask task) {
+                access.retry(task);
+            }
+        });
+        this.renderListManager.setTerrainPipeline(access.pipeline);
+        if (this.shadowRenderListManager != null) this.shadowRenderListManager.setTerrainPipeline(access.pipeline);
+    }
+
+    /** Returns the same client policy for the lifetime of this renderer, or null on the native path. */
+    public final @Nullable TerrainPipeline terrainPipeline() {
+        return this.terrain == null ? null : this.terrain.pipeline;
+    }
+
+    /** Bind the search to this camera before setup can read the previous frame's lists. */
+    public final void beginTerrainView(Viewport viewport, int frame, boolean primary, boolean shadow, boolean portal) {
+        if (this.terrain == null) return;
+        this.regions.clearViewIndices();
+        var view = new TerrainView(++this.nextView, viewport, frame, primary, shadow, portal);
+        this.pendingView = view;
+        this.separateView = !shadow && (!primary || this.mainView != null && !this.mainView.primary());
+        if (this.separateView) {
+            this.finishAllGraphUpdates();
+            this.shadowPassRanThisFrame = false;
+            this.markGraphDirty();
+        }
+        (shadow ? this.shadowRenderListManager : this.renderListManager).setTerrainView(view);
+    }
+
+    public final void endTerrainSetup(boolean shadow) {
+        if (this.terrain == null) return;
+        var view = Objects.requireNonNull(this.pendingView, "Missing terrain setup");
+        if (view.shadow() != shadow) throw new IllegalStateException("Mismatched terrain pass");
+        if (this.separateView) this.finishAllGraphUpdates();
+        this.terrain.pipeline.viewReady(view);
+        if (shadow) this.shadowView = view;
+        else this.mainView = view;
+        this.pendingView = null;
+        this.separateView = false;
+    }
+
+    public final void abortTerrainSetup(boolean shadow) {
+        if (this.terrain == null) return;
+        this.pendingView = null;
+        this.separateView = false;
+        (shadow ? this.shadowRenderListManager : this.renderListManager).setTerrainView(shadow ? this.shadowView : this.mainView);
+        this.markGraphDirty();
+    }
+
+    /** Captures the publication and camera used by an enclosing world pass. */
+    public TerrainScope saveTerrainView() {
+        this.finishAllGraphUpdates();
+        TerrainScope main = this.renderListManager.saveTerrainView();
+        TerrainScope shadow = null;
+        TerrainScope indices = null;
+        try {
+            if (this.shadowRenderListManager != null) shadow = this.shadowRenderListManager.saveTerrainView();
+            indices = this.regions.saveViewIndices();
+            return this.saveTerrainCamera(main, shadow, indices, this.sectionColumns.saveRange());
+        } catch (RuntimeException | Error failure) {
+            try (main; TerrainScope restoreShadow = shadow; TerrainScope restoreIndices = indices) {
+                throw failure;
+            }
+        }
+    }
+
+    private TerrainScope saveTerrainCamera(TerrainScope main, @Nullable TerrainScope shadow,
+                                           TerrainScope indices, TerrainScope window) {
+        var savedMain = this.mainView;
+        var savedShadow = this.shadowView;
+        var pending = this.pendingView;
+        var separate = this.separateView;
+        var position = this.cameraPosition;
+        var previous = this.previousCameraPosition;
+        var block = this.cameraBlockPosition;
+        var ranShadow = this.shadowPassRanThisFrame;
+        this.shadowPassRanThisFrame = false;
+        return () -> {
+            try (indices; main; shadow; window) {
+                this.finishAllGraphUpdates();
+            } finally {
+                this.mainView = savedMain;
+                this.shadowView = savedShadow;
+                this.pendingView = pending;
+                this.separateView = separate;
+                this.cameraPosition = position;
+                this.previousCameraPosition = previous;
+                this.cameraBlockPosition = block;
+                this.shadowPassRanThisFrame = ranShadow;
+                this.markGraphDirty();
+            }
+        };
+    }
+
+    /** Global block entities are not enumerated through the camera's culled section list. */
+    public final boolean terrainVisible(RenderSection section) {
+        if (this.terrain == null) return true;
+        var view = this.isInShadowPass() ? this.shadowView : this.mainView;
+        return view != null && section.ownsTerrainSlot()
+            && this.terrain.pipeline.visible(view, section);
+    }
+
+    private void invalidateTerrainLists(boolean geometryChanged) {
+        this.renderListManager.invalidateTerrainLists(geometryChanged);
+        if (this.shadowRenderListManager != null) this.shadowRenderListManager.invalidateTerrainLists(geometryChanged);
+    }
+
     protected @Nullable SectionTicker createSectionTicker() {
         return null;
     }
 
     public void managedBlock(BooleanSupplier isDone) {
-        while (!isDone.getAsBoolean()) {
-            Runnable task = this.asyncSubmittedTasks.poll();
-            if (task != null) {
-                task.run();
-            } else {
-                LockSupport.parkNanos("Wait", 100000L);
+        this.managedBlockDepth++;
+        try {
+            while (!isDone.getAsBoolean()) {
+                Runnable task = this.asyncSubmittedTasks.poll();
+                if (task != null) {
+                    task.run();
+                } else {
+                    LockSupport.parkNanos("Wait", 100000L);
+                }
             }
+        } finally {
+            this.managedBlockDepth--;
         }
     }
 
@@ -301,7 +441,8 @@ public abstract class RenderSectionManager {
         // Critical injection error, poisoning this class (NoClassDefFoundError during mod
         // construction). updateCameraPosition is kept for the shadow pass, which HBM-CE
         // does not redirect. See HbmCameraRedirectContractTest.
-        if (!this.shadowPassRanThisFrame) {
+        if (!this.shadowPassRanThisFrame && (this.pendingView == null || this.pendingView.primary()
+            || this.mainView == null || !this.mainView.primary())) {
             if (this.cameraBlockPosition != null) {
                 this.previousCameraPosition = this.cameraPosition;
             }
@@ -321,7 +462,7 @@ public abstract class RenderSectionManager {
             this.createTerrainRenderList(positionedViewport, searchDistance, frame, spectator);
         }
 
-        this.checkTranslucencyChange();
+        if (this.pendingView == null || this.pendingView.primary()) this.checkTranslucencyChange();
     }
 
     /**
@@ -550,10 +691,6 @@ public abstract class RenderSectionManager {
 
     public abstract FogService getFogService();
 
-    private boolean hasTranslucencySortedSections() {
-        return this.getCurrentRenderListManager().getRenderLists().getPasses().stream().anyMatch(TerrainRenderPass::isSorted);
-    }
-
     protected abstract boolean isSectionVisuallyEmpty(int x, int y, int z);
 
     /** Supplies the host's dimension identity for copied diagnostic section subjects. */
@@ -569,6 +706,7 @@ public abstract class RenderSectionManager {
         RenderRegion region = this.regions.createForChunk(x, y, z);
 
         RenderSection renderSection = new RenderSection(region, x, y, z, captureDimension());
+        if (this.terrain != null) renderSection.attachTerrain(new TerrainSection());
         region.addSection(renderSection);
         renderSection.setMetadataSink(this.metadataSink);
 
@@ -579,11 +717,14 @@ public abstract class RenderSectionManager {
 
         this.invalidateCachedSectionData(x, y, z);
 
-        if (this.isSectionVisuallyEmpty(x, y, z)) {
+        boolean empty = (this.terrain == null || !this.terrain.pipeline.deferEmpty(renderSection))
+            && this.isSectionVisuallyEmpty(x, y, z);
+        if (empty) {
             this.updateSectionInfo(renderSection, RenderSection.EMPTY_DATA);
         } else {
             renderSection.setPendingUpdate(ChunkUpdateType.INITIAL_BUILD);
         }
+        if (this.terrain != null) this.terrain.pipeline.sectionAdded(renderSection, empty);
 
         ChunkAnimationProvider animationProvider = ChunkAnimationProviderHolder.getProvider();
         if (animationProvider != null) {
@@ -594,6 +735,7 @@ public abstract class RenderSectionManager {
     }
 
     public void onSectionRemoved(int x, int y, int z) {
+        if (this.terrain != null && this.getRenderSection(x, y, z) == null) return;
         RenderSection section = this.sectionByPosition.remove(PositionUtil.packSection(x, y, z));
 
         if (section == null) {
@@ -602,6 +744,12 @@ public abstract class RenderSectionManager {
 
         RenderRegion region = section.getRegion();
 
+        if (this.terrain != null) {
+            this.terrain.remove(section);
+            this.sectionsRequestingUpdate.remove(section);
+            section.setMetadataSink(null);
+            this.invalidateTerrainLists(true);
+        }
         if (region != null) {
             region.removeSection(section);
         }
@@ -622,6 +770,14 @@ public abstract class RenderSectionManager {
         this.markGraphDirty();
     }
 
+    /** Bind temporary indices across the compute walk, which reads all passes at once. */
+    protected final @Nullable TerrainScope prepareTerrainIndices(SortedRenderLists lists, CameraTransform camera) {
+        if (lists.terrainView() == null || lists.terrainView().primary()) return null;
+        try (CommandList commands = RenderDevice.INSTANCE.createCommandList()) {
+            return this.regions.useViewIndices(commands, lists, null, camera);
+        }
+    }
+
     public void renderLayer(ChunkRenderMatrices matrices, TerrainRenderPass pass, CameraTransform occlusionCamera, CameraTransform camera) {
         if (disabledRenderPasses.contains(pass)) {
             return;
@@ -632,12 +788,24 @@ public abstract class RenderSectionManager {
 
         long token = GpuTimings.begin(gpuStage(pass), pass.name());
         try {
-            this.chunkRenderer.render(matrices, commandList, this.getCurrentRenderListManager().getRenderLists(), pass, occlusionCamera, camera);
+            var lists = this.getRenderLists();
+            if (this.terrain == null) {
+                this.chunkRenderer.render(matrices, commandList, lists, pass, occlusionCamera, camera);
+            } else if (lists.terrainView() != null) {
+                try (TerrainScope scope = this.terrain.pipeline.enterView(lists.terrainView(), pass, camera);
+                     TerrainScope indices = this.regions.useViewIndices(commandList, lists, pass, camera)) {
+                    if (lists.terrainCurrent()) {
+                        this.chunkRenderer.render(matrices, commandList, lists, pass, occlusionCamera, camera);
+                    }
+                }
+            }
         } finally {
-            GpuTimings.end(token);
+            try {
+                GpuTimings.end(token);
+            } finally {
+                commandList.flush();
+            }
         }
-
-        commandList.flush();
     }
 
     public boolean isSectionVisible(int x, int y, int z) {
@@ -645,8 +813,9 @@ public abstract class RenderSectionManager {
     }
 
     private boolean rebuildListHasUpdates() {
-        for (var queue : this.getCurrentRenderListManager().getRebuildLists().byUpdateType().values()) {
-            if (!queue.isEmpty()) {
+        var queues = this.getCurrentRenderListManager().getRebuildLists().byUpdateType();
+        for (var type : ChunkUpdateType.VALUES) {
+            if (canDispatch(type) && !queues.get(type).isEmpty()) {
                 return true;
             }
         }
@@ -658,59 +827,39 @@ public abstract class RenderSectionManager {
         var rebuildLists = renderListManager.getRebuildLists().byUpdateType();
         var allowImportant = allowImportantRebuilds();
         var translucentPass = this.renderPassConfiguration.defaultTranslucentMaterial().pass;
-        if (!this.hasTranslucencySortedSections()) {
-            return;
-        }
-        for (Iterator<ChunkRenderList> it = renderListManager.getRenderLists().iterator(); it.hasNext(); ) {
-            ChunkRenderList entry = it.next();
-            var region = entry.getRegion();
-            if (!region.hasSectionsInPass(translucentPass)) {
-                continue;
+        renderListManager.visitDynamicSort(translucentPass, section -> {
+            ChunkUpdateType update = ChunkUpdateType.getPromotionUpdateType(section.getPendingUpdate(), (allowImportant && this.shouldPrioritizeRebuild(section)) ? ChunkUpdateType.IMPORTANT_SORT : ChunkUpdateType.SORT);
+
+            if (update == null) {
+                // We wouldn't be able to resort this section anyway
+                return;
             }
-            ByteIterator sectionIterator = entry.sectionsNeedingDynamicSortIterator();
-            if (sectionIterator == null) {
-                continue;
+
+            double dx = cameraPosition.x - section.lastCameraX;
+            double dy = cameraPosition.y - section.lastCameraY;
+            double dz = cameraPosition.z - section.lastCameraZ;
+            double camDelta = (dx * dx) + (dy * dy) + (dz * dz);
+
+            if (camDelta < 1) {
+                return;
             }
-            while (sectionIterator.hasNext()) {
-                var section = region.getSection(sectionIterator.nextByteAsInt());
 
-                // tree-sorted sections are retriggered by scheduleTreeSortedUpdates() instead
-                if (section == null || section.getSortMode() != RenderSection.SortMode.DYNAMIC) {
-                    continue;
-                }
+            boolean cameraChangedSection = camSectionX != PositionUtil.posToSectionCoord(section.lastCameraX) ||
+                    camSectionY != PositionUtil.posToSectionCoord(section.lastCameraY) ||
+                    camSectionZ != PositionUtil.posToSectionCoord(section.lastCameraZ);
 
-                ChunkUpdateType update = ChunkUpdateType.getPromotionUpdateType(section.getPendingUpdate(), (allowImportant && this.shouldPrioritizeRebuild(section)) ? ChunkUpdateType.IMPORTANT_SORT : ChunkUpdateType.SORT);
-
-                if (update == null) {
-                    // We wouldn't be able to resort this section anyway
-                    continue;
-                }
-
-                double dx = cameraPosition.x - section.lastCameraX;
-                double dy = cameraPosition.y - section.lastCameraY;
-                double dz = cameraPosition.z - section.lastCameraZ;
-                double camDelta = (dx * dx) + (dy * dy) + (dz * dz);
-
-                if (camDelta < 1) {
-                    continue;
-                }
-
-                boolean cameraChangedSection = camSectionX != PositionUtil.posToSectionCoord(section.lastCameraX) ||
-                        camSectionY != PositionUtil.posToSectionCoord(section.lastCameraY) ||
-                        camSectionZ != PositionUtil.posToSectionCoord(section.lastCameraZ);
-
-                if (!cameraChangedSection && !section.isAlignedWithSectionOnGrid(camSectionX, camSectionY, camSectionZ)) {
-                    continue;
-                }
-
-                section.setPendingUpdate(update);
-                rebuildLists.get(update).enqueue(Objects.requireNonNull(section));
-
-                section.lastCameraX = cameraPosition.x;
-                section.lastCameraY = cameraPosition.y;
-                section.lastCameraZ = cameraPosition.z;
+            if (!cameraChangedSection && !section.isAlignedWithSectionOnGrid(camSectionX, camSectionY, camSectionZ)) {
+                return;
             }
-        }
+
+            section.setPendingUpdate(update);
+            rebuildLists.get(update).enqueue(section);
+            if (this.terrain != null) this.terrain.requestQueued(section, update);
+
+            section.lastCameraX = cameraPosition.x;
+            section.lastCameraY = cameraPosition.y;
+            section.lastCameraZ = cameraPosition.z;
+        });
     }
 
     public void updateChunks(boolean updateImmediately) {
@@ -723,7 +872,7 @@ public abstract class RenderSectionManager {
     }
 
     private void updateChunks0(boolean updateImmediately) {
-        this.regions.update();
+        if (this.terrain == null || !this.terrain.uploading) this.regions.update();
         this.jobMetricsTracker.tick();
 
         // Advance the scheduling controller once per frame, before any dispatch reads the budget. This runs only
@@ -734,6 +883,9 @@ public abstract class RenderSectionManager {
             this.builder.tickSchedulingBudget(this.jobMetricsTracker);
         }
 
+        if (this.terrain != null) {
+            this.terrain.beforeUpdate(this.getCurrentRenderListManager(), this.isInShadowPass());
+        }
         this.promoteInterimRebuildList();
 
         if (!rebuildListHasUpdates()) {
@@ -761,6 +913,10 @@ public abstract class RenderSectionManager {
                 this.update(viewport, frame, spectator);
                 this.finishAllGraphUpdates();
             }
+            if (this.finishVisibleTerrainJobs()) {
+                this.uploadChunks();
+                if (this.needsUpdate()) continue;
+            }
             if (!this.rebuildListHasUpdates()) {
                 return;
             }
@@ -770,29 +926,115 @@ public abstract class RenderSectionManager {
         LOGGER.warn("Immediate terrain updates did not converge for frame {}", frame);
     }
 
+    /** Join existing admissions visible in the current search before considering the rebuild lists drained. */
+    private boolean finishVisibleTerrainJobs() {
+        if (this.terrain == null || this.immediateWaitActive || this.managedBlockDepth != 0 || GlobalChunkBuildContext.get() != null
+            || !this.canFinishVisibleTerrain()) return false;
+        var selected = new ReferenceOpenHashSet<TerrainTask>();
+        var jobs = new ObjectArrayList<ChunkJob>();
+        for (RenderSection section : this.sectionByPosition.values()) {
+            if (section.getBuildCancellationToken() instanceof ChunkJobTyped<?, ?> job && !job.isCancelled()
+                && this.isSectionVisible(section.getChunkX(), section.getChunkY(), section.getChunkZ())) {
+                var work = job.terrainTask();
+                if (work != null && !work.type().isSort() && selected.add(work)) jobs.add(job);
+            }
+        }
+        if (jobs.isEmpty()) return false;
+        this.immediateWaitActive = true;
+        try {
+            this.builder.awaitExistingJobs(jobs);
+            this.finishVisibleTerrain(selected);
+            jobs.clear();
+            for (TerrainTask work : selected) {
+                ChunkJob finish = work.deferredFinish();
+                if (finish != null) jobs.add(finish);
+            }
+            this.builder.awaitExistingJobs(jobs);
+            return true;
+        } finally {
+            this.immediateWaitActive = false;
+        }
+    }
+
+    protected boolean canFinishVisibleTerrain() {
+        return true;
+    }
+
+    protected void finishVisibleTerrain(Set<TerrainTask> selected) {
+    }
+
     private void submitChunkUpdates(boolean updateImmediately) {
         var blockingRebuilds = new ChunkJobCollector(Integer.MAX_VALUE, this.buildResults::add);
-        var deferredRebuilds = new ChunkJobCollector(this.builder.getSchedulingBudget(), this.buildResults::add);
+        try {
+            this.dispatchChunkUpdates(updateImmediately, blockingRebuilds);
+        } catch (RuntimeException | Error failure) {
+            if (this.terrain != null) {
+                // A later admission may fail after an earlier blocking job has already acquired a snapshot.
+                try {
+                    this.completeChunkUpdates(blockingRebuilds);
+                } catch (RuntimeException | Error cleanup) {
+                    if (failure != cleanup) failure.addSuppressed(cleanup);
+                }
+            }
+            throw failure;
+        }
+        this.completeChunkUpdates(blockingRebuilds);
+    }
 
-        this.submitRebuildTasks(blockingRebuilds, ChunkUpdateType.IMPORTANT_REBUILD);
-        this.submitRebuildTasks(blockingRebuilds, ChunkUpdateType.IMPORTANT_SORT);
+    private void dispatchChunkUpdates(boolean updateImmediately, ChunkJobCollector blockingRebuilds) {
+        var deferredRebuilds = new ChunkJobCollector(this.normalRebuildBudget(), this.buildResults::add);
 
-        this.submitRebuildTasks(updateImmediately ? blockingRebuilds : deferredRebuilds, ChunkUpdateType.REBUILD);
-        this.submitRebuildTasks(updateImmediately ? blockingRebuilds : deferredRebuilds, ChunkUpdateType.INITIAL_BUILD);
+        this.dispatchUpdates(blockingRebuilds, ChunkUpdateType.IMPORTANT_REBUILD, true);
+        this.dispatchUpdates(blockingRebuilds, ChunkUpdateType.IMPORTANT_SORT, true);
 
-        // Sorts fill whatever worker time the mesh dispatch left over, scaled by their measured relative cost
+        this.dispatchUpdates(updateImmediately ? blockingRebuilds : deferredRebuilds, ChunkUpdateType.REBUILD, updateImmediately);
+        if (this.terrain == null) {
+            this.submitRebuildTasks(updateImmediately ? blockingRebuilds : deferredRebuilds, ChunkUpdateType.INITIAL_BUILD);
+        }
+
         var deferredSorts = new ChunkJobCollector(this.builder.getSortSchedulingBudget(), this.buildResults::add);
-        this.submitRebuildTasks(updateImmediately ? blockingRebuilds : deferredSorts, ChunkUpdateType.SORT);
+        this.dispatchUpdates(updateImmediately ? blockingRebuilds : deferredSorts, ChunkUpdateType.SORT, updateImmediately);
+    }
 
+    /** Number of normal build jobs that can be offered to the executor in this update. */
+    protected int normalRebuildBudget() {
+        return this.builder.getSchedulingBudget();
+    }
+
+    private void completeChunkUpdates(ChunkJobCollector blockingRebuilds) {
         blockingRebuilds.awaitCompletion(this.builder);
+        if (this.terrain != null && blockingRebuilds.hasSubmittedJobs()) this.finishBlockingTerrain();
         this.blockingResultsPending |= blockingRebuilds.hasSubmittedJobs();
 
         this.builder.tick();
     }
 
+    /** Complete any render-thread captures handed off by this blocking submission. */
+    protected void finishBlockingTerrain() {
+    }
+
+    private void dispatchUpdates(ChunkJobCollector collector, ChunkUpdateType type, boolean blocking) {
+        if (this.terrain == null) {
+            this.submitRebuildTasks(collector, type);
+        } else if (canDispatch(type)) {
+            var manager = this.getCurrentRenderListManager();
+            this.terrain.submit(manager.getRebuildLists(), collector, type, manager.getLastUpdatedFrame(), blocking);
+        }
+    }
+
+    private boolean canDispatch(ChunkUpdateType type) {
+        return !type.isSort() || this.pendingView == null || this.pendingView.primary() || this.pendingView.shadow();
+    }
+
     /** Whether updateChunks waited on rebuilds whose results have not been uploaded yet. */
     public boolean hasBlockingResultsPending() {
         return this.blockingResultsPending;
+    }
+
+    /** A synchronous empty result must also be uploaded before drawing a blocking update after shadows. */
+    final void queueEmptyTerrainResult(ChunkBuildOutput output) {
+        this.buildResults.add(new ChunkJobResult.Success<>(output, -1));
+        this.blockingResultsPending |= output.terrainTask().blocking();
     }
 
     private void scheduleTreeSort(RenderSection section) {
@@ -808,6 +1050,7 @@ public abstract class RenderSectionManager {
         // Sorts order geometry for the player camera, so they go to the terrain queue even when build results are
         // processed during the shadow pass.
         this.renderListManager.getRebuildLists().byUpdateType().get(update).enqueue(Objects.requireNonNull(section));
+        if (this.terrain != null) this.terrain.requestQueued(section, update);
     }
 
     /**
@@ -823,12 +1066,12 @@ public abstract class RenderSectionManager {
 
         for (var section : this.sectionsRequestingUpdate) {
             var updateType = section.getPendingUpdate();
-            if (updateType == null) {
-                // should never happen, but be defensive
+            if (updateType == null || section.terrainSuspended()) {
                 continue;
             }
             if (!graphUpdatePending || updateType.isImportant()) {
                 rebuildLists.get(updateType).enqueue(Objects.requireNonNull(section));
+                if (this.terrain != null) this.terrain.requestQueued(section, updateType);
             }
         }
 
@@ -840,7 +1083,9 @@ public abstract class RenderSectionManager {
     }
 
     public void uploadChunks() {
+        if (this.terrain != null && this.terrain.uploading) return;
         this.blockingResultsPending = false;
+        if (this.terrain != null) this.terrain.completeAbandoned();
         if (this.buildResults.isEmpty()) return;
         var results = this.collectChunkBuildResults();
 
@@ -848,18 +1093,15 @@ public abstract class RenderSectionManager {
             return;
         }
 
+        Throwable failure = null;
         try {
-            // Stop occlusion threads before mutating section data; failures still release collected meshes.
             this.finishAllGraphUpdates();
             this.processChunkBuildResults(results);
+        } catch (RuntimeException | Error cause) {
+            failure = cause;
+            throw cause;
         } finally {
-            final var resultCount = results.size();
-            final Object[] resultArray = results.elements();
-            for (int i = 0; i < resultCount; i++) {
-                ChunkJobResult.Success<? extends ChunkTaskOutput> result = (ChunkJobResult.Success<? extends ChunkTaskOutput>) resultArray[i];
-                result.output().finishProfileTask(TaskEvent.Stage.DISCARDED_ABORTED, 0, -1);
-                result.output().delete();
-            }
+            releaseResults(results, failure);
         }
 
         // Forcefully mark the graph as needing updates if the previous render list detected an overflow of the
@@ -873,6 +1115,21 @@ public abstract class RenderSectionManager {
     }
 
     private void processChunkBuildResults(ObjectArrayList<ChunkJobResult.Success<? extends ChunkTaskOutput>> results) {
+        if (this.terrain != null) {
+            var selected = this.terrain.select(results);
+            if (selected.isEmpty()) return;
+            this.terrain.uploading = true;
+            try (CommandList commands = RenderDevice.INSTANCE.createCommandList()) {
+                this.regions.uploadMeshes(commands, selected, this::markGraphDirty);
+            } catch (RuntimeException | Error failure) {
+                boolean recovered = true;
+                for (var result : selected) recovered &= result.output().terrainTask().fail(failure);
+                if (!recovered) throw failure;
+            } finally {
+                this.terrain.uploading = false;
+            }
+            return;
+        }
         var filtered = filterChunkBuildResults(results);
 
         this.regions.uploadMeshes(RenderDevice.INSTANCE.createCommandList(), filtered, this::markGraphDirty);
@@ -903,6 +1160,104 @@ public abstract class RenderSectionManager {
         }
     }
 
+    private record PreviousSection(ChunkTaskOutput output, BuiltRenderSectionData info, long geometry,
+                                   Map<TerrainRenderPass, SortState.Resortable> sorts, int highest, int frame,
+                                   double x, double y, double z, ChunkUpdateType pending, long revision) {
+        PreviousSection(ChunkTaskOutput output, RenderSection section) {
+            this(output, section.getBuiltContext(), section.terrainGeometryId(), section.getTranslucencySortStates(),
+                section.getHighestSortingIndex(), section.getLastBuiltFrame(), section.lastCameraX, section.lastCameraY,
+                section.lastCameraZ, section.getPendingUpdate(), section.terrain().revision);
+        }
+    }
+
+    /** Publish client identities only after all matching rows and metadata are installed. */
+    private void publishTerrain(Collection<ChunkJobResult.Success<? extends ChunkTaskOutput>> results,
+                                Consumer<Throwable> rollbackRows) {
+        var previous = new ObjectArrayList<PreviousSection>(results.size());
+        int notified = 0;
+        boolean geometryChanged = false;
+        try {
+            for (var holder : results) {
+                var result = holder.output();
+                var section = result.render;
+                previous.add(new PreviousSection(result, section));
+                if (result instanceof ChunkBuildOutput build) {
+                    geometryChanged = true;
+                    section.terrain().geometryId = result.terrainTask().serial();
+                    this.applySectionInfo(section, build.info, false);
+                    this.updateTranslucencyInfo(section, build.meshes, true);
+                }
+                section.setLastBuiltFrame(result.buildTime);
+            }
+            this.invalidateTerrainLists(geometryChanged);
+            for (var holder : results) {
+                var result = holder.output();
+                requirePublishedOwner(result);
+                notified++;
+                result.terrainTask().work().published(result);
+            }
+            for (var holder : results) {
+                var result = holder.output();
+                requirePublishedOwner(result);
+                this.sectionMetricsTracker.updateSectionBuildDuration(result.render, holder.executionTimeNanos());
+            }
+            for (var saved : previous) {
+                if (saved.info() == null && saved.output() instanceof ChunkBuildOutput build) {
+                    build.render.getRegion().updateSectionLoadTime(build.render);
+                }
+            }
+        } catch (RuntimeException | Error failure) {
+            rollbackRows.accept(failure);
+            for (int i = previous.size() - 1; i >= 0; i--) {
+                try {
+                    this.restoreTerrainSection(previous.get(i));
+                } catch (RuntimeException | Error cleanup) {
+                    if (failure != cleanup) failure.addSuppressed(cleanup);
+                }
+            }
+            this.invalidateTerrainLists(geometryChanged);
+            while (notified > 0) {
+                var result = previous.get(--notified).output();
+                try {
+                    result.terrainTask().work().withdrawn(result);
+                } catch (RuntimeException | Error cleanup) {
+                    if (failure != cleanup) failure.addSuppressed(cleanup);
+                }
+            }
+            throw failure;
+        }
+    }
+
+    /** Client publication can consume its own ticket, so only check the renderer's identities here. */
+    private static void requirePublishedOwner(ChunkTaskOutput result) {
+        var task = result.terrainTask();
+        long geometry = result instanceof ChunkSortOutput ? task.sourceGeometry() : task.serial();
+        if (!result.render.ownsTerrainSlot() || result.render.terrainGeometryId() != geometry) {
+            throw new IllegalStateException("Terrain owner changed during publication for " + result.render);
+        }
+    }
+
+    private void restoreTerrainSection(PreviousSection saved) {
+        var section = saved.output().render;
+        if (!section.ownsTerrainSlot()) return;
+        section.setLastBuiltFrame(saved.frame());
+        if (saved.output() instanceof ChunkSortOutput) return;
+        section.terrain().geometryId = saved.geometry();
+        section.lastCameraX = saved.x();
+        section.lastCameraY = saved.y();
+        section.lastCameraZ = saved.z();
+        if (section.terrain().revision == saved.revision()) section.setPendingUpdate(saved.pending());
+        section.setTranslucencySortStates(saved.sorts(), saved.highest());
+        this.applySectionInfo(section, saved.info(), false);
+        this.cutPlaneIndex.remove(section);
+        if (section.isTreeSorted()) {
+            var trees = new ObjectArrayList<PartitionTree>();
+            for (var state : saved.sorts().values()) trees.add((PartitionTree) state);
+            this.cutPlaneIndex.put(section, PartitionTree.mergeCutPlanes(trees),
+                section.getOriginX(), section.getOriginY(), section.getOriginZ());
+        }
+    }
+
     // Section MetadataSink: mirrors a section's packed metadata into the graph-search lattice on every
     // packedMetadata mutation (visibility/visuals via setInfo, pending update, build-in-flight).
     private void pushSectionMetadata(RenderSection section) {
@@ -912,7 +1267,15 @@ public abstract class RenderSectionManager {
 
     @MustBeInvokedByOverriders
     protected boolean updateSectionInfo(RenderSection render, @Nullable BuiltRenderSectionData info) {
-        boolean changed = render.setInfo(info);
+        return this.applySectionInfo(render, info, true);
+    }
+
+    /** Run host callbacks before transactional validation, while all original rows are still live. */
+    protected void prepareSectionInfo(@Nullable BuiltRenderSectionData info) {
+    }
+
+    private boolean applySectionInfo(RenderSection render, @Nullable BuiltRenderSectionData info, boolean recordLoadTime) {
+        boolean changed = recordLoadTime ? render.setInfo(info) : render.setInfo(info, false);
 
         if (changed) {
             if (info instanceof MinecraftBuiltRenderSectionData<?, ?> data && !data.globalBlockEntities.isEmpty()) {
@@ -987,31 +1350,52 @@ public abstract class RenderSectionManager {
         }
     }
 
+    /** A failing observer must not retain later native meshes or replace the original upload failure. */
+    private static void releaseResults(ObjectArrayList<ChunkJobResult.Success<? extends ChunkTaskOutput>> results,
+                                       @Nullable Throwable primary) {
+        Throwable failure = primary;
+        for (int i = 0; i < results.size(); i++) {
+            var output = results.get(i).output();
+            try {
+                try {
+                    if (output.terrainTask() != null) output.terrainTask().finish(TerrainWork.Outcome.STALE);
+                    output.finishProfileTask(TaskEvent.Stage.DISCARDED_ABORTED, 0, -1);
+                } finally {
+                    output.delete();
+                }
+            } catch (RuntimeException | Error cause) {
+                if (failure == null) failure = cause;
+                else if (failure != cause) failure.addSuppressed(cause);
+            }
+        }
+        if (primary == null) {
+            if (failure instanceof RuntimeException runtime) throw runtime;
+            if (failure instanceof Error error) throw error;
+        }
+    }
+
     private ObjectArrayList<ChunkJobResult.Success<? extends ChunkTaskOutput>> collectChunkBuildResults() {
         ObjectArrayList<ChunkJobResult.Success<? extends ChunkTaskOutput>> results = new ObjectArrayList<>();
         ChunkJobResult<? extends ChunkTaskOutput> result;
 
-        while ((result = this.buildResults.poll()) != null) {
-            if (result instanceof ChunkJobResult.Success<? extends ChunkTaskOutput> successfulResult) {
-                this.jobMetricsTracker.collectMetrics(successfulResult);
-
-                if (successfulResult.output() instanceof ChunkSortOutput sort && sort.render.isTreeSorted() && successfulResult.executionTimeNanos() >= 0) {
-                    this.treeSortMetrics.collect(successfulResult.executionTimeNanos());
-                }
-                results.add(successfulResult);
-            } else if (result instanceof ChunkJobResult.Failure<? extends ChunkTaskOutput> failure) {
-                for (var completed : results) {
-                    try {
-                        completed.output().finishProfileTask(TaskEvent.Stage.DISCARDED_ABORTED, 0, -1);
-                        completed.output().delete();
-                    } catch (RuntimeException | Error cleanupFailure) {
-                        failure.throwable().addSuppressed(cleanupFailure);
+        try {
+            while ((result = this.buildResults.poll()) != null) {
+                if (result instanceof ChunkJobResult.Success<? extends ChunkTaskOutput> success) {
+                    results.add(success);
+                    this.jobMetricsTracker.collectMetrics(success);
+                    if (success.output() instanceof ChunkSortOutput sort && sort.render.isTreeSorted()
+                        && success.executionTimeNanos() >= 0) {
+                        this.treeSortMetrics.collect(success.executionTimeNanos());
                     }
+                } else if (result instanceof ChunkJobResult.Failure<? extends ChunkTaskOutput> failure) {
+                    failure.abort();
+                } else {
+                    throw new AssertionError();
                 }
-                failure.abort();
-            } else {
-                throw new AssertionError();
             }
+        } catch (RuntimeException | Error failure) {
+            releaseResults(results, failure);
+            throw failure;
         }
 
         return results;
@@ -1123,13 +1507,28 @@ public abstract class RenderSectionManager {
     }
 
     public void destroy() {
-        // destroy() runs on the render thread (SimpleWorldRenderer.unloadWorld performs GL work around it),
-        // the same thread the provider was registered on.
         GLSMPerfDebugHooks.removeStatsProvider(this.perfStatsProvider);
 
+        if (this.terrain != null) {
+            // A failed worker may surface here for the first time. Drain the other owners before propagating it.
+            try (var cleanup = new TerrainCleanup()) {
+                cleanup.run(this.renderListManager::finishPreviousGraphUpdate);
+                if (this.shadowRenderListManager != null) cleanup.run(this.shadowRenderListManager::finishPreviousGraphUpdate);
+                cleanup.run(this.terrain::beginShutdown);
+                cleanup.run(this.builder::shutdown);
+                cleanup.run(this::releaseDeferredResources);
+                cleanup.run(this.terrain::completeAbandoned);
+                cleanup.run(this::discardTerrainResults);
+                cleanup.run(this.renderListManager::destroy);
+                if (this.shadowRenderListManager != null) cleanup.run(this.shadowRenderListManager::destroy);
+                cleanup.run(this.sectionGraph::destroy);
+                cleanup.run(this::deleteRendererResources);
+                cleanup.run(this.terrain.pipeline::close);
+            }
+            return;
+        }
         this.finishAllGraphUpdates();
-
-        this.builder.shutdown(); // stop all the workers, and cancel any tasks
+        this.builder.shutdown();
 
         var results = this.collectChunkBuildResults();
         final var resultCount = results.size();
@@ -1139,20 +1538,54 @@ public abstract class RenderSectionManager {
             result.output().finishProfileTask(TaskEvent.Stage.DISCARDED_SHUTDOWN, 0, -1);
             result.output().delete();
         }
+        this.destroyRenderer();
+    }
 
+    private void discardTerrainResults() {
+        Throwable failure = null;
+        for (var result = this.buildResults.poll(); result != null; result = this.buildResults.poll()) {
+            try {
+                if (result instanceof ChunkJobResult.Failure<?> failed) {
+                    failed.abort();
+                } else if (result instanceof ChunkJobResult.Success<? extends ChunkTaskOutput> success) {
+                    var output = success.output();
+                    try {
+                        if (output.terrainTask() != null) output.terrainTask().finish(TerrainWork.Outcome.SHUTDOWN);
+                        output.finishProfileTask(TaskEvent.Stage.DISCARDED_SHUTDOWN, 0, -1);
+                    } finally {
+                        output.delete();
+                    }
+                }
+            } catch (RuntimeException | Error cause) {
+                if (failure == null) failure = cause;
+                else if (failure != cause) failure.addSuppressed(cause);
+            }
+        }
+        if (failure instanceof RuntimeException runtime) throw runtime;
+        if (failure instanceof Error error) throw error;
+    }
+
+    private void destroyRenderer() {
         this.renderListManager.destroy();
         if (this.shadowRenderListManager != null) {
             this.shadowRenderListManager.destroy();
         }
         this.sectionGraph.destroy();
+        this.deleteRendererResources();
+    }
 
+    private void deleteRendererResources() {
         try (CommandList commandList = RenderDevice.INSTANCE.createCommandList()) {
-            this.regions.delete(commandList);
-            this.chunkRenderer.delete(commandList);
+            try (TerrainScope renderer = () -> this.chunkRenderer.delete(commandList)) {
+                this.regions.delete(commandList);
+            }
+        } finally {
+            this.sectionsWithGlobalEntities.clear();
         }
+    }
 
-
-        this.sectionsWithGlobalEntities.clear();
+    /** Give queued captures back to their pools after workers stop and before the client policy closes. */
+    protected void releaseDeferredResources() {
     }
 
     public int getTotalSections() {
@@ -1222,15 +1655,26 @@ public abstract class RenderSectionManager {
         RenderSection section = this.getRenderSection(x, y, z);
         if (section == null) return true;
         if (section.getBuildCancellationToken() != null) return false;
+        if (this.terrain != null) this.terrain.dirty(section, false, true);
         this.enqueueRebuild(section, ChunkUpdateType.REBUILD, false);
         return true;
     }
 
     protected void scheduleSectionForRebuild(int x, int y, int z, boolean important) {
+        if (this.terrain != null) {
+            var section = this.getRenderSection(x, y, z);
+            if (section != null && !this.terrain.pipeline.needsRebuild(section, important)) return;
+        }
+        this.forceSectionRebuild(x, y, z, important);
+    }
+
+    /** Explicit requests and retries may need a new mesh even if the world input did not change. */
+    protected final void forceSectionRebuild(int x, int y, int z, boolean important) {
         this.invalidateCachedSectionData(x, y, z);
         RenderSection section = this.getRenderSection(x, y, z);
 
         if (section != null) {
+            if (this.terrain != null) this.terrain.dirty(section, important, false);
             boolean cancelledInFlightBuild = false;
             var inFlightBuild = section.getBuildCancellationToken();
             if (inFlightBuild != null) {
@@ -1266,7 +1710,9 @@ public abstract class RenderSectionManager {
 
     public void scheduleRebuildAll() {
         for (var section : this.sectionByPosition.values()) {
-            if (!this.isSectionVisuallyEmpty(section.getChunkX(), section.getChunkY(), section.getChunkZ())) {
+            if (this.terrain != null && this.terrain.pipeline.deferEmpty(section)
+                || !this.isSectionVisuallyEmpty(section.getChunkX(), section.getChunkY(), section.getChunkZ())) {
+                if (this.terrain != null) this.terrain.dirty(section, false, false);
                 this.invalidateCachedSectionData(section.getChunkX(), section.getChunkY(), section.getChunkZ());
                 var inFlightBuild = section.getBuildCancellationToken();
                 if (inFlightBuild != null) {
@@ -1363,7 +1809,7 @@ public abstract class RenderSectionManager {
         return this.renderDistance * 16.0f;
     }
 
-    private RenderSection getRenderSection(int x, int y, int z) {
+    final RenderSection getRenderSection(int x, int y, int z) {
         RenderSection section = this.sectionByPosition.get(PositionUtil.packSection(x, y, z));
         return section != null && section.getChunkY() == y ? section : null;
     }

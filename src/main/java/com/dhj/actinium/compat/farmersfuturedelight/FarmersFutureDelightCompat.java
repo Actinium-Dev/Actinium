@@ -9,8 +9,6 @@ import net.minecraft.client.renderer.block.model.IBakedModel;
 import net.minecraft.init.Blocks;
 import net.minecraft.util.BlockRenderLayer;
 
-import java.util.Map;
-
 /**
  * Compatibility for {@code Farmers-Future-Delight} (mod id {@code farmers_future_delight}).
  *
@@ -62,16 +60,10 @@ public final class FarmersFutureDelightCompat {
         return usesWaterIdentity(state, null, layer);
     }
 
-    private static boolean carriesWaterloggedProperty(IBlockState state) {
-        if (state == null) {
-            return false;
-        }
-        for (Map.Entry<IProperty<?>, Comparable<?>> entry : state.getProperties().entrySet()) {
-            if (WATERLOGGED_PROPERTY.equals(entry.getKey().getName())) {
-                return Boolean.TRUE.equals(entry.getValue());
-            }
-        }
-        return false;
+    static boolean carriesWaterloggedProperty(IBlockState state) {
+        if (state == null) return false;
+        IProperty<?> property = state.getBlock().getBlockState().getProperty(WATERLOGGED_PROPERTY);
+        return property != null && Boolean.TRUE.equals(state.getProperties().get(property));
     }
 
     private static boolean reportsWaterMaterial(IBlockState state) {

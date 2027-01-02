@@ -28,6 +28,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.BlockModelShapes;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.block.model.IBakedModel;
+import net.minecraft.client.renderer.block.model.WeightedBakedModel;
 import net.minecraft.client.renderer.color.IBlockColor;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
@@ -37,6 +38,7 @@ import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.WorldType;
 import net.minecraftforge.client.model.pipeline.VertexBufferConsumer;
 import net.minecraftforge.client.MinecraftForgeClient;
@@ -124,11 +126,18 @@ public class VintageBlockRenderer {
     }
 
     protected Material resolveRenderMaterial(ChunkBuildBuffers buffers, IBlockState state, BlockRenderLayer layer) {
-        boolean isFluid = state.getMaterial() == WATER || state.getMaterial() == LAVA
-                || this.currentWaterloggedWater;
+        var blockMaterial = state.getMaterial();
+        boolean isFluid = blockMaterial == WATER || blockMaterial == LAVA || this.currentWaterloggedWater;
         var configuration = buffers.getRenderPassConfiguration();
         return VintageTranslucentMaterials.select(configuration, layer, configuration.getMaterialForRenderType(layer),
                 state.getBlock(), isFluid, this.context.isWriteStainedGlassDepth());
+    }
+
+    // Renderer extensions can use the selected model and the evaluated material requirement at the Forge call site.
+    private static IBlockState extendModelState(Block block, IBlockState state, IBlockAccess world, BlockPos pos,
+                                                IBakedModel model, BlockRenderLayer layer, boolean needsMaterialMetadata,
+                                                boolean dispatcherPrepared) {
+        return block.getExtendedState(state, world, pos);
     }
 
     public void renderBlock(IBlockState state, BlockPos pos, ActiniumBlockAccess blockAccess, BlockRenderLayer layer) {
@@ -158,20 +167,27 @@ public class VintageBlockRenderer {
             return;
         }
         this.currentBlockAccess = blockAccess;
-        this.currentMetadata = state.getBlock().getMetaFromState(state);
-        this.currentShaderMetadata = BlockMaterialMapping.resolveShaderMetadata(state, pos, blockAccess, this.currentMetadata);
+        boolean needsMaterialMetadata = this.context.usesContextualMaterial() || ShaderRegressionDebug.isEnabled()
+                || RenderCaptures.wants(CaptureEvidence.RESOURCES);
+        this.currentMetadata = needsMaterialMetadata ? state.getBlock().getMetaFromState(state) : 0;
+        this.currentShaderMetadata = needsMaterialMetadata
+                ? BlockMaterialMapping.resolveShaderMetadata(state, pos, blockAccess, this.currentMetadata) : 0;
         IBlockState actualState = state;
-        state = state.getBlock().getExtendedState(state, blockAccess, pos);
+        state = extendModelState(state.getBlock(), state, blockAccess, pos, model, layer,
+                needsMaterialMetadata, model == this.preparedModel);
         this.currentState = state;
         this.currentWaterloggedWater = FarmersFutureDelightCompat.usesWaterIdentity(state, model, layer);
-        this.currentShaderBlockId = resolveShaderBlockId(state, pos);
+        this.currentShaderBlockId = needsMaterialMetadata ? resolveShaderBlockId(state, pos) : -1;
         this.currentRenderLayer = layer;
 
         var buffers = this.context.getRenderBuffers();
         var packGeometry = TerrainPackGeometry.capture();
-        BlockRenderLayer sourceLayer = MinecraftForgeClient.getRenderLayer();
-        if (sourceLayer == null) {
-            sourceLayer = layer;
+        BlockRenderLayer sourceLayer = layer;
+        if (packGeometry != null && packGeometry.rules() != null) {
+            BlockRenderLayer forgeLayer = MinecraftForgeClient.getRenderLayer();
+            if (forgeLayer != null) {
+                sourceLayer = forgeLayer;
+            }
         }
         BlockRenderLayer targetLayer = packGeometry == null ? layer : packGeometry.targetLayer(state, layer, !allowRenderPassOptimization);
         this.currentRenderLayer = targetLayer;
@@ -212,8 +228,12 @@ public class VintageBlockRenderer {
         this.overrideQuadLight = this.quadLightOverride != null
                 && this.quadLightOverride.beginBlock(blockAccess, actualState, pos);
         try {
+            // The vanilla implementation selects solely by seed and delegates getQuads to the result.
+            // Subclasses can override either method, so retain their own dispatch.
+            IBakedModel quadModel = pane == null && model.getClass() == WeightedBakedModel.class
+                    ? ((WeightedBakedModel) model).getRandomModel(rand) : model;
             for (var dir : EnumFacing.VALUES) {
-                var quads = pane == null ? model.getQuads(state, dir, rand) : pane.quads(dir);
+                var quads = pane == null ? quadModel.getQuads(state, dir, rand) : pane.quads(dir);
 
                 // Keep the culling call in renderBlock for addon redirects. Hidden blocks do not occlude neighbours.
                 if (quads.isEmpty()
@@ -242,7 +262,7 @@ public class VintageBlockRenderer {
                 }
             }
 
-            var quads = pane == null ? model.getQuads(state, null, rand) : pane.quads(null);
+            var quads = pane == null ? quadModel.getQuads(state, null, rand) : pane.quads(null);
 
             if (!quads.isEmpty()) {
                 if (pane == null) {
@@ -278,6 +298,7 @@ public class VintageBlockRenderer {
         this.blockRenderContext.reset();
         this.currentState = null;
         this.currentBlockAccess = null;
+        this.currentMetadata = 0;
         this.currentShaderMetadata = 0;
         this.currentShaderBlockId = -1;
         this.currentRenderLayer = null;
@@ -319,13 +340,13 @@ public class VintageBlockRenderer {
         }
     }
 
-    private QuadLightData getVertexLight(LightPipeline lighter, BlockPos pos, EnumFacing cullFace, BakedQuadView quad) {
+    private QuadLightData getVertexLight(LightPipeline lighter, int x, int y, int z, ModelQuadFacing cullFace, BakedQuadView quad) {
         QuadLightData light = this.quadLightData;
         boolean applyDirectionalShading = quad.hasShade() && !BlockRenderingSettings.INSTANCE.shouldDisableDirectionalShading();
-        lighter.calculate(quad, pos.getX(), pos.getY(), pos.getZ(), light, VintageDiffuseProvider.fromEnumFacingOrUnassigned(cullFace), quad.getLightFace(), applyDirectionalShading, true);
+        lighter.calculate(quad, x, y, z, light, cullFace, quad.getLightFace(), applyDirectionalShading, true);
 
-        if (this.packQuad != null && this.packQuad.light() != null) {
-            var minimum = this.packQuad.light();
+        var minimum = this.packQuad == null ? null : this.packQuad.light();
+        if (minimum != null) {
             for (int vertex = 0; vertex < 4; vertex++) {
                 light.lm[vertex] = TerrainPackGeometry.applyMinimumLight(light.lm[vertex], minimum);
             }
@@ -343,8 +364,8 @@ public class VintageBlockRenderer {
             Arrays.fill(vertexColors, 0xFFFFFFFF);
             return vertexColors;
         }
-        var state = this.packQuad != null && this.packQuad.tintState() != null
-                ? this.packQuad.tintState() : this.currentState;
+        var tintState = this.packQuad == null ? null : this.packQuad.tintState();
+        var state = tintState == null ? this.currentState : tintState;
         if (state != this.currentState) {
             colorProvider = this.blockColors.get(state.getBlock().delegate);
         }
@@ -409,10 +430,20 @@ public class VintageBlockRenderer {
             this.renderPackQuads(packQuads.quads, buffers, material, pos, cullFace, lighter, colorProvider, offset);
             return;
         }
-        int localX = pos.getX() & 15, localY = pos.getY() & 15, localZ = pos.getZ() & 15;
+        int quadsSize = quads.size();
+        if (quadsSize == 0) return;
+        int x = pos.getX(), y = pos.getY(), z = pos.getZ();
+        int localX = x & 15, localY = y & 15, localZ = z & 15;
+        ModelQuadFacing cullFacing = VintageDiffuseProvider.fromEnumFacingOrUnassigned(cullFace);
         var config = buffers.getRenderPassConfiguration();
+        boolean isFluid = isCurrentFluid();
+        boolean optimizeMaterial = !isFluid && material != config.defaultFluidMaterial()
+                && material.pass.allowsBlockFaceCulling();
+        boolean cutoutGlass = !isFluid && (this.packQuad == null || this.packQuad.renderPass() == null)
+                && CutoutGlass.eligibleBlock(this.currentRenderLayer, this.currentState);
+        boolean bloomLayer = this.currentRenderLayer != null && this.currentRenderLayer.name().equals("BLOOM");
         //noinspection ForLoopReplaceableByForEach
-        for (int i = 0, quadsSize = quads.size(); i < quadsSize; i++) {
+        for (int i = 0; i < quadsSize; i++) {
             var quad = quads.get(i);
             var format = quad.getFormat();
             if (format != DefaultVertexFormats.ITEM && format != DefaultVertexFormats.BLOCK && format.getElement(0).getUsage() != VertexFormatElement.EnumUsage.POSITION) {
@@ -423,23 +454,22 @@ public class VintageBlockRenderer {
 
             int packedLightOverride = this.overrideQuadLight
                     ? this.quadLightOverride.getLight(quad) : BlockQuadLightOverride.UNCHANGED;
-            var light = this.getVertexLight(lighter, pos, cullFace, quadView);
+            var light = this.getVertexLight(lighter, x, y, z, cullFacing, quadView);
             var colors = this.getVertexColors(pos, colorProvider, quadView);
 
             ModelQuadOrientation orientation = ModelQuadOrientation.NORMAL;
 
-            var quadMaterial = isCurrentFluid() || material == config.defaultFluidMaterial() || !material.pass.allowsBlockFaceCulling()
-                    ? material
-                    : BakedQuadGroupAnalyzer.chooseOptimalMaterial(this.currentQuadRenderingFlags, material, config, BakedQuadView.of(quad));
             TextureAtlasSprite sprite = (TextureAtlasSprite)quadView.celeritas$getSprite();
-            if (CutoutGlass.eligibleBlock(this.currentRenderLayer, this.currentState)
-                    && !isCurrentFluid() && (this.packQuad == null || this.packQuad.renderPass() == null)) {
+            var quadMaterial = optimizeMaterial
+                    ? BakedQuadGroupAnalyzer.chooseOptimalMaterial(this.currentQuadRenderingFlags, material, config, quadView, sprite)
+                    : material;
+            if (cutoutGlass) {
                 quadMaterial = CutoutGlass.select(config, quadMaterial, sprite);
-            } else if (this.currentRenderLayer != null && this.currentRenderLayer.name().equals("BLOOM")) {
+            } else if (bloomLayer) {
                 quadMaterial = CutoutGlass.selectBloom(config, quadMaterial, sprite);
             }
             ChunkModelBuilder buffer = (quadMaterial == material) ? defaultBuffer : buffers.get(quadMaterial);
-            this.prepareEncoder(buffer, pos);
+            this.prepareEncoder(buffer, pos, localX, localY, localZ, isFluid);
 
             this.writeGeometry(localX, localY, localZ, buffer, offset, quadMaterial,
                     quadView, colors, light, orientation, packedLightOverride);
@@ -452,7 +482,7 @@ public class VintageBlockRenderer {
         }
     }
 
-    private void prepareEncoder(ChunkModelBuilder builder, BlockPos pos) {
+    private void prepareEncoder(ChunkModelBuilder builder, BlockPos pos, int localX, int localY, int localZ, boolean isFluid) {
         if (!(builder.getEncoder() instanceof ContextAwareChunkVertexEncoder encoder)) {
             return;
         }
@@ -465,13 +495,12 @@ public class VintageBlockRenderer {
         Block contextBlock = this.currentWaterloggedWater ? Blocks.WATER : block;
         int contextMetadata = this.currentWaterloggedWater ? 0 : this.currentShaderMetadata;
         byte lightValue = (byte) this.currentState.getLightValue(this.currentBlockAccess, pos);
-        boolean isFluid = isCurrentFluid();
         int blockId = Block.getIdFromBlock(contextBlock);
         short renderType = isFluid
                 ? ExtendedDataHelper.FLUID_RENDER_TYPE
                 : ExtendedDataHelper.BLOCK_RENDER_TYPE;
 
-        this.blockRenderContext.set(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15, blockId, renderType, lightValue);
+        this.blockRenderContext.set(localX, localY, localZ, blockId, renderType, lightValue);
         ShaderRegressionDebug.logTerrainState(
                 "prepare-encoder",
                 block,
@@ -496,9 +525,11 @@ public class VintageBlockRenderer {
     }
 
     private boolean isCurrentFluid() {
-        return this.currentWaterloggedWater
-                || this.currentState.getMaterial() == WATER
-                || this.currentState.getMaterial() == LAVA;
+        if (this.currentWaterloggedWater) {
+            return true;
+        }
+        var material = this.currentState.getMaterial();
+        return material == WATER || material == LAVA;
     }
 
     private int resolveShaderBlockId(IBlockState state, BlockPos pos) {
@@ -508,7 +539,8 @@ public class VintageBlockRenderer {
         int shaderBlockId = providerId;
         int nbtBlockId = -1;
 
-        if (BlockRenderingSettings.INSTANCE.getBlockNbtMap() != null && block.hasTileEntity(state)) {
+        var nbtMap = BlockRenderingSettings.INSTANCE.getBlockNbtMap();
+        if (nbtMap != null && nbtMap.hasConditions(block) && block.hasTileEntity(state)) {
             TileEntity tileEntity = this.currentBlockAccess.getTileEntity(pos);
             nbtBlockId = BlockRenderingSettings.INSTANCE.resolveBlockNbtId(block, this.currentMetadata, tileEntity);
             if (nbtBlockId != -1) {
@@ -540,56 +572,72 @@ public class VintageBlockRenderer {
                                int packedLightOverride)
     {
         var vertices = this.vertices;
-        ChunkColorWriter colorWriter = BlockRenderingSettings.INSTANCE.shouldUseSeparateAo()
+        boolean separateAo = BlockRenderingSettings.INSTANCE.shouldUseSeparateAo();
+        ChunkColorWriter colorWriter = separateAo
                 ? ChunkColorWriter.SEPARATE_AO
                 : ChunkColorWriter.EMBEDDIUM;
+
+        boolean captureResources = AODebug.isEnabled();
+        Block capturedBlock = captureResources ? this.currentState.getBlock() : null;
+        int capturedBlockId = captureResources ? Block.getIdFromBlock(capturedBlock) : 0;
 
         ModelQuadFacing normalFace = quad.getNormalFace();
 
         int vanillaNormal = normalFace.getPackedNormal();
         int trueNormal = quad.getComputedFaceNormal();
+        float offsetX = (float) offset.x, offsetY = (float) offset.y, offsetZ = (float) offset.z;
+        boolean overrideLight = packedLightOverride != BlockQuadLightOverride.UNCHANGED;
+        int lightEmission = overrideLight ? 0 : quad.getVanillaLightEmission();
+        var packLight = this.packQuad == null ? null : this.packQuad.light();
+        int overriddenLight = overrideLight && packLight != null
+                ? TerrainPackGeometry.applyMinimumLight(packedLightOverride, packLight) : packedLightOverride;
 
         for (int dstIndex = 0; dstIndex < 4; dstIndex++) {
             int srcIndex = orientation.getVertexIndex(dstIndex);
 
             var out = vertices[dstIndex];
-            out.x = localX + quad.getX(srcIndex) + (float) offset.x;
-            out.y = localY + quad.getY(srcIndex) + (float) offset.y;
-            out.z = localZ + quad.getZ(srcIndex) + (float) offset.z;
+            out.x = localX + quad.getX(srcIndex) + offsetX;
+            out.y = localY + quad.getY(srcIndex) + offsetY;
+            out.z = localZ + quad.getZ(srcIndex) + offsetZ;
 
             int mixedColor = ModelQuadUtil.mixARGBColors(colors[srcIndex], quad.getColor(srcIndex));
-            int writtenColor = colorWriter.writeColor(mixedColor, light.br[srcIndex]);
+            float brightness = light.br[srcIndex];
+            int writtenColor = colorWriter.writeColor(mixedColor, brightness);
             out.color = writtenColor;
-            AODebug.logVertexColor(
-                "geometry",
-                Block.getIdFromBlock(this.currentState.getBlock()),
-                localX,
-                localY,
-                localZ,
-                dstIndex,
-                light.br[srcIndex],
-                mixedColor,
-                writtenColor,
-                BlockRenderingSettings.INSTANCE.shouldUseSeparateAo()
-            );
+            if (captureResources) {
+                AODebug.logVertexColor(
+                    "geometry",
+                    capturedBlockId,
+                    localX,
+                    localY,
+                    localZ,
+                    dstIndex,
+                    brightness,
+                    mixedColor,
+                    writtenColor,
+                    separateAo
+                );
+            }
 
             out.u = quad.getTexU(srcIndex);
             out.v = quad.getTexV(srcIndex);
 
-            int packedLight = packedLightOverride != BlockQuadLightOverride.UNCHANGED ? packedLightOverride
-                    : ModelQuadUtil.mergeBakedLight(quad.getLight(srcIndex), quad.getVanillaLightEmission(), light.lm[srcIndex]);
-            out.light = this.packQuad != null && this.packQuad.light() != null
-                    ? TerrainPackGeometry.applyMinimumLight(packedLight, this.packQuad.light()) : packedLight;
+            if (overrideLight) {
+                out.light = overriddenLight;
+            } else {
+                int packedLight = ModelQuadUtil.mergeBakedLight(quad.getLight(srcIndex), lightEmission, light.lm[srcIndex]);
+                out.light = packLight != null ? TerrainPackGeometry.applyMinimumLight(packedLight, packLight) : packedLight;
+            }
 
             out.vanillaNormal = vanillaNormal;
             out.trueNormal = trueNormal;
         }
 
         var vertexBuffer = builder.getVertexBuffer(normalFace);
-        if (RenderCaptures.wants(CaptureEvidence.RESOURCES)) {
+        if (captureResources) {
             TerrainCapture.quad("block_model", material, vertices, () -> Map.of(
-                "block", String.valueOf(this.currentState.getBlock().getRegistryName()),
-                "blockId", Block.getIdFromBlock(this.currentState.getBlock()),
+                "block", String.valueOf(capturedBlock.getRegistryName()),
+                "blockId", capturedBlockId,
                 "shaderBlockId", this.currentShaderBlockId, "metadata", this.currentMetadata,
                 "layer", this.currentRenderLayer.name(), "blockPosition", new int[]{localX, localY, localZ}));
         }

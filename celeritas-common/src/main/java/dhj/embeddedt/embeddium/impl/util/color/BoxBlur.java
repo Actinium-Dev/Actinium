@@ -2,7 +2,50 @@ package dhj.embeddedt.embeddium.impl.util.color;
 
 import dhj.embeddedt.embeddium.api.util.ColorARGB;
 
+import java.util.Arrays;
+
 public class BoxBlur {
+
+    /**
+     * Filters a square with a complete sampling border. Each pass drops that axis's border
+     * and transposes the remaining pixels, preserving the rounding of the full two-pass blur.
+     */
+    public static void blurInterior(ColorBuffer input, ColorBuffer scratch, ColorBuffer output, int radius) {
+        int size = input.width;
+        int inner = size - radius * 2;
+        if (input.height != size || scratch.width != size || scratch.height != inner
+                || output.width != inner || output.height != inner || radius < 0 || inner <= 0) {
+            throw new IllegalArgumentException("Invalid dimensions for the padded color buffer");
+        }
+        int window = 2 * radius + 1;
+        int multiplier = getAveragingMultiplier(window);
+        blurValidRows(input, scratch, window, multiplier);
+        blurValidRows(scratch, output, window, multiplier);
+    }
+
+    private static void blurValidRows(ColorBuffer src, ColorBuffer dst, int window, int multiplier) {
+        for (int row = 0; row < src.height; row++) {
+            int start = row * src.width;
+            int red = 0, green = 0, blue = 0;
+            for (int i = start; i < start + window; i++) {
+                int color = src.data[i];
+                red += ColorARGB.unpackRed(color);
+                green += ColorARGB.unpackGreen(color);
+                blue += ColorARGB.unpackBlue(color);
+            }
+            int out = row;
+            dst.data[out] = averageRGB(red, green, blue, multiplier);
+            for (int i = start + window; i < start + src.width; i++) {
+                int add = src.data[i];
+                int remove = src.data[i - window];
+                red += ColorARGB.unpackRed(add) - ColorARGB.unpackRed(remove);
+                green += ColorARGB.unpackGreen(add) - ColorARGB.unpackGreen(remove);
+                blue += ColorARGB.unpackBlue(add) - ColorARGB.unpackBlue(remove);
+                out += dst.width;
+                dst.data[out] = averageRGB(red, green, blue, multiplier);
+            }
+        }
+    }
 
     public static void blur(ColorBuffer buf, ColorBuffer tmp, int radius) {
         if (buf.width != tmp.width || buf.height != tmp.height) {
@@ -133,6 +176,21 @@ public class BoxBlur {
             this.data[getIndex(x, y, this.width)] = color;
         }
 
+        /** Copies a rectangle without changing its packed color bits. */
+        public void copyFrom(ColorBuffer source, int x, int y) {
+            if (x == 0 && this.width == source.width) {
+                System.arraycopy(source.data, y * source.width, this.data, 0, this.data.length);
+                return;
+            }
+            for (int row = 0; row < this.height; row++) {
+                System.arraycopy(source.data, (row + y) * source.width + x, this.data, row * this.width, this.width);
+            }
+        }
+
+        /** Compares the sampled inputs, including alpha, before filtering. */
+        public boolean contentEquals(ColorBuffer other) {
+            return this.width == other.width && this.height == other.height && Arrays.equals(this.data, other.data);
+        }
 
         public int get(int x, int y) {
             return this.data[getIndex(x, y, this.width)];

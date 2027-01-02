@@ -227,7 +227,7 @@ public abstract class EntityRendererIrisMixin implements IResourceManagerReloadL
         at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/ActiveRenderInfo;updateRenderInfo(Lnet/minecraft/entity/Entity;Z)V", shift = At.Shift.AFTER)
     )
     private void actinium$captureCameraState(int pass, float partialTicks, long finishTimeNano, CallbackInfo ci) {
-        if (RenderWorldRecursionGuard.isNested()) {
+        if (RenderWorldRecursionGuard.isNested() && !RenderWorldRecursionGuard.hasSavedCamera()) {
             return;
         }
         Entity viewEntity = this.mc.getRenderViewEntity();

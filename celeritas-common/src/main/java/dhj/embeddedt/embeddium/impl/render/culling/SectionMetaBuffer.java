@@ -4,12 +4,19 @@ import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import dhj.embeddedt.embeddium.impl.render.chunk.LocalSectionIndex;
+import dhj.embeddedt.embeddium.impl.render.chunk.multidraw.TerrainCommands;
+import dhj.embeddedt.embeddium.impl.gl.arena.GlBufferArena;
+import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderList;
+import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.ChunkPrimitiveType;
+import dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataStorage;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataUnsafe;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
+import java.util.IdentityHashMap;
 
 /**
  * Host-side mirror of the section metadata the compute cull pass reads.
@@ -33,12 +40,25 @@ public final class SectionMetaBuffer {
 
     private final Long2IntOpenHashMap keyToSlot = new Long2IntOpenHashMap();
     private final IntArrayList freeSlots = new IntArrayList();
+    private @Nullable IdentityHashMap<Object, OwnedSlots> ownedSlots;
+
+    private static final class OwnedSlots {
+        final int[] entries = new int[RenderRegion.REGION_SIZE];
+        long revision;
+
+        OwnedSlots() {
+            Arrays.fill(entries, -1);
+        }
+    }
 
     private ByteBuffer mirror;
     private ByteBuffer mirrorView;
     private int capacity;
     private int highWaterMark;
     private boolean dirty;
+    private long uploadRevision;
+    private volatile long mutationRevision;
+    private boolean resetWhenIdle;
 
     public SectionMetaBuffer() {
         this.keyToSlot.defaultReturnValue(-1);
@@ -71,6 +91,7 @@ public final class SectionMetaBuffer {
         }
         this.writeSlot(slot, sectionOriginX, sectionOriginY, sectionOriginZ, dataPtr, sliceMask, layout, primitiveType);
         this.dirty = true;
+        this.mutationRevision++;
         return slot;
     }
 
@@ -92,6 +113,88 @@ public final class SectionMetaBuffer {
         this.zeroSlot(slot);
         this.freeSlots.add(slot);
         this.dirty = true;
+        this.mutationRevision++;
+        if (this.resetWhenIdle && this.keyToSlot.isEmpty() && this.ownedSlots.isEmpty()) reset();
+    }
+
+    /** Two live renderers may have the same pass and coordinates but bind different geometry pages. */
+    public synchronized int updateOwned(Object owner, int x, int y, int z, int index, long data, int mask,
+                                        SectionRenderDataUnsafe.Strategy layout, ChunkPrimitiveType primitive) {
+        if (ownedSlots == null) ownedSlots = new IdentityHashMap<>();
+        var slots = ownedSlots.computeIfAbsent(owner, key -> new OwnedSlots());
+        int slot = slots.entries[index];
+        if (slot < 0) slots.entries[index] = slot = allocateSlot();
+        writeSlot(slot, x, y, z, data, mask, layout, primitive);
+        dirty = true;
+        slots.revision = ++mutationRevision;
+        return slot;
+    }
+
+    /** Remove only the row belonging to this storage, even if its region id has since been reused. */
+    public synchronized void removeOwned(Object owner, int index) {
+        var slots = ownedSlots == null ? null : ownedSlots.get(owner);
+        if (slots == null || slots.entries[index] < 0) return;
+        int slot = slots.entries[index];
+        slots.entries[index] = -1;
+        zeroSlot(slot);
+        freeSlots.add(slot);
+        dirty = true;
+        slots.revision = ++mutationRevision;
+    }
+
+    /** A reset can recycle a numeric slot before another renderer notices its cached slot is stale. */
+    public synchronized boolean owns(Object owner, int index, int slot) {
+        var slots = ownedSlots == null ? null : ownedSlots.get(owner);
+        return slot >= 0 && slots != null && slots.entries[index] == slot;
+    }
+
+    /** Resolve the storage once for all entries of a draw, without running client code under the mirror lock. */
+    public synchronized boolean ownsBatch(SectionRenderDataStorage owner, TerrainCommands commands) {
+        var slots = ownedSlots == null ? null : ownedSlots.get(owner);
+        int[] published = owner.getSlotCache();
+        return slots != null && published != null && commands.matchesComputeSlots(this, slots.entries, published, slots.revision);
+    }
+
+    /** Combine draw membership and mirror ownership in one traversal. Only native identity checks run under the lock. */
+    public synchronized boolean matchesDrawBatch(SectionRenderDataStorage owner, TerrainCommands commands,
+                                                 ChunkRenderList list, GlBufferArena page, int vertexBuffer,
+                                                 @Nullable GlBufferArena indexArena, int indexBuffer) {
+        var slots = ownedSlots == null ? null : ownedSlots.get(owner);
+        int[] published = owner.getSlotCache();
+        return slots != null && published != null && commands.matchesMembers(list, page, vertexBuffer,
+            indexArena, indexBuffer, slots.entries, published);
+    }
+
+    /** An unrelated storage's upload does not change the slot ownership of this storage. */
+    public synchronized long ownerRevision(SectionRenderDataStorage owner) {
+        var slots = ownedSlots == null ? null : ownedSlots.get(owner);
+        return slots == null ? 0 : slots.revision;
+    }
+
+    /** Used after extension callbacks to detect slot changes even when the mirror has not been uploaded yet. */
+    public long mutationRevision() {
+        return mutationRevision;
+    }
+
+    public synchronized void releaseOwner(Object owner) {
+        if (ownedSlots == null) return;
+        var slots = ownedSlots.remove(owner);
+        if (slots == null) return;
+        mutationRevision++;
+        for (int slot : slots.entries) {
+            if (slot >= 0) {
+                zeroSlot(slot);
+                freeSlots.add(slot);
+                dirty = true;
+            }
+        }
+        if (resetWhenIdle && ownedSlots.isEmpty() && keyToSlot.isEmpty()) reset();
+    }
+
+    /** A world unload can leave another renderer's owned rows in use. */
+    synchronized void worldUnloaded() {
+        if (ownedSlots == null || ownedSlots.isEmpty()) reset();
+        else resetWhenIdle = true;
     }
 
     private int allocateSlot() {
@@ -150,6 +253,14 @@ public final class SectionMetaBuffer {
         return this.dirty;
     }
 
+    synchronized long uploadRevision() {
+        return this.uploadRevision;
+    }
+
+    synchronized boolean unchangedSince(long revision) {
+        return !this.dirty && revision == this.uploadRevision;
+    }
+
     public synchronized int getHighWaterMark() {
         return this.highWaterMark;
     }
@@ -175,6 +286,7 @@ public final class SectionMetaBuffer {
             return false;
         }
         if (this.mirror == null || this.highWaterMark == 0 || this.mirrorView == null) {
+            this.uploadRevision++;
             this.dirty = false;
             return false;
         }
@@ -183,21 +295,26 @@ public final class SectionMetaBuffer {
         if (!sink.accept(this.mirrorView)) {
             return false;
         }
+        this.uploadRevision++;
         this.dirty = false;
         return true;
     }
 
     public synchronized void reset() {
+        this.uploadRevision++;
+        this.mutationRevision++;
         this.mirrorView = null;
         if (this.mirror != null) {
             MemoryUtilities.memFree(this.mirror);
             this.mirror = null;
         }
         this.keyToSlot.clear();
+        this.ownedSlots = null;
         this.freeSlots.clear();
         this.capacity = 0;
         this.highWaterMark = 0;
         this.dirty = false;
+        this.resetWhenIdle = false;
     }
 
     public synchronized void shutdown() {

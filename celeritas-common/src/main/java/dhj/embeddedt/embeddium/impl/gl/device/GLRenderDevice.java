@@ -15,6 +15,7 @@ import org.jetbrains.annotations.Nullable;
 import com.mitchej123.lwjgl.GL32;
 
 import java.nio.ByteBuffer;
+import java.util.Objects;
 
 import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
 
@@ -277,24 +278,38 @@ public class GLRenderDevice implements RenderDevice {
         }
     }
 
-    private class ImmediateDrawCommandList implements DrawCommandList {
+    private class ImmediateDrawCommandList implements DrawCommandList.Ranges {
         public ImmediateDrawCommandList() {
 
         }
 
         @Override
         public void multiDrawElementsBaseVertex(DirectMultiDrawBatch batch, GlPrimitiveType primitiveType, GlIndexType indexType) {
+            multiDrawElementsBaseVertex(batch, 0, batch.size(), primitiveType, indexType);
+        }
+
+        @Override
+        public void multiDrawElementsBaseVertex(DirectMultiDrawBatch batch, int first, int count,
+                                                GlPrimitiveType primitiveType, GlIndexType indexType) {
+            Objects.checkFromIndexSize(first, count, batch.size());
+            long offset = (long) first * Integer.BYTES;
             GLRenderDevice.this.functions.multidrawFunctions().multiDrawElementsBaseVertex(primitiveType.getId(),
-                    batch.pElementCount,
+                    batch.pElementCount + offset,
                     indexType.getFormatId(),
-                    batch.pElementPointer,
-                    batch.size(),
-                    batch.pBaseVertex);
+                    batch.pElementPointer + (long) first * LWJGL.getPointerSize(),
+                    count,
+                    batch.pBaseVertex + offset);
         }
 
         @Override
         public void multiDrawElementsIndirect(GlBuffer indirectBuffer, int count, GlPrimitiveType primitiveType, GlIndexType indexType) {
-            LWJGL.glMultiDrawElementsIndirect(primitiveType.getId(), indexType.getFormatId(), 0, count, 0);
+            multiDrawElementsIndirect(indirectBuffer, 0L, count, primitiveType, indexType);
+        }
+
+        @Override
+        public void multiDrawElementsIndirect(GlBuffer indirectBuffer, long offsetBytes, int count,
+                                              GlPrimitiveType primitiveType, GlIndexType indexType) {
+            LWJGL.glMultiDrawElementsIndirect(primitiveType.getId(), indexType.getFormatId(), offsetBytes, count, 0);
         }
 
         @Override

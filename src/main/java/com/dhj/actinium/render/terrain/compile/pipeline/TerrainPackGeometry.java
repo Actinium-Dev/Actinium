@@ -23,10 +23,18 @@ import java.util.function.Function;
 
 /** Resolves pack rules before a face is submitted to either terrain renderer. */
 public record TerrainPackGeometry(TerrainPackRules.Snapshot rules, AtlasEmissive emissive) {
-    public static TerrainPackGeometry capture() {
+    private static volatile TerrainPackGeometry active;
+
+    /** Chunk builders are suspended until both modules have published the new atlas. */
+    public static void refresh() {
         var rules = TerrainPackRules.snapshot();
         var emissive = ResourcePackItemFeatures.atlasEmissive();
-        return rules == null && emissive == null ? null : new TerrainPackGeometry(rules, emissive);
+        active = rules == null && emissive == null ? null : new TerrainPackGeometry(rules, emissive);
+    }
+
+    @Nullable
+    public static TerrainPackGeometry capture() {
+        return active;
     }
 
     public BlockRenderLayer targetLayer(IBlockState state, BlockRenderLayer source, boolean shaderOverride) {

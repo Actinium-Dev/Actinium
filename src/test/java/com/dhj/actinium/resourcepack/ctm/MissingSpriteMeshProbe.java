@@ -1,5 +1,6 @@
 package com.dhj.actinium.resourcepack.ctm;
 
+import com.dhj.actinium.compat.farmersfuturedelight.FarmersFutureDelightProbe;
 import com.dhj.actinium.render.terrain.compile.VintageChunkBuildContext;
 import com.dhj.actinium.render.terrain.compile.light.LightDataCache;
 import com.dhj.actinium.render.terrain.compile.pipeline.VintageBlockRenderer;
@@ -94,6 +95,7 @@ public final class MissingSpriteMeshProbe {
         };
         client.gameSettings = new GameSettings();
         loadCtm(resources, atlas);
+        FarmersFutureDelightProbe.checkWaterloggedProperty();
         checkMesh();
         Files.writeString(Path.of("mesh.ok"), "passed");
     }

@@ -177,8 +177,12 @@ public class BaseCtmProperties implements CtmProperties {
 				valid = false;
 			} else {
 				Predicate<IBlockState> blocks = matchBlocksPredicate;
-				matchBlocksPredicate = state -> (blocks == null || blocks.test(state))
-						&& (mask & 1 << state.getBlock().getMetaFromState(state)) != 0;
+				if (blocks instanceof PropertiesParsingHelper.BlockSelector selector && selector.mask() == 0) {
+					matchBlocksPredicate = new PropertiesParsingHelper.BlockSelector(selector.block(), mask);
+				} else {
+					matchBlocksPredicate = state -> (blocks == null || blocks.test(state))
+							&& (mask & 1 << state.getBlock().getMetaFromState(state)) != 0;
+				}
 			}
 		}
 	}
@@ -189,7 +193,7 @@ public class BaseCtmProperties implements CtmProperties {
 			ResourceLocation id = new ResourceLocation(baseName.substring(6));
 			if (Block.REGISTRY.containsKey(id)) {
 				Block block = Block.REGISTRY.getObject(id);
-				matchBlocksPredicate = state -> state.getBlock() == block;
+				matchBlocksPredicate = new PropertiesParsingHelper.BlockSelector(block, 0);
 			}
 		}
 		// Legacy MCPatcher rules can be named after the block sprite they replace.

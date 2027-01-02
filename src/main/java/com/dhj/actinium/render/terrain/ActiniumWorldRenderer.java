@@ -32,6 +32,7 @@ import com.gtnewhorizons.angelica.rendering.tesr.TesrBrackets;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrGlowReplay;
 import com.gtnewhorizons.angelica.rendering.tesr.TranslucentPeel;
 import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainScope;
 import dhj.embeddedt.embeddium.api.shader.ShaderProvider;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -66,7 +67,7 @@ import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
-import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectLinkedOpenHashMap;
 import net.coderbot.iris.pipeline.ShadowRenderer;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL11;
@@ -79,6 +80,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, VintageRenderSectionManager, BlockRenderLayer, TileEntity, ActiniumWorldRenderer.TileEntityRenderContext>
     implements WorldRendererCompat, BoxVisibility {
@@ -87,6 +89,7 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
     private ChunkRenderMatrices portalMatrices;
     private Viewport shadowPassPlayerViewport;
     private static int terrainReloadCount;
+    private @Nullable TerrainReload.Binding terrainBinding;
     private WorldHeight height;
     private final BlockPos.MutableBlockPos heightProbe = new BlockPos.MutableBlockPos();
     private final SpawnerOcclusion spawnerOcclusion = new SpawnerOcclusion(pos ->
@@ -103,15 +106,60 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
 
     @Override
     protected void initRenderer(CommandList commandList) {
-        super.initRenderer(commandList);
-        terrainReloadCount++;
+        if (this.terrainBinding != null && this.terrainBinding.suspended()) return;
+
+        try {
+            if (this.hasTerrainPipeline()) this.retireTerrain();
+            super.initRenderer(commandList);
+        } catch (RuntimeException | Error failure) {
+            if (this.hasTerrainPipeline()) {
+                try {
+                    this.retireTerrain();
+                } catch (RuntimeException | Error cleanup) {
+                    if (failure != cleanup) failure.addSuppressed(cleanup);
+                }
+            }
+            throw failure;
+        }
+        if (this.renderSectionManager != null) terrainReloadCount++;
+    }
+
+    @Override
+    protected void attachReadyChunks() {
+        if (this.hasTerrainPipeline()) {
+            if (this.terrainBinding == null) {
+                this.terrainBinding = TerrainReload.INSTANCE.attach(this::suspendForResourceReload, this::resumeAfterResourceReload);
+            }
+            if (this.terrainBinding.suspended()) {
+                // A reload listener created this camera before its models and atlas were ready.
+                this.retireTerrain();
+                return;
+            }
+        } else {
+            this.detachTerrain();
+        }
+        super.attachReadyChunks();
     }
 
     @Override
     protected void unloadWorld() {
+        this.detachTerrain();
         this.terrainViewChanges.reset();
         DynamicLights.unload(this.world);
         super.unloadWorld();
+    }
+
+    private void detachTerrain() {
+        if (this.terrainBinding != null) {
+            this.terrainBinding.close();
+            this.terrainBinding = null;
+        }
+    }
+
+    private void retireTerrain() {
+        var manager = this.renderSectionManager;
+        this.renderSectionManager = null;
+        manager.destroy();
     }
 
     /** Joins all builders before any model or atlas data is replaced. */
@@ -121,8 +169,12 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         }
         ManagedCodeBoundary.enter();
         try {
-            this.renderSectionManager.destroy();
-            this.renderSectionManager = null;
+            if (this.terrainBinding != null) {
+                this.retireTerrain();
+            } else {
+                this.renderSectionManager.destroy();
+                this.renderSectionManager = null;
+            }
             return true;
         } finally {
             ManagedCodeBoundary.exit();
@@ -254,31 +306,46 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         }
         ChunkRenderMatrices matrices = createChunkRenderMatrices();
         this.prepareTerrainPasses(matrices, x, y, z);
-        Object2ObjectMap<TerrainRenderPass, BlockRenderLayer> passes = new Object2ObjectLinkedOpenHashMap<>();
+        var entries = shadowPasses(renderLayers, this.getRenderPassConfiguration().vanillaRenderStages(),
+                this.hasTerrainPipeline());
+        if (entries.hasNext()) {
+            CameraTransform occlusionCamera = this.getLastViewport().getTransform();
+            CameraTransform realCamera = new CameraTransform(x, y, z);
+            do {
+                var entry = entries.next();
+                TerrainRenderPass pass = entry.getKey();
+                beforePass.accept(entry.getValue());
+                this.renderSectionManager.renderLayer(matrices, pass, occlusionCamera, realCamera);
+            } while (entries.hasNext());
+        }
 
+        GLSMCurrentAttribs.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
+    }
+
+    /** Shared stages use their first layer. Equal pipeline states can still own different terrain rows. */
+    static Iterator<? extends Map.Entry<TerrainRenderPass, BlockRenderLayer>> shadowPasses(
+            Collection<BlockRenderLayer> renderLayers, Map<?, Collection<TerrainRenderPass>> stages, boolean byIdentity) {
+        if (byIdentity) {
+            var passes = new Reference2ObjectLinkedOpenHashMap<TerrainRenderPass, BlockRenderLayer>();
+            collectShadowPasses(renderLayers, stages, passes);
+            return FastutilIterators.fastIterator(passes);
+        }
+        var passes = new Object2ObjectLinkedOpenHashMap<TerrainRenderPass, BlockRenderLayer>();
+        collectShadowPasses(renderLayers, stages, passes);
+        return FastutilIterators.fastIterator(passes);
+    }
+
+    private static void collectShadowPasses(Collection<BlockRenderLayer> renderLayers,
+                                            Map<?, Collection<TerrainRenderPass>> stages,
+                                            Map<TerrainRenderPass, BlockRenderLayer> passes) {
         for (BlockRenderLayer renderLayer : renderLayers) {
-            Collection<TerrainRenderPass> layerPasses = this.renderSectionManager.getRenderPassConfiguration().vanillaRenderStages().get(renderLayer);
+            Collection<TerrainRenderPass> layerPasses = stages.get(renderLayer);
             if (layerPasses != null) {
                 for (TerrainRenderPass pass : layerPasses) {
                     passes.putIfAbsent(pass, renderLayer);
                 }
             }
         }
-
-        if (!passes.isEmpty()) {
-            CameraTransform occlusionCamera = this.getLastViewport().getTransform();
-            CameraTransform realCamera = new CameraTransform(x, y, z);
-            var entries = FastutilIterators.fastIterator(passes);
-            while (entries.hasNext()) {
-                var entry = entries.next();
-                TerrainRenderPass pass = entry.getKey();
-                BlockRenderLayer renderLayer = entry.getValue();
-                beforePass.accept(renderLayer);
-                this.renderSectionManager.renderLayer(matrices, pass, occlusionCamera, realCamera);
-            }
-        }
-
-        GLSMCurrentAttribs.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
     }
 
     /** Draws the pack overlay after weather and translucent layer composition, before final shader composition. */
@@ -326,6 +393,7 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
     }
 
     public void setCurrentViewport(Viewport viewport) {
+        this.preserveDependentTerrainView(this.portalCamera);
         this.currentViewport = viewport;
     }
 
@@ -356,6 +424,7 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
 
     /** iChun portals supply separate terrain matrices for recursive views. */
     public void setPortalCamera(boolean portalCamera) {
+        this.preserveDependentTerrainView(portalCamera);
         this.portalCamera = portalCamera;
         this.portalMatrices = portalCamera ? PortalChunkRenderMatrices.capture() : null;
     }
@@ -365,13 +434,60 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         return this.portalCamera;
     }
 
+    private boolean hasTerrainPipeline() {
+        return this.renderSectionManager != null && this.renderSectionManager.terrainPipeline() != null;
+    }
+
+    private void preserveDependentTerrainView(boolean portalCamera) {
+        if (this.hasTerrainPipeline()) {
+            RenderWorldRecursionGuard.saveTerrainView(this, portalCamera);
+        }
+    }
+
+    /** Captures the renderer state and the lists owned by its current section manager. */
+    public @Nullable TerrainScope saveTerrainView() {
+        VintageRenderSectionManager manager = this.renderSectionManager;
+        if (manager == null || manager.terrainPipeline() == null) {
+            return null;
+        }
+
+        WorldClient savedWorld = this.world;
+        Viewport savedViewport = this.currentViewport;
+        CameraState savedCameraState = this.lastCameraState;
+        boolean savedPortalCamera = this.portalCamera;
+        ChunkRenderMatrices savedPortalMatrices = this.portalMatrices;
+        Viewport savedShadowPlayerViewport = this.shadowPassPlayerViewport;
+        TerrainScope savedManagerView = manager.saveTerrainView();
+
+        return () -> {
+            if (this.world != savedWorld) {
+                return;
+            }
+            this.currentViewport = savedViewport;
+            this.lastCameraState = savedCameraState;
+            this.portalCamera = savedPortalCamera;
+            this.portalMatrices = savedPortalMatrices;
+            this.shadowPassPlayerViewport = savedShadowPlayerViewport;
+            if (this.renderSectionManager == manager) {
+                savedManagerView.close();
+            } else if (this.renderSectionManager != null) {
+                this.renderSectionManager.markGraphDirty();
+                this.renderSectionManager.markTerrainPreparationPending();
+            }
+        };
+    }
+
     @Override
     public void setupTerrain(Viewport viewport, CameraState cameraState, int frame, boolean spectator, boolean updateChunksImmediately) {
+        this.preserveDependentTerrainView(this.portalCamera);
         this.shadowPassPlayerViewport = null;
         if (!this.height.matches(this.world, this.heightProbe)) {
             this.reload();
+            this.preserveDependentTerrainView(this.portalCamera);
         }
-        if (!this.portalCamera && !RenderWorldRecursionGuard.isNested()) {
+        boolean dependent = this.portalCamera || RenderWorldRecursionGuard.isNested()
+                || this.hasTerrainPipeline() && RenderWorldRecursionGuard.isPortalSubview();
+        if (!dependent) {
             Minecraft client = Minecraft.getMinecraft();
             if (this.terrainViewChanges.update(client.gameSettings.thirdPersonView,
                     RenderingState.INSTANCE.getProjectionMatrix().m11(), Camera.INSTANCE.getOffset())) {
@@ -380,8 +496,7 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
             DynamicLights.update(this.world, client.player, viewport,
                     this.renderSectionManager::scheduleRenderOnlyRebuild);
         }
-        TerrainProjection projection = this.portalCamera || RenderWorldRecursionGuard.isNested()
-                ? null : TerrainProjection.current();
+        TerrainProjection projection = dependent ? null : TerrainProjection.current();
         this.renderSectionManager.setTerrainProjection(projection);
         if (!this.portalCamera && RenderWorldRecursionGuard.bypassesFrustumCulling()) {
             viewport = viewport.withTerrainFrustumCullingDisabled();
@@ -392,8 +507,34 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
         }
         super.setupTerrain(viewport, cameraState, frame, spectator, updateChunksImmediately);
 
-        // The shadow pass replaces compute culling ranges before the first main terrain draw.
         this.renderSectionManager.markTerrainPreparationPending();
+    }
+
+    @Override
+    protected void beginTerrainSetup(VintageRenderSectionManager manager, Viewport viewport, int frame, boolean shadow) {
+        if (manager.terrainPipeline() == null) {
+            return;
+        }
+        this.preserveDependentTerrainView(this.portalCamera);
+        boolean portal = this.portalCamera || RenderWorldRecursionGuard.isPortalSubview();
+        boolean nested = RenderWorldRecursionGuard.isNested();
+        boolean primary = !shadow && !portal && RenderWorldRecursionGuard.isMainView() && this == instanceNullable();
+        if (!shadow) {
+            manager.setTerrainProjection(portal || nested ? null : TerrainProjection.current());
+        }
+        manager.beginTerrainView(viewport, frame, primary, shadow, portal);
+    }
+
+    @Override
+    protected void finishTerrainSetup(VintageRenderSectionManager manager, boolean shadow, boolean completed) {
+        if (manager != this.renderSectionManager || manager.terrainPipeline() == null) {
+            return;
+        }
+        if (completed) {
+            manager.endTerrainSetup(shadow);
+        } else {
+            manager.abortTerrainSetup(shadow);
+        }
     }
 
     static boolean orthographicViewChanged(Viewport previous, Viewport current) {
@@ -421,12 +562,14 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
      * stand in for the player camera's, which the terrain search the shadow pass runs is rooted at.
      */
     public void setShadowPassPlayerViewport(Viewport viewport) {
+        this.preserveDependentTerrainView(this.portalCamera);
         this.shadowPassPlayerViewport = !this.portalCamera && RenderWorldRecursionGuard.bypassesFrustumCulling()
                 ? viewport.withTerrainFrustumCullingDisabled() : viewport;
     }
 
     @Override
     public void setupShadowTerrain(Viewport shadowViewport, CameraState cameraState, int frame, boolean spectator) {
+        this.preserveDependentTerrainView(this.portalCamera);
         Viewport playerViewport = this.shadowPassPlayerViewport;
         this.shadowPassPlayerViewport = null;
 
@@ -443,6 +586,7 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
 
     @Override
     public void setupShadowTerrain(Viewport playerViewport, Viewport shadowViewport, CameraState cameraState, int frame, boolean spectator) {
+        this.preserveDependentTerrainView(this.portalCamera);
         super.setupShadowTerrain(playerViewport, shadowViewport, cameraState, frame, spectator);
         // Shadow collection needs the visible list without opening a TESR batch.
         super.renderBlockEntities(this.shadowCollectContext);
@@ -462,6 +606,11 @@ public class ActiniumWorldRenderer extends SimpleWorldRenderer<WorldClient, Vint
             "fogOcclusion=false,occlusionCulling=false",
             this.renderSectionManager.getVisibleChunkCount()
         );
+    }
+
+    @Override
+    protected @Nullable Predicate<RenderSection> globalBlockEntityFilter() {
+        return this.hasTerrainPipeline() ? this.renderSectionManager::terrainVisible : null;
     }
 
     @Override

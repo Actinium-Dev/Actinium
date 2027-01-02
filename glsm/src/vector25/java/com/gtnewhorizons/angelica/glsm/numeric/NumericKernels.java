@@ -1,8 +1,9 @@
 package com.gtnewhorizons.angelica.glsm.numeric;
 
-/** Selects optional kernels only when the user has resolved the Vector module on Java 25 or 26. */
+/** Selects optional kernels only when the user has resolved the Vector module on Java 25 through 27. */
 public final class NumericKernels {
-    private static final boolean VECTOR = (Runtime.version().feature() == 25 || Runtime.version().feature() == 26)
+    private static final int JAVA_FEATURE = Runtime.version().feature();
+    private static final boolean VECTOR = JAVA_FEATURE >= 25 && JAVA_FEATURE <= 27
         && ClassLoader.getSystemResource("jdk/incubator/vector/FloatVector.class") != null;
     private static final VertexKernel VERTICES = VECTOR ? new VectorVertexKernelImpl() : new ScalarVertexKernelImpl();
     private static final PixelKernel PIXELS = VECTOR ? new VectorPixelKernelImpl() : new ScalarPixelKernelImpl();

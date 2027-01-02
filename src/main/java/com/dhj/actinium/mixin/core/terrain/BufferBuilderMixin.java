@@ -12,8 +12,10 @@ import com.gtnewhorizons.angelica.rendering.tesr.SharedVertexLayout;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import dhj.embeddedt.embeddium.api.shader.buffer.BufferBuilderExtension;
 import dhj.embeddedt.embeddium.api.shader.buffer.VanillaQuadContext;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.iris.celeritas.buffer.ShaderMaterialOverrideState;
+import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.client.renderer.vertex.VertexFormat;
@@ -93,6 +95,27 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
     @Unique
     private @Nullable VanillaQuadContext actinium$activeQuadContext;
 
+    @Unique
+    private boolean actinium$hasPendingQuadContext;
+
+    @Unique
+    private int actinium$pendingLocalX, actinium$pendingLocalY, actinium$pendingLocalZ, actinium$pendingBlockStateId;
+
+    @Unique
+    private short actinium$pendingRenderType;
+
+    @Unique
+    private byte actinium$pendingLightValue;
+
+    @Unique
+    private @Nullable IBlockState actinium$pendingDeferredState;
+
+    @Unique
+    private boolean actinium$pendingAllowOptimization;
+
+    @Unique
+    private @Nullable Material actinium$pendingMaterial;
+
     @Inject(method = "<init>", at = @At("TAIL"))
     private void actinium$init(int bufferSizeIn, CallbackInfo ci) {
         this.actinium$quadContexts = new ObjectArrayList<>();
@@ -145,7 +168,7 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
     @Inject(method = "begin", at = @At("HEAD"))
     private void actinium$begin(int glMode, VertexFormat format, CallbackInfo ci) {
         this.actinium$quadContexts.clear();
-        this.actinium$activeQuadContext = null;
+        this.actinium$clearActiveQuadContext();
     }
 
     @Inject(method = "begin", at = @At("TAIL"))
@@ -155,14 +178,14 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
 
     @Inject(method = "addVertexData", at = @At("TAIL"))
     private void actinium$addVertexData(int[] vertexData, CallbackInfo ci) {
-        if (this.actinium$activeQuadContext != null) {
+        if (this.actinium$hasActiveQuadContext()) {
             this.actinium$recordBulkQuads(vertexData.length / this.vertexFormat.getIntegerSize());
         }
     }
 
     @Inject(method = "putBulkData", at = @At("TAIL"), remap = false)
     private void actinium$putBulkData(ByteBuffer data, CallbackInfo ci) {
-        if (this.actinium$activeQuadContext != null) {
+        if (this.actinium$hasActiveQuadContext()) {
             this.actinium$recordBulkQuads(data.limit() / this.vertexFormat.getSize());
         }
     }
@@ -171,15 +194,17 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
     private void actinium$recordBulkQuads(int addedVertices) {
         if (this.drawMode != GL11.GL_QUADS) return;
         int previousQuads = (this.vertexCount - addedVertices) / 4;
+        int currentQuads = this.vertexCount / 4;
+        if (previousQuads >= currentQuads) return;
         VanillaQuadContext context = this.actinium$snapshotQuadContext();
-        for (int quad = previousQuads; quad < this.vertexCount / 4; quad++) {
+        for (int quad = previousQuads; quad < currentQuads; quad++) {
             this.actinium$quadContexts.add(context);
         }
     }
 
     @Inject(method = "endVertex", at = @At("TAIL"))
     private void actinium$endVertex(CallbackInfo ci) {
-        if (this.actinium$activeQuadContext != null && this.drawMode == GL11.GL_QUADS && (this.vertexCount & 3) == 0) {
+        if (this.actinium$hasActiveQuadContext() && this.drawMode == GL11.GL_QUADS && (this.vertexCount & 3) == 0) {
             this.actinium$quadContexts.add(this.actinium$snapshotQuadContext());
         }
     }
@@ -187,9 +212,34 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
     @Unique
     private VanillaQuadContext actinium$snapshotQuadContext() {
         int shaderOverrideBlockId = ShaderMaterialOverrideState.getBlockId();
+        if (this.actinium$hasPendingQuadContext) {
+            this.actinium$activeQuadContext = new VanillaQuadContext(
+                    this.actinium$pendingLocalX, this.actinium$pendingLocalY, this.actinium$pendingLocalZ,
+                    this.actinium$pendingBlockStateId, this.actinium$pendingRenderType, this.actinium$pendingLightValue,
+                    this.actinium$pendingDeferredState, this.actinium$pendingAllowOptimization, this.actinium$pendingMaterial);
+            this.actinium$clearPendingQuadContext();
+        }
         return shaderOverrideBlockId >= 0
                 ? this.actinium$activeQuadContext.withBlockStateId(shaderOverrideBlockId)
                 : this.actinium$activeQuadContext;
+    }
+
+    @Unique
+    private boolean actinium$hasActiveQuadContext() {
+        return this.actinium$hasPendingQuadContext || this.actinium$activeQuadContext != null;
+    }
+
+    @Unique
+    private void actinium$clearPendingQuadContext() {
+        this.actinium$hasPendingQuadContext = false;
+        this.actinium$pendingDeferredState = null;
+        this.actinium$pendingMaterial = null;
+    }
+
+    @Unique
+    private void actinium$clearActiveQuadContext() {
+        this.actinium$clearPendingQuadContext();
+        this.actinium$activeQuadContext = null;
     }
 
     @Overwrite
@@ -253,14 +303,32 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
 
     @Override
     public void actinium$setActiveQuadContext(@Nullable VanillaQuadContext context) {
+        this.actinium$clearPendingQuadContext();
         this.actinium$activeQuadContext = context;
+    }
+
+    @Override
+    public void actinium$setPendingQuadContext(int localX, int localY, int localZ, int blockStateId, short renderType,
+                                              byte lightValue, @Nullable IBlockState deferredState,
+                                              boolean allowRenderPassOptimization, @Nullable Material material) {
+        this.actinium$activeQuadContext = null;
+        this.actinium$pendingLocalX = localX;
+        this.actinium$pendingLocalY = localY;
+        this.actinium$pendingLocalZ = localZ;
+        this.actinium$pendingBlockStateId = blockStateId;
+        this.actinium$pendingRenderType = renderType;
+        this.actinium$pendingLightValue = lightValue;
+        this.actinium$pendingDeferredState = deferredState;
+        this.actinium$pendingAllowOptimization = allowRenderPassOptimization;
+        this.actinium$pendingMaterial = material;
+        this.actinium$hasPendingQuadContext = true;
     }
 
     @Override
     public List<VanillaQuadContext> actinium$consumeQuadContexts() {
         List<VanillaQuadContext> copy = new ObjectArrayList<>(this.actinium$quadContexts);
         this.actinium$quadContexts.clear();
-        this.actinium$activeQuadContext = null;
+        this.actinium$clearActiveQuadContext();
         return copy;
     }
 
@@ -281,7 +349,7 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
 
     @Override
     public boolean actinium$hasQuadMetadata() {
-        return this.actinium$activeQuadContext != null || !this.actinium$quadContexts.isEmpty();
+        return this.actinium$hasActiveQuadContext() || !this.actinium$quadContexts.isEmpty();
     }
 
     @Override
@@ -315,6 +383,8 @@ public abstract class BufferBuilderMixin implements BufferBuilderExtension, Proj
     @Override
     public void actinium$discard() {
         this.isDrawing = false;
+        this.actinium$quadContexts.clear();
+        this.actinium$clearActiveQuadContext();
         this.reset();
     }
 

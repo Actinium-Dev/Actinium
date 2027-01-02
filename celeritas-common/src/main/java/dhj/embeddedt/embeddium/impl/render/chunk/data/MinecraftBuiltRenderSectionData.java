@@ -8,6 +8,7 @@ import dhj.embeddedt.embeddium.impl.util.iterator.ConcatenatedIterator;
 import dhj.embeddedt.embeddium.impl.util.iterator.ReversibleObjectArrayIterator;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Collection;
 import java.util.Collections;
@@ -15,6 +16,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 public class MinecraftBuiltRenderSectionData<SPRITE, BLOCKENTITY> extends BuiltRenderSectionData {
     public Collection<SPRITE> animatedSprites = new ObjectOpenHashSet<>();
@@ -54,8 +56,14 @@ public class MinecraftBuiltRenderSectionData<SPRITE, BLOCKENTITY> extends BuiltR
         return Objects.hash(super.hashCode(), animatedSprites, culledBlockEntities, globalBlockEntities);
     }
 
-    @SuppressWarnings("unchecked")
     public static <BLOCKENTITY> Iterator<BLOCKENTITY> generateBlockEntityIterator(SortedRenderLists renderLists, Collection<RenderSection> globalSections) {
+        return generateBlockEntityIterator(renderLists, globalSections, null);
+    }
+
+    @SuppressWarnings("unchecked")
+    public static <BLOCKENTITY> Iterator<BLOCKENTITY> generateBlockEntityIterator(
+            SortedRenderLists renderLists, Collection<RenderSection> globalSections,
+            @Nullable Predicate<RenderSection> globalFilter) {
         ObjectArrayList<Iterator<BLOCKENTITY>> iterators = new ObjectArrayList<>();
 
         Iterator<ChunkRenderList> renderListIterator = renderLists.iterator();
@@ -63,7 +71,6 @@ public class MinecraftBuiltRenderSectionData<SPRITE, BLOCKENTITY> extends BuiltR
         while (renderListIterator.hasNext()) {
             var renderList = renderListIterator.next();
 
-            var renderRegion = renderList.getRegion();
             var renderSectionIterator = renderList.sectionsWithEntitiesIterator();
 
             if (renderSectionIterator == null) {
@@ -72,7 +79,7 @@ public class MinecraftBuiltRenderSectionData<SPRITE, BLOCKENTITY> extends BuiltR
 
             while (renderSectionIterator.hasNext()) {
                 var renderSectionId = renderSectionIterator.nextByteAsInt();
-                var renderSection = renderRegion.getSection(renderSectionId);
+                var renderSection = renderList.blockEntitySection(renderSectionId);
 
                 if (renderSection == null) {
                     continue;
@@ -87,6 +94,9 @@ public class MinecraftBuiltRenderSectionData<SPRITE, BLOCKENTITY> extends BuiltR
         }
 
         for (var renderSection : globalSections) {
+            if (globalFilter != null && !globalFilter.test(renderSection)) {
+                continue;
+            }
             var context = renderSection.getBuiltContext();
 
             if (context instanceof MinecraftBuiltRenderSectionData<?,?> mcData) {
@@ -101,14 +111,19 @@ public class MinecraftBuiltRenderSectionData<SPRITE, BLOCKENTITY> extends BuiltR
         }
     }
 
-    @SuppressWarnings("unchecked")
     public static <BLOCKENTITY> void forEachBlockEntity(Consumer<BLOCKENTITY> consumer, SortedRenderLists renderLists, Collection<RenderSection> globalSections) {
+        forEachBlockEntity(consumer, renderLists, globalSections, null);
+    }
+
+    @SuppressWarnings("unchecked")
+    public static <BLOCKENTITY> void forEachBlockEntity(
+            Consumer<BLOCKENTITY> consumer, SortedRenderLists renderLists, Collection<RenderSection> globalSections,
+            @Nullable Predicate<RenderSection> globalFilter) {
         Iterator<ChunkRenderList> renderListIterator = renderLists.iterator();
 
         while (renderListIterator.hasNext()) {
             var renderList = renderListIterator.next();
 
-            var renderRegion = renderList.getRegion();
             var renderSectionIterator = renderList.sectionsWithEntitiesIterator();
 
             if (renderSectionIterator == null) {
@@ -117,7 +132,7 @@ public class MinecraftBuiltRenderSectionData<SPRITE, BLOCKENTITY> extends BuiltR
 
             while (renderSectionIterator.hasNext()) {
                 var renderSectionId = renderSectionIterator.nextByteAsInt();
-                var renderSection = renderRegion.getSection(renderSectionId);
+                var renderSection = renderList.blockEntitySection(renderSectionId);
 
                 if (renderSection == null) {
                     continue;
@@ -132,6 +147,9 @@ public class MinecraftBuiltRenderSectionData<SPRITE, BLOCKENTITY> extends BuiltR
         }
 
         for (var renderSection : globalSections) {
+            if (globalFilter != null && !globalFilter.test(renderSection)) {
+                continue;
+            }
             var context = renderSection.getBuiltContext();
 
             if (context instanceof MinecraftBuiltRenderSectionData<?,?> mcData) {

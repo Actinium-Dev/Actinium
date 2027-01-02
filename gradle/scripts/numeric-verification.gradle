@@ -29,7 +29,7 @@ tasks.register('numericBenchmark', JavaExec) {
     }
 }
 
-def numericVectorTests = [25, 26].collect { version ->
+def registerNumericVectorTest = { int version ->
     tasks.register("numericVectorTest${version}", Test) {
         group = 'verification'
         description = "Checks optional numeric kernel behavior on Java ${version}."
@@ -45,46 +45,54 @@ def numericVectorTests = [25, 26].collect { version ->
     }
 }
 
+def numericVectorTests = [25, 26].collect(registerNumericVectorTest)
+registerNumericVectorTest(27)
+
 tasks.named('check').configure {
     dependsOn numericVectorTests
 }
 
-def verifyDistributedNumericKernels = tasks.register('verifyDistributedNumericKernels') {
-    group = 'verification'
-    description = 'Runs numeric writes from the final distribution on Java 25 and 26 with and without Vector.'
-    dependsOn tasks.named('distributionJar')
-    def distribution = tasks.named('distributionJar', Jar).flatMap { it.archiveFile }
-    def fixture = layout.projectDirectory.file('gradle/fixtures/DistributedNumericKernelsProbe.java')
-    inputs.file(distribution)
-    inputs.file(fixture)
-    doLast {
-        def root = layout.buildDirectory.dir('distributed-numeric-probe').get().asFile
-        def classes = new File(root, 'classes')
-        classes.mkdirs()
-        def archive = distribution.get().asFile
-        def compiler = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(25) }.get().executablePath.asFile
-        def execute = { File binary, List<String> arguments ->
-            def process = new ProcessBuilder(([binary.absolutePath] + arguments).collect { it.toString() })
-                .directory(root).redirectErrorStream(true).start()
-            def output = process.inputStream.getText('UTF-8')
-            def code = process.waitFor()
-            logger.lifecycle(output.trim())
-            if (code != 0) throw new GradleException("Numeric distribution probe failed (${code}): ${binary}")
-        }
-        execute(compiler, ['--release', '8', '-encoding', 'UTF-8', '-cp', archive.absolutePath,
-                           '-d', classes.absolutePath, fixture.asFile.absolutePath])
-        [25, 26].each { version ->
-            def launcher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(version) }.get().executablePath.asFile
-            [false, true].each { vector ->
-                def command = []
-                if (vector) command.add('--add-modules=jdk.incubator.vector')
-                command.addAll(['-cp', classes.absolutePath + File.pathSeparator + archive.absolutePath,
-                                'DistributedNumericKernelsProbe', Boolean.toString(vector)])
-                execute(launcher, command)
+def registerDistributedNumericKernels = { String taskName, List<Integer> versions, String probeDirectory ->
+    tasks.register(taskName) {
+        group = 'verification'
+        description = "Runs numeric writes from the final distribution on Java ${versions.join(', ')} with and without Vector."
+        dependsOn tasks.named('distributionJar')
+        def distribution = tasks.named('distributionJar', Jar).flatMap { it.archiveFile }
+        def fixture = layout.projectDirectory.file('gradle/fixtures/DistributedNumericKernelsProbe.java')
+        inputs.file(distribution)
+        inputs.file(fixture)
+        doLast {
+            def root = layout.buildDirectory.dir(probeDirectory).get().asFile
+            def classes = new File(root, 'classes')
+            classes.mkdirs()
+            def archive = distribution.get().asFile
+            def compiler = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(25) }.get().executablePath.asFile
+            def execute = { File binary, List<String> arguments ->
+                def process = new ProcessBuilder(([binary.absolutePath] + arguments).collect { it.toString() })
+                    .directory(root).redirectErrorStream(true).start()
+                def output = process.inputStream.getText('UTF-8')
+                def code = process.waitFor()
+                logger.lifecycle(output.trim())
+                if (code != 0) throw new GradleException("Numeric distribution probe failed (${code}): ${binary}")
+            }
+            execute(compiler, ['--release', '8', '-encoding', 'UTF-8', '-cp', archive.absolutePath,
+                              '-d', classes.absolutePath, fixture.asFile.absolutePath])
+            versions.each { version ->
+                def launcher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(version) }.get().executablePath.asFile
+                [false, true].each { vector ->
+                    def command = []
+                    if (vector) command.add('--add-modules=jdk.incubator.vector')
+                    command.addAll(['-cp', classes.absolutePath + File.pathSeparator + archive.absolutePath,
+                                    'DistributedNumericKernelsProbe', Boolean.toString(vector)])
+                    execute(launcher, command)
+                }
             }
         }
     }
 }
+
+def verifyDistributedNumericKernels = registerDistributedNumericKernels('verifyDistributedNumericKernels', [25, 26], 'distributed-numeric-probe')
+registerDistributedNumericKernels('verifyDistributedNumericKernels27', [27], 'distributed-numeric-probe-27')
 
 tasks.named('verifyDistributedJar').configure {
     dependsOn verifyDistributedNumericKernels

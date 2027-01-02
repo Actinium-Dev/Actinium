@@ -43,7 +43,35 @@ class SectionMetaBufferTest extends GLStateManagerIntegrationFixture {
 
     @AfterEach
     void tearDown() {
+        this.meta.shutdown();
         STRATEGY.freeHeap(this.heap);
+    }
+
+    @Test
+    void ownedSlotsDistinguishRenderersEvenAcrossAnUnloadAndSlotReuse() {
+        var first = new Object();
+        var second = new Object();
+        int index = LocalSectionIndex.pack(0, 0, 0);
+        var ranges = Map.of(ModelQuadFacing.UNASSIGNED, new VertexRange(0, 4));
+        STRATEGY.writeMeshesAndSliceMask(heap, index, 0, 0, ranges, PRIMITIVE_TYPE);
+        int mask = STRATEGY.getSliceMask(heap, index);
+        long row = STRATEGY.heapPointer(heap, index);
+        int a = meta.updateOwned(first, 0, 0, 0, index, row, mask, STRATEGY, PRIMITIVE_TYPE);
+        int b = meta.updateOwned(second, 0, 0, 0, index, row, mask, STRATEGY, PRIMITIVE_TYPE);
+        assertTrue(meta.owns(first, index, a));
+        assertTrue(meta.owns(second, index, b));
+        assertFalse(meta.owns(first, index, b));
+        meta.releaseOwner(first);
+        meta.worldUnloaded();
+        assertTrue(meta.owns(second, index, b));
+        var next = new Object();
+        assertEquals(a, meta.updateOwned(next, 0, 0, 0, index, row, mask, STRATEGY, PRIMITIVE_TYPE));
+        meta.removeOwned(first, index);
+        assertTrue(meta.owns(next, index, a));
+        assertFalse(meta.owns(first, index, a));
+        meta.releaseOwner(second);
+        meta.releaseOwner(next);
+        assertNull(meta.getMirrorForReadOnly());
     }
 
     @Test
@@ -180,6 +208,8 @@ class SectionMetaBufferTest extends GLStateManagerIntegrationFixture {
         push(0, 0, 0, 0, LocalSectionIndex.pack(0, 0, 0), singleFacing(ModelQuadFacing.POS_X, 0));
         push(1, 0, 0, 0, LocalSectionIndex.pack(0, 0, 0), singleFacing(ModelQuadFacing.POS_X, 8));
 
+        long previous = this.meta.uploadRevision();
+        assertFalse(this.meta.unchangedSince(previous));
         assertFalse(this.meta.syncIfDirty(mirror -> false), "a refused upload reports no sync");
         assertTrue(this.meta.isDirty(), "a refused upload leaves the pending slots dirty");
 
@@ -191,9 +221,15 @@ class SectionMetaBufferTest extends GLStateManagerIntegrationFixture {
         assertEquals(this.meta.getHighWaterMark() * SectionMetaBuffer.BYTES_PER_SECTION, seenLimit[0],
                 "only the slots in use are offered for upload");
         assertFalse(this.meta.isDirty(), "an accepted upload clears the dirty flag");
+        assertFalse(this.meta.unchangedSince(previous));
+        long applied = this.meta.uploadRevision();
+        assertTrue(this.meta.unchangedSince(applied));
         assertFalse(this.meta.syncIfDirty(mirror -> {
             throw new AssertionError("the accepted upload is not repeated");
         }), "an accepted upload leaves nothing pending");
+        assertTrue(this.meta.unchangedSince(applied));
+        this.meta.reset();
+        assertFalse(this.meta.unchangedSince(applied));
     }
 
     @Test

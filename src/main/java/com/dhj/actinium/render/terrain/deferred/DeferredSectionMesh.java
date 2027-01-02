@@ -2,11 +2,18 @@ package com.dhj.actinium.render.terrain.deferred;
 
 import com.dhj.actinium.world.cloned.DeferredSlice;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureContext;
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
+import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainScope;
 import dhj.embeddedt.embeddium.api.shader.buffer.VanillaQuadContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildBuffers;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.TerrainCapture;
+import dhj.embeddedt.embeddium.impl.render.chunk.TerrainTask;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobResult;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.tasks.ChunkBuilderTask;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
 import dhj.embeddedt.embeddium.impl.util.task.CancellationToken;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -16,10 +23,6 @@ import org.jetbrains.annotations.Nullable;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Map;
-import dhj.embeddedt.embeddium.impl.render.chunk.compile.TerrainCapture;
-import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureContext;
-import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureScope;
-import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
 
 /**
  * A section build that crossed from a build thread to the render thread and back.
@@ -30,10 +33,9 @@ import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
  * {@link DeferredCapture}; {@link #finish(ChunkBuildContext)} then runs on a build thread and
  * encodes the capture into the final mesh.</p>
  *
- * <p>Threading: all fields are written by the render thread before the finish job is submitted and
- * are read-only afterwards, except {@link #capture} and {@link #mainNanos}, which the scheduler
- * assigns before capture. The scheduler owns the buffers, slice and capture, so the mesh itself
- * never releases them.</p>
+ * <p>The worker publishes an immutable scan and section snapshot. The render thread writes the capture,
+ * timing and ownership flags before publishing the finish job. The scheduler owns and releases the
+ * buffers, slice and capture.</p>
  */
 public final class DeferredSectionMesh {
     /**
@@ -81,6 +83,8 @@ public final class DeferredSectionMesh {
 
     private final Handler handler;
     private final CaptureContext renderCapture = RenderCaptures.context();
+    @Nullable
+    final TerrainTask terrainTask;
 
     /** Preserves the original worker operation through render-thread capture and re-encoding. */
     public CaptureContext renderCapture() { return renderCapture; }
@@ -105,6 +109,12 @@ public final class DeferredSectionMesh {
     public final long priority;
     /** Time the build thread spent before it handed the mesh over. */
     public final long workerNanos;
+    /** Blocks and candidate render layers identified by the worker's frozen scan. */
+    public final int deferredBlocks, deferredLayers;
+
+    // Set before publishing a normal FINISH job, whose executor now accounts for this mesh.
+    boolean normalTransferred;
+    boolean captureAttempted;
 
     /** Raw geometry captured on the render thread; set by the scheduler before {@link #capture()}. */
     @Nullable
@@ -114,18 +124,32 @@ public final class DeferredSectionMesh {
 
     public DeferredSectionMesh(Handler handler, CancellationToken token, ChunkBuildBuffers buffers,
                                DeferredSlice slice, boolean important, long priority, long workerNanos) {
+        this(handler, token, buffers, slice, important, priority, workerNanos, 0, 0);
+    }
+
+    public DeferredSectionMesh(Handler handler, CancellationToken token, ChunkBuildBuffers buffers,
+                               DeferredSlice slice, boolean important, long priority, long workerNanos,
+                               int deferredBlocks, int deferredLayers) {
         this.handler = handler;
+        this.terrainTask = handler instanceof ChunkBuilderTask<?> task ? task.terrainTask() : null;
         this.token = token;
         this.buffers = buffers;
         this.slice = slice;
         this.important = important;
         this.priority = priority;
         this.workerNanos = workerNanos;
+        this.deferredBlocks = deferredBlocks;
+        this.deferredLayers = deferredLayers;
+    }
+
+    /** One unit for section setup, one per deferred block, and one per candidate layer. */
+    int captureUnits() {
+        return 1 + deferredBlocks + deferredLayers;
     }
 
     /** {@return whether this mesh must be dropped instead of being captured or finished} */
     public boolean isObsolete() {
-        return this.handler.isObsolete();
+        return this.handler.isObsolete() || (this.terrainTask != null && !this.terrainTask.valid());
     }
 
     /**
@@ -134,10 +158,24 @@ public final class DeferredSectionMesh {
      */
     @Nullable
     public ChunkJobResult<ChunkBuildOutput> capture() {
+        ChunkJobResult<ChunkBuildOutput> result = null;
         try (CaptureScope ignored = RenderCaptures.bind(renderCapture)) {
             TerrainCapture.event("deferred_capture_started", Map.of());
-            return this.handler.captureDeferred(this);
+            try (TerrainScope scope = this.terrainTask == null ? null
+                    : this.terrainTask.work().enterCapture(this.deferredBlocks, this.deferredLayers, this.important)) {
+                result = this.handler.captureDeferred(this);
+            }
+        } catch (RuntimeException | Error scopeFailure) {
+            if (result instanceof ChunkJobResult.Failure<ChunkBuildOutput> captureFailure) {
+                Throwable cause = captureFailure.throwable();
+                if (cause != scopeFailure) {
+                    cause.addSuppressed(scopeFailure);
+                }
+                return captureFailure;
+            }
+            throw scopeFailure;
         }
+        return result;
     }
 
     /** Encodes the capture into the final build output on a build thread. */

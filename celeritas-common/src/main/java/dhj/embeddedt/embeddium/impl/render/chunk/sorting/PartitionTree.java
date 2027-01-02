@@ -28,7 +28,7 @@ public final class PartitionTree implements SortState.Resortable {
         return build(quads, STATIC_LEAF_QUADS);
     }
 
-    static @Nullable PartitionTree build(QuadSet quads, int staticLeafQuads) {
+    static @Nullable PartitionTree build(QuadInput quads, int staticLeafQuads) {
         int[] all = new int[quads.count()];
         for (int i = 0; i < all.length; i++) all[i] = i;
 
@@ -74,7 +74,7 @@ public final class PartitionTree implements SortState.Resortable {
         return FloatArrays.copy(array, 0, n);
     }
 
-    private static Node partition(QuadSet quads, int[] group, int parentAxis, FloatArrayList[] collectedCuts, int staticLeafQuads) {
+    private static Node partition(QuadInput quads, int[] group, int parentAxis, FloatArrayList[] collectedCuts, int staticLeafQuads) {
         if (group.length <= 1) {
             return new Leaf(group);
         }
@@ -147,7 +147,7 @@ public final class PartitionTree implements SortState.Resortable {
     private record Buckets(IntArrayList[] onPlane, IntArrayList[] slabs) {}
 
     /** sorts the group into the quads lying on each plane and those in each slab between the planes */
-    private static Buckets bucket(QuadSet quads, int[] group, int axis, float[] planes) {
+    private static Buckets bucket(QuadInput quads, int[] group, int axis, float[] planes) {
         IntArrayList[] onPlane = new IntArrayList[planes.length];
         for (int i = 0; i < planes.length; i++) onPlane[i] = new IntArrayList();
         IntArrayList[] slabs = new IntArrayList[planes.length + 1];
@@ -177,7 +177,7 @@ public final class PartitionTree implements SortState.Resortable {
         return kept.toFloatArray();
     }
 
-    private static boolean allParallel(QuadSet quads, IntArrayList[] slabs) {
+    private static boolean allParallel(QuadInput quads, IntArrayList[] slabs) {
         int reference = -1;
         for (IntArrayList slab : slabs) {
             final var size = slab.size();
@@ -194,7 +194,7 @@ public final class PartitionTree implements SortState.Resortable {
         return true;
     }
 
-    private static @Nullable Node partitionIntersectors(QuadSet quads, int[] group, FloatArrayList[] collectedCuts, int staticLeafQuads) {
+    private static @Nullable Node partitionIntersectors(QuadInput quads, int[] group, FloatArrayList[] collectedCuts, int staticLeafQuads) {
         int n = group.length;
         if (n > TranslucentSorter.MAX_TOPO_QUADS) return null;
 
@@ -234,7 +234,7 @@ public final class PartitionTree implements SortState.Resortable {
         return b == null ? null : new Fixed(a, b);
     }
 
-    private static boolean intersects(QuadSet quads, int p, int q) {
+    private static boolean intersects(QuadInput quads, int p, int q) {
         for (int axis = 0; axis < 3; axis++) {
             if (quads.boundsMin(p, axis) >= quads.boundsMax(q, axis) - QuadSet.OVERLAP_EPSILON
                     || quads.boundsMin(q, axis) >= quads.boundsMax(p, axis) - QuadSet.OVERLAP_EPSILON) return false;
@@ -242,7 +242,7 @@ public final class PartitionTree implements SortState.Resortable {
         return true;
     }
 
-    private static int @Nullable [] parallelOrder(QuadSet quads, int[] group) {
+    private static int @Nullable [] parallelOrder(QuadInput quads, int[] group) {
         int reference = group[0];
         float nx = quads.normalX(reference), ny = quads.normalY(reference), nz = quads.normalZ(reference);
         float[] centers = quads.centers();
@@ -265,7 +265,7 @@ public final class PartitionTree implements SortState.Resortable {
         return order;
     }
 
-    private static float[] cutsOn(QuadSet quads, int[] group, int axis) {
+    private static float[] cutsOn(QuadInput quads, int[] group, int axis) {
         int n = group.length;
 
         // a quad either spans an interval on this axis, or lies flat on a single plane

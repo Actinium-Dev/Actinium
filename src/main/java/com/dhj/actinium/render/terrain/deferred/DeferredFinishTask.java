@@ -1,5 +1,7 @@
 package com.dhj.actinium.render.terrain.deferred;
 
+import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureContext;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainWork;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.executor.ChunkJobCollector;
@@ -9,7 +11,6 @@ import dhj.embeddedt.embeddium.impl.util.task.CancellationToken;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.function.Consumer;
-import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureContext;
 
 /**
  * The build-thread half of a deferred mesh: encodes a capture produced on the render thread and
@@ -36,10 +37,18 @@ public final class DeferredFinishTask extends ChunkBuilderTask<ChunkBuildOutput>
         this.mesh = mesh;
         this.scheduler = scheduler;
         this.collector = collector;
+        if (mesh.terrainTask != null) {
+            this.attachTerrainTask(mesh.terrainTask);
+        }
     }
 
     @Override
     public CaptureContext captureParent() { return mesh.renderCapture(); }
+
+    @Override
+    public TerrainWork.Phase terrainPhase() {
+        return TerrainWork.Phase.FINISH;
+    }
 
     @Override
     public ChunkBuildOutput execute(ChunkBuildContext context, CancellationToken cancellationToken) {

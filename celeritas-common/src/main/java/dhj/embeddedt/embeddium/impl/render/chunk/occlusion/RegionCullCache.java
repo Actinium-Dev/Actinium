@@ -9,6 +9,9 @@ import java.util.Arrays;
 import static dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion.REGION_BLOCK_HEIGHT;
 import static dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion.REGION_BLOCK_LENGTH;
 import static dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion.REGION_BLOCK_WIDTH;
+import static dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion.REGION_HEIGHT_SH;
+import static dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion.REGION_LENGTH_SH;
+import static dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion.REGION_WIDTH_SH;
 
 /**
  * Per-search memoization for region-level visibility classification.
@@ -34,7 +37,7 @@ import static dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion.REGI
  * </ul>
  *
  * <p>The cache is mutable and intended for one search at a time. Call
- * {@link #begin(Viewport, float, int)} before {@link #classify}; it resets the
+ * {@link #begin(Viewport, float, int)} before {@link #classifySection}; it resets the
  * classification array so no result leaks between searches.
  */
 final class RegionCullCache {
@@ -72,7 +75,7 @@ final class RegionCullCache {
      * @param viewport current camera and frustum
      * @param searchDistance maximum horizontal render distance
      * @param numRegions exclusive upper bound of the dense region ids that
-     *                    may be passed to {@link #classify}
+     *                    may be passed to {@link #classifySection}
      */
     void begin(Viewport viewport, float searchDistance, int numRegions) {
         this.viewport = viewport;
@@ -85,26 +88,25 @@ final class RegionCullCache {
     }
 
     /**
-     * Return the cached classification for a region, computing it on first
-     * use in the current search.
+     * Classify a section's containing region. Decode the region bounds only on a cache miss.
      *
      * @param regionId dense region id and cache slot
-     * @param regionOriginX block X coordinate of the region's minimum corner
-     * @param regionOriginY block Y coordinate of the region's minimum corner
-     * @param regionOriginZ block Z coordinate of the region's minimum corner
+     * @param chunkX member section's X coordinate in sections
+     * @param chunkY member section's Y coordinate in sections
+     * @param chunkZ member section's Z coordinate in sections
      * @return one of this cache's classification constants
-     * @implNote The origin must correspond to {@code regionId}; only the first
+     * @implNote The section must belong to {@code regionId}; only the first
      *           classification for an id is computed in a search.
      */
-    int classify(int regionId, int regionOriginX, int regionOriginY, int regionOriginZ) {
-
+    int classifySection(int regionId, int chunkX, int chunkY, int chunkZ) {
         byte result = this.classification[regionId];
-
         if (result == UNCOMPUTED) {
-            result = (byte) this.compute(regionOriginX, regionOriginY, regionOriginZ);
+            result = (byte) this.compute(
+                    (chunkX >> REGION_WIDTH_SH) * REGION_BLOCK_WIDTH,
+                    (chunkY >> REGION_HEIGHT_SH) * REGION_BLOCK_HEIGHT,
+                    (chunkZ >> REGION_LENGTH_SH) * REGION_BLOCK_LENGTH);
             this.classification[regionId] = result;
         }
-
         return result;
     }
 

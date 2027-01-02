@@ -1,14 +1,20 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.map;
 
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainColumns;
 import dhj.embeddedt.embeddium.impl.util.PositionUtil;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongCollection;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.longs.LongSets;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
+import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 public class ChunkTracker implements ClientChunkEventListener {
@@ -18,6 +24,7 @@ public class ChunkTracker implements ClientChunkEventListener {
     private final Set<Subscription> subscriptions = new ReferenceOpenHashSet<>();
 
     private int requiredNeighborRadius;
+    private TerrainColumnsImpl trackedColumns;
 
     public ChunkTracker() {
         this(1);
@@ -42,34 +49,56 @@ public class ChunkTracker implements ClientChunkEventListener {
     /**
      * Returns how many chunk rings around a chunk must be loaded before the tracker publishes that chunk as ready.
      *
-     * <p>Callers that need the rendered boundary rather than the configured load radius use this value: the outermost
-     * rings of the load radius can never satisfy the gate, because the chunks beyond them are never loaded.</p>
+     * <p>An installed source may supply inputs beyond the loaded chunk boundary.</p>
      *
      * @return the current required neighbor radius (0 when chunks are published as soon as they load)
      */
     public synchronized int getRequiredNeighborRadius() {
-        return this.requiredNeighborRadius;
+        return this.trackedColumns == null ? this.requiredNeighborRadius : this.trackedColumns.radius;
+    }
+
+    /**
+     * Takes exclusive ownership of the world's column registrations at the given neighbor
+     * radius. Existing column status is cleared and coordinate-only events are ignored
+     * until the registration closes. The source can register columns after this method
+     * returns and will be called when the world next reconciles its loaded columns.
+     */
+    public synchronized TerrainColumns track(TerrainColumns.Source source, int radius) {
+        Objects.requireNonNull(source, "source");
+        if (radius < 0) {
+            throw new IllegalArgumentException("radius must be nonnegative");
+        }
+        if (this.trackedColumns != null) {
+            throw new IllegalStateException("Terrain columns already have a source");
+        }
+
+        TerrainColumnsImpl columns = new TerrainColumnsImpl(source, radius);
+        this.clearReadyChunks();
+        this.chunkStatus.clear();
+        for (Subscription subscription : this.subscriptions) {
+            subscription.sealOrdinaryEvents();
+        }
+
+        this.trackedColumns = columns;
+        return columns;
     }
 
     public synchronized void setRequiredNeighborRadius(int radius) {
         if (radius < 0) {
             throw new IllegalArgumentException("radius must be nonnegative");
         }
+        if (this.trackedColumns != null) {
+            this.requiredNeighborRadius = radius;
+            return;
+        }
         if (this.requiredNeighborRadius == radius) {
             return;
         }
         boolean fullUpdate = radius > this.requiredNeighborRadius;
         if (fullUpdate) {
-            // The requirement is now stricter; so we must clear chunkReady
-            var readyIterator = this.chunkReady.iterator();
-            while (readyIterator.hasNext()) {
-                long key = readyIterator.nextLong();
-                this.publishChunkRemoved(key);
-            }
-            this.chunkReady.clear();
+            this.clearReadyChunks();
         }
         this.requiredNeighborRadius = radius;
-        // Recompute status of each chunk; this will repopulate chunkReady
         var trackedChunksIterator = this.chunkStatus.keySet().iterator();
         while (trackedChunksIterator.hasNext()) {
             long pos = trackedChunksIterator.nextLong();
@@ -94,6 +123,9 @@ public class ChunkTracker implements ClientChunkEventListener {
 
     @Override
     public synchronized void onChunkStatusAdded(int x, int z, int flags) {
+        if (this.trackedColumns != null) {
+            return;
+        }
         var key = PositionUtil.packChunk(x, z);
 
         var prev = this.chunkStatus.get(key);
@@ -110,6 +142,9 @@ public class ChunkTracker implements ClientChunkEventListener {
 
     @Override
     public synchronized void onChunkStatusRemoved(int x, int z, int flags) {
+        if (this.trackedColumns != null) {
+            return;
+        }
         var key = PositionUtil.packChunk(x, z);
 
         var prev = this.chunkStatus.get(key);
@@ -143,6 +178,10 @@ public class ChunkTracker implements ClientChunkEventListener {
      *                                world; not modified by this method
      */
     public synchronized void reconcile(LongSet actuallyLoadedChunkKeys) {
+        if (this.trackedColumns != null) {
+            this.trackedColumns.source.reconcile();
+            return;
+        }
         int unknown = this.chunkStatus.defaultReturnValue();
 
         // Collect the diff first: replaying the events mutates chunkStatus, which must not
@@ -234,6 +273,143 @@ public class ChunkTracker implements ClientChunkEventListener {
         }
     }
 
+    private void clearReadyChunks() {
+        var iterator = this.chunkReady.iterator();
+        while (iterator.hasNext()) {
+            long key = iterator.nextLong();
+            if (this.trackedColumns == null) {
+                this.publishChunkRemoved(key);
+            } else {
+                this.publishOrderedEvent(key, false);
+            }
+        }
+        this.chunkReady.clear();
+    }
+
+    private void publishOrderedEvent(long key, boolean load) {
+        if (!this.subscriptions.isEmpty()) {
+            ColumnEvent event = new ColumnEvent(key, load);
+            for (Subscription subscription : this.subscriptions) {
+                subscription.addOrderedEvent(event);
+            }
+        }
+    }
+
+    private final class TerrainColumnsImpl implements TerrainColumns {
+        private final int radius;
+        private final boolean retainReadyCenter;
+        private Long2ObjectOpenHashMap<Object> generations = new Long2ObjectOpenHashMap<>();
+        private Source source;
+
+        private TerrainColumnsImpl(Source source, int radius) {
+            this.source = source;
+            this.radius = radius;
+            this.retainReadyCenter = source.retainReadyCenter();
+        }
+
+        @Override
+        public boolean replace(int x, int z, Object expected, Object generation, int flags) {
+            if ((flags & ~ChunkStatus.FLAG_ALL) != 0 || (generation == null && flags != 0)) {
+                throw new IllegalArgumentException("Invalid terrain column flags");
+            }
+
+            synchronized (ChunkTracker.this) {
+                long key = PositionUtil.packChunk(x, z);
+                if (trackedColumns != this || this.generations.get(key) != expected) {
+                    return false;
+                }
+
+                int previousFlags = chunkStatus.get(key);
+                if (expected == generation && previousFlags == flags) {
+                    return true;
+                }
+                if (expected != generation) {
+                    if (chunkReady.remove(key)) {
+                        publishOrderedEvent(key, false);
+                    }
+                    if (generation == null) {
+                        this.generations.remove(key);
+                    } else {
+                        this.generations.put(key, generation);
+                    }
+                }
+
+                if (flags == 0) {
+                    chunkStatus.remove(key);
+                } else {
+                    chunkStatus.put(key, flags);
+                }
+
+                this.updateReady(x, z);
+                if (previousFlags != ChunkStatus.FLAG_ALL || flags != ChunkStatus.FLAG_ALL) {
+                    this.updateAdjacentCenters(x, z);
+                }
+                return true;
+            }
+        }
+
+        @Override
+        public void inputChanged(int x, int z) {
+            synchronized (ChunkTracker.this) {
+                if (trackedColumns == this) {
+                    this.updateAdjacentCenters(x, z);
+                }
+            }
+        }
+
+        @Override
+        public void close() {
+            synchronized (ChunkTracker.this) {
+                if (trackedColumns == this) {
+                    clearReadyChunks();
+                    chunkStatus.clear();
+                    this.generations = null;
+                    this.source = null;
+                    trackedColumns = null;
+                }
+            }
+        }
+
+        private void updateAdjacentCenters(int x, int z) {
+            for (int dx = -this.radius; dx <= this.radius; dx++) {
+                for (int dz = -this.radius; dz <= this.radius; dz++) {
+                    if (dx != 0 || dz != 0) {
+                        this.updateReady(x + dx, z + dz);
+                    }
+                }
+            }
+        }
+
+        private void updateReady(int x, int z) {
+            long key = PositionUtil.packChunk(x, z);
+            if (chunkStatus.get(key) == ChunkStatus.FLAG_ALL
+                    && (this.retainReadyCenter && chunkReady.contains(key) || this.neighborsReady(x, z))) {
+                if (chunkReady.add(key)) {
+                    publishOrderedEvent(key, true);
+                }
+            } else if (chunkReady.remove(key)) {
+                publishOrderedEvent(key, false);
+            }
+        }
+
+        private boolean neighborsReady(int x, int z) {
+            for (int dx = -this.radius; dx <= this.radius; dx++) {
+                for (int dz = -this.radius; dz <= this.radius; dz++) {
+                    if (dx == 0 && dz == 0) {
+                        continue;
+                    }
+                    int neighborX = x + dx;
+                    int neighborZ = z + dz;
+                    if (chunkStatus.get(PositionUtil.packChunk(neighborX, neighborZ)) != ChunkStatus.FLAG_ALL
+                            && !this.source.supplies(x, z, neighborX, neighborZ)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+    }
+
     public synchronized LongCollection getReadyChunks() {
         return LongSets.unmodifiable(new LongOpenHashSet(this.chunkReady));
     }
@@ -253,11 +429,14 @@ public class ChunkTracker implements ClientChunkEventListener {
         return LongSets.unmodifiable(new LongOpenHashSet(this.chunkReady));
     }
 
-    private synchronized PendingEvents drainEvents(Subscription subscription) {
+    private synchronized @Nullable PendingEvents drainEvents(Subscription subscription) {
         this.requireSubscribed(subscription);
+        if (subscription.orderedEvents == null && subscription.unloadQueue.isEmpty()
+                && subscription.loadQueue.isEmpty()) return null;
         PendingEvents events = new PendingEvents(
-            new LongOpenHashSet(subscription.unloadQueue),
-            new LongOpenHashSet(subscription.loadQueue)
+            subscription.orderedEvents,
+            subscription.unloadQueue.isEmpty() ? LongSets.EMPTY_SET : new LongOpenHashSet(subscription.unloadQueue),
+            subscription.loadQueue.isEmpty() ? LongSets.EMPTY_SET : new LongOpenHashSet(subscription.loadQueue)
         );
         subscription.clearPendingEvents();
         return events;
@@ -276,7 +455,10 @@ public class ChunkTracker implements ClientChunkEventListener {
         }
     }
 
-    private record PendingEvents(LongCollection unloads, LongCollection loads) {
+    private record PendingEvents(@Nullable List<ColumnEvent> ordered, LongCollection unloads, LongCollection loads) {
+    }
+
+    private record ColumnEvent(long key, boolean load) {
     }
 
     /**
@@ -286,6 +468,7 @@ public class ChunkTracker implements ClientChunkEventListener {
         private final ChunkTracker owner;
         private final LongSet unloadQueue = new LongOpenHashSet();
         private final LongSet loadQueue = new LongOpenHashSet();
+        private List<ColumnEvent> orderedEvents;
         private boolean subscribed = true;
 
         private Subscription(ChunkTracker owner) {
@@ -304,7 +487,28 @@ public class ChunkTracker implements ClientChunkEventListener {
             }
         }
 
+        private void addOrderedEvent(ColumnEvent event) {
+            if (this.orderedEvents == null) {
+                this.orderedEvents = new ArrayList<>();
+            }
+            this.orderedEvents.add(event);
+        }
+
+        private void sealOrdinaryEvents() {
+            var unloads = this.unloadQueue.iterator();
+            while (unloads.hasNext()) {
+                this.addOrderedEvent(new ColumnEvent(unloads.nextLong(), false));
+            }
+            this.unloadQueue.clear();
+            var loads = this.loadQueue.iterator();
+            while (loads.hasNext()) {
+                this.addOrderedEvent(new ColumnEvent(loads.nextLong(), true));
+            }
+            this.loadQueue.clear();
+        }
+
         private void clearPendingEvents() {
+            this.orderedEvents = null;
             this.unloadQueue.clear();
             this.loadQueue.clear();
         }
@@ -318,11 +522,20 @@ public class ChunkTracker implements ClientChunkEventListener {
 
         /**
          * Delivers this renderer's pending events without consuming another renderer's stream.
+         * A registered source can produce several ordered transitions for the same coordinates.
          */
         public void forEachEvent(ChunkEventHandler loadEventHandler, ChunkEventHandler unloadEventHandler) {
             PendingEvents events = this.owner.drainEvents(this);
-            forEachChunk(events.unloads, unloadEventHandler);
-            forEachChunk(events.loads, loadEventHandler);
+            if (events == null) return;
+            if (events.ordered != null) {
+                for (int i = 0; i < events.ordered.size(); i++) {
+                    var event = events.ordered.get(i);
+                    ChunkEventHandler handler = event.load ? loadEventHandler : unloadEventHandler;
+                    handler.apply(PositionUtil.unpackChunkX(event.key), PositionUtil.unpackChunkZ(event.key));
+                }
+            }
+            if (!events.unloads.isEmpty()) forEachChunk(events.unloads, unloadEventHandler);
+            if (!events.loads.isEmpty()) forEachChunk(events.loads, loadEventHandler);
         }
 
         /**

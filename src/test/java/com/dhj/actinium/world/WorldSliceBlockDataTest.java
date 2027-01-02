@@ -10,7 +10,9 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockMakers;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
@@ -43,6 +45,12 @@ class WorldSliceBlockDataTest {
         assertSame(Blocks.DIRT.getDefaultState(), states[WorldSlice.blockIndex(box, 1, 33, 17)]);
         assertSame(Blocks.GLASS.getDefaultState(), states[WorldSlice.blockIndex(box, -17, 20, 7)]);
         assertSame(Blocks.SAND.getDefaultState(), states[WorldSlice.blockIndex(box, -16, 20, 7)]);
+        int bit = WorldSlice.getLocalBlockIndex(0, 4, 7);
+        assertFalse(WorldSlice.isCenterAir(states, box, center.getPosition(), bit));
+        when(center.getBlockState(0, 4, 7)).thenReturn(Blocks.AIR.getDefaultState());
+        WorldSlice.unpackBlockData(states, center, box);
+        assertTrue(WorldSlice.isCenterAir(states, box, center.getPosition(), bit));
+        assertFalse(WorldSlice.isCenterAir(states, box, center.getPosition(), WorldSlice.getLocalBlockIndex(7, 4, 0)));
     }
 
     @Test
@@ -59,6 +67,9 @@ class WorldSliceBlockDataTest {
 
         WorldSlice.unpackBlockData(states, center, box);
         assertSame(Blocks.AIR.getDefaultState(), states[WorldSlice.blockIndex(box, 1, -11, 2)]);
+        assertTrue(WorldSlice.isCenterAir(states, box, center.getPosition(), WorldSlice.getLocalBlockIndex(1, 5, 2)));
+        assertFalse(WorldSlice.isCenterAir(states, box, center.getPosition(), WorldSlice.getLocalBlockIndex(1, 4, 2)));
+        assertFalse(WorldSlice.isCenterAir(states, box, center.getPosition(), WorldSlice.getLocalBlockIndex(1, 11, 2)));
     }
 
     private static ClonedChunkSection section(int x, int y, int z) {

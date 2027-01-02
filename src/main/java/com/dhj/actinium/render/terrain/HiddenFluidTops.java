@@ -36,10 +36,9 @@ public final class HiddenFluidTops {
     public static boolean isTopHidden(IBlockAccess world, IBlockState state, BlockPos pos, int topOffset) {
         Block fluid = state.getBlock();
         if (!isFullLevel(state)) return false;
-        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         IBlockState actual = world.getBlockState(pos);
         if (actual.isOpaqueCube() || !isSameFluid(fluid, fluidAt(world, pos, actual))) return false;
-        cursor.setPos(pos.getX(), pos.getY() + topOffset, pos.getZ());
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos(pos.getX(), pos.getY() + topOffset, pos.getZ());
         if (!world.getBlockState(cursor).isOpaqueCube()) return false;
 
         int covered = 1 << (SEARCH_RADIUS + SEARCH_RADIUS * WIDTH);

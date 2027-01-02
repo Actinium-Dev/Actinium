@@ -33,6 +33,15 @@ public class GlFence {
         return result == GL32.GL_SIGNALED;
     }
 
+    /** Submits the fence if required by the backend, then waits for it on the calling thread. */
+    public void awaitCompletion() {
+        this.checkDisposed();
+        int status = LWJGL.glClientWaitSync(this.id, GL32.GL_SYNC_FLUSH_COMMANDS_BIT, Long.MAX_VALUE);
+        if (status != GL32.GL_ALREADY_SIGNALED && status != GL32.GL_CONDITION_SATISFIED) {
+            throw new IllegalStateException("Fence wait failed with GL status 0x" + Integer.toHexString(status));
+        }
+    }
+
     public void delete() {
         LWJGL.glDeleteSync(this.id);
         this.disposed = true;

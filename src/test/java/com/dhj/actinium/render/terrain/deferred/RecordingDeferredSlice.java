@@ -37,7 +37,7 @@ public final class RecordingDeferredSlice implements DeferredSlice {
         return this;
     }
 
-    int releaseCount() {
+    public int releaseCount() {
         return this.releaseCount.get();
     }
 

@@ -1,5 +1,8 @@
 package dhj.embeddedt.embeddium.impl.gl.device;
 
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainDrawCommands;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainRange;
+import dhj.embeddedt.embeddium.impl.render.chunk.multidraw.TerrainCommands;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlBufferTarget;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlBufferUsage;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlMutableBuffer;
@@ -20,7 +23,7 @@ public final class IndirectMultiDrawBatch extends MultiDrawBatch {
     // uint  firstIndex;
     // int  baseVertex;
     // uint  baseInstance;
-    private static final int COMMAND_SIZE = 4 * 5;
+    private static final int COMMAND_SIZE = TerrainDrawCommands.STRIDE;
 
     private long pCommands;
     // Created in upload() unless adoptBuffer() handed over the buffer of a discarded batch.
@@ -61,9 +64,17 @@ public final class IndirectMultiDrawBatch extends MultiDrawBatch {
 
     @Override
     public GlMutableBuffer detachBuffer() {
+        invalidateTerrainCommands();
         GlMutableBuffer buffer = this.bufferObject;
         this.bufferObject = null;
         return buffer;
+    }
+
+    @Override
+    protected void checkTerrainCommand(TerrainCommands commands, TerrainRange range, int index) {
+        long ptr = pCommands + (long) index * COMMAND_SIZE;
+        commands.check(range, LWJGL.memGetInt(ptr + 12L), LWJGL.memGetInt(ptr),
+            Integer.toUnsignedLong(LWJGL.memGetInt(ptr + 8L)) * Integer.BYTES);
     }
 
     @Override
@@ -110,6 +121,7 @@ public final class IndirectMultiDrawBatch extends MultiDrawBatch {
 
     @Override
     public void delete(CommandList commandList) {
+        invalidateTerrainCommands();
         if (this.pCommands != LWJGLServiceProvider.NULL) {
             LWJGL.nmemAlignedFree(this.pCommands);
             this.pCommands = LWJGLServiceProvider.NULL;
@@ -124,8 +136,16 @@ public final class IndirectMultiDrawBatch extends MultiDrawBatch {
     public void execute(CommandList commandList, GlTessellation tessellation, GlPrimitiveType primitiveType) {
         commandList.bindBuffer(GlBufferTarget.DRAW_INDIRECT_BUFFER, this.bufferObject);
         try (DrawCommandList drawCommandList = commandList.beginTessellating(tessellation)) {
-            drawCommandList.multiDrawElementsIndirect(this.bufferObject, this.size(), primitiveType, GlIndexType.UNSIGNED_INT);
+            var terrain = terrainCommands();
+            var observation = terrain == null ? null : terrain.observation();
+            if (observation != null && drawCommandList instanceof DrawCommandList.Ranges ranges) {
+                observation.indirect(bufferObject.handle(), (first, count) -> ranges.multiDrawElementsIndirect(
+                    bufferObject, (long) first * COMMAND_SIZE, count, primitiveType, GlIndexType.UNSIGNED_INT));
+            } else {
+                drawCommandList.multiDrawElementsIndirect(this.bufferObject, this.size(), primitiveType, GlIndexType.UNSIGNED_INT);
+            }
+        } finally {
+            commandList.bindBuffer(GlBufferTarget.DRAW_INDIRECT_BUFFER, null);
         }
-        commandList.bindBuffer(GlBufferTarget.DRAW_INDIRECT_BUFFER, null);
     }
 }

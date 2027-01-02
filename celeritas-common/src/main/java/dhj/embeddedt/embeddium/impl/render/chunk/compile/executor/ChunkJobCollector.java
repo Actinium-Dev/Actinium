@@ -27,6 +27,15 @@ public class ChunkJobCollector {
         }
     }
 
+    /** A blocking terrain update may drain the result queue as soon as its last permit arrives. */
+    public void onTerrainJobFinished(@Nullable ChunkJobResult<? extends ChunkTaskOutput> result) {
+        try {
+            if (result != null) this.collector.accept(result);
+        } finally {
+            this.semaphore.release();
+        }
+    }
+
     /**
      * Delivers the result of a mesh whose finish was never submitted to the executor, without
      * releasing a completion permit. {@link #awaitCompletion(ChunkBuilder)} only waits for submitted
@@ -43,16 +52,15 @@ public class ChunkJobCollector {
             return;
         }
 
-        final var jobCount = this.submitted.size();
-        final Object[] jobArray = this.submitted.elements();
-        for (int i = 0; i < jobCount; i++) {
-            ChunkJob job = (ChunkJob) jobArray[i];
-            // Don't try to steal jobs that already started (cancelled jobs are harmless to steal)
-            if (job.isStarted()) {
-                continue;
+        if (!builder.stealSubmittedTasks(this.submitted)) {
+            final var jobCount = this.submitted.size();
+            final Object[] jobArray = this.submitted.elements();
+            for (int i = 0; i < jobCount; i++) {
+                ChunkJob job = (ChunkJob) jobArray[i];
+                if (!job.isStarted()) {
+                    builder.tryStealTask(job);
+                }
             }
-
-            builder.tryStealTask(job);
         }
 
         // Acquire all the permits while running the managed block logic (to handle tasks requiring input from

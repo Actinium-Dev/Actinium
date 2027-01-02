@@ -1,5 +1,6 @@
 package com.dhj.actinium.test.launch;
 
+import com.llamalad7.mixinextras.MixinExtrasBootstrap;
 import net.minecraft.launchwrapper.Launch;
 import net.minecraftforge.fml.relauncher.FMLLaunchHandler;
 import net.minecraftforge.fml.relauncher.Side;
@@ -12,6 +13,10 @@ public final class FluidSurfaceTweaker extends MixinTweaker {
     static {
         FMLLaunchHandler.setSide(Side.CLIENT);
         Launch.blackboard.put("forgeLaunchArgs", Map.of());
+    }
+
+    public FluidSurfaceTweaker() {
+        MixinExtrasBootstrap.init();
     }
 
     @Override

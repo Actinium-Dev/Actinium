@@ -158,6 +158,12 @@ class BetterGlassTest {
         assertFalse(TerrainPackRules.renderOverlaySeam(snapshot, glass, glass));
         assertFalse(TerrainPackRules.renderOverlaySeam(snapshot, glass, stone));
         assertFalse(TerrainPackRules.renderOverlaySeam(snapshot, stone, stone));
+        var rebuilt = snapshot.withBetterGlass(BetterGlass.Settings.DEFAULT);
+        var empty = new TerrainPackRules.Snapshot(List.of(), List.of());
+        assertTrue(rebuilt.usesPass(Pass.OVERLAY));
+        assertFalse(empty.usesPass(Pass.OVERLAY));
+        assertFalse(TerrainPackRules.renderOverlaySeam(empty, stone, glass));
+        assertTrue(TerrainPackRules.renderOverlaySeam(rebuilt, stone, glass));
     }
 
     @Test

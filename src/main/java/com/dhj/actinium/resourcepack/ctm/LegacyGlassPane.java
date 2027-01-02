@@ -15,6 +15,7 @@ import javax.annotation.Nullable;
 import com.dhj.actinium.resourcepack.ResourcePackIndex;
 import com.dhj.actinium.resourcepack.ctm.client.util.QuadUtil;
 import com.dhj.actinium.world.WorldHeight;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.block.BlockPane;
 import net.minecraft.block.BlockStainedGlassPane;
 import net.minecraft.block.state.IBlockState;
@@ -37,6 +38,14 @@ final class LegacyGlassPane {
     private static final int HIGH = 9;
     private static final EnumFacing[] SIDES = {EnumFacing.NORTH, EnumFacing.SOUTH, EnumFacing.WEST, EnumFacing.EAST};
     private static final String[] PARTS = {"post", "side", "side_alt", "noside", "noside_alt"};
+    // Shape depends only on the four pane arms. Sprites and formats are resource-pack data.
+    private static final Shape[] SHAPES = new Shape[1 << SIDES.length];
+
+    static {
+        for (int mask = 0; mask < SHAPES.length; ++mask) {
+            SHAPES[mask] = shape(new Connections((mask & 1) != 0, (mask & 2) != 0, (mask & 4) != 0, (mask & 8) != 0));
+        }
+    }
 
     private LegacyGlassPane() {
     }
@@ -115,9 +124,45 @@ final class LegacyGlassPane {
         if (overrides.contains(thick ? dye + "_stained_glass_pane" : "glass_pane")) return null;
         var faceId = new ResourceLocation("blocks/glass" + (thick ? "_" + dye : ""));
         var edgeId = new ResourceLocation("blocks/glass_pane_top" + (thick ? "_" + dye : ""));
-        var connections = new Connections(state.getValue(BlockPane.NORTH), state.getValue(BlockPane.SOUTH),
-                state.getValue(BlockPane.WEST), state.getValue(BlockPane.EAST));
-        var expected = new ArrayList<Part>();
+        int mask = (state.getValue(BlockPane.NORTH) ? 1 : 0) | (state.getValue(BlockPane.SOUTH) ? 2 : 0)
+                | (state.getValue(BlockPane.WEST) ? 4 : 0) | (state.getValue(BlockPane.EAST) ? 8 : 0);
+        var shape = SHAPES[mask];
+        var upper = culled.apply(EnumFacing.UP);
+        var lower = culled.apply(EnumFacing.DOWN);
+        if (general.isEmpty() || general.size() + upper.size() + lower.size() != shape.parts.length) return null;
+        var format = general.getFirst().getFormat();
+        if (!format.hasColor() || !format.hasUvOffset(0)) return null;
+        TextureAtlasSprite faceSprite = null;
+        TextureAtlasSprite edgeSprite = null;
+        int remaining = (1 << shape.parts.length) - 1;
+        for (EnumFacing side : EnumFacing.Plane.VERTICAL) {
+            for (BakedQuad quad : side == EnumFacing.UP ? upper : lower) {
+                if (quad.getFace() != side) return null;
+                remaining = removePart(quad, shape.parts, remaining, faceId, edgeId, format);
+                if (remaining < 0) return null;
+                edgeSprite = quad.getSprite();
+            }
+        }
+        for (BakedQuad quad : general) {
+            remaining = removePart(quad, shape.parts, remaining, faceId, edgeId, format);
+            if (remaining < 0) return null;
+            if (quad.getFace().getAxis() == EnumFacing.Axis.Y) edgeSprite = quad.getSprite();
+            else faceSprite = quad.getSprite();
+        }
+        for (int i = 0; i < SIDES.length; i++) {
+            List<BakedQuad> group = culled.apply(SIDES[i]);
+            Part tip = shape.tips[i];
+            if (tip == null ? !group.isEmpty() : group.size() != 1
+                    || !matches(group.getFirst(), tip, faceId, edgeId, format)) return null;
+        }
+        return new Model(shape.connections, thick, format, faceSprite, edgeSprite);
+    }
+
+    private record Shape(Connections connections, Part[] parts, Part[] tips) {
+    }
+
+    private static Shape shape(Connections connections) {
+        var expected = new ObjectArrayList<Part>(2 + 4 * SIDES.length);
         caps(expected, LOW, LOW, HIGH, HIGH);
         var tips = new Part[SIDES.length];
         for (int i = 0; i < SIDES.length; i++) {
@@ -139,41 +184,17 @@ final class LegacyGlassPane {
                 expected.add(wall(side, lo == 0 ? LOW : HIGH, LOW, HIGH, false));
             }
         }
-        var upper = culled.apply(EnumFacing.UP);
-        var lower = culled.apply(EnumFacing.DOWN);
-        if (general.isEmpty() || general.size() + upper.size() + lower.size() != expected.size()) return null;
-        var format = general.getFirst().getFormat();
-        if (!format.hasColor() || !format.hasUvOffset(0)) return null;
-        TextureAtlasSprite faceSprite = null;
-        TextureAtlasSprite edgeSprite = null;
-        for (EnumFacing side : EnumFacing.Plane.VERTICAL) {
-            for (BakedQuad quad : side == EnumFacing.UP ? upper : lower) {
-                if (quad.getFace() != side || !removePart(quad, expected, faceId, edgeId, format)) return null;
-                edgeSprite = quad.getSprite();
-            }
-        }
-        for (BakedQuad quad : general) {
-            if (!removePart(quad, expected, faceId, edgeId, format)) return null;
-            if (quad.getFace().getAxis() == EnumFacing.Axis.Y) edgeSprite = quad.getSprite();
-            else faceSprite = quad.getSprite();
-        }
-        for (int i = 0; i < SIDES.length; i++) {
-            List<BakedQuad> group = culled.apply(SIDES[i]);
-            if (tips[i] == null ? !group.isEmpty() : group.size() != 1
-                    || !matches(group.getFirst(), tips[i], faceId, edgeId, format)) return null;
-        }
-        return new Model(connections, thick, format, faceSprite, edgeSprite);
+        return new Shape(connections, expected.toArray(new Part[expected.size()]), tips);
     }
 
-    private static boolean removePart(BakedQuad quad, List<Part> expected, ResourceLocation faceId,
+    private static int removePart(BakedQuad quad, Part[] expected, int remaining, ResourceLocation faceId,
             ResourceLocation edgeId, VertexFormat format) {
-        for (int i = 0; i < expected.size(); i++) {
-            if (matches(quad, expected.get(i), faceId, edgeId, format)) {
-                expected.remove(i);
-                return true;
-            }
+        // Two caps and at most four parts per arm. Consume each match once, in definition order.
+        for (int bits = remaining; bits != 0; bits &= bits - 1) {
+            int i = Integer.numberOfTrailingZeros(bits);
+            if (matches(quad, expected[i], faceId, edgeId, format)) return remaining ^ (1 << i);
         }
-        return false;
+        return -1;
     }
 
     private static void caps(List<Part> expected, int minX, int minZ, int maxX, int maxZ) {

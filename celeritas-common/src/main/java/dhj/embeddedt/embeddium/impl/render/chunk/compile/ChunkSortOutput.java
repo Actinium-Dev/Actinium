@@ -24,8 +24,10 @@ public class ChunkSortOutput extends ChunkTaskOutput {
 
     @Override
     public void delete() {
-        for (SortedMesh data : this.meshes.values()) {
-            data.indexData().free();
+        try {
+            for (SortedMesh data : this.meshes.values()) data.indexData().free();
+        } finally {
+            super.delete();
         }
     }
 }

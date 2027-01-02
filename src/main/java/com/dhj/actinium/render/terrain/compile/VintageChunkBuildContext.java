@@ -33,6 +33,8 @@ import dhj.embeddedt.embeddium.impl.render.chunk.compile.buffers.ChunkModelBuild
 import dhj.embeddedt.embeddium.impl.render.chunk.data.MinecraftBuiltRenderSectionData;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkVertexEncoder;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkMeshFormats;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.util.QuadUtil;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL11;
@@ -71,6 +73,7 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
     private final RenderPassConfiguration<?> renderPassConfiguration;
     private final LightDataCache lightDataCache;
     private final boolean useRenderPassOptimization;
+    private final boolean contextualMaterial;
     @Getter
     private final boolean writeStainedGlassDepth;
     private final BlockRenderContext vanillaBlockRenderContext = new BlockRenderContext();
@@ -83,6 +86,7 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
     // scan of the build that owns this context and read again while it renders, so no per-build
     // allocation is needed.
     private final long[] deferredMask = new long[64];
+    private long[] requiredDeferredMask;
 
     public VintageChunkBuildContext(WorldClient world, RenderPassConfiguration renderPassConfiguration) {
         super(renderPassConfiguration);
@@ -93,6 +97,26 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
         this.textureAtlas = (TextureMapExtension) Minecraft.getMinecraft().getTextureMapBlocks();
         this.useRenderPassOptimization = ActiniumRuntime.options().performance.useRenderPassOptimization;
         this.writeStainedGlassDepth = BlockRenderingSettings.INSTANCE.shouldWriteStainedGlassDepth();
+        this.contextualMaterial = usesContextualMaterial(this.renderPassConfiguration);
+    }
+
+    static boolean usesContextualMaterial(RenderPassConfiguration<?> configuration) {
+        return configuration.getAllKnownRenderPasses().anyMatch(VintageChunkBuildContext::usesBlockContext)
+                || configuration.chunkRenderTypeToMaterialMap().values().stream().anyMatch(material -> usesBlockContext(material.pass))
+                || usesBlockContext(configuration.defaultSolidMaterial().pass)
+                || usesBlockContext(configuration.defaultCutoutMippedMaterial().pass)
+                || usesBlockContext(configuration.defaultTranslucentMaterial().pass)
+                || usesBlockContext(configuration.defaultFluidMaterial().pass);
+    }
+
+    private static boolean usesBlockContext(TerrainRenderPass pass) {
+        var type = pass.vertexType();
+        return type != ChunkMeshFormats.COMPACT && type != ChunkMeshFormats.VANILLA_LIKE
+                && type != ChunkMeshFormats.QUAD_RELATIVE;
+    }
+
+    public boolean usesContextualMaterial() {
+        return this.contextualMaterial;
     }
 
     /**
@@ -141,6 +165,13 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
      */
     public long[] getDeferredMask() {
         return this.deferredMask;
+    }
+
+    /** Preserve the host's required cells across an optional client mask edit. */
+    public long[] saveDeferredMask() {
+        if (this.requiredDeferredMask == null) this.requiredDeferredMask = new long[this.deferredMask.length];
+        System.arraycopy(this.deferredMask, 0, this.requiredDeferredMask, 0, this.deferredMask.length);
+        return this.requiredDeferredMask;
     }
 
     public void setupTranslation(int x, int y, int z) {
@@ -212,50 +243,45 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
             return;
         }
 
-        VanillaQuadContext context = this.createVanillaBlockContext(pos, state, layer);
-        if (buffer instanceof ChunkBufferBuilder chunkBuffer && !chunkBuffer.isAllowRenderPassOptimization()) {
-            context = context.keepRenderPass();
-        }
-        if (material == null && CutoutGlass.eligibleBlock(layer, state)
-                && context.renderType() != ExtendedDataHelper.FLUID_RENDER_TYPE) {
-            material = this.renderPassConfiguration.namedMaterials().get(CutoutGlass.KEY);
-        }
-        if (material != null) context = context.withRenderMaterial(material);
-        extension.actinium$setActiveQuadContext(context);
-    }
-
-    private VanillaQuadContext createVanillaBlockContext(BlockPos pos, IBlockState state, BlockRenderLayer layer) {
+        IBlockState deferredState = null;
+        int shaderBlockId = -1;
+        short renderType = ExtendedDataHelper.BLOCK_RENDER_TYPE;
         if (this.writeStainedGlassDepth && layer == BlockRenderLayer.TRANSLUCENT
                 && VintageTranslucentMaterials.isStainedGlass(state.getBlock())) {
             // Keep the source state until the quad's terrain material and shader ID are selected together.
-            return new VanillaQuadContext(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15, state,
-                    ExtendedDataHelper.BLOCK_RENDER_TYPE);
-        }
-        boolean waterloggedWater = FarmersFutureDelightCompat.usesWaterIdentity(state, layer);
-        Block shaderBlock = waterloggedWater ? Blocks.WATER : state.getBlock();
-        int shaderMetadata = waterloggedWater
-                ? 0
-                : BlockMaterialMapping.resolveShaderMetadata(state, pos, this.worldSlice, state.getBlock().getMetaFromState(state));
-        int shaderBlockId = resolveShaderBlockStateId(shaderBlock, shaderMetadata);
-        if (!waterloggedWater) {
-            int nbtBlockId = resolveBlockNbtId(state, pos);
-            if (nbtBlockId != -1) {
-                shaderBlockId = nbtBlockId;
+            deferredState = state;
+        } else {
+            boolean waterloggedWater = FarmersFutureDelightCompat.usesWaterIdentity(state, layer);
+            Block shaderBlock = waterloggedWater ? Blocks.WATER : state.getBlock();
+            ShaderProvider provider = ShaderProviderHolder.getProvider();
+            boolean hasMetadata = !waterloggedWater && requiresShaderMetadata(provider, shaderBlock);
+            int rawMetadata = hasMetadata ? shaderBlock.getMetaFromState(state) : 0;
+            int shaderMetadata = hasMetadata
+                    ? BlockMaterialMapping.resolveShaderMetadata(state, pos, this.worldSlice, rawMetadata) : 0;
+            shaderBlockId = resolveShaderBlockStateId(provider, shaderBlock, shaderMetadata);
+            if (!waterloggedWater) {
+                int nbtBlockId = resolveBlockNbtId(state, pos, rawMetadata, hasMetadata);
+                if (nbtBlockId != -1) {
+                    shaderBlockId = nbtBlockId;
+                }
+            }
+            if (waterloggedWater || state.getMaterial() == WATER || state.getMaterial() == LAVA) {
+                renderType = ExtendedDataHelper.FLUID_RENDER_TYPE;
             }
         }
-        short renderType = waterloggedWater
-                || state.getMaterial() == WATER || state.getMaterial() == LAVA
-                ? ExtendedDataHelper.FLUID_RENDER_TYPE
-                : ExtendedDataHelper.BLOCK_RENDER_TYPE;
 
-        return new VanillaQuadContext(
-                pos.getX() & 15,
-                pos.getY() & 15,
-                pos.getZ() & 15,
-                shaderBlockId,
-                renderType,
-                (byte) state.getLightValue(this.worldSlice, pos)
-        );
+        // Forge callbacks may depend on the render phase, and the caller can reuse its mutable position.
+        int localX = pos.getX() & 15;
+        int localY = pos.getY() & 15;
+        int localZ = pos.getZ() & 15;
+        byte lightValue = deferredState == null ? (byte) state.getLightValue(this.worldSlice, pos) : 0;
+        boolean allowOptimization = !(buffer instanceof ChunkBufferBuilder chunkBuffer) || chunkBuffer.isAllowRenderPassOptimization();
+        if (material == null && CutoutGlass.eligibleBlock(layer, state)
+                && renderType != ExtendedDataHelper.FLUID_RENDER_TYPE) {
+            material = this.renderPassConfiguration.namedMaterials().get(CutoutGlass.KEY);
+        }
+        extension.actinium$setPendingQuadContext(localX, localY, localZ, shaderBlockId, renderType, lightValue,
+                deferredState, allowOptimization, material);
     }
 
     public void beginVanillaFluidRender(BufferBuilder buffer, BlockPos pos, IBlockState state) {
@@ -269,12 +295,15 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
             return;
         }
 
-        int effectiveMetadata = BlockMaterialMapping.resolveShaderMetadata(state, pos, this.worldSlice, state.getBlock().getMetaFromState(state));
+        ShaderProvider provider = ShaderProviderHolder.getProvider();
+        Block block = state.getBlock();
+        int effectiveMetadata = requiresShaderMetadata(provider, block)
+                ? BlockMaterialMapping.resolveShaderMetadata(state, pos, this.worldSlice, block.getMetaFromState(state)) : 0;
         extension.actinium$setActiveQuadContext(new VanillaQuadContext(
                 pos.getX() & 15,
                 pos.getY() & 15,
                 pos.getZ() & 15,
-                resolveShaderBlockStateId(state.getBlock(), effectiveMetadata),
+                resolveShaderBlockStateId(provider, block, effectiveMetadata),
                 ExtendedDataHelper.FLUID_RENDER_TYPE,
                 (byte) state.getLightValue(this.worldSlice, pos)
         ));
@@ -369,6 +398,7 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
         final var configuration = buffers.getRenderPassConfiguration();
         final var materialSelector = new VanillaQuadMaterial(material, configuration, this.useRenderPassOptimization);
         var animatedSpritesList = ((MinecraftBuiltRenderSectionData<TextureAtlasSprite, TileEntity>)buffers.getSectionContextBundle()).animatedSprites;
+        BlockMaterialMapping.RawMetadata rawMetadata = null;
 
         for(int q = 0; q < numQuads; q++) {
             float uSum = 0, vSum = 0;
@@ -398,8 +428,9 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
             ModelQuadFacing facing = QuadUtil.findNormalFace(trueNormal);
             VanillaQuadContext quadContext = q < quadContexts.size() ? quadContexts.get(q) : null;
             IBlockState sourceState = quadContext == null ? null : quadContext.deferredBlockState();
-            if (quadContext != null) {
-                quadContext = resolveDeferredBlockContext(quadContext);
+            if (sourceState != null) {
+                if (rawMetadata == null) rawMetadata = new BlockMaterialMapping.RawMetadata();
+                quadContext = resolveDeferredBlockContext(quadContext, rawMetadata);
             }
             boolean isFluidQuad = quadContext != null && quadContext.renderType() == ExtendedDataHelper.FLUID_RENDER_TYPE;
             Material translucentMaterial = VintageTranslucentMaterials.select(configuration, layer, material,
@@ -432,21 +463,18 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
         }
     }
 
-    private VanillaQuadContext resolveDeferredBlockContext(VanillaQuadContext context) {
+    private VanillaQuadContext resolveDeferredBlockContext(VanillaQuadContext context, BlockMaterialMapping.RawMetadata rawMetadata) {
         IBlockState deferredState = context.deferredBlockState();
-        if (deferredState == null) {
-            return context;
-        }
-
         BlockPos pos = new BlockPos(
                 this.offX + context.localPosX(),
                 this.offY + context.localPosY(),
                 this.offZ + context.localPosZ()
         );
         Block block = deferredState.getBlock();
-        int metadata = block.getMetaFromState(deferredState);
-        int shaderBlockId = resolveShaderBlockStateId(block,
-                BlockMaterialMapping.resolveShaderMetadata(deferredState, pos, this.worldSlice, metadata));
+        ShaderProvider provider = ShaderProviderHolder.getProvider();
+        int shaderMetadata = requiresShaderMetadata(provider, block)
+                ? BlockMaterialMapping.resolveShaderMetadata(deferredState, pos, this.worldSlice, rawMetadata.get(deferredState)) : 0;
+        int shaderBlockId = resolveShaderBlockStateId(provider, block, shaderMetadata);
         byte lightValue = (byte) deferredState.getLightValue(this.worldSlice, pos);
         return context.withResolvedBlockState(shaderBlockId, lightValue);
     }
@@ -479,18 +507,26 @@ public class VintageChunkBuildContext extends ChunkBuildContext {
         return encoder;
     }
 
-    private static int resolveShaderBlockStateId(Block block, int metadata) {
-        ShaderProvider provider = ShaderProviderHolder.getProvider();
+    private static boolean requiresShaderMetadata(@Nullable ShaderProvider provider, Block block) {
+        return provider != null && provider.requiresBlockMetadata(block);
+    }
+
+    private static int resolveShaderBlockStateId(@Nullable ShaderProvider provider, Block block, int metadata) {
         return provider != null ? provider.getBlockStateId(block, metadata) : Block.getIdFromBlock(block);
     }
 
-    private int resolveBlockNbtId(IBlockState state, BlockPos pos) {
-        if (BlockRenderingSettings.INSTANCE.getBlockNbtMap() == null || !state.getBlock().hasTileEntity(state)) {
+    private int resolveBlockNbtId(IBlockState state, BlockPos pos, int rawMetadata, boolean hasMetadata) {
+        var nbtMap = BlockRenderingSettings.INSTANCE.getBlockNbtMap();
+        Block block = state.getBlock();
+        if (nbtMap == null || !nbtMap.hasConditions(block) || !block.hasTileEntity(state)) {
             return -1;
         }
 
         TileEntity tileEntity = this.worldSlice.getTileEntity(pos);
-        int metadata = state.getBlock().getMetaFromState(state);
-        return BlockRenderingSettings.INSTANCE.resolveBlockNbtId(state.getBlock(), metadata, tileEntity);
+        if (tileEntity == null) {
+            return -1;
+        }
+        int metadata = hasMetadata && BlockMaterialMapping.isStandardState(state) ? rawMetadata : block.getMetaFromState(state);
+        return BlockRenderingSettings.INSTANCE.resolveBlockNbtId(block, metadata, tileEntity);
     }
 }

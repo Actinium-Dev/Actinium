@@ -91,7 +91,15 @@ public class TerrainRenderPass {
      * even though they draw different materials.
      */
     public record TessellationKey(GlVertexFormat vertexFormat, ChunkPrimitiveType primitiveType, boolean sorted,
-                                   VertexFetchMode vertexFetchMode) {}
+                                   VertexFetchMode vertexFetchMode) {
+        // The Java 8 record backport otherwise constructs an Object[] for every tessellation lookup.
+        @Override
+        public int hashCode() {
+            int hash = 31 * Objects.hashCode(vertexFormat) + Objects.hashCode(primitiveType);
+            hash = 31 * hash + Boolean.hashCode(sorted);
+            return 31 * hash + Objects.hashCode(vertexFetchMode);
+        }
+    }
 
     @EqualsAndHashCode.Exclude
     private final TessellationKey tessellationKey;

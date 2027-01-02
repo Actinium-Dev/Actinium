@@ -5,6 +5,7 @@ import dhj.embeddedt.embeddium.impl.gl.util.VertexRange;
 import dhj.embeddedt.embeddium.impl.model.quad.properties.ModelQuadFacing;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.ChunkPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
+import dhj.embeddedt.embeddium.impl.render.culling.SectionMetaBuffer;
 import com.mitchej123.lwjgl.LWJGLServiceProvider;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -17,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.mockito.Mockito.mock;
 
 class SectionRenderDataUnsafeTest {
     private static boolean nativeLwjglAvailable;
@@ -65,6 +67,47 @@ class SectionRenderDataUnsafeTest {
             assertEquals(5, batch.capacity());
         } finally {
             batch.delete();
+        }
+    }
+
+    @Test
+    void computeOwnerRevisionIgnoresAnotherStorageButExpiresOnRemovalAndSlotReuse() {
+        assumeNativeLwjgl();
+        var strategy = SectionRenderDataUnsafe.Strategy.COMPACT;
+        var primitive = QuadPrimitiveType.TRIANGULATED;
+        long heap = strategy.allocateHeap();
+        var mirror = new SectionMetaBuffer();
+        try {
+            var first = mock(SectionRenderDataStorage.class);
+            var second = mock(SectionRenderDataStorage.class);
+            strategy.writeMeshesAndSliceMask(heap, 0, 12, 0, ranges(), primitive);
+            long row = strategy.heapPointer(heap, 0);
+            int mask = strategy.getSliceMask(heap, 0);
+            int slot = mirror.updateOwned(first, 0, 0, 0, 0, row, mask, strategy, primitive);
+            long firstRevision = mirror.ownerRevision(first);
+            long globalRevision = mirror.mutationRevision();
+
+            mirror.updateOwned(second, 0, 0, 0, 0, row, mask, strategy, primitive);
+            assertNotEquals(globalRevision, mirror.mutationRevision());
+            assertEquals(firstRevision, mirror.ownerRevision(first));
+            assertTrue(mirror.owns(first, 0, slot));
+
+            mirror.removeOwned(first, 0);
+            assertFalse(mirror.owns(first, 0, slot));
+            assertNotEquals(firstRevision, mirror.ownerRevision(first));
+            mirror.releaseOwner(first);
+            assertEquals(0, mirror.ownerRevision(first));
+
+            int replacement = mirror.updateOwned(first, 0, 0, 0, 0, row, mask, strategy, primitive);
+            assertEquals(slot, replacement);
+            assertNotEquals(firstRevision, mirror.ownerRevision(first));
+            assertTrue(mirror.owns(first, 0, replacement));
+            mirror.reset();
+            assertEquals(0, mirror.ownerRevision(first));
+            assertFalse(mirror.owns(first, 0, replacement));
+        } finally {
+            mirror.shutdown();
+            strategy.freeHeap(heap);
         }
     }
 

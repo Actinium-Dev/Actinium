@@ -1,12 +1,22 @@
 package com.dhj.actinium.render.terrain.compile;
 
 import com.dhj.actinium.compat.littletiles.LittleTilesCompat;
+import com.dhj.actinium.mixinterface.features.iris.ParticleVertexRange;
 import com.dhj.actinium.test.launch.ChunkBufferGrowthTweaker;
 import com.dhj.actinium.test.launch.MixinProbeRunner;
 import dhj.embeddedt.embeddium.api.shader.buffer.BufferBuilderExtension;
 import dhj.embeddedt.embeddium.api.shader.buffer.VanillaQuadContext;
+import dhj.embeddedt.embeddium.api.shader.vertex.ExtendedDataHelper;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.parameters.AlphaCutoffParameter;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkMeshFormats;
+import net.coderbot.iris.celeritas.buffer.ShaderMaterialOverrideState;
 import net.minecraft.client.renderer.BufferBuilder;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraft.init.Bootstrap;
+import net.minecraft.init.Blocks;
 import net.minecraft.util.BlockRenderLayer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -21,9 +31,11 @@ import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class ChunkBufferGrowthTest {
     @Test
@@ -34,6 +46,7 @@ public class ChunkBufferGrowthTest {
 
     public static void main(String[] args) throws Exception {
         verifyCachedLayerReuse();
+        verifyPendingQuadContexts();
         ChunkBufferBuilder layer = new ChunkBufferBuilder(null, BlockRenderLayer.SOLID);
         int initial = layer.getByteBuffer().capacity();
         assertEquals(64 * 1024, initial);
@@ -64,6 +77,121 @@ public class ChunkBufferGrowthTest {
         assertEquals(initialBytes + 2 * 1024 * 1024, dense.getByteBuffer().capacity());
         assertEquals((fullQuads + 1) * 4 * blockBytes, dense.getByteBuffer().remaining());
         Files.writeString(Path.of("chunk-growth.ok"), "passed");
+    }
+
+    private static void verifyPendingQuadContexts() {
+        Bootstrap.register();
+        var layer = new ChunkBufferBuilder(null, BlockRenderLayer.SOLID);
+        var nestedLayer = new ChunkBufferBuilder(null, BlockRenderLayer.TRANSLUCENT);
+        BufferBuilderExtension extension = (BufferBuilderExtension) layer;
+        BufferBuilderExtension nested = (BufferBuilderExtension) nestedLayer;
+        ParticleVertexRange range = (ParticleVertexRange) layer;
+        int stride = DefaultVertexFormats.BLOCK.getIntegerSize();
+        int vertexBytes = DefaultVertexFormats.BLOCK.getSize();
+        int previousOverride = ShaderMaterialOverrideState.getBlockId();
+        try {
+            ShaderMaterialOverrideState.clear();
+            layer.begin(GL11.GL_QUADS, DefaultVertexFormats.BLOCK);
+            extension.actinium$setPendingQuadContext(1, 2, 3, 17, ExtendedDataHelper.FLUID_RENDER_TYPE,
+                    (byte) 9, null, true, null);
+            assertTrue(range.actinium$hasQuadMetadata());
+            layer.addVertexData(new int[stride]);
+            layer.putBulkData(ByteBuffer.allocateDirect(2 * vertexBytes));
+            assertTrue(extension.actinium$copyQuadContexts().isEmpty());
+
+            var material = new Material(TerrainRenderPass.builder().name("pack_overlay")
+                    .primitiveType(QuadPrimitiveType.TRIANGULATED).vertexType(ChunkMeshFormats.COMPACT).build(),
+                    AlphaCutoffParameter.ZERO, false);
+            var state = Blocks.STAINED_GLASS.getDefaultState();
+            nestedLayer.begin(GL11.GL_QUADS, DefaultVertexFormats.BLOCK);
+            nested.actinium$setPendingQuadContext(4, 5, 6, -1, ExtendedDataHelper.BLOCK_RENDER_TYPE,
+                    (byte) 0, state, true, material);
+            ShaderMaterialOverrideState.setBlockId(31);
+            nestedLayer.addVertexData(new int[4 * stride]);
+            nestedLayer.finishDrawing();
+            var deferred = nested.actinium$consumeQuadContexts().getFirst();
+            assertSame(state, deferred.deferredBlockState());
+            assertSame(material, deferred.renderMaterial());
+            assertFalse(deferred.allowRenderPassOptimization());
+            assertEquals(4, deferred.localPosX());
+            assertEquals(31, deferred.withResolvedBlockState(99, (byte) 6).blockStateId());
+
+            ShaderMaterialOverrideState.clear();
+            layer.pos(0, 0, 0).color(1, 2, 3, 4).tex(0, 0).lightmap(0, 0).endVertex();
+            var base = extension.actinium$copyQuadContexts().getFirst();
+            assertEquals(1, base.localPosX());
+            assertEquals(2, base.localPosY());
+            assertEquals(3, base.localPosZ());
+            assertEquals(17, base.blockStateId());
+            assertEquals(9, base.lightValue());
+            assertEquals(ExtendedDataHelper.FLUID_RENDER_TYPE, base.renderType());
+            assertTrue(base.allowRenderPassOptimization());
+
+            ShaderMaterialOverrideState.setBlockId(42);
+            layer.addVertexData(new int[8 * stride]);
+            ShaderMaterialOverrideState.clear();
+            layer.putBulkData(ByteBuffer.allocateDirect(4 * vertexBytes));
+            extension.actinium$setPendingQuadContext(7, 8, 9, 21, ExtendedDataHelper.BLOCK_RENDER_TYPE,
+                    (byte) 2, null, false, null);
+            layer.addVertexData(new int[4 * stride]);
+            layer.finishDrawing();
+            var contexts = extension.actinium$consumeQuadContexts();
+            assertEquals(5, contexts.size());
+            assertSame(base, contexts.get(0));
+            assertEquals(42, contexts.get(1).blockStateId());
+            assertSame(contexts.get(1), contexts.get(2));
+            assertSame(base, contexts.get(3));
+            assertEquals(7, contexts.get(4).localPosX());
+            assertEquals(21, contexts.get(4).blockStateId());
+            assertFalse(contexts.get(4).allowRenderPassOptimization());
+            assertFalse(range.actinium$hasQuadMetadata());
+
+            layer.begin(GL11.GL_QUADS, DefaultVertexFormats.BLOCK);
+            extension.actinium$setPendingQuadContext(1, 2, 3, 17, ExtendedDataHelper.BLOCK_RENDER_TYPE,
+                    (byte) 0, null, true, null);
+            layer.finishDrawing();
+            assertTrue(extension.actinium$consumeQuadContexts().isEmpty());
+            assertFalse(range.actinium$hasQuadMetadata());
+
+            layer.begin(GL11.GL_QUADS, DefaultVertexFormats.BLOCK);
+            extension.actinium$setPendingQuadContext(1, 2, 3, 17, ExtendedDataHelper.BLOCK_RENDER_TYPE,
+                    (byte) 0, null, true, null);
+            layer.finishDrawing();
+            layer.begin(GL11.GL_QUADS, DefaultVertexFormats.BLOCK);
+            layer.addVertexData(new int[4 * stride]);
+            layer.finishDrawing();
+            assertTrue(extension.actinium$consumeQuadContexts().isEmpty());
+
+            layer.begin(GL11.GL_QUADS, DefaultVertexFormats.BLOCK);
+            extension.actinium$setPendingQuadContext(10, 11, 12, 25, ExtendedDataHelper.BLOCK_RENDER_TYPE,
+                    (byte) 0, null, true, null);
+            extension.actinium$setActiveQuadContext(null);
+            layer.addVertexData(new int[4 * stride]);
+            layer.finishDrawing();
+            assertTrue(extension.actinium$consumeQuadContexts().isEmpty());
+
+            layer.begin(GL11.GL_TRIANGLES, DefaultVertexFormats.BLOCK);
+            extension.actinium$setPendingQuadContext(1, 2, 3, 17, ExtendedDataHelper.BLOCK_RENDER_TYPE,
+                    (byte) 0, null, true, null);
+            layer.addVertexData(new int[6 * stride]);
+            layer.finishDrawing();
+            assertTrue(extension.actinium$consumeQuadContexts().isEmpty());
+
+            layer.begin(GL11.GL_QUADS, DefaultVertexFormats.BLOCK);
+            extension.actinium$setPendingQuadContext(1, 2, 3, 17, ExtendedDataHelper.BLOCK_RENDER_TYPE,
+                    (byte) 0, null, true, null);
+            extension.actinium$setActiveQuadContext(base);
+            layer.addVertexData(new int[4 * stride]);
+            assertSame(base, extension.actinium$copyQuadContexts().getFirst());
+            extension.actinium$setPendingQuadContext(4, 5, 6, 31, ExtendedDataHelper.BLOCK_RENDER_TYPE,
+                    (byte) 0, null, true, null);
+            extension.actinium$discard();
+            assertFalse(range.actinium$hasQuadMetadata());
+            assertTrue(extension.actinium$consumeQuadContexts().isEmpty());
+            assertEquals(17, base.blockStateId());
+        } finally {
+            ShaderMaterialOverrideState.setBlockId(previousOverride);
+        }
     }
 
     private static void verifyCachedLayerReuse() {

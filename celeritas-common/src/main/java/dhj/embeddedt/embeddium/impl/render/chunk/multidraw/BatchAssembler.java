@@ -44,6 +44,11 @@ public final class BatchAssembler {
 
     private static final boolean DEBUG_BLOCK_FACE_CULLING = false;
     private static final int RUN_COUNT_SHIFT = 32;
+    private static final long[] FACING_RUNS = new long[ModelQuadFacing.ALL + 1];
+
+    static {
+        for (int mask = 0; mask < FACING_RUNS.length; mask++) FACING_RUNS[mask] = encodeRuns(mask);
+    }
 
     /**
      * Batch-kind override installed by {@link #setBatchFactory}; {@code null} follows the mode.
@@ -125,7 +130,7 @@ public final class BatchAssembler {
                             strategy.getIndexOffset(meshData, facing));
                 }
             }
-            batch.recordSection(sectionIndex, firstCommand);
+            batch.recordSection(storage, sectionIndex, firstCommand);
             return;
         }
 
@@ -139,7 +144,7 @@ public final class BatchAssembler {
             batch.appendDrawCommand(start, SectionRenderDataUnsafe.elementsForVertices(end - start, primitiveType), 0L);
             slices &= ~(((1 << runLength) - 1) << firstFacing);
         }
-        batch.recordSection(sectionIndex, firstCommand);
+        batch.recordSection(storage, sectionIndex, firstCommand);
     }
 
     /**
@@ -160,7 +165,6 @@ public final class BatchAssembler {
                                                       TerrainRenderPass pass,
                                                       boolean useBlockFaceCulling,
                                                       MultiDrawMode mode) {
-        byte[] sections = renderList.getSectionsWithGeometry();
         int sectionCount = renderList.getSectionsWithGeometryCount();
 
         if (sectionCount == 0) {
@@ -172,46 +176,45 @@ public final class BatchAssembler {
 
         ChunkPrimitiveType primitiveType = storage.getPrimitiveType();
 
-        if (pass.isSorted()) {
-            // Sorted passes keep the FULL layout: real per-facing index offsets, so no merging is possible, and no
-            // culling is applied. In practice only UNASSIGNED is ever populated.
-            // We need one command per section count and facing.
-            var batch = createBatch(mode, sectionCount * ModelQuadFacing.COUNT);
-            fillSorted(batch, storage, sections, cursor, step, sectionCount, primitiveType);
+        MultiDrawBatch batch = null;
+        try {
+            if (pass.isSorted()) {
+                batch = createBatch(mode, sectionCount * ModelQuadFacing.COUNT);
+                fillSorted(batch, storage, renderList, cursor, step, sectionCount, primitiveType);
+                return batch;
+            }
+
+            if (!useBlockFaceCulling) {
+                batch = createBatch(mode, sectionCount);
+                fillSingleRun(batch, storage, renderList, cursor, step, sectionCount, primitiveType,
+                        0, ModelQuadFacing.COUNT - 1);
+                return batch;
+            }
+
+            int uniformMask = uniformCullMask(region, camera);
+            if (uniformMask == MASK_NOT_UNIFORM) {
+                batch = createBatch(mode, sectionCount * ModelQuadFacing.COUNT);
+                fillPerSectionRuns(batch, region, storage, renderList, cursor, step, sectionCount, primitiveType, camera);
+                return batch;
+            }
+
+            long runs = packRuns(uniformMask);
+            int runCount = runCount(runs);
+            if (runCount == 0) return null;
+
+            batch = createBatch(mode, sectionCount * runCount);
+            if (runCount == 1) {
+                fillSingleRun(batch, storage, renderList, cursor, step, sectionCount, primitiveType,
+                        runFirst(runs, 0), runLast(runs, 0));
+            } else {
+                fillUniformRuns(batch, storage, renderList, cursor, step, sectionCount, primitiveType, runs, runCount);
+            }
             return batch;
+        } catch (RuntimeException | Error failure) {
+            // Before upload or adoption the batch owns CPU memory only.
+            if (batch != null) discardIncompleteBatch(null, region, batch, failure);
+            throw failure;
         }
-
-        if (!useBlockFaceCulling) {
-            // Every facing visible everywhere: one run (and command) covering the whole section.
-            var batch = createBatch(mode, sectionCount);
-            fillSingleRun(batch, storage, sections, cursor, step, sectionCount, primitiveType,
-                    0, ModelQuadFacing.COUNT - 1);
-            return batch;
-        }
-
-        // Determine whether every section in the region will use the same cull mask. If so, the relevant runs
-        // can be precomputed at the region-level rather than once per section.
-        int uniformMask = uniformCullMask(region, camera);
-        if (uniformMask == MASK_NOT_UNIFORM) {
-            var batch = createBatch(mode, sectionCount * ModelQuadFacing.COUNT);
-            fillPerSectionRuns(batch, region, storage, sections, cursor, step, sectionCount, primitiveType, camera);
-            return batch;
-        }
-
-        long runs = packRuns(uniformMask);
-        int runCount = runCount(runs);
-        if (runCount == 0) {
-            return null;
-        }
-
-        var batch = createBatch(mode, sectionCount * runCount);
-        if (runCount == 1) {
-            fillSingleRun(batch, storage, sections, cursor, step, sectionCount, primitiveType,
-                    runFirst(runs, 0), runLast(runs, 0));
-        } else {
-            fillUniformRuns(batch, storage, sections, cursor, step, sectionCount, primitiveType, runs, runCount);
-        }
-        return batch;
     }
 
     /**
@@ -232,44 +235,48 @@ public final class BatchAssembler {
         MultiDrawBatch batch = null;
         GlTessellation tessellation = null;
         List<CachedBatch.PageBatch> draws = List.of();
-        if (region.hasMultipleGeometryPages()) {
-            draws = createPageBatches(region, storage, renderList, camera, pass, useBlockFaceCulling,
-                    commandList, mode, tessellationProvider);
-        } else {
-            batch = fillRegion(region, storage, renderList, camera, pass, useBlockFaceCulling, mode);
-            if (batch != null) {
-                uploadBatch(commandList, storage, batch);
-                if (!batch.isEmpty()) {
-                    tessellation = tessellationProvider.getTessellation(commandList, region, pass, null);
+        try {
+            if (region.hasMultipleGeometryPages()) {
+                draws = new ArrayList<>();
+                createPageBatches(draws, region, storage, renderList, camera, pass, useBlockFaceCulling,
+                        commandList, mode, tessellationProvider);
+                draws = List.copyOf(draws);
+            } else {
+                batch = fillRegion(region, storage, renderList, camera, pass, useBlockFaceCulling, mode);
+                if (batch != null) {
+                    uploadBatch(commandList, storage, batch);
+                    if (!batch.isEmpty()) {
+                        tessellation = tessellationProvider.getTessellation(commandList, region, pass, null);
+                    }
                 }
             }
+
+            long intervalX, intervalY, intervalZ;
+
+            if (useBlockFaceCulling) {
+                intervalX = cameraValidityInterval(camera.intX, region.getChunkX(), RenderRegion.REGION_WIDTH);
+                intervalY = cameraValidityInterval(camera.intY, region.getChunkY(), RenderRegion.REGION_HEIGHT);
+                intervalZ = cameraValidityInterval(camera.intZ, region.getChunkZ(), RenderRegion.REGION_LENGTH);
+            } else {
+                intervalX = intervalY = intervalZ = (Integer.MIN_VALUE & 0xFFFFFFFFL) | ((long) Integer.MAX_VALUE << 32);
+            }
+
+            return new CachedBatch(batch, tessellation, draws, renderList.copyGeometry(),
+                    intervalMin(intervalX), intervalMax(intervalX),
+                    intervalMin(intervalY), intervalMax(intervalY),
+                    intervalMin(intervalZ), intervalMax(intervalZ));
+        } catch (RuntimeException | Error failure) {
+            if (batch != null) discardIncompleteBatch(commandList, region, batch, failure);
+            for (var draw : draws) discardIncompleteBatch(commandList, region, draw.batch(), failure);
+            throw failure;
         }
-
-        long intervalX, intervalY, intervalZ;
-
-        if (useBlockFaceCulling) {
-            intervalX = cameraValidityInterval(camera.intX, region.getChunkX(), RenderRegion.REGION_WIDTH);
-            intervalY = cameraValidityInterval(camera.intY, region.getChunkY(), RenderRegion.REGION_HEIGHT);
-            intervalZ = cameraValidityInterval(camera.intZ, region.getChunkZ(), RenderRegion.REGION_LENGTH);
-        } else {
-            intervalX = intervalY = intervalZ = (Integer.MIN_VALUE & 0xFFFFFFFFL) | ((long) Integer.MAX_VALUE << 32);
-        }
-
-        return new CachedBatch(batch, tessellation, draws,
-                renderList.getSectionsWithGeometry(), renderList.getSectionsWithGeometryCount(),
-                intervalMin(intervalX), intervalMax(intervalX),
-                intervalMin(intervalY), intervalMax(intervalY),
-                intervalMin(intervalZ), intervalMax(intervalZ));
     }
 
-    private static List<CachedBatch.PageBatch> createPageBatches(RenderRegion region, SectionRenderDataStorage storage,
-                                                                 ChunkRenderList renderList, CameraTransform camera,
-                                                                 TerrainRenderPass pass, boolean cullFaces,
-                                                                 CommandList commands, MultiDrawMode mode,
-                                                                 TessellationProvider tessellationProvider) {
-        var draws = new ArrayList<CachedBatch.PageBatch>();
+    private static void createPageBatches(List<CachedBatch.PageBatch> draws, RenderRegion region,
+                                          SectionRenderDataStorage storage, ChunkRenderList renderList,
+                                          CameraTransform camera, TerrainRenderPass pass, boolean cullFaces,
+                                          CommandList commands, MultiDrawMode mode, TessellationProvider tessellationProvider) {
         var resources = region.getResources();
-        byte[] sections = renderList.getSectionsWithGeometry();
         int count = renderList.getSectionsWithGeometryCount();
         int step = pass.isReverseOrder() ? -1 : 1;
         int first = pass.isReverseOrder() ? count - 1 : 0;
@@ -277,7 +284,7 @@ public final class BatchAssembler {
         GlBufferArena arena = null;
         int start = first;
         for (int cursor = first; cursor != end; cursor += step) {
-            int section = Byte.toUnsignedInt(sections[cursor]);
+            int section = renderList.geometrySectionIndex(cursor);
             var owner = storage.getGeometryArena(section);
             if (owner == null || owner == arena || (storage.getSliceMask(section)
                     & facingMask(region, camera, section, cullFaces)) == 0) {
@@ -285,30 +292,47 @@ public final class BatchAssembler {
             }
             if (arena != null) {
                 appendPageBatch(draws, resources.getGeometryPage(arena), region, storage, pass, camera, cullFaces,
-                        sections, start, cursor, step, commands, mode, tessellationProvider);
+                        renderList, start, cursor, step, commands, mode, tessellationProvider);
             }
             arena = owner;
             start = cursor;
         }
         if (arena != null) {
             appendPageBatch(draws, resources.getGeometryPage(arena), region, storage, pass, camera, cullFaces,
-                    sections, start, end, step, commands, mode, tessellationProvider);
+                    renderList, start, end, step, commands, mode, tessellationProvider);
         }
-        return List.copyOf(draws);
     }
 
     private static void appendPageBatch(List<CachedBatch.PageBatch> draws, RenderRegion.GeometryPage page,
                                         RenderRegion region, SectionRenderDataStorage storage, TerrainRenderPass pass,
-                                        CameraTransform camera, boolean cullFaces, byte[] sections,
+                                        CameraTransform camera, boolean cullFaces, ChunkRenderList sections,
                                         int start, int end, int step, CommandList commands, MultiDrawMode mode,
                                         TessellationProvider tessellationProvider) {
         var batch = createBatch(mode, Math.abs(end - start) * ModelQuadFacing.COUNT);
-        for (int cursor = start; cursor != end; cursor += step) {
-            int section = Byte.toUnsignedInt(sections[cursor]);
-            fillSection(batch, storage, section, facingMask(region, camera, section, cullFaces));
+        try {
+            for (int cursor = start; cursor != end; cursor += step) {
+                int section = sections.geometrySectionIndex(cursor);
+                fillSection(batch, storage, section, facingMask(region, camera, section, cullFaces));
+            }
+            uploadBatch(commands, storage, batch);
+            draws.add(new CachedBatch.PageBatch(batch, tessellationProvider.getTessellation(commands, region, pass, page), page));
+        } catch (RuntimeException | Error failure) {
+            discardIncompleteBatch(commands, region, batch, failure);
+            throw failure;
         }
-        uploadBatch(commands, storage, batch);
-        draws.add(new CachedBatch.PageBatch(batch, tessellationProvider.getTessellation(commands, region, pass, page), page));
+    }
+
+    private static void discardIncompleteBatch(@Nullable CommandList commands, RenderRegion region, MultiDrawBatch batch,
+                                               Throwable failure) {
+        try {
+            if (region.terrainRetirement() != null) {
+                var buffer = batch.detachBuffer();
+                if (buffer != null) region.terrainRetirement().retire(buffer);
+            }
+            batch.delete(commands);
+        } catch (RuntimeException | Error cleanup) {
+            if (cleanup != failure) failure.addSuppressed(cleanup);
+        }
     }
 
     private static void uploadBatch(CommandList commands, SectionRenderDataStorage storage, MultiDrawBatch batch) {
@@ -352,18 +376,17 @@ public final class BatchAssembler {
             throw new IllegalArgumentException("Animation assembly requires a provider, an offset buffer and a consumer");
         }
 
-        byte[] sections = renderList.getSectionsWithGeometry();
         int cursor = pass.isReverseOrder() ? sectionCount - 1 : 0;
         int step = pass.isReverseOrder() ? -1 : 1;
 
-        fillAnimatedRegion(batch, region, storage, sections, cursor, step, sectionCount, camera,
+        fillAnimatedRegion(batch, region, storage, renderList, cursor, step, sectionCount, camera,
                 useBlockFaceCulling, animationProvider, animationOffsetBuffer, animatedSectionConsumer);
     }
 
     private static void fillAnimatedRegion(MultiDrawBatch batch,
                                            RenderRegion region,
                                            SectionRenderDataStorage storage,
-                                           byte[] sections,
+                                           ChunkRenderList sections,
                                            int cursor,
                                            int step,
                                            int sectionCount,
@@ -377,7 +400,7 @@ public final class BatchAssembler {
         int originZ = region.getChunkZ();
 
         for (int i = 0; i < sectionCount; i++) {
-            int sectionIndex = Byte.toUnsignedInt(sections[cursor]);
+            int sectionIndex = sections.geometrySectionIndex(cursor);
             cursor += step;
             int slices = useBlockFaceCulling
                     ? getVisibleFaces(camera.intX, camera.intY, camera.intZ,
@@ -422,6 +445,10 @@ public final class BatchAssembler {
      * Packs maximal consecutive set-bit runs as two four-bit facing values per run, followed by the run count.
      */
     public static long packRuns(int mask) {
+        return (mask & ~ModelQuadFacing.ALL) == 0 ? FACING_RUNS[mask] : encodeRuns(mask);
+    }
+
+    private static long encodeRuns(int mask) {
         long runs = 0L;
         int count = 0;
 
@@ -434,6 +461,7 @@ public final class BatchAssembler {
             runs |= (long) first << shift;
             runs |= (long) last << (shift + 4);
             count++;
+            if (last == Integer.SIZE - 1) break;
             mask &= ~(((1 << length) - 1) << first);
         }
 
@@ -529,7 +557,7 @@ public final class BatchAssembler {
 
     private static void fillSingleRun(MultiDrawBatch batch,
                                       SectionRenderDataStorage storage,
-                                      byte[] sections,
+                                      ChunkRenderList sections,
                                       int cursor,
                                       int step,
                                       int sectionCount,
@@ -540,7 +568,7 @@ public final class BatchAssembler {
         long stride = SectionRenderDataUnsafe.Strategy.COMPACT.getStride();
 
         for (int i = 0; i < sectionCount; i++) {
-            int sectionIndex = Byte.toUnsignedInt(sections[cursor]);
+            int sectionIndex = sections.geometrySectionIndex(cursor);
             cursor += step;
             long meshData = rowBase + (long) sectionIndex * stride;
             int start = SectionRenderDataUnsafe.Strategy.COMPACT.getVertexOffset(meshData, firstFacing);
@@ -548,13 +576,13 @@ public final class BatchAssembler {
 
             int firstCommand = batch.size();
             batch.appendDrawCommand(start, SectionRenderDataUnsafe.elementsForVertices(end - start, primitiveType), 0L);
-            batch.recordSection(sectionIndex, firstCommand);
+            batch.recordSection(storage, sectionIndex, firstCommand);
         }
     }
 
     private static void fillUniformRuns(MultiDrawBatch batch,
                                         SectionRenderDataStorage storage,
-                                        byte[] sections,
+                                        ChunkRenderList sections,
                                         int cursor,
                                         int step,
                                         int sectionCount,
@@ -565,7 +593,7 @@ public final class BatchAssembler {
         long stride = SectionRenderDataUnsafe.Strategy.COMPACT.getStride();
 
         for (int i = 0; i < sectionCount; i++) {
-            int sectionIndex = Byte.toUnsignedInt(sections[cursor]);
+            int sectionIndex = sections.geometrySectionIndex(cursor);
             cursor += step;
             long meshData = rowBase + (long) sectionIndex * stride;
             int sectionStart = batch.size();
@@ -579,14 +607,14 @@ public final class BatchAssembler {
 
                 previousEnd = writeUnsorted(batch, start, end, primitiveType, sectionStart, previousEnd);
             }
-            batch.recordSection(sectionIndex, sectionStart);
+            batch.recordSection(storage, sectionIndex, sectionStart);
         }
     }
 
     private static void fillPerSectionRuns(MultiDrawBatch batch,
                                            RenderRegion region,
                                            SectionRenderDataStorage storage,
-                                           byte[] sections,
+                                           ChunkRenderList sections,
                                            int cursor,
                                            int step,
                                            int sectionCount,
@@ -599,7 +627,7 @@ public final class BatchAssembler {
         int originZ = region.getChunkZ();
 
         for (int i = 0; i < sectionCount; i++) {
-            int sectionIndex = Byte.toUnsignedInt(sections[cursor]);
+            int sectionIndex = sections.geometrySectionIndex(cursor);
             cursor += step;
             int mask = getVisibleFaces(camera.intX, camera.intY, camera.intZ,
                     originX + LocalSectionIndex.unpackX(sectionIndex),
@@ -618,13 +646,13 @@ public final class BatchAssembler {
                 previousEnd = writeUnsorted(batch, start, end, primitiveType, sectionStart, previousEnd);
                 mask &= -1 << (lastFacing + 1);
             } while (mask != 0);
-            batch.recordSection(sectionIndex, sectionStart);
+            batch.recordSection(storage, sectionIndex, sectionStart);
         }
     }
 
     private static void fillSorted(MultiDrawBatch batch,
                                    SectionRenderDataStorage storage,
-                                   byte[] sections,
+                                   ChunkRenderList sections,
                                    int cursor,
                                    int step,
                                    int sectionCount,
@@ -633,7 +661,7 @@ public final class BatchAssembler {
         long stride = SectionRenderDataUnsafe.Strategy.FULL.getStride();
 
         for (int i = 0; i < sectionCount; i++) {
-            int sectionIndex = Byte.toUnsignedInt(sections[cursor]);
+            int sectionIndex = sections.geometrySectionIndex(cursor);
             cursor += step;
             long meshData = rowBase + (long) sectionIndex * stride;
 
@@ -644,7 +672,7 @@ public final class BatchAssembler {
                         SectionRenderDataUnsafe.Strategy.FULL.getElementCount(meshData, facing, primitiveType),
                         SectionRenderDataUnsafe.Strategy.FULL.getIndexOffset(meshData, facing));
             }
-            batch.recordSection(sectionIndex, firstCommand);
+            batch.recordSection(storage, sectionIndex, firstCommand);
         }
     }
 

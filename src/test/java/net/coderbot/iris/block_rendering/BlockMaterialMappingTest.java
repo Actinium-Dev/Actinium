@@ -2,11 +2,18 @@ package net.coderbot.iris.block_rendering;
 
 import com.dhj.actinium.world.EmptyBlockAccess;
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
+import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
+import net.coderbot.iris.celeritas.IrisCeleritasShaderProvider;
 import net.coderbot.iris.shaderpack.materialmap.BlockEntry;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockDoublePlant;
+import net.minecraft.block.material.Material;
+import net.minecraft.block.properties.IProperty;
+import net.minecraft.block.properties.PropertyBool;
+import net.minecraft.block.state.BlockStateContainer;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.init.Blocks;
 import net.minecraft.init.Bootstrap;
@@ -16,6 +23,9 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.WorldType;
 import net.minecraft.world.biome.Biome;
+import net.minecraftforge.common.property.ExtendedBlockState;
+import net.minecraftforge.common.property.IExtendedBlockState;
+import net.minecraftforge.common.property.IUnlistedProperty;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -23,9 +33,23 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BlockMaterialMappingTest {
+    private static final PropertyBool FLAG = PropertyBool.create("flag");
+    private static final IUnlistedProperty<Boolean> EXTRA = new IUnlistedProperty<>() {
+        @Override
+        public String getName() { return "extra"; }
+        @Override
+        public boolean isValid(Boolean value) { return value != null; }
+        @Override
+        public Class<Boolean> getType() { return Boolean.class; }
+        @Override
+        public String valueToString(Boolean value) { return value.toString(); }
+    };
+
     @BeforeAll
     static void bootstrapMinecraft() {
         Bootstrap.register();
@@ -135,6 +159,89 @@ class BlockMaterialMappingTest {
                 lowerState, BlockPos.ORIGIN, EmptyBlockAccess.INSTANCE,
                 2 | BlockMaterialMapping.SNOWY_META_BIT),
                 "the lower half must keep the snowy bit");
+    }
+
+    @Test
+    void irisOnlyNeedsMetadataForMappedBlocks() {
+        var settings = BlockRenderingSettings.INSTANCE;
+        var previous = settings.getBlockMetaMatches();
+        boolean reloadRequired = settings.isReloadRequired();
+        try {
+            var provider = new IrisCeleritasShaderProvider();
+            settings.setBlockMetaMatches(null);
+            assertFalse(provider.requiresBlockMetadata(Blocks.STONE));
+            assertEquals(provider.getBlockStateId(Blocks.STONE, 1), provider.getBlockStateId(Blocks.STONE, 0));
+
+            var metas = new Int2IntOpenHashMap();
+            metas.defaultReturnValue(-1);
+            metas.put(1, 100);
+            var matches = new Reference2ObjectOpenHashMap<Block, Int2IntMap>();
+            matches.put(Blocks.STONE, metas);
+            settings.setBlockMetaMatches(matches);
+            assertTrue(provider.requiresBlockMetadata(Blocks.STONE));
+            assertFalse(provider.requiresBlockMetadata(Blocks.DIRT));
+            assertEquals(100, provider.getBlockStateId(Blocks.STONE, 1));
+            assertEquals(-1, provider.getBlockStateId(Blocks.STONE, 0));
+        } finally {
+            settings.setBlockMetaMatches(previous);
+            if (!reloadRequired) settings.clearReloadRequired();
+        }
+    }
+
+    @Test
+    void immutableRawMetadataIsReusedOnlyForTheSameStateAndScratchPhase() {
+        var block = new CountingMetadataBlock();
+        IBlockState off = block.getDefaultState().withProperty(FLAG, false);
+        IBlockState on = off.withProperty(FLAG, true);
+        var metadata = new BlockMaterialMapping.RawMetadata();
+        int before = block.reads;
+
+        assertEquals(0, metadata.get(off));
+        assertEquals(0, metadata.get(off));
+        assertEquals(before + 1, block.reads);
+
+        assertEquals(1, metadata.get(on));
+        assertEquals(1, metadata.get(on));
+        assertEquals(before + 2, block.reads);
+
+        assertEquals(1, new BlockMaterialMapping.RawMetadata().get(on));
+        assertEquals(before + 3, block.reads);
+    }
+
+    @Test
+    void extendedStatesDoNotReuseRawMetadataEvenAtTheSameIdentity() {
+        var block = new CountingMetadataBlock() {
+            @Override
+            protected BlockStateContainer createBlockState() {
+                return new ExtendedBlockState(this, new IProperty<?>[]{FLAG}, new IUnlistedProperty<?>[]{EXTRA});
+            }
+        };
+        IBlockState state = ((IExtendedBlockState) block.getDefaultState().withProperty(FLAG, true)).withProperty(EXTRA, true);
+        var metadata = new BlockMaterialMapping.RawMetadata();
+        int before = block.reads;
+
+        assertEquals(1, metadata.get(state));
+        assertEquals(1, metadata.get(state));
+        assertEquals(before + 2, block.reads);
+    }
+
+    private static class CountingMetadataBlock extends Block {
+        int reads;
+
+        CountingMetadataBlock() {
+            super(Material.ROCK);
+        }
+
+        @Override
+        protected BlockStateContainer createBlockState() {
+            return new BlockStateContainer(this, FLAG);
+        }
+
+        @Override
+        public int getMetaFromState(IBlockState state) {
+            this.reads++;
+            return state.getValue(FLAG) ? 1 : 0;
+        }
     }
 
     private static IBlockAccess lowerHalfAccess() {

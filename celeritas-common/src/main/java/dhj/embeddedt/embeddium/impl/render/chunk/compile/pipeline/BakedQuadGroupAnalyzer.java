@@ -37,11 +37,13 @@ public class BakedQuadGroupAnalyzer {
     }
 
     private SpriteTransparencyLevel getQuadTransparencyLevel(BakedQuadView quad) {
-        if ((quad.getFlags() & ModelQuadFlags.IS_PASS_OPTIMIZABLE) == 0 || quad.celeritas$getSprite() == null) {
+        if ((quad.getFlags() & ModelQuadFlags.IS_PASS_OPTIMIZABLE) == 0) {
             return SpriteTransparencyLevel.TRANSLUCENT;
         }
 
-        return SpriteTransparencyLevel.Holder.getTransparencyLevel(quad.celeritas$getSprite());
+        Object sprite = quad.celeritas$getSprite();
+        return sprite == null ? SpriteTransparencyLevel.TRANSLUCENT
+                : SpriteTransparencyLevel.Holder.getTransparencyLevel(sprite);
     }
 
     public void setDefaultRenderingFlags(int flags) {
@@ -91,12 +93,29 @@ public class BakedQuadGroupAnalyzer {
     }
 
     public static Material chooseOptimalMaterial(int analyzerFlags, Material defaultMaterial, RenderPassConfiguration<?> renderPassConfiguration, BakedQuadView quad) {
-        if (defaultMaterial == renderPassConfiguration.defaultSolidMaterial() || (analyzerFlags & USE_RENDER_PASS_OPTIMIZATION) == 0 || (quad.getFlags() & ModelQuadFlags.IS_PASS_OPTIMIZABLE) == 0 || quad.celeritas$getSprite() == null) {
-            // No improvement possible
-            return defaultMaterial;
-        }
+        return canOptimizeMaterial(analyzerFlags, defaultMaterial, renderPassConfiguration, quad)
+                ? chooseOptimalMaterial(defaultMaterial, renderPassConfiguration, quad.celeritas$getSprite())
+                : defaultMaterial;
+    }
 
-        SpriteTransparencyLevel level = SpriteTransparencyLevel.Holder.getTransparencyLevel(quad.celeritas$getSprite());
+    public static Material chooseOptimalMaterial(int analyzerFlags, Material defaultMaterial,
+            RenderPassConfiguration<?> renderPassConfiguration, BakedQuadView quad, Object sprite) {
+        return canOptimizeMaterial(analyzerFlags, defaultMaterial, renderPassConfiguration, quad)
+                ? chooseOptimalMaterial(defaultMaterial, renderPassConfiguration, sprite)
+                : defaultMaterial;
+    }
+
+    private static boolean canOptimizeMaterial(int analyzerFlags, Material defaultMaterial,
+            RenderPassConfiguration<?> renderPassConfiguration, BakedQuadView quad) {
+        return defaultMaterial != renderPassConfiguration.defaultSolidMaterial()
+                && (analyzerFlags & USE_RENDER_PASS_OPTIMIZATION) != 0
+                && (quad.getFlags() & ModelQuadFlags.IS_PASS_OPTIMIZABLE) != 0;
+    }
+
+    private static Material chooseOptimalMaterial(Material defaultMaterial, RenderPassConfiguration<?> renderPassConfiguration, Object sprite) {
+        if (sprite == null) return defaultMaterial;
+
+        SpriteTransparencyLevel level = SpriteTransparencyLevel.Holder.getTransparencyLevel(sprite);
 
         if (level == SpriteTransparencyLevel.OPAQUE) {
             // Can use solid with no visual difference

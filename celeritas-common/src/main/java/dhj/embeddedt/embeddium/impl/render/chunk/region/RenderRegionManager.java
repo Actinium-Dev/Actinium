@@ -2,6 +2,9 @@ package dhj.embeddedt.embeddium.impl.render.chunk.region;
 
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureContext;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.TerrainCapture;
+import dhj.embeddedt.embeddium.api.render.chunk.TerrainScope;
+import dhj.embeddedt.embeddium.impl.render.chunk.lists.SortedRenderLists;
+import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
 
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
@@ -11,6 +14,7 @@ import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
 import com.gtnewhorizons.angelica.glsm.profiling.TaskEvent;
 import dhj.embeddedt.embeddium.impl.common.util.MathUtil;
 import dhj.embeddedt.embeddium.impl.gl.arena.PendingUpload;
+import dhj.embeddedt.embeddium.impl.gl.arena.TerrainRetirement;
 import dhj.embeddedt.embeddium.impl.gl.arena.staging.FallbackStagingBuffer;
 import dhj.embeddedt.embeddium.impl.gl.arena.staging.MappedStagingBuffer;
 import dhj.embeddedt.embeddium.impl.gl.arena.staging.StagingBuffer;
@@ -18,6 +22,8 @@ import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderPassConfiguration;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
+import dhj.embeddedt.embeddium.impl.render.chunk.TerrainCleanup;
+import dhj.embeddedt.embeddium.impl.render.chunk.TerrainTask;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkBuildOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkSortOutput;
 import dhj.embeddedt.embeddium.impl.render.chunk.compile.ChunkTaskOutput;
@@ -29,6 +35,7 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceMap;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -36,6 +43,7 @@ import java.util.BitSet;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 public class RenderRegionManager {
@@ -44,6 +52,71 @@ public class RenderRegionManager {
     private int nextFreeId = 0;
 
     private final StagingBuffer stagingBuffer;
+    private TerrainRetirement retirement;
+    private TerrainCleanup retirementCleanup;
+    private @Nullable TerrainViewIndices viewIndices;
+    private long nextViewIndex;
+    private TerrainPublication publication;
+
+    /** Publishes metadata with the rows already in place. Roll back rows before notifying clients of a withdrawal. */
+    public interface TerrainPublication {
+        /** Commit all section metadata with the staged rows. */
+        void publish(Collection<ChunkJobResult.Success<? extends ChunkTaskOutput>> outputs, Consumer<Throwable> rollbackRows);
+
+        /** Keep demand for a valid result rejected only because a peer lost ownership. */
+        void retry(TerrainTask task);
+    }
+
+    /** A subscribed renderer publishes section data inside the same transaction as its storage rows. */
+    public void enableTerrainTransactions(TerrainPublication publication) {
+        this.publication = Objects.requireNonNull(publication);
+        // Link the cleanup path when the renderer subscribes, before workers can contend
+        // with the render thread over class loading during the first region retirement.
+        this.retirementCleanup = new TerrainCleanup();
+        this.retirement = new TerrainRetirement();
+    }
+
+    /** A null pass prepares all sorted passes for the same compute dispatch. */
+    public @Nullable TerrainScope useViewIndices(CommandList commands, SortedRenderLists lists,
+                                                @Nullable TerrainRenderPass pass, CameraTransform camera) {
+        if (retirement == null || lists.terrainView() == null || lists.terrainView().primary()
+            || pass != null && !pass.isSorted() || !lists.terrainCurrent()) return null;
+        if (viewIndices == null || !viewIndices.matches(lists, camera)) {
+            clearViewIndices();
+            viewIndices = new TerrainViewIndices(lists, camera, retirement, --nextViewIndex);
+        }
+        return viewIndices.borrow(commands, stagingBuffer, pass);
+    }
+
+    /** Suspend the outer camera's metadata while a nested camera may upload or draw terrain. */
+    public TerrainScope saveViewIndices() {
+        var saved = viewIndices;
+        if (saved != null) {
+            try {
+                saved.bind(false);
+            } catch (RuntimeException | Error failure) {
+                try (TerrainScope restore = () -> saved.bind(true)) {
+                    throw failure;
+                }
+            }
+        }
+        viewIndices = null;
+        return () -> {
+            try (TerrainScope restore = () -> {
+                viewIndices = saved;
+                if (saved != null) saved.bind(true);
+            }) {
+                clearViewIndices();
+            }
+        };
+    }
+
+    public void clearViewIndices() {
+        if (viewIndices == null) return;
+        var old = viewIndices;
+        viewIndices = null;
+        old.retire();
+    }
 
     private final RenderPassConfiguration<?> renderPassConfiguration;
 
@@ -74,6 +147,7 @@ public class RenderRegionManager {
         this.stagingBuffer.flip();
 
         try (CommandList commandList = RenderDevice.INSTANCE.createCommandList()) {
+            if (retirement != null) retirement.collect(commandList);
             Iterator<RenderRegion> it = this.regions.values()
                     .iterator();
 
@@ -99,6 +173,12 @@ public class RenderRegionManager {
         boolean submitted = false;
         try {
             for (var holder : results) holder.output().beginProfileUpload(cpuToken);
+            if (retirement != null) {
+                try (var batch = new TerrainUploadBatch(commandList, renderPassConfiguration, retirement, graphUpdateTrigger)) {
+                    submitted = batch.submit(stagingBuffer, results, publication);
+                }
+                return;
+            }
             this.stagingBuffer.beginUploadBatch();
             try {
                 for (var entry : this.createMeshUploadQueues(results)) {
@@ -270,10 +350,17 @@ public class RenderRegionManager {
     }
 
     public void delete(CommandList commandList) {
-        for (RenderRegion region : this.regions.values()) {
-            region.delete(commandList);
+        if (retirement != null) {
+            try (var cleanup = this.retirementCleanup) {
+                cleanup.run(this::clearViewIndices);
+                for (var region : this.regions.values()) cleanup.run(() -> region.delete(commandList));
+                this.regions.clear();
+                cleanup.run(() -> retirement.close(commandList));
+                cleanup.run(() -> this.stagingBuffer.delete(commandList));
+            }
+            return;
         }
-
+        for (RenderRegion region : this.regions.values()) region.delete(commandList);
         this.regions.clear();
         this.stagingBuffer.delete(commandList);
     }
@@ -307,6 +394,7 @@ public class RenderRegionManager {
         if (instance == null) {
             this.regions.put(key, instance = new RenderRegion(x, y, z, this.getNextId(), this.stagingBuffer,
                     this.commonVertexStride, this.maxGeometryBytes));
+            if (retirement != null) instance.setTerrainRetirement(retirement);
         }
 
         return instance;

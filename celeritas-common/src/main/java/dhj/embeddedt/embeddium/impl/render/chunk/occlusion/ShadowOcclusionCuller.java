@@ -2,7 +2,6 @@ package dhj.embeddedt.embeddium.impl.render.chunk.occlusion;
 
 import dhj.embeddedt.embeddium.impl.render.chunk.LocalSectionIndex;
 import dhj.embeddedt.embeddium.impl.render.chunk.PackedSectionMetadata;
-import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.viewport.CameraTransform;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
 
@@ -10,7 +9,6 @@ import java.util.Arrays;
 
 import static dhj.embeddedt.embeddium.impl.render.chunk.occlusion.OcclusionCuller.ANGLE_REFINEMENT_MASKS;
 import static dhj.embeddedt.embeddium.impl.render.chunk.occlusion.OcclusionCuller.isVisibleInPartialRegion;
-import static dhj.embeddedt.embeddium.impl.render.chunk.occlusion.OcclusionCuller.regionOrigin;
 import static dhj.embeddedt.embeddium.impl.render.chunk.occlusion.SectionLattice.XYZ_LOCAL_MASK;
 import static dhj.embeddedt.embeddium.impl.render.chunk.occlusion.SectionLattice.XYZ_SHIFT;
 
@@ -169,10 +167,7 @@ final class ShadowOcclusionCuller {
                 int chunkY = baseY + ((xyz >>> XYZ_SHIFT) & XYZ_LOCAL_MASK);
                 int chunkZ = baseZ + (xyz & XYZ_LOCAL_MASK);
 
-                classification = cache.classify(regionId,
-                        regionOrigin(chunkX, RenderRegion.REGION_WIDTH_SH, RenderRegion.REGION_BLOCK_WIDTH),
-                        regionOrigin(chunkY, RenderRegion.REGION_HEIGHT_SH, RenderRegion.REGION_BLOCK_HEIGHT),
-                        regionOrigin(chunkZ, RenderRegion.REGION_LENGTH_SH, RenderRegion.REGION_BLOCK_LENGTH));
+                classification = cache.classifySection(regionId, chunkX, chunkY, chunkZ);
             }
 
             if (classification == RegionCullCache.OUTSIDE) {
@@ -234,10 +229,7 @@ final class ShadowOcclusionCuller {
 
             int regionId = regionOfCell[idx];
             long sm = sectionMeta[idx];
-            int classification = cache.classify(regionId,
-                    regionOrigin(chunkX, RenderRegion.REGION_WIDTH_SH, RenderRegion.REGION_BLOCK_WIDTH),
-                    regionOrigin(chunkY, RenderRegion.REGION_HEIGHT_SH, RenderRegion.REGION_BLOCK_HEIGHT),
-                    regionOrigin(chunkZ, RenderRegion.REGION_LENGTH_SH, RenderRegion.REGION_BLOCK_LENGTH));
+            int classification = cache.classifySection(regionId, chunkX, chunkY, chunkZ);
 
             boolean visible;
 
@@ -323,6 +315,8 @@ final class ShadowOcclusionCuller {
         if (state < frameStamp) {
             state = frameStamp;
             queue[tail++] = ((long) xyz << 32) | (idx & 0xFFFFFFFFL);
+        } else if (state == SectionLattice.SENTINEL) {
+            return tail;
         } else if ((state & (incoming | ROOT_BIT | REPORTED_BIT)) == REPORTED_BIT
                 && widensExits(sectionMeta[idx], refinementMask, towardLight, (int) state, incoming)) {
             queue[tail++] = ((long) xyz << 32) | (idx & 0xFFFFFFFFL);
@@ -354,9 +348,11 @@ final class ShadowOcclusionCuller {
             return false;
         }
 
-        int before = VisibilityEncoding.getConnections(visibility, state & INCOMING_MASK) & towardLight;
-        int after = VisibilityEncoding.getConnections(visibility, (state | incoming) & INCOMING_MASK) & towardLight;
-
-        return after != before;
+        // An incoming edge contributes exactly one row of the face-pair matrix. Only exits from that row
+        // not already permitted by the other incoming faces can make the new visit productive.
+        int added = (int) (visibility >>> VisibilityEncoding.bit(Integer.numberOfTrailingZeros(incoming), 0))
+                & towardLight;
+        return added != 0
+                && (added & ~VisibilityEncoding.getConnections(visibility, state & INCOMING_MASK)) != 0;
     }
 }

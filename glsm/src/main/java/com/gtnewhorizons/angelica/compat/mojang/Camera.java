@@ -9,6 +9,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
 
 import org.joml.Matrix4fc;
+import org.joml.Matrix4f;
 import org.joml.Vector3d;
 import org.joml.Vector3f;
 import org.joml.Vector3fc;
@@ -30,6 +31,34 @@ public class Camera {
     private float partialTicks;
 
     private Camera() {}
+
+    /** Capture the camera and its matrix mirrors before a dependent world updates ActiveRenderInfo. */
+    public Runnable saveState() {
+        Camera saved = new Camera();
+        saved.copyFrom(this);
+        var state = RenderingState.INSTANCE;
+        var projection = new Matrix4f(state.getProjectionMatrix());
+        var modelView = new Matrix4f(state.getModelViewMatrix());
+        var position = new Vector3d(state.getCameraPosition());
+        float fov = state.getFov();
+        return () -> {
+            copyFrom(saved);
+            state.setProjectionMatrix(projection);
+            state.setModelViewMatrix(modelView);
+            state.setCameraPosition(position.x, position.y, position.z);
+            state.setFov(fov);
+        };
+    }
+
+    private void copyFrom(Camera source) {
+        coordinates.set(source.coordinates);
+        blockPos = source.blockPos;
+        pitch = source.pitch;
+        yaw = source.yaw;
+        isSleeping = source.isSleeping;
+        thirdPerson = source.thirdPerson;
+        partialTicks = source.partialTicks;
+    }
 
     /** Returns the captured main-view matrix, independent of temporary shadow render state. */
     public Matrix4fc getModelViewMatrix() {

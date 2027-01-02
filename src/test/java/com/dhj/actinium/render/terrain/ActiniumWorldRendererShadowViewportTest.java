@@ -1,12 +1,18 @@
 package com.dhj.actinium.render.terrain;
 
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkMeshFormats;
 import dhj.embeddedt.embeddium.impl.render.terrain.SimpleWorldRenderer;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
+import net.minecraft.util.BlockRenderLayer;
 import org.joml.Vector3d;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -17,6 +23,34 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ActiniumWorldRendererShadowViewportTest {
     private static final SimpleWorldRenderer.CameraState CAMERA_STATE =
         new SimpleWorldRenderer.CameraState(8.0, 64.0, 8.0, 0.0f, 0.0f, 128.0f);
+
+    @Test
+    void shadowDrawsRetainDistinctRowsAndTheFirstLayerOfEachSharedPass() {
+        var shared = cutout("shared");
+        var separate = cutout("separate");
+        var layers = List.of(BlockRenderLayer.CUTOUT_MIPPED, BlockRenderLayer.CUTOUT);
+        Map<BlockRenderLayer, Collection<TerrainRenderPass>> stages = Map.of(
+                BlockRenderLayer.CUTOUT_MIPPED, List.of(shared),
+                BlockRenderLayer.CUTOUT, List.of(shared, separate));
+
+        var draws = ActiniumWorldRenderer.shadowPasses(layers, stages, true);
+        var first = draws.next();
+        assertSame(shared, first.getKey());
+        assertSame(BlockRenderLayer.CUTOUT_MIPPED, first.getValue());
+        var second = draws.next();
+        assertSame(separate, second.getKey());
+        assertSame(BlockRenderLayer.CUTOUT, second.getValue());
+        assertFalse(draws.hasNext());
+
+        var nativeDraws = ActiniumWorldRenderer.shadowPasses(layers, stages, false);
+        assertSame(shared, nativeDraws.next().getKey());
+        assertFalse(nativeDraws.hasNext());
+    }
+
+    private static TerrainRenderPass cutout(String name) {
+        return TerrainRenderPass.builder().name(name).fragmentDiscard(true)
+                .primitiveType(QuadPrimitiveType.TRIANGULATED).vertexType(ChunkMeshFormats.COMPACT).build();
+    }
 
     @Test
     void consumesCapturedPlayerViewportOnceThenFallsBackToLastTerrainViewport() {

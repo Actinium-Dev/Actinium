@@ -146,7 +146,7 @@ debugger 附属包验证扩展发现，并检查 addon 不包含主模组类。
 - 根项目通过 `mergeEmbeddedLibraryClasses` 将内嵌子项目的输出合并进原始 JAR（`DuplicatesStrategy.FAIL`）。`jar` 写入 `build/intermediates/unmapped`，`remapJar` 生成 `-thin.jar`，`shadowRemapJar` 写入 `build/intermediates/shadow-remapped`；`downgradeJar` 将 Java 8 基础产物写入 `build/intermediates/java8`。`distributionJar` 合并版本化计算实现，独占 `build/libs/Actinium-<version>.jar` 的最终分发路径。
 - 必须在配置阶段填写 manifest 的版本、coremod、AT 与内含依赖属性，禁止放入 `jar.doFirst`；否则 `jar` 跳过执行、仅重新打包 Shadow 产物时会丢失 coremod 声明。
 - `apiElements`、`runtimeElements` 与 Maven publication 的主归档统一引用 `distributionJar` 的输出及任务依赖。已禁用的 `shadowJar` 不提供发布变体；sources 和 javadocs 按原开关保留。
-- GLSM 的 `vector25` source set 使用 Java 25 编译，经单独 Shadow relocation 后放入 `META-INF/versions/25`，避开 Java 8 降级。基础与版本化 `NumericKernels` 使用相同公开签名；Java 25/26 已解析 `jdk.incubator.vector` 模块时选择向量实现，普通启动使用标量实现。模块参数由用户提供。
+- GLSM 的 `vector25` source set 使用 Java 25 编译，经单独 Shadow relocation 后放入 `META-INF/versions/25`，避开 Java 8 降级。基础与版本化 `NumericKernels` 使用相同公开签名；Java 25/26/27 已解析 `jdk.incubator.vector` 模块时选择向量实现，普通启动使用标量实现。模块参数由用户提供。
 - SDL 的外部 Minecraft 编译文件通过 `sharedMinecraftCompileClasspath(excludedFilePrefixes)` 获取，生产与测试均传入 `['lwjglx-']` 排除相应外部文件。必须在提取外部文件时应用排除规则，禁止过滤整个 `JavaCompile.classpath`；否则会丢失标准项目依赖并使 IDE 模块引用消失。
 - `moltenvk` 通过自己的 `distJar` 生成独立分发产物，不进入主 jar。
 
@@ -542,15 +542,17 @@ HUD 在 `RenderTickEvent.END` 绘制，此时 StellarCore/Gnetum 的 HUD 缓存�
 
 - **`world/`**：`WorldSlice`（世界状态切片，离线程拷贝 blockState/biome/light）、
   `BiomeLookup`（切片 biome 查询，越界坐标夹到快照边缘而非越界索引）、`EmptyBlockAccess`。
-- **`world/biome/`**：`BiomeColorCache`（生物群系颜色缓存，override 基类 `postProcessColor` hook
-  在 blur 后按世界坐标注入 `BiomeColorNoise` 位置噪声）。
+- **`world/biome/`**：每个 `WorldSlice` 独占一个 `BiomeColorCache`。`copyData` 开始新快照时使各高度、各颜色解析器的缓存失效。延迟建网移交整个切片，接收方继续使用同一份颜色缓存。
+  零半径按坐标首次取色，重复查询复用最终颜色。开启混色后，每个用到的高度和解析器采样边长为 `20 + 2r` 的区域，横向和纵向滑窗分别保留原有整数取整规则，最终只保存含两格邻边的 `20 × 20` 区域。
+  `BiomeColorNoise` 在混色后按需应用，同一切片的各高度和解析器共享 X/Z 噪声值。普通 `IBlockAccess` 由 `BiomeColorSampler` 逐次读取世界数据，混色窗口累加后只做一次整除，线程内可复用采样坐标和最近一次噪声值。
 - **`world/cloned/`**：`ActiniumBlockAccess`、`ChunkRenderContext`、`ClonedChunkSection`、
   `ClonedChunkSectionCache` —— 克隆区块段数据，供离线构建线程使用（依赖 `compat/fluidlogged`）。
 
 ### 其它
 
 - **`api/render/terrain/`**：`BlockQuadTransformer`（区块 quad 上传前变换钩子，供 addon 做
-  CTM/emissive 类处理）与 `BlockQuadTransformerHolder`（注册与分发）。
+  CTM/emissive 类处理）、`BlockQuadTransformerHolder`（注册与分发）和 `TerrainRenderApi`。
+  `TerrainRenderApi` 在创建渲染器时选用 `TerrainPipeline`，调用时机与线程限制见[区块渲染扩展](terrain-render-api.md)。
 - **`celeritas/`**：`Shaders` —— 注册/清除 Embeddium 的 `ShaderProvider` 挂载点。
 - **`command/`**：`TogglePassCommand` —— dev 环境调试命令，切换渲染 pass。
 - **`debug/`**：`MinecraftRenderCaptures`（游戏对象身份）、`ActiniumStartupDebugConfig`、
@@ -693,6 +695,11 @@ bounded ByteBuffer 视图由 drawRaw 统一创建。此改动已通过自动化�
 
 ### 地形顶点读取
 
+注册了 `TerrainPipeline` 的渲染器按区段实例、槽位与提交序号核对上传。`TerrainUploadBatch`
+先传输并检查整组新范围，随后替换几何、索引和区段元数据。旧范围和放弃安装的范围等待 GPU fence。
+主视图与副视图共享常驻几何，副视图可在计算剔除和绘制期间临时选用独立索引。
+计算剔除和普通绘制都使用同一视图的派生列表，`TerrainBatch` 提供实际提交的成员和命令区间。
+
 地形 pass 记录顶点布局和读取方式。四边形布局把公用数据写入图元头，其余值写入四个顶点记录。绘制命令继续使用顶点编号；顶点着色器用 `gl_VertexID` 定位图元头和对应顶点。区域绘制结束后恢复原有 SSBO 或 buffer texture 绑定。
 
 Iris 先分析主视图和阴影程序实际使用的属性，再按共享布局生成顶点读取代码。采样器只在使用 buffer texture 读取顶点的程序中预留对应单元。程序二进制缓存使用实际编译的源码，以区分顶点布局和读取方式。
@@ -713,15 +720,19 @@ OpenGL 优先使用 SSBO 读取顶点，其次使用 buffer texture。两种方�
 每个地形 pass 都有独立的可见条目与 indirect 命令区间，本地的 `water` 和 `translucent` 排序 pass
 分别准备、派发和选择，避免漏画或重复绘制。阴影 pass 使用自身列表并跳过玩家视锥的第二次剔除。
 `VintageRenderSectionManager` 持有剔除器并负责其生命周期，主地形 setup 只标记待准备状态，阴影后的
-首次主地形绘制再执行一次全 pass 准备，避免阴影列表使命中准备失效。compute 调用保存并恢复 program
+首次主地形绘制再执行一次全 pass 准备，避免阴影列表使命中准备失效。
+单独追加绘制某个 pass 时，所有 GPU 命令区间失效，仅轮换该 pass 的 CPU 记录。
+下一次遍历仍按区段实例、分配范围和槽位核对成员，正在绘制或执行提交回调的记录由外层持有。
+compute 调用保存并恢复 program
 与 UBO/SSBO 索引绑定；世界卸载和客户端退出、切回 `CPU_ONLY`、以及新渲染器构造时能力探测失败，
 都释放镜像、暂存区和 GL 缓冲。切回 `CPU_ONLY` 后再次选择 `COMPUTE` 时，`GpuCulling.culler()`
 重建 compute 程序与缓冲，镜像从空表重新分配槽位。
 
 ### 遮挡搜索的并发调用规则
 
-地形 pass 与阴影 pass 共享同一个 `occlusion.SectionLattice` 与单条搜索线程
-（`lists.SectionGraph` 的单线程 executor）。一次可见性搜索会读写 lattice 的平行数组
+地形 pass 与阴影 pass 共享同一个 `occlusion.SectionLattice` 和 `lists.SectionGraph` 的单线程执行器。
+渲染线程在 join 时可以领取尚未开始的搜索。每项搜索只允许一个线程领取，阴影搜索必须等待前面的
+地形搜索结束，即使两个任务由不同线程领取。一次可见性搜索会读写 lattice 的平行数组
 （`visitState`/`sectionMeta`/`regionOfCell`/`latticeSection`），因此自搜索提交到 join 期间
 这些数组必须保持结构稳定：
 
@@ -739,6 +750,7 @@ OpenGL 优先使用 SSBO 读取顶点，其次使用 buffer texture。两种方�
 也可能对应负段反序追加的数组。部分区块包解码后，负段记录的是数组槽位对应的高度，索引换算还需核对数组长度和段基址。
 当数组容纳不了整列时，判空和快照通过 `Chunk` 的世界坐标接口读取方块和光照。空段仍保留邻段传入的光照。
 `WorldClient.tick` 结束时按已加载列核对 `ChunkTracker`，覆盖自定义区块提供器跳过原版加载回调的情况。
+世界独占登记 `TerrainColumns.Source` 后，由该数据源核对列及邻接输入，`ChunkTracker` 按代次顺序向各渲染器分发事件。
 
 地形和阴影搜索使用各自的 viewport。`RenderListManager.prepareSearchWindow` 在提交搜索前让窗口覆盖两者的起点。
 相机在建造范围外时，Y 起点取最近的有效区块段。`SectionLattice` 在单轴坐标和总槽位允许时覆盖整个世界高度，
@@ -762,6 +774,8 @@ OpenGL 优先使用 SSBO 读取顶点，其次使用 buffer texture。两种方�
 `render/terrain/deferred/` 实现延迟方块路径：默认所有方块保持构建线程路径，只有
 `performance.deferred_block_ids` 列出的 `namespace:block` 交给主线程捕获。判据由
 `BlockRenderSafetyRegistry.canRenderOffThread(Block)` 提供，列表为空时不预扫、不取池。
+接入区块渲染扩展时，`TerrainWork.deferBlocks` 可以追加需要主线程捕获的位置。建网和延迟编码分别交付执行器结果，
+共用一次请求的快照身份与终态通知。阻塞提交等待相应的主线程捕获与编码完成。
 
 线程阶段固定为三步：
 
@@ -792,11 +806,25 @@ buffers。worker 的 `ChunkBuilder` context 与捕获 context 分离，捕获不
 的下一个任务共享渲染状态。`DeferredSectionMesh.isObsolete()` 同时检查提交时的取消 token、
 `render.isDisposed()` 与 `render.getLastBuiltFrame() > buildTime`，捕获与收尾各检查一次。
 
-普通队列有界：每帧 `update()` 先释放队列里已 obsolete 的 mesh，再把队列修剪到 `minFree`（worker 数
-× 2，至少 2）个、保留最近的 priority；被修剪的 mesh 归还缓冲与快照后由 mesher 的 `retryLater` 取消
+普通队列超出 `minFree`（worker 数 × 2，至少 2）时，`update()` 先释放所有失效的 mesh，再按距离或
+地形策略保留容量内的有效任务。被修剪的 mesh 归还缓冲与快照后由 mesher 的 `retryLater` 取消
 原构建 token 并重新请求该 section 的重建，下一帧再走正常调度。worker 提交期间允许短暂超出容量。
 `runNext` 每次只捕获一个有效 mesh，捕获前先在同一轮把队首连续的 obsolete mesh 释放掉，避免它们
 占用当轮唯一的捕获名额。important 队列不参与修剪。
+
+订阅地形策略后，`ChunkJobQueue` 按原生优先级和入队序号维护 AVL 树。每个子树记录队首连续同组的范围。
+工作线程在队列锁内借用根节点，在锁外按 `TerrainOrder` 评分。没有线程借用时，插入、删除和旋转直接修改树。
+有线程正在评分时，写入只复制涉及的路径，其他子树可以复用
+同一 `rankKey()` 的评分。提交领取时再次核对任务归属和新到任务形成的分组边界。阻塞收集器需要重排时，
+按当前登记表建立独立索引。两边在同一把锁内移除已经领取的任务。只订阅领取通知时，工作线程直接取队首，
+收集器沿登记表向前取任务。未订阅地形策略的构建器沿用原生优先队列。
+
+显式取消会同时登记到所属队列及正在等待的收集器。每次重排领取还会沿原生顺序轮查一个任务的有效性，
+让未收到取消事件的低排名任务也能释放过期快照。普通延迟捕获由工作线程向优先队列提交，
+渲染线程批量接收新增网格，按原生距离和近期的排序依据维护索引。容量以内每次更新按接收顺序轮查一个
+网格，新到网格排在轮查队尾。收到已登记网格的取消通知时，当次更新检查整个普通队列并释放失效项。
+混合队列只重排跨过容量线的连续同组网格，先移除全部淘汰项，
+再按裁减顺序执行重试回调。实际取出时仍核对网格是否有效。
 
 退出顺序：`VintageRenderSectionManager.destroy()` 先 `markDestroyed` 停止新的捕获，再走基类
 `destroy`（关闭 `ChunkBuilder`、取消并 join 构建线程），随后 `runImportant` 处理仍排在 important

@@ -18,6 +18,10 @@ public interface StagingBuffer {
 
     void flush(CommandList commandList);
 
+    /** Drops queued copies after a failed managed upload while protecting bytes the GPU may already read. */
+    default void abortPendingCopies(CommandList commandList) {
+    }
+
     void delete(CommandList commandList);
 
     void flip();

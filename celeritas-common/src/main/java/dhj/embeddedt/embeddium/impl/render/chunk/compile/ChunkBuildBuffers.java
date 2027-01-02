@@ -11,11 +11,9 @@ import dhj.embeddedt.embeddium.impl.render.chunk.data.BuiltSectionMeshParts;
 import dhj.embeddedt.embeddium.impl.render.chunk.sorting.SortState;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
 import lombok.Getter;
 
-import java.nio.ByteBuffer;
 import java.util.EnumMap;
 import java.util.Objects;
 import java.util.Set;
@@ -84,7 +82,6 @@ public final class ChunkBuildBuffers {
             return null;
         }
 
-        ObjectArrayList<ByteBuffer> vertexBuffers = new ObjectArrayList<>();
         var vertexRanges = new EnumMap<ModelQuadFacing, VertexRange>(ModelQuadFacing.class);
 
         int vertexCount = 0;
@@ -99,10 +96,9 @@ public final class ChunkBuildBuffers {
                 continue;
             }
 
-            vertexBuffers.add(buffer.slice());
-            vertexRanges.put(facing, new VertexRange(vertexCount, buffer.count()));
-
-            vertexCount += buffer.count();
+            int count = buffer.count();
+            vertexRanges.put(facing, new VertexRange(vertexCount, count));
+            vertexCount += count;
         }
 
         if (vertexCount == 0) {
@@ -113,29 +109,24 @@ public final class ChunkBuildBuffers {
         int numPrimitives = vertexCount / primitiveType.getVerticesPerPrimitive();
 
         var mergedBuffer = new NativeBuffer(numPrimitives * pass.bytesPerPrimitive());
-        var mergedBufferBuilder = mergedBuffer.getDirectBuffer();
-
-        final var bufferCount = vertexBuffers.size();
-        final Object[] bufferArray = vertexBuffers.elements();
-        for (int i = 0; i < bufferCount; i++) {
-            ByteBuffer buffer = (ByteBuffer) bufferArray[i];
-            mergedBufferBuilder.put(buffer);
+        NativeBuffer mergedIndexBuffer = null;
+        try {
+            var mergedBufferBuilder = mergedBuffer.getDirectBuffer();
+            for (var facing : facingsToUpload) {
+                var buffer = builder.getVertexBuffer(facing);
+                if (!buffer.isEmpty()) buffer.copyTo(mergedBufferBuilder);
+            }
+            mergedBufferBuilder.flip();
+            if (pass.isSorted()) {
+                mergedIndexBuffer = new NativeBuffer(primitiveType.getIndexBufferSize(numPrimitives));
+                primitiveType.generateSortedIndexBuffer(mergedIndexBuffer.getDirectBuffer(), numPrimitives, sortState, camX, camY, camZ);
+            }
+            return new BuiltSectionMeshParts(mergedBuffer, mergedIndexBuffer, sortState, vertexRanges);
+        } catch (RuntimeException | Error failure) {
+            mergedBuffer.free();
+            if (mergedIndexBuffer != null) mergedIndexBuffer.free();
+            throw failure;
         }
-
-        mergedBufferBuilder.flip();
-
-        NativeBuffer mergedIndexBuffer;
-
-        if (pass.isSorted()) {
-            mergedIndexBuffer = new NativeBuffer(primitiveType.getIndexBufferSize(numPrimitives));
-
-            primitiveType.generateSortedIndexBuffer(mergedIndexBuffer.getDirectBuffer(), numPrimitives, sortState, camX, camY, camZ);
-        } else {
-            mergedIndexBuffer = null;
-        }
-
-        // Uncompacted: the consumer needs the sorting level before it throws away the data behind it.
-        return new BuiltSectionMeshParts(mergedBuffer, mergedIndexBuffer, sortState, vertexRanges);
     }
 
     /**
