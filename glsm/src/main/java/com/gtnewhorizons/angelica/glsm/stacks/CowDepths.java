@@ -54,6 +54,16 @@ public final class CowDepths {
         return -1;
     }
 
+    /**
+     * Discards un-restored snapshots claimed at {@code minDepth} or deeper without restoring them. Used to roll
+     * back COW bookkeeping when a pop aborts partway through. Unconditional slots (-1) are left untouched.
+     */
+    public void discardAtOrAbove(int minDepth) {
+        while (pointer > 0 && slotDepth[pointer - 1] >= minDepth) {
+            pointer--;
+        }
+    }
+
     public int top() {
         return pointer - 1;
     }
