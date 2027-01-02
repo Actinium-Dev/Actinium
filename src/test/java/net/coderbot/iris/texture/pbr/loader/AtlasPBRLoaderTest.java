@@ -1,5 +1,6 @@
 package net.coderbot.iris.texture.pbr.loader;
 
+import net.coderbot.iris.texture.SpriteAnimationTicker;
 import net.coderbot.iris.texture.pbr.PBRType;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.texture.TextureMap;
@@ -24,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AtlasPBRLoaderTest {
     @TempDir Path root;
-    private final TextureAtlasSprite base = new TextureAtlasSprite("minecraft:blocks/lamp") {};
+    private TextureAtlasSprite base = new TextureAtlasSprite("minecraft:blocks/lamp") {};
 
     @Test
     void inheritsFrameOrderAndTimingAcrossResolutions() throws IOException {
@@ -56,6 +57,39 @@ class AtlasPBRLoaderTest {
         assertEquals(5, animation.getFrameTimeSingle(1));
         assertEquals(1, sprite.frameCounter);
         assertEquals(2, sprite.tickCounter);
+    }
+
+    @Test
+    void loadsCompanionAtTheCurrentPositionOfAHiddenBase() throws IOException {
+        base = new HiddenSprite();
+        var sprite = load(2, """
+            {"animation":{"frames":[{"index":0,"time":5},1],"frametime":4}}
+            """, """
+            {"animation":{"frametime":2}}
+            """);
+
+        assertEquals(1, base.frameCounter);
+        assertEquals(2, base.tickCounter);
+        assertEquals(1, sprite.frameCounter);
+        assertEquals(1, sprite.tickCounter);
+    }
+
+    private static final class HiddenSprite extends TextureAtlasSprite implements SpriteAnimationTicker {
+        HiddenSprite() {
+            super("minecraft:blocks/lamp");
+        }
+
+        @Override
+        public boolean angelica$tickAnimation(boolean onlyVisible) {
+            throw new AssertionError("Loading a companion must not run an extra animation tick");
+        }
+
+        @Override
+        public void angelica$flushDryRunTicks() {
+            for (int i = 0; i < 7; i++) {
+                updateAnimation();
+            }
+        }
     }
 
     @Test

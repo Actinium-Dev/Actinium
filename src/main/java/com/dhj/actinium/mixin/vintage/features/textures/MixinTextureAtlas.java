@@ -108,10 +108,6 @@ public class MixinTextureAtlas implements TextureMapExtension, SpriteAnimationGa
         return ActiniumRuntime.options().performance.animateOnlyVisibleTextures;
     }
 
-    /**
-     * Replaces the per-sprite animation step with the visibility-aware tick, so a sprite that was not
-     * marked visible keeps its frame counters in step while its frame upload is skipped.
-     */
     @Redirect(method = "updateAnimations", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/texture/TextureAtlasSprite;updateAnimation()V"))
     private void actinium$tickAnimation(TextureAtlasSprite sprite) {
         ((IPatchedTextureAtlasSprite) sprite).angelica$tickAnimation(isAnimatingOnlyVisibleSprites());

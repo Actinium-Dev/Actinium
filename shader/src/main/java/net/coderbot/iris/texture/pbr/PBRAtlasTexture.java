@@ -53,9 +53,7 @@ public class PBRAtlasTexture extends AutoClosableAbstractTexture {
 			return;
 		}
 
-		// A PBR sprite is never sampled through sprite UVs, so its visibility can only come from the
-		// base sprite. Without the animation mixins, or for a base sprite that carries no animation
-		// metadata, nothing would ever mark it, so it keeps uploading every frame.
+		// Only animated base sprites can propagate a visibility mark to their PBR maps.
 		if (sprite instanceof SpriteAnimationTicker ticker && sprite.getBaseSprite().hasAnimationMetadata()) {
 			gatedSprites.add(ticker);
 		} else {
@@ -137,6 +135,9 @@ public class PBRAtlasTexture extends AutoClosableAbstractTexture {
     protected void uploadSprite(TextureAtlasSprite sprite) {
 		final AnimationMetadataSection metadata = sprite.animationMetadata;
 		if (metadata != null && metadata.getFrameCount() > 0) {
+			if (sprite instanceof SpriteAnimationTicker ticker) {
+				ticker.angelica$flushDryRunTicks();
+			}
 			final int frameCount = sprite.getFrameCount();
 			for (int frame = Math.min(sprite.frameCounter, metadata.getFrameCount() - 1); frame >= 0; frame--) {
 				final int frameIndex = metadata.getFrameIndex(frame);
@@ -158,13 +159,7 @@ public class PBRAtlasTexture extends AutoClosableAbstractTexture {
 		return gatedSprites.size() + alwaysAnimatedSprites.size();
 	}
 
-	/**
-	 * Advances every animated PBR sprite by one tick.
-	 *
-	 * <p>Sprites whose visibility the base sprite can mark are ticked through the gate, so only the
-	 * visible ones upload their new frame while the rest only advance their frame counters.
-	 * Everything else uploads unconditionally, because nothing would ever mark it visible.
-	 */
+	/** Defers hidden PBR animations using the base atlas visibility setting. */
 	public void cycleAnimationFrames(boolean onlyVisible) {
 		if (gatedSprites.isEmpty() && alwaysAnimatedSprites.isEmpty()) {
 			return;
@@ -189,10 +184,6 @@ public class PBRAtlasTexture extends AutoClosableAbstractTexture {
 		DebugCounters.PBR_ANIM_DRY_RUNS.add(animatedSpriteCount() - updated);
 	}
 
-	/**
-	 * Changes the animation frames of the PBR sprites with the gate the texture atlas resolved for
-	 * this frame.
-	 */
 	public void cycleAnimationFrames() {
 		final TextureMap map = texMap;
 		final boolean onlyVisible = map instanceof SpriteAnimationGate gate && gate.isAnimatingOnlyVisibleSprites();

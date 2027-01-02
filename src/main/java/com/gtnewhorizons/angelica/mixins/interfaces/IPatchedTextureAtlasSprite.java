@@ -2,21 +2,14 @@ package com.gtnewhorizons.angelica.mixins.interfaces;
 
 import net.coderbot.iris.texture.SpriteAnimationTicker;
 
-/**
- * Animation capability added to every atlas sprite by the texture mixins.
- *
- * <p>Sprites are marked visible when their UVs are sampled, and the atlas animation passes consume
- * that mark through {@link #angelica$tickAnimation(boolean)}. A sprite that was not marked keeps its
- * frame counters in step without uploading a frame.
- */
-@SuppressWarnings("unused")
+/** Tracks which atlas sprites were sampled since the previous animation pass. */
 public interface IPatchedTextureAtlasSprite extends SpriteAnimationTicker {
+    /** Requests an animation update for a sampled sprite. */
     void angelica$markNeedsAnimationUpdate();
 
+    /** Consumes the visibility mark and propagates it to the sprite's PBR maps. */
     boolean angelica$needsAnimationUpdate();
 
+    /** Clears the mark without notifying PBR maps. */
     void angelica$unmarkNeedsAnimationUpdate();
-
-    @Override
-    boolean angelica$tickAnimation(boolean onlyVisible);
 }

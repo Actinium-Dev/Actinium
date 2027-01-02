@@ -1,19 +1,16 @@
 package net.coderbot.iris.texture;
 
-/**
- * Sprite whose animation frame is advanced by a gated atlas animation pass.
- *
- * <p>The shader module needs this contract because it owns the PBR atlas animation loop, while the
- * sprite mixin that provides it lives in the host mod. Implementing it lets the pass decide per
- * sprite whether the new frame is uploaded or only advanced.
- */
+/** Lets the main and PBR atlases apply the same visibility rule to animated sprites. */
 public interface SpriteAnimationTicker {
     /**
-     * Advances one animation tick.
+     * Runs the sprite's animation update or defers a hidden tick when onlyVisible is enabled.
      *
-     * @param onlyVisible when true, sprites that were not marked visible skip the upload and only
-     *                    advance their frame counters
-     * @return true when the new frame was uploaded, false when the tick was a dry run
+     * @return true if the normal update ran, false if the sprite was hidden
      */
     boolean angelica$tickAnimation(boolean onlyVisible);
+
+    /** Applies pending ticks without uploading pixels before another atlas reads the frame counters. */
+    default void angelica$flushDryRunTicks() {
+        // Tickers that advance their counters immediately have no pending work.
+    }
 }
