@@ -1106,7 +1106,6 @@ public final class ResourceManager {
 
     public void recycleGpuBufferPool(long currentFrame) {
         gpuPoolCurrentFrame = currentFrame;
-        recycleBatchSegments(currentFrame);
     }
 
     private void drainGpuBufferPool() {
@@ -2093,53 +2092,6 @@ public final class ResourceManager {
                     releaseTransferBufferHandle(q.dequeueLong());
                 }
             }
-            while (!batchSegmentFree.isEmpty()) {
-                releaseTransferBufferHandle(batchSegmentFree.dequeueLong());
-            }
-            final var batchSegmentPendingSize = batchSegmentPending.size();
-            final var batchSegmentPendingArray = batchSegmentPending.elements();
-            for (int i = 0, n = batchSegmentPendingSize; i < n; i += 2) {
-                releaseTransferBufferHandle(batchSegmentPendingArray[i]);
-            }
-            batchSegmentPending.clear();
-        }
-    }
-
-    private final LongArrayFIFOQueue batchSegmentFree = new LongArrayFIFOQueue();
-    private final LongArrayList batchSegmentPending = new LongArrayList();
-
-    private long acquireBatchSegment() {
-        synchronized (xferPoolLock) {
-            if (!batchSegmentFree.isEmpty()) return batchSegmentFree.dequeueLong();
-        }
-        return createTransferBuffer(BATCH_SEGMENT_CAPACITY);
-    }
-
-    private void releaseBatchSegmentDeferred(long handle) {
-        if (handle == 0) return;
-        synchronized (xferPoolLock) {
-            batchSegmentPending.add(handle);
-            batchSegmentPending.add(gpuPoolCurrentFrame);
-        }
-    }
-
-    private void recycleBatchSegments(long currentFrame) {
-        synchronized (xferPoolLock) {
-            final int n = batchSegmentPending.size();
-            int w = 0;
-            final var batchSegmentPendingArray2 = batchSegmentPending.elements();
-            for (int i = 0; i < n; i += 2) {
-                final long handle = batchSegmentPendingArray2[i];
-                final long stamp = batchSegmentPendingArray2[i + 1];
-                if (currentFrame - stamp >= RenderBackend.MAX_FRAMES_IN_FLIGHT) {
-                    batchSegmentFree.enqueue(handle);
-                } else {
-                    batchSegmentPending.set(w, handle);
-                    batchSegmentPending.set(w + 1, stamp);
-                    w += 2;
-                }
-            }
-            batchSegmentPending.size(w);
         }
     }
 
@@ -2476,31 +2428,28 @@ public final class ResourceManager {
             return;
         }
 
-        f.batchOffset = (f.batchOffset + 15) & -16;
-
-        if (f.batchMapped != null && f.batchOffset + size > BATCH_SEGMENT_CAPACITY) {
+        // Copy passes can end after a single pixel. Append to unused space until the segment is full.
+        int offset = (f.batchOffset + 15) & -16;
+        if (offset + size > BATCH_SEGMENT_CAPACITY) {
             flushBatchedUploads(copyPass);
-            if (f.commandBuffer == 0 && f.pendingUploadCommandBuffer != 0) {
-                frameManager.flushPendingUploadCommandBuffer();
-            }
+            // SDL keeps the old storage alive until all recorded copies have finished.
+            releaseTransferBufferHandle(f.batchXfer);
+            f.batchXfer = 0;
+            f.batchOffset = 0;
+            offset = 0;
         }
 
         if (f.batchMapped == null) {
-            f.batchXfer = acquireBatchSegment();
+            if (f.batchXfer == 0) f.batchXfer = createTransferBuffer(BATCH_SEGMENT_CAPACITY);
             if (f.batchXfer == 0) return;
             f.batchMapped = SDL_MapGPUTransferBuffer(device.getDevice(), f.batchXfer, false, BATCH_SEGMENT_CAPACITY);
             if (f.batchMapped == null) {
-                synchronized (xferPoolLock) { batchSegmentFree.enqueue(f.batchXfer); }
-                f.batchXfer = 0;
+                device.reportGpuFailure("map texture upload segment");
                 return;
             }
-            f.batchOffset = 0;
         }
 
-        if ((long) f.batchOffset + size > BATCH_SEGMENT_CAPACITY) {
-            throw new IllegalStateException("uploadToTexture batch overflow: batchOffset=" + f.batchOffset + " size=" + size + " cap=" + BATCH_SEGMENT_CAPACITY);
-        }
-        f.batchMapped.position(f.batchOffset);
+        f.batchMapped.position(offset);
         copyMappedFromData(f.batchMapped, data, size, COPY_CALLSITE_UPLOAD_TEX_BATCH);
 
         f.pendingTexHandles.add(gpuTexture);
@@ -2509,8 +2458,8 @@ public final class ResourceManager {
         f.pendingTexW.add(w);
         f.pendingTexH.add(h);
         f.pendingTexLevels.add(level);
-        f.pendingTexOffsets.add(f.batchOffset);
-        f.batchOffset += size;
+        f.pendingTexOffsets.add(offset);
+        f.batchOffset = offset + size;
         // Mark queued uploads now: sampler copies test freshness before the copy pass flushes them.
         markTextureWritten(gpuTexture);
     }
@@ -2547,10 +2496,7 @@ public final class ResourceManager {
                 SDL_UploadToGPUTexture(copyPass, src, dst, false);
             }
         }
-        releaseBatchSegmentDeferred(f.batchXfer);
-        f.batchXfer = 0;
-
-        final long totalBytes = f.batchOffset;
+        final int totalBytes = f.batchOffset - f.pendingTexOffsets.getInt(0);
         f.pendingTexHandles.clear();
         f.pendingTexX.clear();
         f.pendingTexY.clear();
@@ -2558,7 +2504,6 @@ public final class ResourceManager {
         f.pendingTexH.clear();
         f.pendingTexLevels.clear();
         f.pendingTexOffsets.clear();
-        f.batchOffset = 0;
         frameManager.recordUploadCommands(totalBytes, n);
     }
 

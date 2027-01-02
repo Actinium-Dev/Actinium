@@ -4,6 +4,7 @@ import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
@@ -85,6 +86,42 @@ class NativeTextureStripeUploadTest {
             releaseState(state);
             resources.deleteTexture(source);
             resources.deleteTexture(destination);
+        }
+    }
+
+    @Test
+    void separateCopyPassesShareTransferSpaceAndPreservePixelsAcrossSegmentRollover() {
+        final int width = 1024;
+        final int rows = 16;
+        final int stripeBytes = width * rows * Integer.BYTES;
+        final int stripes = ResourceManager.BATCH_SEGMENT_CAPACITY / stripeBytes + 1;
+        final int height = stripes * rows;
+        final int texture = resources.genTexture();
+        final ByteBuffer expected = MemoryUtilities.memAlloc(stripes * stripeBytes);
+        final ByteBuffer actual = MemoryUtilities.memAlloc(expected.capacity());
+        try {
+            long handle = resources.createTexture(texture, GL11.GL_TEXTURE_2D, GL11.GL_RGBA8, width, height, 1, 1);
+            assertTrue(handle != 0, SDLError::SDL_GetError);
+            for (int i = 0; i < expected.capacity(); i += Integer.BYTES) expected.putInt(i, i);
+            final var segments = new LongOpenHashSet();
+            frames.beginFrame();
+            frames.frame().swapchainUnavailable = true;
+            for (int i = 0; i < stripes; i++) {
+                final var stripe = expected.slice(i * stripeBytes, stripeBytes);
+                resources.uploadToTexture(frames.ensureCopyPass(), stripe, handle, 0, i * rows, width, rows, 0);
+                assertTrue(frames.frame().batchXfer != 0, SDLError::SDL_GetError);
+                segments.add(frames.frame().batchXfer);
+                assertTrue(segments.size() <= 2, "Copy passes exhausted transfer segments before filling them");
+                frames.endCopyPassIfActive();
+            }
+            frames.endFrame();
+            TextureTransfers.download(device, resources, texture, 0, 0, width, height, 1, actual);
+            assertEquals(-1, expected.mismatch(actual), "First mismatching texture byte");
+        } finally {
+            if (frames.isFrameActive()) frames.endFrame();
+            resources.deleteTexture(texture);
+            MemoryUtilities.memFree(expected);
+            MemoryUtilities.memFree(actual);
         }
     }
 

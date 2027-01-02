@@ -1055,6 +1055,7 @@ public final class FrameManager {
             }
             resourceManager.releaseTransferBufferHandle(f.batchXfer);
             f.batchXfer = 0;
+            f.batchOffset = 0;
         }
         if (f.arenaXfer != 0) {
             if (f.arenaMapped != null) {
