@@ -367,12 +367,20 @@ public final class Lwjgl2GLRenderBackend extends RenderBackend {
 
     @Override
     public void drawArrays(int mode, int first, int count) {
-        submitOpenGLDraw(() -> GL11.glDrawArrays(mode, first, count));
+        if (needsOpenGLDrawReplay()) {
+            submitOpenGLDraw(() -> GL11.glDrawArrays(mode, first, count));
+        } else {
+            GL11.glDrawArrays(mode, first, count);
+        }
     }
 
     @Override
     public void drawElements(int mode, int count, int type, long indices) {
-        submitOpenGLDraw(() -> GL11.glDrawElements(mode, count, type, indices));
+        if (needsOpenGLDrawReplay()) {
+            submitOpenGLDraw(() -> GL11.glDrawElements(mode, count, type, indices));
+        } else {
+            GL11.glDrawElements(mode, count, type, indices);
+        }
     }
 
     @Override

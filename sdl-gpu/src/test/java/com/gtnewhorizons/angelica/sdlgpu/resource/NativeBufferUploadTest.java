@@ -29,6 +29,9 @@ import org.lwjgl.sdl.SDL_GPUTransferBufferLocation;
 import org.lwjgl.system.MemoryStack;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -54,7 +57,12 @@ class NativeBufferUploadTest {
     @ParameterizedTest
     @MethodSource("instanceStrides")
     void directInstanceWritesKeepEarlierRangesAndExpireAtFrameReuse(int stride) {
-        final SdlInstanceUploadBufferImpl stream = instanceStream(stride * 8);
+        final List<Boolean> cycles = new ArrayList<>();
+        final SdlInstanceUploadBufferImpl stream = new SdlInstanceUploadBufferImpl(resources, frames, stride * 8,
+            (buffer, cycle) -> {
+                resources.markBufferContentsDefined(buffer);
+                cycles.add(cycle);
+            }, resources::deleteBuffer);
         try {
             frames.beginFrame();
             frames.frame().swapchainUnavailable = true;
@@ -101,6 +109,7 @@ class NativeBufferUploadTest {
             final long freshOffset = stream.reserve(stride, stride);
             writePattern(stream.address(freshOffset), stride, 201);
             stream.commit(freshOffset, stride);
+            assertEquals(Arrays.asList(true, false, false, true), cycles);
             resources.flushUploadArena();
             frames.endFrame();
             final ByteBuffer fresh = download(gpuBuffer, stride);
@@ -266,7 +275,7 @@ class NativeBufferUploadTest {
     }
 
     private static SdlInstanceUploadBufferImpl instanceStream(int capacity) {
-        return new SdlInstanceUploadBufferImpl(resources, frames, capacity,
+        return new SdlInstanceUploadBufferImpl(resources, frames, capacity, SDL_GPU_BUFFERUSAGE_VERTEX,
             resources::markBufferContentsDefined, resources::deleteBuffer);
     }
 

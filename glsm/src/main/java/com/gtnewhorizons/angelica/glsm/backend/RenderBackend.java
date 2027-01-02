@@ -1,6 +1,7 @@
 package com.gtnewhorizons.angelica.glsm.backend;
 
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
+import com.gtnewhorizons.angelica.glsm.DepthEcho;
 import com.gtnewhorizons.angelica.glsm.DepthPeel;
 import com.gtnewhorizons.angelica.glsm.GLESFormatRemap;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
@@ -580,7 +581,11 @@ public abstract class RenderBackend {
     public abstract void logicOp(int opcode);
     public abstract void hint(int target, int mode);
 
-    /** Submits a native OpenGL draw with the current peel or depth capture state. */
+    /** Only peeling and depth capture need a replayable draw. */
+    protected final boolean needsOpenGLDrawReplay() {
+        return DepthPeel.active() || DepthEcho.armed();
+    }
+
     protected final void submitOpenGLDraw(Runnable draw) {
         DepthPeel.submit(draw);
     }

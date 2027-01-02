@@ -36,6 +36,27 @@ class NativeMipSamplingTest extends MipSamplingFixture {
         assertMipRange(stage, "sampler2D", .125f, .625f, .875f);
     }
 
+    @ParameterizedTest @EnumSource(value = Stage.class, names = {"VERTEX", "FRAGMENT"})
+    void boundTextureKeepsItsMipLimitAndSeesWritesAfterStorageGrows(Stage stage) {
+        colorTarget();
+        int id = texture(TARGET);
+        backend.texParameteri(TARGET, GL12.GL_TEXTURE_MAX_LEVEL, 0);
+        backend.texImage2D(TARGET, 0, GL30.GL_R32F, 2, 1, 0, GL11.GL_RED, GL11.GL_FLOAT,
+            BufferUtils.createByteBuffer(8).putFloat(.125f).putFloat(.25f).flip());
+        sampledProgram(stage, "uniform sampler2D src;", "textureLod(src, vec2(.25), 1)");
+        backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+        assertSample(stage, .125f);
+
+        backend.texImage2D(TARGET, 1, GL30.GL_R32F, 1, 1, 0, GL11.GL_RED, GL11.GL_FLOAT,
+            BufferUtils.createByteBuffer(4).putFloat(.75f).flip());
+        assertSample(stage, .125f);
+        backend.textureSubImage2D(id, 0, 0, 0, 1, 1, GL11.GL_RED, GL11.GL_FLOAT,
+            BufferUtils.createByteBuffer(4).putFloat(.5f).flip());
+        assertSample(stage, .5f);
+        backend.texParameteri(TARGET, GL12.GL_TEXTURE_MAX_LEVEL, 1);
+        assertSample(stage, .75f);
+    }
+
     @ParameterizedTest @EnumSource(Stage.class)
     void samplesDepthRelativeToBaseAndClampsToMax(Stage stage) {
         images(GL30.GL_DEPTH32F_STENCIL8);

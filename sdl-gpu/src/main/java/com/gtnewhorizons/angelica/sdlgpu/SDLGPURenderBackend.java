@@ -805,10 +805,9 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public InstanceUploadBuffer createVertexUploadBuffer(int capacity, FenceSource source) {
         if (SystemProperties.FORCE_ORPHAN_STREAMING) return null;
-        return new SdlInstanceUploadBufferImpl(resourceManager, frameManager, capacity, buffer -> {
+        return new SdlInstanceUploadBufferImpl(resourceManager, frameManager, capacity, (buffer, cycle) -> {
             onBufferContentsWritten(buffer);
-            // Cycling a stream can replace the native allocation while the VAO stays bound.
-            s().lastAppliedVboBindGen = -1;
+            if (cycle) s().lastAppliedVboBindGen = -1;
         }, this::deleteBuffer);
     }
 

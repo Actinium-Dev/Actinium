@@ -174,7 +174,6 @@ public final class BufferBuilderStreamingDrawer {
             }
             if (drawPath.changesArrayBufferBinding()) {
                 restoreArrayBuffer = true;
-                GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
                 final long uploadStart = perfDebugEnabled ? GLSMPerfDebug.now() : 0L;
                 state.orphanBuffer.upload(upload);
                 if (perfDebugEnabled) {

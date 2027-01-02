@@ -13,12 +13,19 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_VERTEX;
 
 /** Writes instances into the shared transfer arena and cycles GPU storage at range reuse. */
 public final class SdlInstanceUploadBufferImpl implements InstanceUploadBuffer {
+    /** Keeps cached bindings and buffer contents in sync with stream uploads. */
+    @FunctionalInterface
+    public interface UploadListener {
+        /** Reports each committed write. Cycling can replace the allocation behind a bound vertex buffer. */
+        void onUpload(int buffer, boolean cycle);
+    }
+
     private final ResourceManager resources;
     private final FrameManager frames;
     private final int capacity;
     private final int bufferId;
     private final long gpuBuffer;
-    private final IntConsumer contentsWritten;
+    private final UploadListener contentsWritten;
     private final IntConsumer deleteBuffer;
     private int writeOffset;
     private int epoch;
@@ -31,13 +38,18 @@ public final class SdlInstanceUploadBufferImpl implements InstanceUploadBuffer {
     private int reservedBytes = -1;
 
     public SdlInstanceUploadBufferImpl(ResourceManager resources, FrameManager frames, int capacity,
-                                       IntConsumer contentsWritten, IntConsumer deleteBuffer) {
+                                       UploadListener contentsWritten, IntConsumer deleteBuffer) {
         this(resources, frames, capacity, SDL_GPU_BUFFERUSAGE_VERTEX, contentsWritten, deleteBuffer);
     }
 
     /** Uses the same arena lifetime for vertex input and graphics-storage input. */
     public SdlInstanceUploadBufferImpl(ResourceManager resources, FrameManager frames, int capacity, int usage,
                                        IntConsumer contentsWritten, IntConsumer deleteBuffer) {
+        this(resources, frames, capacity, usage, (buffer, cycle) -> contentsWritten.accept(buffer), deleteBuffer);
+    }
+
+    private SdlInstanceUploadBufferImpl(ResourceManager resources, FrameManager frames, int capacity, int usage,
+                                        UploadListener contentsWritten, IntConsumer deleteBuffer) {
         this.resources = resources;
         this.frames = frames;
         this.capacity = capacity;
@@ -86,7 +98,7 @@ public final class SdlInstanceUploadBufferImpl implements InstanceUploadBuffer {
             throw new IllegalStateException("Instance transfer reservation changed before commit");
         }
         ResourceManager.commitStreamUpload(reservedFrame, reservedSourceOffset, bytes, gpuBuffer, reservedOffset, cycleNextWrite);
-        contentsWritten.accept(bufferId);
+        contentsWritten.onUpload(bufferId, cycleNextWrite);
         cycleNextWrite = false;
         clearReservation();
     }

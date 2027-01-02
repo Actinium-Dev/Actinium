@@ -61,13 +61,21 @@ public final class SampledTextureViews {
         active = !selected.isEmpty();
     }
 
+    // A single mip covers every level range, but sampling stencil still requires a copy.
+    static boolean needsViewCheck(TextureMeta meta) {
+        return meta.levels() > 1 || PixelOps.isDepthStencilFormat(meta.sdlFormat());
+    }
+
     public void prepareGraphics(ContextState state, ProgramObject program) {
         if (!active || program == null || !program.linked) return;
         for (boolean fragment : STAGES) {
             final int[] units = SamplerLookup.resolvedUnits(program, fragment);
             final int[] targets = SamplerLookup.resolvedTargets(state, program, fragment);
             for (int i = 0; i < Math.min(units.length, targets.length); i++) {
-                prepare(state, state.boundTextureAt(units[i], targets[i]));
+                int id = state.boundTextureAt(units[i], targets[i]);
+                if (id == 0) continue;
+                TextureMeta meta = resources.getTextureMeta(id);
+                if (meta != null && needsViewCheck(meta)) prepareSelected(state, id);
             }
             if (program.hasReadMovedSamplers)
                 for (int unit : SamplerLookup.movedSamplerUnits(program, fragment)) prepare(state, state.boundTexture(unit, GL11.GL_TEXTURE_2D));

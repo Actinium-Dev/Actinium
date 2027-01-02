@@ -4,7 +4,6 @@ import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager.FrameState;
 import com.gtnewhorizons.angelica.sdlgpu.resource.FormatMap;
-import com.gtnewhorizons.angelica.sdlgpu.resource.PixelOps;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ResourceManager;
 import com.gtnewhorizons.angelica.sdlgpu.resource.TextureSamplerState;
 import com.gtnewhorizons.angelica.sdlgpu.shader.LogicOpVariant;
@@ -84,8 +83,7 @@ public final class SamplerBinder {
                 final long before = resourceManager.getTextureHandle(id);
                 if (resourceManager.ensureTextureUsage(id, SDL_GPU_TEXTUREUSAGE_SAMPLER) != before) st.samplerBindGen++;
             }
-            // A single mip already covers every possible range, but stencil can still need a separate view.
-            if (meta.levels() == 1 && !PixelOps.isDepthStencilFormat(meta.sdlFormat())) return;
+            if (!SampledTextureViews.needsViewCheck(meta)) return;
         }
         if (views != null) views.prepare(st, id);
     }
