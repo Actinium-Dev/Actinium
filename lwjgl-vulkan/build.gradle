@@ -1,0 +1,105 @@
+import java.util.jar.JarFile
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.minecraftforge.net/' }
+}
+
+configurations {
+    bindings {
+        canBeConsumed = false
+        transitive = false
+    }
+    vmaNatives {
+        canBeConsumed = false
+        transitive = false
+    }
+}
+
+def bindingsVersion = rootProject.ext.lwjglVersion
+def corePlugin = 'com.gtnewhorizons.angelica.lwjglvulkan.loading.LwjglVulkanCorePlugin'
+def versionResource = 'META-INF/actinium-lwjgl-vulkan.properties'
+def nativeFiles = [
+    'natives-linux'        : 'linux/x64/org/lwjgl/vma/liblwjgl_vma.so',
+    'natives-linux-arm64'  : 'linux/arm64/org/lwjgl/vma/liblwjgl_vma.so',
+    'natives-windows'      : 'windows/x64/org/lwjgl/vma/lwjgl_vma.dll',
+    'natives-windows-arm64': 'windows/arm64/org/lwjgl/vma/lwjgl_vma.dll',
+    'natives-macos'        : 'macos/x64/org/lwjgl/vma/liblwjgl_vma.dylib',
+    'natives-macos-arm64'  : 'macos/arm64/org/lwjgl/vma/liblwjgl_vma.dylib'
+]
+
+dependencies {
+    compileOnly('net.minecraftforge:forge:1.12.2-14.23.5.2864:universal') {
+        transitive = false
+    }
+
+    bindings "org.lwjgl:lwjgl-vulkan:${bindingsVersion}"
+    bindings "org.lwjgl:lwjgl-vma:${bindingsVersion}"
+    nativeFiles.keySet().each { classifier ->
+        vmaNatives "org.lwjgl:lwjgl-vma:${bindingsVersion}:${classifier}"
+    }
+}
+
+tasks.named('compileJava', JavaCompile) {
+    options.release.set(8)
+}
+
+def extractBindings = tasks.register('extractBindings', Sync) {
+    from({ configurations.bindings.collect { zipTree(it) } }) {
+        include 'org/lwjgl/vulkan/**', 'org/lwjgl/util/vma/**'
+    }
+    from({ configurations.vmaNatives.collect { zipTree(it) } }) {
+        include nativeFiles.values()
+    }
+    includeEmptyDirs = false
+    into layout.buildDirectory.dir('generated/resources/bindings')
+}
+
+sourceSets.main.resources.srcDir(extractBindings)
+
+tasks.named('processResources') {
+    inputs.property('bindingsVersion', bindingsVersion)
+    filesMatching(versionResource) {
+        expand(bindingsVersion: bindingsVersion)
+    }
+}
+
+def distJar = tasks.register('distJar', Jar) {
+    archiveBaseName = 'actinium-lwjgl-vulkan'
+    archiveVersion = rootProject.version
+    destinationDirectory = rootProject.layout.buildDirectory.dir('libs')
+    from(sourceSets.main.output)
+    manifest {
+        attributes 'FMLCorePlugin': corePlugin
+    }
+}
+
+def verifyDistJar = tasks.register('verifyDistJar') {
+    def archive = distJar.flatMap { it.archiveFile }
+    inputs.file(archive)
+    doLast {
+        new JarFile(archive.get().asFile).withCloseable { jar ->
+            if (jar.manifest.mainAttributes.getValue('FMLCorePlugin') != corePlugin) {
+                throw new GradleException("Invalid Forge core plugin in ${jar.name}")
+            }
+            def required = [
+                corePlugin.replace('.', '/') + '.class', versionResource,
+                'org/lwjgl/vulkan/VK10.class', 'org/lwjgl/util/vma/Vma.class', 'org/lwjgl/util/vma/LibVma.class',
+                'LICENSE-Khronos', 'LICENSE-LWJGL', 'LICENSE-VulkanMemoryAllocator'
+            ] + nativeFiles.values()
+            def missing = required.findAll { !jar.getJarEntry(it) }
+            if (missing) {
+                throw new GradleException("${jar.name} lacks ${missing}")
+            }
+            def properties = new Properties()
+            jar.getInputStream(jar.getJarEntry(versionResource)).withCloseable { properties.load(it) }
+            if (properties.getProperty('lwjgl.bindings.version') != bindingsVersion) {
+                throw new GradleException("Incorrect LWJGL version in ${jar.name}")
+            }
+        }
+    }
+}
+
+distJar.configure { finalizedBy verifyDistJar }
+tasks.named('assemble') { dependsOn distJar }
+tasks.named('check') { dependsOn verifyDistJar }

@@ -536,6 +536,7 @@ tasks.named('assemble').configure {
     dependsOn productionJar
     dependsOn ':moltenvk:distJar'
     dependsOn ':kosmickrisp:distJar'
+    dependsOn ':lwjgl-vulkan:distJar'
 }
 
 tasks.named('runServer', JavaExec).configure {
@@ -1017,8 +1018,12 @@ def verifyDistributedJar = tasks.register('verifyDistributedJar') {
         if (!archive.matching { include 'org/joml/**/*.class' }.isEmpty()) {
             throw new GradleException('Distributed mod jar leaks plain org.joml classes into the jar body')
         }
-        if (!archive.matching { include 'org/lwjgl/vulkan/**', '**/lwjgl-vulkan*.jar' }.isEmpty()) {
-            throw new GradleException('The presentation addon must supply the LWJGL Vulkan bindings')
+        def vulkanBindings = archive.matching {
+            include 'org/lwjgl/vulkan/**', 'org/lwjgl/util/vma/**', '**/org/lwjgl/vma/**'
+            include '**/lwjgl-vulkan*.jar', '**/lwjgl-vma*.jar'
+        }
+        if (!vulkanBindings.isEmpty()) {
+            throw new GradleException('The optional Vulkan addon must supply the LWJGL Vulkan and VMA bindings')
         }
 
         def manifest = new java.util.jar.JarFile(shadowOutput.get().asFile).withCloseable {
