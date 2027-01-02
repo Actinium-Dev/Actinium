@@ -438,7 +438,8 @@ public class ShaderTransformer {
             result.put(shaderType, formattedShader);
         }
         parameters.type = null;
-        if (!RenderSystem.supportsGraphicsStageStorageWrites()) {
+        // Terrain replay must decode the layout shared by the pack's world and shadow passes.
+        if (patchType != Patch.CELERITAS_TERRAIN && !RenderSystem.supportsGraphicsStageStorageWrites()) {
             extractRwImageStores(result, patchType, RwImageStoreExtractor::supportsAtomics);
         }
         watch.stop();

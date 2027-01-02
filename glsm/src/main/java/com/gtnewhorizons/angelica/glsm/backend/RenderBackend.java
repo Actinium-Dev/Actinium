@@ -129,6 +129,9 @@ public abstract class RenderBackend {
     /** Integer textures can be bound to signed and unsigned samplers. */
     public boolean supportsIntegerTextureSampling() { return true; }
 
+    /** Buffer samplers read storage buffers without sampling an integer texture. */
+    public boolean bufferTexturesAreStorageBuffers() { return false; }
+
     /** The backend accepts tessellation stages when the context advertises them. */
     public boolean supportsTessellationShaders() { return true; }
 

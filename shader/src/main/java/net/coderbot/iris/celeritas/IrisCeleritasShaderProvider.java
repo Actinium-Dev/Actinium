@@ -130,7 +130,7 @@ public class IrisCeleritasShaderProvider implements ShaderProvider {
     TerrainRenderPass terrainWarmupPass(CeleritasTerrainPipeline terrain) {
         var types = typesFor(terrain.getVertexFormatRequirements());
         return TerrainRenderPass.builder().name("iris_terrain_warmup")
-                .vertexType(types.current()).primitiveType(QuadPrimitiveType.TRIANGULATED).build();
+                .vertexType(types.current()).primitiveType(QuadPrimitiveType.triangulatedForBackend()).build();
     }
 
     /** Keep the linked programs but release this temporary pipeline's uniform bindings. */

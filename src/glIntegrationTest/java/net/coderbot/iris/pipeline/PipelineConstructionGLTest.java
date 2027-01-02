@@ -2,6 +2,7 @@ package net.coderbot.iris.pipeline;
 
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.GLStateManagerIntegrationFixture;
@@ -22,6 +23,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.parameters.AlphaCutoffParameter;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkMeshFormats;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchMode;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import net.coderbot.iris.Iris;
@@ -667,8 +669,8 @@ class PipelineConstructionGLTest extends GLStateManagerIntegrationFixture.WithDi
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void replaysGbufferTerrainWritesIndependentlyOfShadowRendering(boolean shadow, @TempDir Path root) throws IOException {
+    @CsvSource({"false,ATTRIBUTES", "true,ATTRIBUTES", "false,PULLED", "true,PULLED_STORAGE"})
+    void replaysGbufferTerrainWritesIndependentlyOfShadowRendering(boolean shadow, VertexFetchMode mode, @TempDir Path root) throws IOException {
         assumeTrue(GL11.glGetInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS) > RwImageStoreExtractor.VG_RANGES_SSBO_BINDING);
         Files.writeString(root.resolve("shaders.properties"), """
             iris.features.required=SSBO
@@ -683,8 +685,9 @@ class PipelineConstructionGLTest extends GLStateManagerIntegrationFixture.WithDi
             uniform float terrainGain;
             in float mc_chunkFade;
             in vec3 vaPosition;
+            in vec4 mc_Entity;
             void main() {
-                value = gl_VertexID + int(terrainGain) + int(8.0 * mc_chunkFade);
+                value = gl_VertexID + int(terrainGain) + int(8.0 * mc_chunkFade) + int(mc_Entity.x);
                 gl_Position = vec4(vaPosition, 1.0);
             }
             """);
@@ -695,9 +698,16 @@ class PipelineConstructionGLTest extends GLStateManagerIntegrationFixture.WithDi
             """);
         var pack = new ShaderPack(root, List.of()).getProgramSetForFolder(null);
         withWorld(scene -> {
-            // Run transforms on the GL thread so they see the same device capability override.
+            var previousPulling = GLSMConfig.useVertexPulling;
             try (var render = mockStatic(RenderSystem.class, CALLS_REAL_METHODS);
+                 var holder = mockStatic(ShaderProviderHolder.class);
+                 var queries = mockStatic(GLSMQueries.class, CALLS_REAL_METHODS);
                  var tasks = mockStatic(Iris.ShaderTransformExecutor.class)) {
+                GLSMConfig.useVertexPulling = mode::isPulled;
+                if (mode.isPulled()) holder.when(ShaderProviderHolder::getProvider).thenReturn(new IrisCeleritasShaderProvider());
+                if (mode == VertexFetchMode.PULLED) {
+                    queries.when(() -> GLSMQueries.glGetInteger(GL43.GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS)).thenReturn(0);
+                }
                 render.when(RenderSystem::supportsGraphicsStageStorageWrites).thenReturn(false);
                 tasks.when(() -> Iris.ShaderTransformExecutor.submitTracked(any(Supplier.class)))
                     .thenAnswer(call -> CompletableFuture.completedFuture(call.getArgument(0, Supplier.class).get()));
@@ -717,9 +727,18 @@ class PipelineConstructionGLTest extends GLStateManagerIntegrationFixture.WithDi
                     if (shadow) assertTrue(pipeline.getShadowRenderer().canReuseShadowGraph());
                     GLSMBuffers.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, binding, ranges);
                     GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, new int[]{7, 0}, GL15.GL_STATIC_DRAW);
-                    var format = new ExtendedChunkVertexType().getVertexFormat();
+                    var pass = pipeline.getCeleritasTerrainPipeline().getReplayLayout();
+                    if (mode.isPulled()) assertEquals(mode, pass.vertexFetchMode());
+                    var layout = mode.isPulled() ? pass.vertexType().getLayout() : new ExtendedChunkVertexType().getLayout();
+                    var format = layout.vertex();
+                    int quadBytes = layout.bytesPerPrimitive(QuadPrimitiveType.TRIANGULATED);
+                    var data = BufferUtils.createByteBuffer(2 * quadBytes);
+                    int entityOffset = mode.isPulled() ? quadBytes + layout.header().format().getAttribute("mc_Entity").getPointer()
+                            : 7 * format.getStride() + format.getAttribute("mc_Entity").getPointer();
+                    int blockId = 65000;
+                    data.putInt(entityOffset, (blockId + 1) << 1);
                     GLSMBuffers.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, RwImageStoreExtractor.VG_VBUF_SSBO_BINDING, vertices);
-                    GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, BufferUtils.createByteBuffer(8 * format.getStride()), GL15.GL_STATIC_DRAW);
+                    GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, data, GL15.GL_STATIC_DRAW);
                     int id = replay.bind(new ChunkRenderMatrices(new Matrix4f(), new Matrix4f()), format);
                     long[] loadTimes = new long[RenderRegion.REGION_SIZE];
                     loadTimes[0] = 100;
@@ -729,7 +748,7 @@ class PipelineConstructionGLTest extends GLStateManagerIntegrationFixture.WithDi
                     GL43.glDispatchCompute(1, 1, 1);
                     int result = readCounter(GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING, 0));
                     System.out.printf("[IrisTerrainReplay] shadow=%s firstVertex=7 gain=5 fade=0.25 result=%d%n", shadow, result);
-                    assertEquals(14, result);
+                    assertEquals(blockId + 14, result);
                 } finally {
                     ComputeProgram.unbind();
                     GLSMBuffers.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, binding, 0);
@@ -741,6 +760,8 @@ class PipelineConstructionGLTest extends GLStateManagerIntegrationFixture.WithDi
                     RetainedPrograms.useConfiguration(null);
                 }
                 assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            } finally {
+                GLSMConfig.useVertexPulling = previousPulling;
             }
         });
     }
