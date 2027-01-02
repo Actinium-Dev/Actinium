@@ -9,6 +9,8 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import javax.annotation.Nullable;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.debug.PBRDebug;
+import net.coderbot.iris.texture.SpriteAnimationDryRun;
+import net.coderbot.iris.texture.SpriteAnimationTicker;
 import net.coderbot.iris.texture.format.TextureFormat;
 import net.coderbot.iris.texture.format.TextureFormatLoader;
 import net.coderbot.iris.texture.mipmap.ChannelMipmapGenerator;
@@ -196,45 +198,22 @@ public class AtlasPBRLoader implements PBRTextureLoader<TextureMap> {
         return pbrSprite;
     }
 
-
-	protected void syncAnimation(TextureAtlasSprite source, TextureAtlasSprite target) {
+    protected void syncAnimation(TextureAtlasSprite source, TextureAtlasSprite target) {
         if (!isAnimated(source) || !isAnimated(target)) {
-			return;
-		}
+            return;
+        }
+        if (source instanceof SpriteAnimationTicker ticker) {
+            ticker.angelica$flushDryRunTicks();
+        }
 
-        final AnimationMetadataSection sourceMetadata = source.animationMetadata;
-
-		int ticks = source.tickCounter;
-		for (int f = 0; f < source.frameCounter; f++) {
-			ticks += sourceMetadata.getFrameTimeSingle(f);
-		}
-
-        final AnimationMetadataSection targetMetadata = target.animationMetadata;
-
-		int cycleTime = 0;
-        final int frameCount = targetMetadata.getFrameCount();
-		for (int f = 0; f < frameCount; f++) {
-			cycleTime += targetMetadata.getFrameTimeSingle(f);
-		}
-		if (cycleTime <= 0) {
-			return;
-		}
-		ticks %= cycleTime;
-
-		int targetFrame = 0;
-		while (true) {
-            final int time = targetMetadata.getFrameTimeSingle(targetFrame);
-			if (ticks >= time) {
-				targetFrame++;
-				ticks -= time;
-			} else {
-				break;
-			}
-		}
-
-		target.frameCounter = targetFrame;
-		target.tickCounter = ticks;
-	}
+        long ticks = source.tickCounter;
+        for (int frame = 0; frame < source.frameCounter; frame++) {
+            ticks += Math.max(1, source.animationMetadata.getFrameTimeSingle(frame));
+        }
+        target.frameCounter = 0;
+        target.tickCounter = 0;
+        SpriteAnimationDryRun.advance(target, ticks);
+    }
 
     private static boolean isAnimated(TextureAtlasSprite sprite) {
         final AnimationMetadataSection metadata = sprite.animationMetadata;
