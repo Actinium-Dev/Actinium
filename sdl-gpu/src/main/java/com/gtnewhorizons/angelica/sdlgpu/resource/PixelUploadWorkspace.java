@@ -38,7 +38,7 @@ public final class PixelUploadWorkspace implements IntFunction<NumericBuffer>, A
     public ByteBuffer prepare(int format, int type, ResourceManager.TextureMeta meta, ByteBuffer source,
         int width, int height, int depth, boolean volume, ContextState.PixelStoreState store) {
         if (source == null) return null;
-        if (meta.glFormat() == GL33.GL_RGB10_A2UI || ColorUpload.supports(meta.sdlFormat(), format, type, store)) {
+        if (meta.hasImplicitAlpha() || meta.glFormat() == GL33.GL_RGB10_A2UI || ColorUpload.supports(meta.sdlFormat(), format, type, store)) {
             return ColorUpload.convert(format, type, meta.sdlFormat(), meta.glFormat(),
                 source, width, height, depth, volume, store, this);
         }

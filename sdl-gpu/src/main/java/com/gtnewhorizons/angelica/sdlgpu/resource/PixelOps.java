@@ -8,7 +8,6 @@ import com.gtnewhorizons.angelica.glsm.texture.ProxyTexture;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
-import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL33;
 
 import java.nio.ByteBuffer;
@@ -59,9 +58,14 @@ public final class PixelOps {
         return isDepthStencilFormat(sdlFormat) ? 8 : 0;
     }
 
+    /** SDL has no texture swizzle to hide the extra channel in promoted RGB storage. */
+    public static boolean hasImplicitAlpha(int glFormat, int sdlFormat) {
+        return colorChannelBits(sdlFormat, 3) > 0 && !isSdlFormatInteger(sdlFormat) && PixelPack.glBaseFormat(glFormat) == GL11.GL_RGB;
+    }
+
     public static int colorChannelBits(int glFormat, int sdlFormat, int channel) {
         if (glFormat == GL33.GL_RGB10_A2UI) return colorChannelBits(SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM, channel);
-        if (glFormat == GL30.GL_RGB16F && channel == 3) return 0;
+        if (channel == 3 && hasImplicitAlpha(glFormat, sdlFormat)) return 0;
         return colorChannelBits(sdlFormat, channel);
     }
 

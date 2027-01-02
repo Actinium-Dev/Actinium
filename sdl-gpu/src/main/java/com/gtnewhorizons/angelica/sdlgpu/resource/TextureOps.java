@@ -8,7 +8,6 @@ import com.gtnewhorizons.angelica.sdlgpu.pipeline.AttachmentClear;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PackedIntegerCopy;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
-import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL33;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.sdl.SDL_GPUBlitInfo;
@@ -206,13 +205,14 @@ public final class TextureOps {
         } else {
             blitTexture(srcTex, srcLevel, sx, sy, w, h, destTex, level, dx, dy, w, h, GL11.GL_NEAREST);
         }
-        restoreCopiedAlpha(st, clear, srcMeta, destMeta, destTex, level);
+        restoreCopiedAlpha(st, clear, srcMeta, destMeta, destTex, level, dx, dy, w, h);
     }
 
     public static void restoreCopiedAlpha(ContextState st, AttachmentClear clear, ResourceManager.TextureMeta src,
-        ResourceManager.TextureMeta dst, long handle, int level) {
-        if (dst != null && dst.glFormat() == GL30.GL_RGB16F && (src == null || src.glFormat() != GL30.GL_RGB16F))
-            clear.restoreRgb16fAlpha(st, handle, level, levelWidth(dst, level), levelHeight(dst, level));
+        ResourceManager.TextureMeta dst, long handle, int level, int x, int y, int width, int height) {
+        if (dst != null && dst.hasImplicitAlpha() && (src == null || !src.hasImplicitAlpha())) {
+            clear.restoreAlpha(st, handle, dst.sdlFormat(), level, levelWidth(dst, level), levelHeight(dst, level), x, y, width, height);
+        }
     }
 
     public static int levelWidth(ResourceManager.TextureMeta meta, int level) {
@@ -245,7 +245,7 @@ public final class TextureOps {
         fboClearTracker.resolveDestinationForWrite(st, destTex, destMeta, level, dx, dy, 0, w, h, true);
 
         blitTexture(srcTex, 0, sx, srcFullH - sy - h, w, h, destTex, level, dx, dy, w, h, GL11.GL_NEAREST, SDL_FLIP_VERTICAL);
-        restoreCopiedAlpha(st, clear, null, destMeta, destTex, level);
+        restoreCopiedAlpha(st, clear, null, destMeta, destTex, level, dx, dy, w, h);
     }
 
     public static boolean canCopyInsteadOfBlit(ResourceManager.TextureMeta src, ResourceManager.TextureMeta dst, int srcW, int srcH, int dstW, int dstH) {

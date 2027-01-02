@@ -438,5 +438,6 @@ public final class FBOClearTracker {
         st.pipeline.setColorTargetFormats(fbo.cachedColorFormats, fbo.opaqueDrawSlots, fbo.rgb10A2uiDrawSlots);
         st.pipeline.setDrawBuffers(fbo.drawBuffers);
         st.pipeline.setFboDebug(st.boundFboId);
+        st.pipeline.markOutputDirty();
     }
 }
