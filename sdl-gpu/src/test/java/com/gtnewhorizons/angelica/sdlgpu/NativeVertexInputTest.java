@@ -214,6 +214,20 @@ class NativeVertexInputTest extends MipSamplingFixture {
         backend.readPixels(0, 0, 1, 1, GL11.GL_RGBA, GL11.GL_FLOAT, pixel);
         assertEquals(0.25f, pixel.getFloat(0), 1e-6f);
         assertEquals(0.75f, pixel.getFloat(Float.BYTES), 1e-6f);
+
+        backend.disableVertexAttribArray(2);
+        backend.vertexAttrib4f(2, 0.5f, 0, 0, 1);
+        backend.drawArraysInstanced(GL11.GL_TRIANGLES, 0, 3, 2);
+        backend.readPixels(0, 0, 1, 1, GL11.GL_RGBA, GL11.GL_FLOAT, pixel);
+        assertEquals(0.5f, pixel.getFloat(0), 1e-6f);
+        assertEquals(0.75f, pixel.getFloat(Float.BYTES), 1e-6f);
+
+        backend.enableVertexAttribArray(2);
+        backend.bindVertexBuffer(4, vbo, Float.BYTES, 0);
+        backend.drawArrays(GL11.GL_TRIANGLES, 0, 3);
+        backend.readPixels(0, 0, 1, 1, GL11.GL_RGBA, GL11.GL_FLOAT, pixel);
+        assertEquals(0.75f, pixel.getFloat(0), 1e-6f);
+        assertEquals(0f, pixel.getFloat(Float.BYTES), 1e-6f);
     }
 
     @Test

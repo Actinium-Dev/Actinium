@@ -146,7 +146,12 @@ public abstract class RenderBackend {
 
     /** Creates native instance storage; null selects uploads without persistent storage support. */
     public InstanceUploadBuffer createInstanceUploadBuffer(int capacity) {
-        return PersistentStreamingBuffer.createOrNull(capacity, FenceSource.ENTITY_INSTANCES);
+        return createVertexUploadBuffer(capacity, FenceSource.ENTITY_INSTANCES);
+    }
+
+    /** Streams distinct vertex ranges through the backend's upload path, tracking fences by caller. */
+    public InstanceUploadBuffer createVertexUploadBuffer(int capacity, FenceSource source) {
+        return PersistentStreamingBuffer.createOrNull(capacity, source);
     }
 
     /** Creates storage-readable upload ranges for optional model preparation. */

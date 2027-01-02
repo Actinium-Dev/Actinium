@@ -102,29 +102,23 @@ public final class PipelineApplier {
         this.instancedConstants = new InstancedConstantBuffers(resourceManager);
     }
 
-    /**
-     * Runs after {@link #applyPipelineAndState} for an instanced draw. On Metal every attribute without an enabled array
-     * is rebound to a buffer repeating its value once per instance (see {@link InstancedConstantBuffers}).
-     */
+    /** Metal needs one copy of each constant per instance. */
     public void bindInstancedConstants(ContextState st, long rp, int instances) {
         if (instances <= 1 || deferredUploadSink == null || !pipelineStore.device().isMetal()) return;
-        final ContextState.VAOState vao = st.currentVao;
-        final int usedMask = st.pipeline.shaderInputMask | vao.attribEnabledMask;
-        if (usedMask == 0) return;
+        int constants = st.pipeline.constantInputs();
+        if (constants == 0) return;
         final int bindingSize = SDL_GPUBufferBinding.SIZEOF;
-        final int maxSlot = 31 - Integer.numberOfLeadingZeros(usedMask);
-        int constants = ~vao.attribEnabledMask & ((1 << (maxSlot + 1)) - 1);
-        while (constants != 0) {
+        for (int slot = Integer.bitCount(st.pipeline.vertexBindings()); constants != 0; slot++) {
             final int i = Integer.numberOfTrailingZeros(constants);
             constants &= constants - 1;
             final int base = attribDefaultOffset(st, i) / Integer.BYTES;
             final int[] d = st.attribDefaults;
             final long buffer = instancedConstants.buffer(d[base], d[base + 1], d[base + 2], d[base + 3], instances, deferredUploadSink);
             if (buffer == 0) continue;
-            final long elemAddr = st.vboBindingsAddr + (long) i * bindingSize;
+            final long elemAddr = st.vboBindingsAddr + (long) slot * bindingSize;
             MemoryAccess.putAddress(elemAddr + SDL_GPUBufferBinding.BUFFER, buffer);
             MemoryAccess.putInt(elemAddr + SDL_GPUBufferBinding.OFFSET, 0);
-            nSDL_BindGPUVertexBuffers(rp, i, elemAddr, 1);
+            nSDL_BindGPUVertexBuffers(rp, slot, elemAddr, 1);
         }
         st.lastAppliedVboBindGen = -1;
     }
@@ -619,57 +613,52 @@ public final class PipelineApplier {
             st.lastAppliedStencilRef = st.stencilRef;
         }
 
-        final int shaderMask = st.pipeline.shaderInputMask;
+        int bindings = st.pipeline.vertexBindings();
+        int constants = st.pipeline.constantInputs();
         final ContextState.VAOState vao = st.currentVao;
-        final int usedMask = shaderMask | vao.attribEnabledMask;
         final long applyCb = frameManager.getCommandBuffer(f);
-        if (usedMask != 0 && (st.attribStateGen != st.lastAppliedVboBindGen || st.boundProgram != st.lastAppliedVboBindProgram || applyCb != st.lastAppliedVboBindCb)) {
-            final int maxSlot = 31 - Integer.numberOfLeadingZeros(usedMask);
-            final long dummyVBO = resourceManager.getOrCreateDummyVertexBuffer();
-            if (dummyVBO == 0) {
-                LOG.warn("applyPipelineAndState: getOrCreateDummyVertexBuffer()==0 for boundProgram={}; draw skipped", st.boundProgram);
-                return false;
-            }
+        if ((bindings | constants) != 0 && (st.attribStateGen != st.lastAppliedVboBindGen || st.boundProgram != st.lastAppliedVboBindProgram || applyCb != st.lastAppliedVboBindCb)) {
             final int bindingSize = SDL_GPUBufferBinding.SIZEOF;
-            final int validRange = (1 << (maxSlot + 1)) - 1;
-
-            int rem = ~vao.attribEnabledMask & validRange;
-            while (rem != 0) {
-                final int i = Integer.numberOfTrailingZeros(rem);
-                rem &= rem - 1;
-                final long elemAddr = st.vboBindingsAddr + (long) i * bindingSize;
-                MemoryAccess.putAddress(elemAddr + SDL_GPUBufferBinding.BUFFER, dummyVBO);
-                MemoryAccess.putInt(elemAddr + SDL_GPUBufferBinding.OFFSET, st.attribDefaultsRingBase + attribDefaultOffset(st, i));
-            }
-
+            int slot = 0;
             int resolvedBufferCount = 0;
-            int enabled = vao.attribEnabledMask & validRange;
-            while (enabled != 0) {
-                final int i = Integer.numberOfTrailingZeros(enabled);
-                enabled &= enabled - 1;
-                final int b = vao.attribBinding[i];
+            while (bindings != 0) {
+                final int b = Integer.numberOfTrailingZeros(bindings);
+                bindings &= bindings - 1;
                 final int buffer = vao.bindingBuffer[b];
                 int resolved = 0;
                 while (resolved < resolvedBufferCount && st.resolvedVertexBufferIds[resolved] != buffer) resolved++;
                 if (resolved == resolvedBufferCount) {
                     st.resolvedVertexBufferIds[resolved] = buffer;
                     final long handle = resourceManager.getBufferHandle(buffer);
+                    if (handle == 0) {
+                        LOG.warn("Vertex buffer {} released after pipeline selection for program {}; draw skipped", buffer, st.boundProgram);
+                        return false;
+                    }
                     st.resolvedVertexBufferHandles[resolved] = handle;
-                    if (handle != 0) st.frameUses.add(handle);
+                    st.frameUses.add(handle);
                     resolvedBufferCount++;
                 }
                 final long vboHandle = st.resolvedVertexBufferHandles[resolved];
-                final long elemAddr = st.vboBindingsAddr + (long) i * bindingSize;
-                if (vboHandle != 0) {
-                    MemoryAccess.putAddress(elemAddr + SDL_GPUBufferBinding.BUFFER, vboHandle);
-                    MemoryAccess.putInt(elemAddr + SDL_GPUBufferBinding.OFFSET, PipelineCache.vertexOffsetBase(vao.bindingOffset[b]));
-                } else {
+                final long elemAddr = st.vboBindingsAddr + (long) slot++ * bindingSize;
+                MemoryAccess.putAddress(elemAddr + SDL_GPUBufferBinding.BUFFER, vboHandle);
+                MemoryAccess.putInt(elemAddr + SDL_GPUBufferBinding.OFFSET, PipelineCache.vertexOffsetBase(vao.bindingOffset[b]));
+            }
+            if (constants != 0) {
+                final long dummyVBO = resourceManager.getOrCreateDummyVertexBuffer();
+                if (dummyVBO == 0) {
+                    LOG.warn("applyPipelineAndState: getOrCreateDummyVertexBuffer()==0 for boundProgram={}; draw skipped", st.boundProgram);
+                    return false;
+                }
+                while (constants != 0) {
+                    final int i = Integer.numberOfTrailingZeros(constants);
+                    constants &= constants - 1;
+                    final long elemAddr = st.vboBindingsAddr + (long) slot++ * bindingSize;
                     MemoryAccess.putAddress(elemAddr + SDL_GPUBufferBinding.BUFFER, dummyVBO);
                     MemoryAccess.putInt(elemAddr + SDL_GPUBufferBinding.OFFSET, st.attribDefaultsRingBase + attribDefaultOffset(st, i));
                 }
             }
 
-            nSDL_BindGPUVertexBuffers(rp, 0, st.vboBindingsAddr, maxSlot + 1);
+            nSDL_BindGPUVertexBuffers(rp, 0, st.vboBindingsAddr, slot);
             st.lastAppliedVboBindGen = st.attribStateGen;
             st.lastAppliedVboBindProgram = st.boundProgram;
             st.lastAppliedVboBindCb = applyCb;

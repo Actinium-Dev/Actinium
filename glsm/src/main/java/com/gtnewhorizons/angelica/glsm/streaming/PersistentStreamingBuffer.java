@@ -6,8 +6,6 @@ import org.lwjgl.opengl.GL15;
 
 import java.nio.ByteBuffer;
 
-import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
-import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memCopy;
 import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
 public final class PersistentStreamingBuffer implements InstanceUploadBuffer {
@@ -40,15 +38,6 @@ public final class PersistentStreamingBuffer implements InstanceUploadBuffer {
 
     public int upload(ByteBuffer data, int vertexStride) {
         return upload(data, vertexStride, 1);
-    }
-
-    public int upload(ByteBuffer data, int vertexStride, int vertexAlignment) {
-        final int size = data.remaining();
-        final long offset = reserve(size, vertexStride * vertexAlignment);
-        if (offset < 0) return -1;
-        memCopy(memAddress0(data) + data.position(), address(offset), size);
-        commit(offset, size);
-        return (int) (offset / vertexStride);
     }
 
     /** Reserves bytes with the requested byte alignment, returning -1 when the ring cannot fit them. */

@@ -15,6 +15,7 @@ import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import com.gtnewhorizons.angelica.glsm.backend.SdlFileDropWatcher;
 import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
 import com.gtnewhorizons.angelica.glsm.backend.VertexWriteReplaySetup;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug.FenceSource;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.ShaderTransformPostProcessor;
@@ -372,6 +373,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         textureOps.setMipmapGenerator(this::generateTextureMipmap);
         device.setLossDiagnostics(resourceManager::describeGpuState);
         frameManager.setBeforeEndCopyPassCallback(() -> resourceManager.flushBatchedUploads(frameManager.getCopyPass()));
+        frameManager.setAutoSubmitCallback(this::flushAndSubmitMidFrame);
         frameManager.setBeforeSubmitCallback(() -> {
             endComputeDispatchBatch();
             textureOps.drainPendingMipGen();
@@ -801,10 +803,13 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override public boolean prefersUnorderedBufferWrites() { return true; }
 
     @Override
-    public InstanceUploadBuffer createInstanceUploadBuffer(int capacity) {
+    public InstanceUploadBuffer createVertexUploadBuffer(int capacity, FenceSource source) {
         if (SystemProperties.FORCE_ORPHAN_STREAMING) return null;
-        return new SdlInstanceUploadBufferImpl(resourceManager, frameManager, capacity,
-            this::onBufferContentsWritten, this::deleteBuffer);
+        return new SdlInstanceUploadBufferImpl(resourceManager, frameManager, capacity, buffer -> {
+            onBufferContentsWritten(buffer);
+            // Cycling a stream can replace the native allocation while the VAO stays bound.
+            s().lastAppliedVboBindGen = -1;
+        }, this::deleteBuffer);
     }
 
     @Override
@@ -981,9 +986,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         drainDeferredPersistentRegions(st);
         pipelineApplier.flushAttribRingChunk(st);
         resourceManager.flushUploadArena();
-        if (transferThread != null && st.frameHighestEnqueuedSeq > transferThread.getSubmittedSeq()) {
-            transferThread.awaitSubmittedUpTo(st.frameHighestEnqueuedSeq);
-        }
+        awaitUploadFlush();
         frameManager.submitMidFrame();
         st.clearBufferUses();
     }

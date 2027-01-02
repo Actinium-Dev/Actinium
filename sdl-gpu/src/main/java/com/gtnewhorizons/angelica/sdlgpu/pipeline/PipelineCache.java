@@ -123,6 +123,12 @@ public final class PipelineCache {
     private long cachedOutputHash;
     private long cachedShaderHash;
     private long cachedInputHash;
+    // SDL slots are dense: live GL bindings first, then constant inputs in location order.
+    private int vertexBindings;
+    private int constantInputs;
+
+    int vertexBindings() { return vertexBindings; }
+    int constantInputs() { return constantInputs; }
 
     public int primitiveType = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
 
@@ -487,12 +493,14 @@ public final class PipelineCache {
     private long currentKey(PipelineStore store, ContextState cs) {
         if (outputDirty) { cachedOutputHash = computeOutputHash();         outputDirty = false; }
         if (shaderDirty) { cachedShaderHash = computeShaderHash();         shaderDirty = false; }
-        if (inputDirty)  { cachedInputHash  = computeInputHash(store, cs); inputDirty  = false; }
+        if (inputDirty) updateVertexLayout(store, cs);
         return cachedOutputHash ^ cachedShaderHash ^ cachedInputHash;
     }
 
     public long computeKey(PipelineStore store, ContextState cs) {
-        return computeOutputHash() ^ computeShaderHash() ^ computeInputHash(store, cs);
+        long input = cs == null ? Hashing.fmix64(INPUT_SEED, Hashing.packHiLo(shaderInputMask, maxAttribs))
+                                : cs.currentVao.slotHash[inputSlot(store, cs)];
+        return computeOutputHash() ^ computeShaderHash() ^ input;
     }
 
     private long computeOutputHash() {
@@ -548,10 +556,19 @@ public final class PipelineCache {
         return h;
     }
 
-    private long computeInputHash(PipelineStore store, ContextState cs) {
-        if (cs == null) {
-            return Hashing.fmix64(INPUT_SEED, Hashing.packHiLo(shaderInputMask, maxAttribs));
+    private void updateVertexLayout(PipelineStore store, ContextState cs) {
+        final int slot = inputSlot(store, cs);
+        final ContextState.VAOState vao = cs.currentVao;
+        cachedInputHash = vao.slotHash[slot];
+        if (vertexBindings != vao.slotVertexBindings[slot] || constantInputs != vao.slotConstantInputs[slot]) {
+            vertexBindings = vao.slotVertexBindings[slot];
+            constantInputs = vao.slotConstantInputs[slot];
+            cs.lastAppliedVboBindGen = -1;
         }
+        inputDirty = false;
+    }
+
+    private int inputSlot(PipelineStore store, ContextState cs) {
         final ContextState.VAOState vao = cs.currentVao;
         final int livenessGen = store.livenessGen();
         if (vao.slotsLivenessGen != livenessGen) {
@@ -564,7 +581,7 @@ public final class PipelineCache {
             if (id == 0) continue;
             if (id == shaderInputSetId && vao.slotEnabledMask[s] == enabledMask && vao.slotMaxAttribs[s] == maxAttribs) {
                 if (RenderProfiling.isEnabled()) inputHashHits++;
-                return vao.slotHash[s];
+                return s;
             }
         }
         inputHashLoopRuns++;
@@ -572,11 +589,15 @@ public final class PipelineCache {
         h = Hashing.fmix64(h, Hashing.packHiLo(shaderInputMask, maxAttribs));
         final int sibtLen = shaderInputBaseType.length;
         final int sivsLen = shaderInputVecSize.length;
+        int bindings = 0;
+        int constants = (1 << (Integer.SIZE - Integer.numberOfLeadingZeros(shaderInputMask))) - 1;
 
         for (int i = 0; i < maxAttribs; i++) {
             if ((shaderInputMask & (1 << i)) == 0) continue;
             if (attribLive(store, cs, vao, i)) {
                 final int b = vao.attribBinding[i];
+                bindings |= 1 << b;
+                constants &= ~(1 << i);
                 final long w0 =
                       ((long) i & 0xFF)
                     | (((long) vao.attribSize[i] & 0xFF) << 8)
@@ -602,8 +623,10 @@ public final class PipelineCache {
         vao.slotEnabledMask[slot] = enabledMask;
         vao.slotMaxAttribs[slot] = maxAttribs;
         vao.slotHash[slot] = h;
+        vao.slotVertexBindings[slot] = bindings;
+        vao.slotConstantInputs[slot] = constants;
         vao.slotCursor = (slot + 1) % ContextState.VAOState.INPUT_HASH_SLOTS;
-        return h;
+        return slot;
     }
 
     private long createPipeline(PipelineStore store, ContextState cs) {
@@ -950,17 +973,9 @@ public final class PipelineCache {
         return t;
     }
 
-
-
-
-
-
-
-
-
-
     VertexInputResult buildVertexInput(PipelineStore store, ContextState cs, MemoryStack stack) {
-        final ContextState.VAOState vao = (cs != null) ? cs.currentVao : null;
+        if (inputDirty) updateVertexLayout(store, cs);
+        final ContextState.VAOState vao = cs.currentVao;
         final int inputMask = computeInputMask();
         final int totalInputs = Integer.bitCount(inputMask);
         if (totalInputs == 0) {
@@ -969,15 +984,12 @@ public final class PipelineCache {
 
         int coercedMask = 0;
         long variantKey = 0L;
-        if (vao != null) {
-            for (int i = 0; i < maxAttribs; i++) {
-                if ((inputMask & (1 << i)) == 0) continue;
-                if (!attribLive(store, cs, vao, i)) continue;
-                if (!isCoercedAttrib(vao, i)) continue;
-                coercedMask |= (1 << i);
-                variantKey = Hashing.fmix64(variantKey,
-                    ((long) i << 40) | ((long) vao.attribType[i] << 8) | vao.attribSize[i]);
-            }
+        for (int inputs = inputMask & ~constantInputs; inputs != 0; inputs &= inputs - 1) {
+            int i = Integer.numberOfTrailingZeros(inputs);
+            if (!isCoercedAttrib(vao, i)) continue;
+            coercedMask |= (1 << i);
+            variantKey = Hashing.fmix64(variantKey,
+                ((long) i << 40) | ((long) vao.attribType[i] << 8) | vao.attribSize[i]);
         }
 
         long variantShader = 0L;
@@ -1012,40 +1024,30 @@ public final class PipelineCache {
             }
         }
 
-        // Bindings array must stay dense, indexed by slot
-        final int maxSlot = 31 - Integer.numberOfLeadingZeros(inputMask);
-        final int numBuffers = maxSlot + 1;
-        final int numAttributes = numBuffers;
+        final int numBuffers = Integer.bitCount(vertexBindings) + Integer.bitCount(constantInputs);
+        final int numAttributes = Integer.SIZE - Integer.numberOfLeadingZeros(inputMask);
         final SDL_GPUVertexAttribute.Buffer attrs = SDL_GPUVertexAttribute.calloc(numAttributes, stack);
         final SDL_GPUVertexBufferDescription.Buffer bindings = SDL_GPUVertexBufferDescription.calloc(numBuffers, stack);
         final int constantPitch = store.device().isMetal() ? 16 : 0;
 
-        for (int i = 0; i < numBuffers; i++) {
-            if ((inputMask & (1 << i)) == 0) {
-                bindings.get(i)
-                    .slot(i).pitch(constantPitch)
-                    .input_rate(SDL_GPU_VERTEXINPUTRATE_INSTANCE).instance_step_rate(0);
-                attrs.get(i)
-                    .location(i).buffer_slot(i)
-                    .format(SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4)
-                    .offset(0);
-                continue;
-            }
-            final boolean enabled = vao != null && attribLive(store, cs, vao, i);
-
-            if (enabled) {
+        int slot = 0;
+        for (int mask = vertexBindings; mask != 0; mask &= mask - 1) {
+            final int b = Integer.numberOfTrailingZeros(mask);
+            bindings.get(slot)
+                .slot(slot).pitch(vao.bindingStride[b])
+                .input_rate(vao.bindingDivisor[b] != 0 ? SDL_GPU_VERTEXINPUTRATE_INSTANCE : SDL_GPU_VERTEXINPUTRATE_VERTEX)
+                .instance_step_rate(0);
+            slot++;
+        }
+        for (int i = 0; i < numAttributes; i++) {
+            if ((constantInputs & (1 << i)) == 0) {
                 final int b = vao.attribBinding[i];
                 final int stride = vao.bindingStride[b];
-                final int divisor = vao.bindingDivisor[b];
                 final int relOff = vao.attribRelativeOffset[i] + vertexOffsetMisalign(vao.bindingOffset[b]);
                 final int attribAlign = GLTypes.sizeBytes(vao.attribType[i]);
                 if (attribAlign > 0 && (stride % attribAlign) != 0) {
                     LOG.warn("[PipelineCache] unaligned vertex stride: location={} stride={} type=0x{} size={} -- attribAddress will not satisfy format alignment; fix producer", i, stride, Integer.toHexString(vao.attribType[i]), vao.attribSize[i]);
                 }
-                bindings.get(i)
-                    .slot(i).pitch(stride)
-                    .input_rate(divisor != 0 ? SDL_GPU_VERTEXINPUTRATE_INSTANCE : SDL_GPU_VERTEXINPUTRATE_VERTEX)
-                    .instance_step_rate(0);
                 final boolean coerced = (coercedMask & (1 << i)) != 0;
                 int fmt = mapVertexFormat(vao.attribSize[i], vao.attribType[i], vao.attribNormalized[i], coerced || vao.attribIsInteger[i]);
                 final int[] baseTypes = (coerced && variantBaseType != null) ? variantBaseType : shaderInputBaseType;
@@ -1070,18 +1072,20 @@ public final class PipelineCache {
                     }
                 }
                 attrs.get(i)
-                    .location(i).buffer_slot(i)
+                    .location(i).buffer_slot(Integer.bitCount(vertexBindings & ((1 << b) - 1)))
                     .format(fmt)
                     .offset(relOff);
             } else {
                 final int vecSize = i < shaderInputVecSize.length ? shaderInputVecSize[i] : 4;
-                bindings.get(i)
-                    .slot(i).pitch(constantPitch)
+                bindings.get(slot)
+                    .slot(slot).pitch(constantPitch)
                     .input_rate(SDL_GPU_VERTEXINPUTRATE_INSTANCE).instance_step_rate(0);
                 attrs.get(i)
-                    .location(i).buffer_slot(i)
-                    .format(mapVertexFormat(vecSize, constantInputType(i), false, true))
+                    .location(i).buffer_slot(slot)
+                    .format((inputMask & (1 << i)) == 0 ? SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4
+                        : mapVertexFormat(vecSize, constantInputType(i), false, true))
                     .offset(0);
+                slot++;
             }
         }
         return new VertexInputResult(bindings, attrs, numBuffers, numAttributes, variantShader);

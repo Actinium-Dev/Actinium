@@ -106,6 +106,8 @@ public final class ContextState extends ThreadRegistry.Owned {
         public final int[] slotEnabledMask = new int[INPUT_HASH_SLOTS];
         public final int[] slotMaxAttribs = new int[INPUT_HASH_SLOTS];
         public final long[] slotHash = new long[INPUT_HASH_SLOTS];
+        public final int[] slotVertexBindings = new int[INPUT_HASH_SLOTS];
+        public final int[] slotConstantInputs = new int[INPUT_HASH_SLOTS];
         public int slotsLivenessGen;
         public int slotCursor;
         public void invalidateInputHash() { Arrays.fill(slotInputSetId, 0); }

@@ -54,18 +54,20 @@ public final class SamplerBinder {
         final boolean promote = requiresSeparateSamplerLayout() && (frame.renderPass == 0
             || st.lastAppliedRenderPassGen != frame.renderPassGeneration || st.boundProgram != st.lastAppliedSamplerProgram
             || st.samplerBindGen != st.lastAppliedSamplerBindGen);
-        if (promote || views != null) {
-            prepareStageTextures(st, program, false, promote);
-            prepareStageTextures(st, program, true, promote);
+        if (promote) {
+            prepareStageTextures(st, program, false);
+            prepareStageTextures(st, program, true);
+        } else if (views != null) {
+            views.prepareGraphics(st, program);
         }
     }
 
-    private void prepareStageTextures(ContextState st, ShaderManager.ProgramObject program, boolean fragment, boolean promote) {
+    private void prepareStageTextures(ContextState st, ShaderManager.ProgramObject program, boolean fragment) {
         final int[] units = SamplerLookup.resolvedUnits(program, fragment);
         final int[] targets = SamplerLookup.resolvedTargets(st, program, fragment);
         for (int slot = 0; slot < units.length && slot < targets.length; slot++) {
             final int texture = st.boundTextureAt(units[slot], targets[slot]);
-            if (promote) promoteTexture(st, texture);
+            promoteTexture(st, texture);
             if (views != null) views.prepare(st, texture);
         }
         if (views != null && program.hasReadMovedSamplers) {

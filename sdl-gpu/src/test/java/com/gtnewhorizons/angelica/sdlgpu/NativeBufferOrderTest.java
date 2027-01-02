@@ -5,8 +5,10 @@ import com.gtnewhorizon.gtnhlib.client.renderer.ClientRenderThread;
 import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackendCandidates;
+import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug.FenceSource;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.streaming.InstanceUploadBuffer;
+import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -1244,6 +1246,56 @@ class NativeBufferOrderTest {
         backend.drawArrays(GL11.GL_TRIANGLES, 4, 3);
         assertHalves(GREEN, BLUE);
         assertTrue(backend.unmapBuffer(COPY));
+    }
+
+    @Test
+    void vertexStreamPreservesPreviousDrawsWhenAlignedRangesWrap() {
+        InstanceUploadBuffer stream = backend.createVertexUploadBuffer(32, FenceSource.BUFFER_BUILDER);
+        assertNotNull(stream);
+        try {
+            backend.bindBuffer(VBO, stream.getBufferId());
+            backend.enableVertexAttribArray(0);
+            backend.vertexAttribPointer(0, 4, GL11.GL_UNSIGNED_BYTE, true, 4, 0);
+            backend.useProgram(graphics);
+            stream.upload(colors(BLACK), 4, 1);
+            int first = stream.upload(colors(GREEN, GREEN, GREEN), 4, 4);
+            assertTrue(first > 0 && first % 4 == 0);
+            half(0);
+            backend.drawArrays(GL11.GL_TRIANGLES, first, 3);
+            int wrapped = stream.upload(colors(BLUE, BLUE, BLUE), 4, 4);
+            assertTrue(wrapped >= 0 && wrapped < first);
+            half(WIDTH / 2);
+            backend.drawArrays(GL11.GL_TRIANGLES, wrapped, 3);
+            assertHalves(GREEN, BLUE);
+        } finally {
+            stream.destroy();
+        }
+    }
+
+    @Test
+    void automaticSubmissionPublishesConstantAndStreamedAttributes() {
+        store(SSBO, words(0));
+        InstanceUploadBuffer stream = backend.createVertexUploadBuffer(32, FenceSource.BUFFER_BUILDER);
+        assertNotNull(stream);
+        try {
+            backend.useProgram(graphics);
+            backend.vertexAttrib4f(0, 0, 1, 0, 1);
+            draw(0);
+            int first = stream.upload(colors(BLUE, BLUE, BLUE), 4, 1);
+            assertTrue(first >= 0);
+            backend.bindBuffer(VBO, stream.getBufferId());
+            backend.enableVertexAttribArray(0);
+            backend.vertexAttribPointer(0, 4, GL11.GL_UNSIGNED_BYTE, true, 4, 0);
+            half(WIDTH / 2);
+            backend.drawArrays(GL11.GL_TRIANGLES, first, 3);
+            ByteBuffer data = words(1);
+            for (int i = 0; i <= FrameManager.MAX_PENDING_UPLOAD_COMMANDS; i++) {
+                backend.bufferSubData(SSBO, 0, data);
+            }
+            assertHalves(GREEN, BLUE);
+        } finally {
+            stream.destroy();
+        }
     }
 
     @Test

@@ -11,9 +11,9 @@ import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.ImmediateExtendedAttribHandler;
 import com.gtnewhorizons.angelica.glsm.streaming.ExtendedVertexFormats;
+import com.gtnewhorizons.angelica.glsm.streaming.InstanceUploadBuffer;
 import com.gtnewhorizons.angelica.glsm.streaming.LineQuads;
 import com.gtnewhorizons.angelica.glsm.streaming.OrphanStreamingBuffer;
-import com.gtnewhorizons.angelica.glsm.streaming.PersistentStreamingBuffer;
 import com.gtnewhorizons.angelica.glsm.streaming.TessellatorEntityIds;
 import dhj.embeddedt.embeddium.api.debug.RenderDebugHooksHolder;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
@@ -32,13 +32,14 @@ import java.util.Map;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
+import static com.gtnewhorizons.angelica.glsm.backend.BackendManager.RENDER_BACKEND;
 
 public final class BufferBuilderStreamingDrawer {
     private static final Logger LOGGER = LogManager.getLogger("BufferBuilderStreamingDrawer");
     private static final boolean ENABLED = Boolean.parseBoolean(System.getProperty("actinium.bufferBuilderStreaming", "true"));
 
     private static final Map<VertexFormat, DrawState> DRAW_STATES = new Object2ObjectOpenHashMap<>();
-    private static PersistentStreamingBuffer persistentBuffer;
+    private static InstanceUploadBuffer vertexBuffer;
     private static boolean initialized;
 
     private static ByteBuffer extScratch;
@@ -139,11 +140,10 @@ public final class BufferBuilderStreamingDrawer {
         String formatDescription = logDrawDiagnostics || checkDrawErrors ? format.toString() : null;
 
         try {
-            if (persistentBuffer != null) {
+            if (vertexBuffer != null) {
                 final long uploadStart = perfDebugEnabled ? GLSMPerfDebug.now() : 0L;
-                // Quad conversion indexes the shared EBO from firstVertex / 4, so a QUADS upload must start
-                // on a quad boundary. Every other draw mode addresses vertices directly and needs no padding.
-                firstVertex = persistentBuffer.upload(upload, stride, drawMode == GL11.GL_QUADS ? 4 : 1);
+                // The shared quad EBO addresses groups of four vertices.
+                firstVertex = vertexBuffer.upload(upload, stride, drawMode == GL11.GL_QUADS ? 4 : 1);
                 if (perfDebugEnabled && firstVertex >= 0) {
                     GLSMPerfDebug.record(GLSMPerfDebug.Stage.BUFFERBUILDER_PERSISTENT_UPLOAD, uploadStart, GLSMPerfDebug.now());
                 }
@@ -154,7 +154,7 @@ public final class BufferBuilderStreamingDrawer {
                 restoreArrayBuffer = true;
                 state.orphanBuffer = new OrphanStreamingBuffer();
             }
-            final int vbo = drawPath == DrawPath.PERSISTENT ? persistentBuffer.getBufferId() : state.orphanBuffer.getBufferId();
+            final int vbo = drawPath == DrawPath.PERSISTENT ? vertexBuffer.getBufferId() : state.orphanBuffer.getBufferId();
             final int[] vaos = drawPath == DrawPath.PERSISTENT ? state.persistent : state.orphan;
             if (vaos[layout] == 0) {
                 vaos[layout] = layout == 0 ? VanillaVertexBufferRenderer.createStreamingVertexArray(format, vbo)
@@ -162,8 +162,7 @@ public final class BufferBuilderStreamingDrawer {
                         extras ? state.light : -1, extras, ids);
             }
             final int vao = drawPath.select(state.persistent[layout], state.orphan[layout]);
-            // Force the real VAO binding even when the GLStateManager cache already matches.
-            // Native code outside this drawer can change the actual binding without updating the cache.
+            // Native draws can change the VAO without updating the GLSM cache.
             final long initialVaoBindStart = perfDebugEnabled
                 ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.BUFFERBUILDER_INITIAL_VAO_BIND) : 0L;
             try {
@@ -253,8 +252,8 @@ public final class BufferBuilderStreamingDrawer {
     }
 
     public static void endFrame() {
-        if (persistentBuffer != null) {
-            persistentBuffer.endFrame();
+        if (vertexBuffer != null) {
+            vertexBuffer.endFrame();
         }
     }
 
@@ -274,9 +273,9 @@ public final class BufferBuilderStreamingDrawer {
             extScratchCapacity = 0;
         }
 
-        if (persistentBuffer != null) {
-            persistentBuffer.destroy();
-            persistentBuffer = null;
+        if (vertexBuffer != null) {
+            vertexBuffer.destroy();
+            vertexBuffer = null;
         }
         initialized = false;
     }
@@ -306,10 +305,10 @@ public final class BufferBuilderStreamingDrawer {
         }
         initialized = true;
 
-        persistentBuffer = PersistentStreamingBuffer.createOrNull(PersistentStreamingBuffer.DEFAULT_CAPACITY,
+        vertexBuffer = RENDER_BACKEND.createVertexUploadBuffer(InstanceUploadBuffer.DEFAULT_CAPACITY,
             GLSMPerfDebug.FenceSource.BUFFER_BUILDER);
-        if (persistentBuffer != null) {
-            LOGGER.info("Persistent BufferBuilder streaming buffer created ({}MB)", PersistentStreamingBuffer.DEFAULT_CAPACITY / (1024 * 1024));
+        if (vertexBuffer != null) {
+            LOGGER.info("BufferBuilder vertex stream created ({} MiB)", InstanceUploadBuffer.DEFAULT_CAPACITY / (1024 * 1024));
         }
     }
 

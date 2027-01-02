@@ -1,5 +1,7 @@
 package com.gtnewhorizons.angelica.sdlgpu.pipeline;
 
+import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
+import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -7,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.lwjgl.system.MemoryStack;
 
 import java.util.Arrays;
 import java.util.function.Consumer;
@@ -34,6 +37,56 @@ class PipelineCacheKeyTest {
     }
 
     private static final Consumer<PipelineCache> NONE = c -> {};
+
+    @Test
+    void cachedInputsShareBindingsButKeepDistinctOffsetsAndInstanceRates() {
+        var state = new ContextState();
+        var cache = state.pipeline;
+        var vao = state.currentVao;
+        var store = new PipelineStore(new Device());
+        store.setBufferHandleResolver(id -> id);
+        try (var stack = MemoryStack.stackPush()) {
+            vao.attribEnabledMask = 0b1101;
+            vao.attribEnabled[0] = vao.attribEnabled[2] = vao.attribEnabled[3] = true;
+            vao.attribBinding[0] = vao.attribBinding[2] = 5;
+            vao.attribRelativeOffset[2] = 16;
+            vao.bindingStride[5] = 32;
+            vao.bindingDivisor[3] = 1;
+            vao.bindingBuffer[5] = vao.bindingBuffer[3] = 7;
+            int[] sizes = {4, 4, 4, 4};
+            cache.setVertexInputs(0b1111, sizes, new int[0], new String[0], 1);
+            long key = cache.computeKey(store, state);
+            cache.setVertexInputs(1, sizes, new int[0], new String[0], 2);
+            assertEquals(1, cache.buildVertexInput(store, state, stack).numBuffers());
+            cache.setVertexInputs(0b1111, sizes, new int[0], new String[0], 1);
+            var layout = cache.buildVertexInput(store, state, stack);
+            assertEquals(3, layout.numBuffers());
+            int shared = layout.attrs().get(0).buffer_slot();
+            assertEquals(shared, layout.attrs().get(2).buffer_slot());
+            assertEquals(16, layout.attrs().get(2).offset());
+            assertEquals(32, layout.bindings().get(shared).pitch());
+            assertEquals(SDL_GPU_VERTEXINPUTRATE_VERTEX, layout.bindings().get(shared).input_rate());
+            int instanced = layout.attrs().get(3).buffer_slot();
+            assertEquals(SDL_GPU_VERTEXINPUTRATE_INSTANCE, layout.bindings().get(instanced).input_rate());
+            assertNotEquals(instanced, layout.attrs().get(1).buffer_slot());
+            assertNotEquals(shared, layout.attrs().get(1).buffer_slot());
+
+            vao.bindingBuffer[5] = 0;
+            store.bumpLivenessGen();
+            cache.markInputDirty();
+            assertNotEquals(key, cache.computeKey(store, state));
+            var missing = cache.buildVertexInput(store, state, stack);
+            assertNotEquals(missing.attrs().get(0).buffer_slot(), missing.attrs().get(2).buffer_slot());
+        } finally {
+            MemoryUtilities.nmemFree(state.vboBindingsAddr);
+            state.eboBinding.free();
+            state.cachedViewport.free();
+            state.cachedScissor.free();
+            state.cachedBlendColor.free();
+            state.fragSamplerBindings.free();
+            state.vertSamplerBindings.free();
+        }
+    }
 
     private static Arguments change(String name, Consumer<PipelineCache> shared, Consumer<PipelineCache> onlyB) {
         return Arguments.of(name, shared, onlyB);

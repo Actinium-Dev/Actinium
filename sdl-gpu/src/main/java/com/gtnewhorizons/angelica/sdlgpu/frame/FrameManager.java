@@ -422,6 +422,7 @@ public final class FrameManager {
     private volatile Runnable preRenderPassHook;
     private volatile Runnable renderPassEndHook;
     private volatile Runnable beforeSubmit;
+    private volatile Runnable autoSubmit = this::submitMidFrame;
     private volatile Runnable afterPresent;
 
     public void setPreRenderPassHook(Runnable hook) { this.preRenderPassHook = hook; }
@@ -582,7 +583,7 @@ public final class FrameManager {
             if (shouldAutoSubmitPendingUpload(f)) {
                 endCopyPassIfActive(f);
                 if (f.pendingUploadCommandBuffer != 0) flushPendingUploadCommandBuffer(f);
-                else if (f.commandBuffer != 0) submitMidFrame();
+                else if (f.commandBuffer != 0) autoSubmit.run();
             } else {
                 return f.copyPass;
             }
@@ -606,6 +607,11 @@ public final class FrameManager {
 
     public void setBeforeSubmitCallback(Runnable callback) {
         this.beforeSubmit = callback;
+    }
+
+    /** Automatic submissions must publish the same streamed data as explicit mid-frame submissions. */
+    public void setAutoSubmitCallback(Runnable callback) {
+        this.autoSubmit = callback;
     }
 
 
