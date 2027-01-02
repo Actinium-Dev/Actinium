@@ -21,6 +21,7 @@ import com.dhj.actinium.resourcepack.ctm.client.CtmRuleTypes;
 import com.dhj.actinium.resourcepack.ctm.client.properties.BaseCtmProperties;
 import com.dhj.actinium.resourcepack.ctm.client.properties.BasicConnectingCtmProperties;
 import com.dhj.actinium.resourcepack.ctm.client.properties.BasicConnectingCtmProperties.ConnectionType;
+import com.dhj.actinium.resourcepack.ctm.client.resource.RedirectedTextureAtlasSprite;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import net.minecraft.block.BlockLog;
 import net.minecraft.block.BlockOldLog;
@@ -235,6 +236,14 @@ class LegacyCtmPropertiesTest {
         sorted = new ArrayList<>(List.of(normal, before));
         sorted.sort((left, right) -> right.compareTo(left));
         assertSame(before, sorted.getFirst());
+    }
+
+    @Test
+    void missingRedirectedTileSkipsAtlasStitching() {
+        var sprite = new RedirectedTextureAtlasSprite(sprite(11));
+        var texture = new ResourceLocation("textures/" + SPRITE_PATH + "11.png");
+        var resources = manager(new FolderResourcePack(directory.toFile()));
+        assertTrue(sprite.load(resources, texture, ignored -> null));
     }
 
     @Test
