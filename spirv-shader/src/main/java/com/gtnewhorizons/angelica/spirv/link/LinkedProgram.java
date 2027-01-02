@@ -34,7 +34,7 @@ public class LinkedProgram {
     public final StageProgram fragment;
     public final StageProgram compute;
     public final StageProgram[] stages;
-    private StageProgram[] uniformStages = new StageProgram[0];
+    public StageProgram[] uniformStages = new StageProgram[0];
     private byte[] booleanWidths = EMPTY_KIND;
 
     public ByteBuffer computeSpirv;
@@ -50,7 +50,16 @@ public class LinkedProgram {
     public boolean[] vertexMovedSamplerRead = NO_FLAGS;
     public boolean hasReadMovedSamplers;
     public final HashSet<String> allImageNames = new HashSet<>();
+    public final IntArrayList attachedShaders = new IntArrayList();
+    public boolean deletePending;
+    public int glslVersion;
     public String infoLog = "";
+
+    public void failLink(String reason) {
+        infoLog = reason;
+        linked = false;
+    }
+
     public boolean linked;
     public final Int2ObjectOpenHashMap<String> locationToName = new Int2ObjectOpenHashMap<>();
     public final Int2ObjectOpenHashMap<UniformMemberInfo> fragmentMemberInfo;
@@ -111,7 +120,7 @@ public class LinkedProgram {
     private static final byte[] EMPTY_KIND = new byte[0];
     private static final String[] EMPTY_NAMES = new String[0];
 
-    private static Object2IntOpenHashMap<String> newLocMap() {
+    protected static Object2IntOpenHashMap<String> newLocMap() {
         final Object2IntOpenHashMap<String> m = new Object2IntOpenHashMap<>();
         m.defaultReturnValue(-1);
         return m;

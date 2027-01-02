@@ -345,7 +345,7 @@ public final class GLSMBuffers {
             glBufferData(target, MemoryUtilities.memByteBuffer(data, checkedSize(size)), usage);
         }
 
-    private static int bufferForTarget(GLContextState glCtx, int target) {
+    static int bufferForTarget(GLContextState glCtx, int target) {
         if (target == GL15.GL_ARRAY_BUFFER) return glCtx.boundVBO;
         if (target == GL15.GL_ELEMENT_ARRAY_BUFFER) return glCtx.vaos.boundEBO;
         if (target == GL31.GL_COPY_READ_BUFFER) return glCtx.boundCopyReadBuffer;
@@ -695,7 +695,7 @@ public final class GLSMBuffers {
             return glCtx.uniformBufferLimit;
         }
         if (glCtx.storageBufferLimit == 0)
-            glCtx.storageBufferLimit = RENDER_BACKEND.getInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS);
+            glCtx.storageBufferLimit = RENDER_BACKEND.getShaderStorageBindingLimit();
         return glCtx.storageBufferLimit;
     }
 
@@ -739,6 +739,10 @@ public final class GLSMBuffers {
                     glCtx.storageBufferSizes[index] = size;
                 }
             } else {
+                if (bindings != null) {
+                    glCtx.uniformBufferOffsets[index] = offset;
+                    glCtx.uniformBufferSizes[index] = size;
+                }
                 trackOtherBuffer(glCtx, target, buffer);
             }
             if (target == GL43.GL_SHADER_STORAGE_BUFFER) gpuWritable(buffer);
@@ -748,6 +752,11 @@ public final class GLSMBuffers {
                 ? GL30.GL_TRANSFORM_FEEDBACK_BUFFER_BINDING : GL42.GL_ATOMIC_COUNTER_BUFFER_BINDING;
             final int bound = RENDER_BACKEND.isOpenGL() ? RENDER_BACKEND.getInteger(query) : buffer;
             trackOtherBuffer(glCtx, target, bound);
+            if (target == GL42.GL_ATOMIC_COUNTER_BUFFER && bound == buffer && index >= 0 && index < GLStateManager.INDEXED_BUFFER_SLOTS) {
+                glCtx.atomicCounterBufferBindings[index] = buffer;
+                glCtx.atomicCounterBufferOffsets[index] = offset;
+                glCtx.atomicCounterBufferSizes[index] = size;
+            }
             if (bound == buffer) gpuWritable(buffer);
         }
     }

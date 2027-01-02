@@ -71,6 +71,8 @@ final class ConvertedDraws {
         private ByteBuffer offsets;
         private final int[] patternEbos = new int[PATTERN_SLOTS];
         private final int[] patternVertices = new int[PATTERN_SLOTS];
+        int arrayFirst;
+        int arrayCount = -1;
     }
 
     static {
@@ -111,6 +113,10 @@ final class ConvertedDraws {
     private static void pattern(int mode, int period, int stepIndices) {
         PATTERN_PERIOD[mode] = period;
         PATTERN_STEP_INDICES[mode] = stepIndices;
+    }
+
+    static int issuedMode(GLContextState glCtx, int mode) {
+        return convertsMode(glCtx, mode) ? PrimitiveConverter.outputMode(mode) : mode;
     }
 
     static boolean convertsMode(GLContextState glCtx, int mode) {
@@ -183,6 +189,8 @@ final class ConvertedDraws {
             recordError(GL11.GL_INVALID_VALUE);
             return;
         }
+        glCtx.convertedDraws.arrayFirst = first;
+        glCtx.convertedDraws.arrayCount = count;
         final int suspended = suspendRestart(glCtx);
         final long perfStart = mode == GL11.GL_QUADS && GLSMPerfDebug.isEnabled() ? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.QUAD_ARRAYS) : 0L;
         try {
@@ -204,6 +212,7 @@ final class ConvertedDraws {
                 drawScratch(glCtx, instanced ? DrawKind.INSTANCED : DrawKind.PLAIN, outMode, out, type, 0, primcount, mode == GL11.GL_QUADS);
             }
         } finally {
+            glCtx.convertedDraws.arrayCount = -1;
             restoreRestart(glCtx, suspended);
             if (mode == GL11.GL_QUADS) GLSMPerfDebug.end(GLSMPerfDebug.Stage.QUAD_ARRAYS, perfStart);
         }

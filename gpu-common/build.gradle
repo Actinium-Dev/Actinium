@@ -1,0 +1,9 @@
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    api project(':spirv-shader')
+    compileOnly project(':celeritas-common')
+    compileOnly "org.lwjgl:lwjgl-sdl:${rootProject.ext.lwjglVersion}"
+}

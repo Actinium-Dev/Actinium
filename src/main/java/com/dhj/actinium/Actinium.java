@@ -40,7 +40,6 @@ import com.dhj.actinium.resourcepack.gui.ResourcePackLoadingScreens;
 import com.dhj.actinium.resourcepack.gui.ResourcePackPanorama;
 import com.dhj.actinium.resourcepack.item.ResourcePackItemFeatures;
 import com.dhj.actinium.resourcepack.sky.ResourcePackSky;
-import com.dhj.actinium.startup.SdlGpuBootstrap;
 import com.gtnewhorizon.gtnhlib.client.renderer.RuntimeOptionsBridge;
 import com.gtnewhorizon.gtnhlib.client.renderer.postprocessing.PostProcessingBridge;
 import com.gtnewhorizon.gtnhlib.compat.Mods;
@@ -48,6 +47,7 @@ import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import com.gtnewhorizons.angelica.glsm.compat.FogDistanceModeBridge;
 import com.gtnewhorizons.angelica.glsm.DeferredTextureBinding;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebugHooks;
@@ -334,7 +334,6 @@ public class Actinium {
             return;
         }
         titleScreenOpened = true;
-        SdlGpuBootstrap.onLoadingComplete();
         if (Iris.enabled) {
             ShaderWarmup.start();
         }
@@ -371,6 +370,7 @@ public class Actinium {
             return;
         }
 
+        BackendManager.RENDER_BACKEND.appendDebugLines(strings);
         var renderer = ActiniumWorldRenderer.instanceNullable();
 
         if (renderer != null) {

@@ -1,24 +1,32 @@
 package net.coderbot.iris.postprocess;
 
-
+import com.gtnewhorizons.angelica.glsm.GLSMAttribStack;
+import com.gtnewhorizons.angelica.glsm.GLSMBlend;
+import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
+import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
+import com.gtnewhorizons.angelica.glsm.GLSMDraws;
+import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
+import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
+import com.gtnewhorizons.angelica.glsm.GLSMQueries;
+import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
+import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
-import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.StateSet;
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
+import net.coderbot.iris.gl.program.Program;
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
 
 import java.nio.FloatBuffer;
 import java.util.function.Consumer;
-import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
-import com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs;
-import com.gtnewhorizons.angelica.glsm.GLSMDraws;
-import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
-import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
-import com.gtnewhorizons.angelica.glsm.GLSMQueries;
-import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 
 /**
  * Renders a full-screen textured quad to the screen. Used in composite / deferred rendering.
@@ -46,20 +54,55 @@ public class FullScreenQuadRenderer {
 		GLSMVertexInput.glBindVertexArray(0);
 	}
 
+    /** Compiles the graphics pipeline with the actual output formats and per-attachment blend modes. */
+    public void prepare(GlFramebuffer framebuffer, Program program, @Nullable FullscreenBlend blend) {
+        if (!GLSMDraws.preparesDraws() || GLStateManager.ctx() != GLStateManager.primaryContext()) return;
+        int draw = GLSMFramebuffer.getDrawFramebuffer();
+        int read = GLSMFramebuffer.getReadFramebuffer();
+        int activeProgram = GLSMPrograms.getActiveProgram();
+        int activeVao = GLSMQueries.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
+        int arrayBuffer = GLSMQueries.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
+        int depth = GLSMAttribStack.pushState(StateSet.forMask(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_POLYGON_BIT | GL11.GL_DEPTH_BUFFER_BIT));
+        try (blend) {
+            GLSMRasterizer.enableCull();
+            GLStateManager.disableDepthTest();
+            GLSMBlend.disableBlend();
+            GLSMBlend.glColorMask(true, true, true, true);
+            if (vao == 0) createVertexArray();
+            GLSMVertexInput.glBindVertexArray(vao);
+            framebuffer.bind();
+            GLSMPrograms.glUseProgram(program.getProgramId());
+            if (blend != null) blend.apply();
+            GLSMDraws.prepareDraw(GL11.GL_TRIANGLE_STRIP);
+        } finally {
+            GLSMVertexInput.glBindVertexArray(activeVao);
+            GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, arrayBuffer);
+            GLSMPrograms.glUseProgram(activeProgram);
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, draw);
+            GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, read);
+            GLSMAttribStack.popStateTo(depth);
+        }
+    }
+
     public void render() {
         renderPass(FullScreenQuadRenderer::renderQuad);
     }
 
     /** Only a completed pass may flush queued draws while restoring the projection. */
     public void renderPass(Consumer<FullScreenQuadRenderer> draw) {
-        begin();
+        boolean leftOut = GLSMDraws.leaveOutUnbuiltDraws(false);
         try {
-            draw.accept(this);
-        } catch (Throwable failure) {
-            abort(failure, true, true);
-            throw failure;
+            begin();
+            try {
+                draw.accept(this);
+            } catch (Throwable failure) {
+                abort(failure, true, true);
+                throw failure;
+            }
+            end();
+        } finally {
+            GLSMDraws.leaveOutUnbuiltDraws(leftOut);
         }
-        end();
     }
 
     public void begin() {

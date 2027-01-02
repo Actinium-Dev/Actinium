@@ -2,6 +2,7 @@ package net.coderbot.iris.pipeline;
 
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.PendingProgramSelection;
@@ -105,6 +106,7 @@ public class PipelineManager {
 
 		if (pipeline != previous) {
 			applyBlockRenderingSettings(currentDimension, cached != null);
+			RenderSystem.onShaderPackReloaded(pipeline instanceof DeferredWorldRenderingPipeline ? Iris.getCurrentPackName() : "");
 		}
 		updateGlsmHookConsumers();
 		clearStalePendingSelection();
@@ -199,6 +201,7 @@ public class PipelineManager {
 		pipeline = null;
 		lastPreparedDimension = null;
 		versionCounterForSodiumShaderReload++;
+		RenderSystem.onShaderPackReloaded("");
 		FixedFunctionWorldRenderingPipeline.applyBlockRenderingSettings();
 		updateGlsmHookConsumers();
 		clearStalePendingSelection();

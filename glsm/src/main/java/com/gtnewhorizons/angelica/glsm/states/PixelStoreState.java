@@ -31,10 +31,14 @@ public record PixelStoreState(
         return this.equals(DEFAULT);
     }
 
-    /**
-     * Classifies a pixel store pname as belonging to the pack family. Anything else, including
-     * unpack pnames and unknown pnames, is not a pack pname.
-     */
+    public static boolean isPixelStore(int pname) {
+        return switch (pname) {
+            case GL11.GL_UNPACK_ALIGNMENT, GL11.GL_UNPACK_ROW_LENGTH, GL11.GL_UNPACK_SKIP_ROWS, GL11.GL_UNPACK_SKIP_PIXELS,
+                 GL12.GL_UNPACK_IMAGE_HEIGHT, GL12.GL_UNPACK_SKIP_IMAGES, GL11.GL_UNPACK_SWAP_BYTES, GL11.GL_UNPACK_LSB_FIRST -> true;
+            default -> isPack(pname);
+        };
+    }
+
     public static boolean isPack(int pname) {
         return switch (pname) {
             case GL11.GL_PACK_ALIGNMENT, GL11.GL_PACK_ROW_LENGTH, GL11.GL_PACK_SKIP_ROWS, GL11.GL_PACK_SKIP_PIXELS,

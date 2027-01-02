@@ -385,6 +385,14 @@ public class GlslTransformUtils {
         }
     }
 
+    public static int declaredVersion(String source) {
+        final GLSLLexer lexer = quietLexer(source);
+        for (Token token = lexer.nextToken(); token.getType() != Token.EOF && token.getChannel() != Token.DEFAULT_CHANNEL; token = lexer.nextToken()) {
+            if (token.getType() == GLSLLexer.NUMBER) return Integer.parseInt(token.getText());
+        }
+        return 110;
+    }
+
     public static GLSLLexer quietLexer(String source) {
         final GLSLLexer lexer = new GLSLLexer(CharStreams.fromString(source));
         lexer.removeErrorListeners();

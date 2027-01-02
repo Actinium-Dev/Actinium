@@ -76,7 +76,6 @@ public class RenderSystem {
     private static volatile Boolean packedFloatRenderableForTesting;
 
     // Sampler object state tracking (null if unsupported)
-    private static int[] samplers;
 
     private static final Pattern SEMVER_PATTERN = Pattern.compile("(\\d+)\\.(\\d{1,2}).*");
 
@@ -149,7 +148,8 @@ public class RenderSystem {
         BackendManager.init();
 
         supportsCompute = supportsCompute();
-        supportsTesselation = glesVersion >= 320 || GLStateManager.capabilities.GL_ARB_tessellation_shader || GLStateManager.capabilities.OpenGL40;
+        supportsTesselation = RENDER_BACKEND.supportsTessellationShaders()
+            && (glesVersion >= 320 || GLStateManager.capabilities.GL_ARB_tessellation_shader || GLStateManager.capabilities.OpenGL40);
 
         supportsImageLoadStore = glesVersion >= 310 || GLStateManager.capabilities.OpenGL42
                 || GLStateManager.capabilities.GL_ARB_shader_image_load_store
@@ -167,9 +167,6 @@ public class RenderSystem {
         maxSSBOBindings = supportsSSBO ? RENDER_BACKEND.getInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS) : 0;
 
         supportsSamplerObjects = glesVersion >= 300 || GLStateManager.capabilities.OpenGL33 || GLStateManager.capabilities.GL_ARB_sampler_objects;
-        if (supportsSamplerObjects) {
-            samplers = new int[RENDER_BACKEND.getInteger(GL20.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS)];
-        }
 
         supportsProgramBinary = RENDER_BACKEND.supportsProgramBinary();
 
@@ -884,6 +881,11 @@ public class RenderSystem {
         packedFloatRenderableForTesting = packedFloatRenderable;
     }
 
+    public static void onShaderPackReloaded(String pack) {
+        GLStateManager.rejectExitCapture();
+        RENDER_BACKEND.onShaderPackReloaded(pack);
+    }
+
     public static boolean supportsTesselation() {
         return supportsTesselation;
     }
@@ -894,7 +896,7 @@ public class RenderSystem {
 
     /** Returns GLSM's tracked sampler so a temporary draw can restore it on every backend. */
     public static int getBoundSampler(int unit) {
-        return samplers == null ? 0 : samplers[unit];
+        return supportsSamplerObjects ? GLStateManager.ctx().samplerUnits[unit] : 0;
     }
 
     public static boolean supportsProgramBinary() {
@@ -908,7 +910,12 @@ public class RenderSystem {
 
     public static void destroySampler(int sampler) {
         if (!supportsSamplerObjects || sampler == 0) return;
+        deleteSampler(sampler);
+    }
+
+    static void deleteSampler(int sampler) {
         RENDER_BACKEND.deleteSamplers(sampler);
+        final int[] samplers = GLStateManager.ctx().samplerUnits;
         for (int unit = 0; unit < samplers.length; unit++) {
             if (samplers[unit] == sampler) samplers[unit] = 0;
         }
@@ -921,25 +928,22 @@ public class RenderSystem {
 
     public static void bindSamplerToUnit(int unit, int sampler) {
         if (!supportsSamplerObjects) return;
-        if (samplers[unit] == sampler) return;
+        if (getBoundSampler(unit) == sampler) return;
         bindSamplerNow(unit, sampler);
     }
 
-    /**
-     * Binds a sampler on the driver and records it in the shared mirror. Every sampler entry point
-     * funnels through here, so the mirror stays correct whichever path took it.
-     */
     static void bindSamplerNow(int unit, int sampler) {
         RENDER_BACKEND.bindSampler(unit, sampler);
-        if (samplers != null && unit >= 0 && unit < samplers.length) {
+        final int[] samplers = GLStateManager.ctx().samplerUnits;
+        if (unit >= 0 && unit < samplers.length && (sampler == 0 || RENDER_BACKEND.isOpenGL() || RENDER_BACKEND.isSampler(sampler))) {
             samplers[unit] = sampler;
         }
     }
 
     public static void unbindAllSamplers() {
-        // The mirror only exists when sampler objects were supported at init, so it is the reliable
-        // gate here; the capability flag can be reset by a later context init.
-        if (samplers == null || !hasBoundSamplers()) return;
+        if (!supportsSamplerObjects) return;
+        final int[] samplers = GLStateManager.ctx().samplerUnits;
+        if (!hasBoundSamplers(samplers)) return;
         GLStateManager.beforeUncapturedStateChange();
         for (int i = 0; i < samplers.length; i++) {
             if (samplers[i] != 0) {
@@ -948,7 +952,7 @@ public class RenderSystem {
         }
     }
 
-    private static boolean hasBoundSamplers() {
+    private static boolean hasBoundSamplers(int[] samplers) {
         for (int sampler : samplers) {
             if (sampler != 0) return true;
         }

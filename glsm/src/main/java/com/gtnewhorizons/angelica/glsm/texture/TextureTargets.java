@@ -125,4 +125,12 @@ public final class TextureTargets {
         final int slot = index(bindingTarget(target));
         return BINDING_QUERIES[slot >= 0 ? slot : TEXTURE_2D];
     }
+    public static boolean isLayered(int target) {
+        return switch (target) {
+            case GL30.GL_TEXTURE_1D_ARRAY, GL30.GL_TEXTURE_2D_ARRAY, GL12.GL_TEXTURE_3D, GL13.GL_TEXTURE_CUBE_MAP, GL40.GL_TEXTURE_CUBE_MAP_ARRAY,
+                 GL32.GL_TEXTURE_2D_MULTISAMPLE_ARRAY -> true;
+            default -> false;
+        };
+    }
+
 }

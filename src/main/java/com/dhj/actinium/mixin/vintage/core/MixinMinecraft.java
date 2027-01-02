@@ -11,14 +11,17 @@ import com.dhj.actinium.render.iris.WorldRenderRecovery;
 import com.dhj.actinium.render.world.WorldRenderFrames;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.dhj.actinium.startup.SdlFrameLifecycle;
+import com.dhj.actinium.startup.SdlGpuBootstrap;
 import com.gtnewhorizons.angelica.config.AngelicaConfig;
 import com.gtnewhorizons.angelica.glsm.DisplayListManager;
 import com.gtnewhorizons.angelica.glsm.DisplaySwap;
 import com.gtnewhorizons.angelica.glsm.GLSMTextureLifetime;
+import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.streaming.TessellatorStreamingDrawer;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrBatchRenderer;
 import com.gtnewhorizons.angelica.rendering.GlintClock;
+import com.gtnewhorizons.angelica.rendering.ExtraWindow;
 import com.gtnewhorizons.angelica.rendering.tesr.EntityShadowReplay;
 import com.gtnewhorizons.angelica.rendering.tesr.TesrLightCache;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -127,6 +130,7 @@ public class MixinMinecraft {
         GlFlightRecording.endStreamingSync(GlFlightStreamingSource.BUFFER_BUILDER);
         TesrBatchRenderer.INSTANCE.endFrame();
         FramePacer.beforePresent();
+        GLStateManager.allowPresentSkip();
         GlFlightRecording.beginSwap();
     }
 
@@ -149,6 +153,7 @@ public class MixinMinecraft {
             )
     )
     private void actinium$finishDisplaySwap(CallbackInfo ci) {
+        SdlGpuBootstrap.onFrameDisplayed();
         GlFlightRecording.endSwap();
         WorldRenderFrames.displayed();
         GuiWorldFrames.displayed();
@@ -171,7 +176,11 @@ public class MixinMinecraft {
         try {
             WorldRenderFrames.shutdown();
         } finally {
-            GuiWorldFrames.discard();
+            try {
+                GuiWorldFrames.discard();
+            } finally {
+                ExtraWindow.closeAll();
+            }
         }
     }
 

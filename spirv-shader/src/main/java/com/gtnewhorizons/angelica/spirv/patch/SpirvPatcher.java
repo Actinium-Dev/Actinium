@@ -36,7 +36,7 @@ public final class SpirvPatcher {
     public static <M> M remap(ByteBuffer spirv, BindingPolicy<M> policy, int glShaderType) {
         policy.prepareModule(spirv);
         final BindingAssignment<M> assignment = SpirvReflector.withSpvc(spirv, null, (compiler, resources, stack) -> {
-            if (glShaderType == GL20.GL_FRAGMENT_SHADER) {
+            if (glShaderType == GL20.GL_FRAGMENT_SHADER && !policy.preserveDeclarations()) {
                 final IntOpenHashSet inactive = new IntOpenHashSet();
                 SpirvReflector.forEachResource(resources, Spvc.SPVC_RESOURCE_TYPE_STAGE_INPUT, stack, (index, input) -> inactive.add(input.id()));
                 if (!inactive.isEmpty()) {
@@ -48,31 +48,68 @@ public final class SpirvPatcher {
         });
         if (assignment == null) return policy.emptyMap();
         if (!assignment.newSet().isEmpty()) {
-            patchSpirvDecorations(spirv.asIntBuffer(), assignment.newSet(), assignment.newBinding());
+            patchBindings(spirv, assignment.newSet(), assignment.newBinding());
         }
         return assignment.map();
     }
 
-    private static void patchSpirvDecorations(IntBuffer words, Int2IntOpenHashMap idToNewSet, Int2IntOpenHashMap idToNewBinding) {
-        final int wordCount = words.limit();
-        int i = SpirvWords.HEADER_WORDS;
-        while (i < wordCount) {
-            final int word0 = words.get(i);
-            final int opcode = word0 & 0xFFFF;
-            final int instrLen = (word0 >>> 16) & 0xFFFF;
-            if (instrLen == 0) break; // malformed
-            if (opcode == Spv.SpvOpDecorate && instrLen >= 4) {
+    /** Vulkan forbids locations on opaque uniforms and on blocks whose members already specify them. */
+    public static void dropForbiddenLocations(ByteBuffer spirv) {
+        final IntBuffer words = spirv.asIntBuffer();
+        final IntOpenHashSet located = new IntOpenHashSet();
+        final Int2IntOpenHashMap pointees = new Int2IntOpenHashMap();
+        final IntOpenHashSet variables = new IntOpenHashSet();
+        for (int i = SpirvWords.HEADER_WORDS; i < words.limit(); i = SpirvWords.next(words, i)) {
+            switch (SpirvWords.opcode(words, i)) {
+                case Spv.SpvOpMemberDecorate -> {
+                    if (words.get(i + 3) == Spv.SpvDecorationLocation) located.add(words.get(i + 1));
+                }
+                case Spv.SpvOpTypeArray -> pointees.put(words.get(i + 1), words.get(i + 2));
+                case Spv.SpvOpTypePointer -> pointees.put(words.get(i + 1), words.get(i + 3));
+                case Spv.SpvOpVariable -> {
+                    int type = words.get(i + 1);
+                    while (pointees.containsKey(type)) type = pointees.get(type);
+                    if (words.get(i + 3) == Spv.SpvStorageClassUniformConstant || located.contains(type)) variables.add(words.get(i + 2));
+                }
+                default -> {}
+            }
+        }
+        int end = SpirvWords.HEADER_WORDS;
+        for (int i = SpirvWords.HEADER_WORDS, next; i < words.limit(); i = next) {
+            next = SpirvWords.next(words, i);
+            if (SpirvWords.opcode(words, i) == Spv.SpvOpDecorate && words.get(i + 2) == Spv.SpvDecorationLocation && variables.contains(words.get(i + 1))) continue;
+            for (int w = i; w < next; w++) words.put(end++, words.get(w));
+        }
+        spirv.limit(end * Integer.BYTES);
+        keepFunctionSignaturesInNames(spirv.asIntBuffer());
+    }
+
+    // Keep overloaded functions named bias or level distinct from Metal sampling parameters.
+    private static void keepFunctionSignaturesInNames(IntBuffer words) {
+        for (int i = SpirvWords.HEADER_WORDS; i < words.limit(); i = SpirvWords.next(words, i)) {
+            if (SpirvWords.opcode(words, i) != Spv.SpvOpName) continue;
+            for (int w = i + 2; w < SpirvWords.next(words, i); w++) {
+                int chars = words.get(w);
+                for (int shift = 0; shift < Integer.SIZE; shift += Byte.SIZE) {
+                    if ((chars >>> shift & 0xFF) == '(') chars ^= ('(' ^ '_') << shift;
+                }
+                words.put(w, chars);
+            }
+        }
+    }
+
+    public static void patchBindings(ByteBuffer spirv, Int2IntOpenHashMap idToNewSet, Int2IntOpenHashMap idToNewBinding) {
+        final IntBuffer words = spirv.asIntBuffer();
+        for (int i = SpirvWords.HEADER_WORDS; i < words.limit(); i = SpirvWords.next(words, i)) {
+            if (SpirvWords.opcode(words, i) == Spv.SpvOpDecorate && SpirvWords.length(words.get(i)) >= 4) {
                 final int targetId = words.get(i + 1);
-                if (idToNewSet.containsKey(targetId)) {
-                    final int decoration = words.get(i + 2);
-                    if (decoration == Spv.SpvDecorationBinding) {
-                        words.put(i + 3, idToNewBinding.get(targetId));
-                    } else if (decoration == Spv.SpvDecorationDescriptorSet) {
-                        words.put(i + 3, idToNewSet.get(targetId));
-                    }
+                final int decoration = words.get(i + 2);
+                if (decoration == Spv.SpvDecorationBinding && idToNewBinding.containsKey(targetId)) {
+                    words.put(i + 3, idToNewBinding.get(targetId));
+                } else if (decoration == Spv.SpvDecorationDescriptorSet && idToNewSet.containsKey(targetId)) {
+                    words.put(i + 3, idToNewSet.get(targetId));
                 }
             }
-            i += instrLen;
         }
     }
 

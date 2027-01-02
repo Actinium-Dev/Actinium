@@ -6,6 +6,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.annotations.SerializedName;
+import com.gtnewhorizons.angelica.glsm.backend.BackendOptions.Choice;
 import com.gtnewhorizons.angelica.glsm.backend.MacVulkanDriver;
 import com.gtnewhorizons.angelica.glsm.streaming.StreamingUploader;
 import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
@@ -107,6 +108,14 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
         if (config.advanced.multiDrawMode == null) {
             config.advanced.multiDrawMode = MultiDrawMode.AUTO;
         }
+        if (json.get("advanced") instanceof JsonObject advanced && !advanced.has("render_backend")
+                && advanced.get("render_backend_sdl_gpu") instanceof JsonPrimitive legacy && legacy.isBoolean()) {
+            config.advanced.renderBackend = legacy.getAsBoolean() ? Choice.SDL_GPU : Choice.OPENGL;
+        }
+        if (config.advanced.renderBackend == null) {
+            LOGGER.warn("Invalid advanced.render_backend value, using OPENGL");
+            config.advanced.renderBackend = Choice.OPENGL;
+        }
         if (config.advanced.macVulkanDriver == null) {
             LOGGER.warn("Invalid advanced.mac_vulkan_driver value, using AUTO");
             config.advanced.macVulkanDriver = MacVulkanDriverChoice.AUTO;
@@ -188,8 +197,12 @@ public class SodiumGameOptions implements OptionStorage<SodiumGameOptions> {
 
     public static class AdvancedSettings {
         public boolean ignoreFramebufferErrors = false;
-        /** Selects SDL GPU at the next startup, before the window and backend are created. */
-        public boolean renderBackendSdlGpu = false;
+        /** Outlands fixes the rendering API when creating the next window. */
+        public Choice renderBackend = Choice.OPENGL;
+        /** Uses a Metal layer for native Vulkan presentation on macOS. */
+        public boolean metalPresenter = true;
+        /** Allows a world draw to wait for a later frame while its graphics pipeline compiles. */
+        public boolean asyncShaderCompilation = true;
         /** Preferred SDL GPU driver; an empty value selects the platform default. */
         public String renderBackendDriver = "";
         /** Selects the Vulkan implementation independently of SDL's graphics API. */

@@ -1,6 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu;
 
-import com.gtnewhorizons.angelica.sdlgpu.compat.Lwjgl3GLCapabilitiesShim;
+import com.gtnewhorizons.angelica.gpu.compat.Lwjgl3GLCapabilitiesShim;
 import org.lwjgl.MainThread;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;

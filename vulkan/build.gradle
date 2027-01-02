@@ -1,0 +1,39 @@
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    api project(':gpu-common')
+    compileOnly project(':celeritas-common')
+    testImplementation project(':celeritas-common')
+    testImplementation rootProject.ext.sharedMinecraftCompileClasspath(['lwjglx-'])
+    testImplementation 'org.junit.jupiter:junit-jupiter:6.0.3'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    ['lwjgl-sdl', 'lwjgl-shaderc', 'lwjgl-spvc', 'lwjgl-vulkan', 'lwjgl-vma'].each { module ->
+        compileOnly "org.lwjgl:${module}:${rootProject.ext.lwjglVersion}"
+        testImplementation "org.lwjgl:${module}:${rootProject.ext.lwjglVersion}"
+    }
+    if (rootProject.ext.lwjglNativesClassifier != null) {
+        ['lwjgl', 'lwjgl-opengl', 'lwjgl-sdl', 'lwjgl-shaderc', 'lwjgl-spvc', 'lwjgl-vma'].each { module ->
+            testRuntimeOnly "org.lwjgl:${module}:${rootProject.ext.lwjglVersion}:${rootProject.ext.lwjglNativesClassifier}"
+        }
+    }
+}
+
+tasks.named('test', Test) {
+    classpath = sourceSets.test.runtimeClasspath.filter { !it.name.startsWith('lwjglx-') }
+    useJUnitPlatform { excludeTags 'gpu', 'vk-rig' }
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+}
+
+tasks.register('gpuTest', Test) {
+    group = 'verification'
+    description = 'Runs Vulkan device, synchronization, upload and window tests.'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath.filter { !it.name.startsWith('lwjglx-') }
+    useJUnitPlatform { includeTags 'vk-rig' }
+    maxParallelForks = 1
+    forkEvery = 1
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+    systemProperty 'angelica.vulkan.rig.validation', providers.gradleProperty('vulkanValidation').getOrElse('true')
+}

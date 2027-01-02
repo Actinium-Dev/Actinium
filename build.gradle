@@ -135,6 +135,8 @@ def embeddedLibraryProjects = [
     project(':celeritas-common'),
     project(':shader'),
     project(':spirv-shader'),
+    project(':gpu-common'),
+    project(':vulkan'),
     project(':sdl-gpu')
 ]
 
@@ -175,7 +177,7 @@ subprojects {
     }
 
     dependencies {
-        compileOnly rootProject.ext.sharedMinecraftCompileClasspath(project.name in ['spirv-shader', 'sdl-gpu'] ? ['lwjglx-'] : [])
+        compileOnly rootProject.ext.sharedMinecraftCompileClasspath(project.name in ['spirv-shader', 'gpu-common', 'sdl-gpu', 'vulkan'] ? ['lwjglx-'] : [])
         annotationProcessor rootProject.files(rootProject.provider {
             rootProject.configurations.annotationProcessor.files.findAll { it.isFile() }
         })
@@ -231,11 +233,13 @@ dependencies {
     compileOnly project(':celeritas-common')
     compileOnly project(':shader')
     compileOnly project(':sdl-gpu')
+    compileOnly project(':vulkan')
     // Declare test dependencies explicitly so IDEA sees the embedded source modules as well.
     // Gradle's merged main output alone is not a test-module dependency in the IDE model.
     testImplementation project(':celeritas-common')
     testImplementation project(':shader')
     testImplementation project(':sdl-gpu')
+    testImplementation project(':vulkan')
 
 }
 
@@ -1017,8 +1021,12 @@ def verifyDistributedJar = tasks.register('verifyDistributedJar') {
         if (!archive.matching { include 'org/joml/**/*.class' }.isEmpty()) {
             throw new GradleException('Distributed mod jar leaks plain org.joml classes into the jar body')
         }
-        if (!archive.matching { include 'org/lwjgl/vulkan/**', '**/lwjgl-vulkan*.jar' }.isEmpty()) {
-            throw new GradleException('The presentation addon must supply the LWJGL Vulkan bindings')
+        def vulkanBindings = archive.matching {
+            include 'org/lwjgl/vulkan/**', 'org/lwjgl/util/vma/**', '**/org/lwjgl/vma/**'
+            include '**/lwjgl-vulkan*.jar', '**/lwjgl-vma*.jar'
+        }
+        if (!vulkanBindings.isEmpty()) {
+            throw new GradleException('The optional Vulkan addon must supply the LWJGL Vulkan and VMA bindings')
         }
 
         def manifest = new java.util.jar.JarFile(shadowOutput.get().asFile).withCloseable {
@@ -1228,6 +1236,8 @@ def verifyModuleBoundaries = tasks.register('verifyModuleBoundaries') {
             lwjgl2: project(':lwjgl2-backend').sourceSets.main.output.classesDirs,
             celeritas: project(':celeritas-common').sourceSets.main.output.classesDirs,
             spirv: project(':spirv-shader').sourceSets.main.output.classesDirs,
+            gpuCommon: project(':gpu-common').sourceSets.main.output.classesDirs,
+            vulkan: project(':vulkan').sourceSets.main.output.classesDirs,
             sdlgpu: project(':sdl-gpu').sourceSets.main.output.classesDirs
         ]
         def owners = [:]

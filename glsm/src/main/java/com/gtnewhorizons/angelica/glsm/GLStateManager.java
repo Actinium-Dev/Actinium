@@ -11,6 +11,7 @@ import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.GLDebugMessageListener;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
 import com.gtnewhorizons.angelica.glsm.backend.VSyncMode;
+import com.gtnewhorizons.angelica.glsm.backend.WindowOutput;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMDebug;
 import com.gtnewhorizons.angelica.glsm.stacks.DrawBuffersStack;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
@@ -339,7 +340,7 @@ public class GLStateManager {
         return ctx() == primaryContext();
     }
 
-    static GLContextState primaryContext() {
+    public static GLContextState primaryContext() {
         GLContextState primary = primaryContext;
         if (primary != null) return primary;
         synchronized (GLStateManager.class) {
@@ -361,9 +362,10 @@ public class GLStateManager {
 
     private static GLContextState newContext() {
         synchronized (GLStateManager.class) {
+            final GLContextState owner = RENDER_BACKEND.sharesFramebuffers() ? primaryContext() : null;
             StackIdAllocator.beginContext();
             try {
-                final GLContextState created = new GLContextState();
+                final GLContextState created = new GLContextState(owner);
                 registeredContexts.add(created);
                 created.init();
                 return created;
@@ -779,6 +781,7 @@ public class GLStateManager {
             .addFeature(GL11.GL_MAP2_GRID_DOMAIN)
             .addFeature(GL11.GL_MAP2_GRID_SEGMENTS)
             .addFeature(GL11.GL_MAX_VIEWPORT_DIMS)
+            .addFeature(GL13.GL_COMPRESSED_TEXTURE_FORMATS)
             .addFeature(GL11.GL_MODELVIEW_MATRIX)
             .addFeature(GL11.GL_POINT_SIZE_RANGE)
             .addFeature(GL11.GL_POLYGON_MODE)
@@ -839,7 +842,7 @@ public class GLStateManager {
         final String glVersion = RENDER_BACKEND.getString(GL11.GL_VERSION);
         final String pojavRenderer = System.getenv("POJAV_RENDERER");
         final int[] parsedVersion = HardwareSnapshot.parseMajorMinor(glVersion);
-        final String backendName = RENDER_BACKEND.isSDLGPU() ? "sdl_gpu" : (RenderSystem.isGLES() ? "gles" : "opengl");
+        final String backendName = RENDER_BACKEND.isOpenGL() ? (RenderSystem.isGLES() ? "gles" : "opengl") : (RENDER_BACKEND.isSDLGPU() ? "sdl_gpu" : "vulkan");
         HardwareDiscoveryBridge.setSnapshot(HardwareSnapshot.builder()
                 .osName(System.getProperty("os.name", ""))
                 .osArch(System.getProperty("os.arch", ""))
@@ -1052,9 +1055,11 @@ public class GLStateManager {
      * what an earlier query left behind.
      */
     static void queryDriverVector(int pname, int[] params) {
-        final IntBuffer scratch = params.length <= ARRAY_QUERY_SCRATCH_SIZE
+        final int width = pname == GL13.GL_COMPRESSED_TEXTURE_FORMATS
+            ? Math.max(params.length, RENDER_BACKEND.getInteger(GL13.GL_NUM_COMPRESSED_TEXTURE_FORMATS)) : params.length;
+        final IntBuffer scratch = width <= ARRAY_QUERY_SCRATCH_SIZE
             ? ARRAY_QUERY_INT_SCRATCH
-            : BufferUtils.createIntBuffer(params.length);
+            : BufferUtils.createIntBuffer(width);
         scratch.clear();
         for (int i = 0; i < scratch.capacity(); i++) {
             scratch.put(i, 0);
@@ -2033,7 +2038,7 @@ public class GLStateManager {
     public static void makeCurrent(Drawable drawable) throws LWJGLException {
         final boolean display = drawable == Display.getDrawable();
         final GLContextState target = display ? null : contextFor(drawable);
-        if (target != null && RENDER_BACKEND.isSDLGPU()) {
+        if (target != null && !RENDER_BACKEND.isOpenGL()) {
             initializeDrawableResources(target);
         }
         final GLContextState previous = tlWorkerContext.get();
@@ -2173,6 +2178,11 @@ public class GLStateManager {
         glCtx.uniformBufferLimit = glCtx.storageBufferLimit = 0;
         glCtx.uniformBufferAlignment = glCtx.storageBufferAlignment = 0;
         Arrays.fill(glCtx.uniformBufferBindings, 0);
+        Arrays.fill(glCtx.uniformBufferOffsets, 0);
+        Arrays.fill(glCtx.uniformBufferSizes, 0);
+        Arrays.fill(glCtx.atomicCounterBufferBindings, 0);
+        Arrays.fill(glCtx.atomicCounterBufferOffsets, 0);
+        Arrays.fill(glCtx.atomicCounterBufferSizes, 0);
         Arrays.fill(glCtx.storageBufferBindings, 0);
         Arrays.fill(glCtx.storageBufferOffsets, 0);
         Arrays.fill(glCtx.storageBufferSizes, 0);
@@ -2252,6 +2262,12 @@ public class GLStateManager {
         RENDER_BACKEND.recordGate(end - start, end);
         GLSMFramebuffer.armFirstClear();
     }
+
+    public static void allowPresentSkip() { RENDER_BACKEND.allowPresentSkip(); }
+
+    public static long extraWindowFlags() { return RENDER_BACKEND.extraWindowFlags(); }
+
+    public static WindowOutput openExtraWindow(long window) { return RENDER_BACKEND.openExtraWindow(window); }
 
     public static void setVSyncEnabled(boolean enabled) {
         RENDER_BACKEND.setVSyncEnabled(enabled);
@@ -3497,7 +3513,14 @@ public class GLStateManager {
         if (glCtx.boundStorageBuffer == buffer) glCtx.boundStorageBuffer = 0;
         glCtx.boundOtherBuffers.int2IntEntrySet().removeIf(entry -> entry.getIntValue() == buffer);
         for (int i = 0; i < INDEXED_BUFFER_SLOTS; i++) {
-            if (glCtx.uniformBufferBindings[i] == buffer) glCtx.uniformBufferBindings[i] = 0;
+            if (glCtx.uniformBufferBindings[i] == buffer) {
+                glCtx.uniformBufferBindings[i] = 0;
+                glCtx.uniformBufferOffsets[i] = glCtx.uniformBufferSizes[i] = 0;
+            }
+            if (glCtx.atomicCounterBufferBindings[i] == buffer) {
+                glCtx.atomicCounterBufferBindings[i] = 0;
+                glCtx.atomicCounterBufferOffsets[i] = glCtx.atomicCounterBufferSizes[i] = 0;
+            }
             if (glCtx.storageBufferBindings[i] == buffer) {
                 glCtx.storageBufferBindings[i] = 0;
                 glCtx.storageBufferOffsets[i] = 0;

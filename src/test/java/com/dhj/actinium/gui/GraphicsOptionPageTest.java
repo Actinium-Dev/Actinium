@@ -1,5 +1,6 @@
 package com.dhj.actinium.gui;
 
+import com.gtnewhorizons.angelica.glsm.backend.BackendOptions.Choice;
 import dhj.embeddedt.embeddium.api.options.control.CyclingControl;
 import dhj.embeddedt.embeddium.api.options.structure.OptionFlag;
 import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
@@ -15,6 +16,32 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GraphicsOptionPageTest {
+    @Test
+    void unavailableVulkanCanBeSwitchedOffAfterRemovingTheAddon() {
+        assertEquals(List.of(Choice.OPENGL, Choice.SDL_GPU),
+                List.of(GraphicsOptionPage.offeredBackends(true, false, null, null, Choice.SDL_GPU)));
+        assertEquals(List.of(Choice.OPENGL, Choice.SDL_GPU, Choice.VULKAN),
+                List.of(GraphicsOptionPage.offeredBackends(true, false, null, null, Choice.VULKAN)));
+        assertEquals(List.of(Choice.OPENGL, Choice.VULKAN),
+                List.of(GraphicsOptionPage.offeredBackends(false, true, null, null, Choice.OPENGL)));
+        assertEquals(List.of(Choice.OPENGL),
+                List.of(GraphicsOptionPage.offeredBackends(false, true, null, false, Choice.OPENGL)));
+    }
+
+    @Test
+    void launcherOverridesOnlyRemoveChoicesTheyPreventAtStartup() {
+        assertEquals(List.of(Choice.OPENGL, Choice.VULKAN),
+                List.of(GraphicsOptionPage.offeredBackends(true, true, false, null, Choice.SDL_GPU)));
+        assertEquals(List.of(Choice.SDL_GPU, Choice.VULKAN),
+                List.of(GraphicsOptionPage.offeredBackends(true, true, true, null, Choice.OPENGL)));
+        assertEquals(List.of(Choice.OPENGL, Choice.SDL_GPU),
+                List.of(GraphicsOptionPage.offeredBackends(true, true, null, false, Choice.VULKAN)));
+        assertEquals(List.of(Choice.OPENGL),
+                List.of(GraphicsOptionPage.offeredBackends(true, true, false, false, Choice.VULKAN)));
+        assertEquals(List.of(Choice.VULKAN),
+                List.of(GraphicsOptionPage.offeredBackends(true, false, true, true, Choice.OPENGL)));
+    }
+
     @Test
     void unsupportedMacShowsAutoWithoutOverwritingTheSavedDriver() {
         SodiumGameOptions options = new SodiumGameOptions();

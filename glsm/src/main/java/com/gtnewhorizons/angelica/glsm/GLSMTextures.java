@@ -34,6 +34,9 @@ import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL33;
 import org.lwjgl.opengl.GL40;
+import org.lwjgl.opengl.GL43;
+import org.lwjgl.opengl.GL44;
+import org.lwjgl.opengl.EXTTextureMirrorClamp;
 
 import java.lang.ref.Reference;
 import java.nio.Buffer;
@@ -439,6 +442,38 @@ public final class GLSMTextures {
     private static int generatedTexture(int texture) {
         GLSMTextureLifetime.markGenerated(texture);
         return CaptureResources.created("texture", texture);
+    }
+
+    public static boolean acceptTexParameter(int target, int pname, int param) {
+        if (isValidTexParameter(target, pname, param)) return true;
+        GLStateManager.recordError(GL11.GL_INVALID_ENUM);
+        return false;
+    }
+
+    private static boolean isValidTexParameter(int target, int pname, int param) {
+        final boolean multisample = target == GL32.GL_TEXTURE_2D_MULTISAMPLE || target == GL32.GL_TEXTURE_2D_MULTISAMPLE_ARRAY;
+        final boolean rectangle = target == GL31.GL_TEXTURE_RECTANGLE;
+        return switch (pname) {
+            case GL11.GL_TEXTURE_MIN_FILTER -> !multisample && switch (param) {
+                case GL11.GL_NEAREST, GL11.GL_LINEAR -> true;
+                case GL11.GL_NEAREST_MIPMAP_NEAREST, GL11.GL_LINEAR_MIPMAP_NEAREST, GL11.GL_NEAREST_MIPMAP_LINEAR, GL11.GL_LINEAR_MIPMAP_LINEAR -> !rectangle;
+                default -> false;
+            };
+            case GL11.GL_TEXTURE_MAG_FILTER -> !multisample && (param == GL11.GL_NEAREST || param == GL11.GL_LINEAR);
+            case GL11.GL_TEXTURE_WRAP_S, GL11.GL_TEXTURE_WRAP_T, GL12.GL_TEXTURE_WRAP_R -> !multisample && switch (param) {
+                case GL12.GL_CLAMP_TO_EDGE, GL13.GL_CLAMP_TO_BORDER -> true;
+                case GL11.GL_REPEAT, GL14.GL_MIRRORED_REPEAT, GL44.GL_MIRROR_CLAMP_TO_EDGE,
+                     EXTTextureMirrorClamp.GL_MIRROR_CLAMP_EXT, EXTTextureMirrorClamp.GL_MIRROR_CLAMP_TO_BORDER_EXT -> !rectangle;
+                default -> false;
+            };
+            case GL14.GL_TEXTURE_COMPARE_MODE -> !multisample && (param == GL11.GL_NONE || param == GL30.GL_COMPARE_REF_TO_TEXTURE);
+            case GL14.GL_TEXTURE_COMPARE_FUNC -> !multisample && (param >= GL11.GL_NEVER && param <= GL11.GL_ALWAYS);
+            case GL33.GL_TEXTURE_SWIZZLE_R, GL33.GL_TEXTURE_SWIZZLE_G, GL33.GL_TEXTURE_SWIZZLE_B, GL33.GL_TEXTURE_SWIZZLE_A ->
+                param == GL11.GL_RED || param == GL11.GL_GREEN || param == GL11.GL_BLUE || param == GL11.GL_ALPHA || param == GL11.GL_ZERO || param == GL11.GL_ONE;
+            case GL33.GL_TEXTURE_SWIZZLE_RGBA -> false;
+            case GL43.GL_DEPTH_STENCIL_TEXTURE_MODE -> param == GL11.GL_DEPTH_COMPONENT || param == GL11.GL_STENCIL_INDEX;
+            default -> true;
+        };
     }
 
     public static void glTexParameter(int target, int pname, IntBuffer params) {
@@ -1132,7 +1167,7 @@ public final class GLSMTextures {
     public static void glDeleteSamplers(int sampler) {
         rejectExitCapture();
         BatchStateGuard.beforeTextureOrFramebufferAccess();
-        RENDER_BACKEND.deleteSamplers(sampler);
+        RenderSystem.deleteSampler(sampler);
     }
 
     public static void glDeleteSamplers(IntBuffer samplers) {
@@ -1567,7 +1602,7 @@ public final class GLSMTextures {
         glBindImageTexture(unit, texture, 0, layered, 0, GL15.GL_READ_WRITE, format);
     }
 
-    private static boolean isImageFormat(int format) {
+    public static boolean isImageFormat(int format) {
         return switch (format) {
             case GL30.GL_RGBA32F, GL30.GL_RGBA16F, GL30.GL_RG32F, GL30.GL_RG16F, GL30.GL_R11F_G11F_B10F, GL30.GL_R32F, GL30.GL_R16F,
                  GL30.GL_RGBA32UI, GL30.GL_RGBA16UI, GL33.GL_RGB10_A2UI, GL30.GL_RGBA8UI, GL30.GL_RG32UI, GL30.GL_RG16UI, GL30.GL_RG8UI, GL30.GL_R32UI, GL30.GL_R16UI, GL30.GL_R8UI,

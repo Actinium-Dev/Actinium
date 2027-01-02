@@ -19,7 +19,19 @@ class MultiDrawModeResolverTest {
             """)
     void choosesAutoForDriver(String vendor, String renderer, String version, boolean supported, MultiDrawMode expected) {
         var hardware = HardwareSnapshot.builder().glVendor(vendor).glRenderer(renderer).glVersion(version).build();
-        assertEquals(expected, MultiDrawModeResolver.resolve(MultiDrawMode.AUTO, false, supported, hardware));
+        assertEquals(expected, MultiDrawModeResolver.resolve(MultiDrawMode.AUTO, false, supported, false, hardware));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "AUTO,       true,  INDIRECT",
+            "AUTO,       false, DIRECT",
+            "DIRECT,     true,  DIRECT",
+            "INDIVIDUAL, true,  INDIVIDUAL"
+    })
+    void usesBackendPreferenceOnlyForSupportedAutomaticDraws(MultiDrawMode requested, boolean supported,
+            MultiDrawMode expected) {
+        assertEquals(expected, MultiDrawModeResolver.resolve(requested, false, supported, true, null));
     }
 
     @ParameterizedTest
@@ -35,6 +47,6 @@ class MultiDrawModeResolverTest {
     void appliesBackendRequirementAndManualSelection(MultiDrawMode requested, boolean required, boolean supported,
             MultiDrawMode expected) {
         var hardware = HardwareSnapshot.builder().glVendor("AMD").glVersion("4.6 Mesa 26.3.1").build();
-        assertEquals(expected, MultiDrawModeResolver.resolve(requested, required, supported, hardware));
+        assertEquals(expected, MultiDrawModeResolver.resolve(requested, required, supported, false, hardware));
     }
 }

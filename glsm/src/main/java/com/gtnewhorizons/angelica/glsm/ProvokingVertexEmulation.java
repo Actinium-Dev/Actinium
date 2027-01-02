@@ -309,13 +309,14 @@ final class ProvokingVertexEmulation {
 
     private static void ensureShadow(TrackedBuffer source, int boundTarget) {
         if (source.shadowCurrent) return;
+        invalidateShadow(source);
+        final boolean complete = !RENDER_BACKEND.isBufferWrittenElsewhere(boundTarget);
         final ByteBuffer shadow = shadow(source);
         if (boundTarget != GL15.GL_ELEMENT_ARRAY_BUFFER || !BufferContents.read(GLStateManager.ctx().vaos.boundEBO, 0L, shadow)) {
             RENDER_BACKEND.getBufferSubData(boundTarget, 0L, shadow);
             GLSMDraws.convertReadbackBytes += source.size;
         }
-        source.shadowCurrent = true;
-        source.generation++;
+        source.shadowCurrent = complete;
     }
 
     private static ByteBuffer shadow(TrackedBuffer source) {

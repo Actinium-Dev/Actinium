@@ -75,6 +75,21 @@ public final class GLSMDraws {
     public static long convertReadbackBytes;
     public static long convertRotatedBytes;
 
+    public static boolean leaveOutUnbuiltDraws(boolean leaveOut) {
+        final GLContextState context = ctx();
+        final boolean before = context.leavesOutUnbuiltDraws;
+        context.leavesOutUnbuiltDraws = leaveOut;
+        return before;
+    }
+
+    public static boolean preparesDraws() { return RENDER_BACKEND.preparesDraws(); }
+
+    public static void prepareDraw(int mode) {
+        final GLContextState context = ctx();
+        preDraw(context, mode);
+        RENDER_BACKEND.prepareDraw(ConvertedDraws.issuedMode(context, mode));
+    }
+
     /** Returns the backend's fixed provoking convention, or zero when the convention can be changed. */
     public static int fixedProvokingVertex() {
         return ProvokingVertexEmulation.FIXED_PROVOKING_VERTEX;

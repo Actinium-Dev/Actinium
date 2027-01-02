@@ -143,7 +143,8 @@ class ClipZRemapTest {
     }
 
     private static void setPrecision(boolean precise) {
-        BackendOptions.latch(BackendOptions.configSdlGpu(), BackendOptions.configDriver(), BackendOptions.configGlVersion(), precise);
+        BackendOptions.latch(BackendOptions.configBackend(), BackendOptions.configDriver(), BackendOptions.configMacVulkanDriver(),
+                BackendOptions.configGlVersion(), precise, BackendOptions.metalPresenter());
     }
 
     private static void checkPositionMath(IntBuffer words, boolean expectPrecise) {

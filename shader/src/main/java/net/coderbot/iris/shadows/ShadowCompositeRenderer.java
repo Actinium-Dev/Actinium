@@ -174,6 +174,9 @@ public class ShadowCompositeRenderer {
 
             this.passes = passes.build();
             IrisGlDebug.logCompositePasses("shadowcomp", sources.length, this.passes.size());
+            for (Pass pass : this.passes) {
+                if (!(pass instanceof ComputeOnlyPass)) FullScreenQuadRenderer.INSTANCE.prepare(pass.framebuffer, pass.program, pass.blend);
+            }
             this.flippedAtLeastOnceFinal = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flippedAtLeastOnce));
 
             GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);

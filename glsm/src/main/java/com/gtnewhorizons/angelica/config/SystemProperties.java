@@ -35,6 +35,13 @@ public final class SystemProperties {
      */
     public static final Boolean SDL_GPU_OVERRIDE = parseBooleanOverride(KEY_USE_SDL_GPU);
 
+    /** Overrides backend selection before the first window is created. */
+    public static final String KEY_USE_VULKAN = "angelica.vulkan.enable";
+    public static final Boolean VULKAN_OVERRIDE = parseBooleanOverride(KEY_USE_VULKAN);
+    public static final String VULKAN_DEVICE = System.getProperty("angelica.vulkan.device", "");
+    public static final boolean VULKAN_ALLOW_CPU_DEVICE = Boolean.getBoolean("angelica.vulkan.allowCpuDevice");
+    public static final String VULKAN_DISABLED_EXTENSIONS = System.getProperty("angelica.vulkan.disableExtension", "");
+
     /** Identifies the SDL GPU driver override in video settings. */
     public static final String KEY_SDL_GPU_DRIVER = "angelica.sdlgpu.driver";
 

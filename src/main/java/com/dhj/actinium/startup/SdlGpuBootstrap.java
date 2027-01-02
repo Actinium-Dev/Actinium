@@ -4,13 +4,15 @@ import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizons.angelica.config.SystemProperties;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.backend.BackendOptions;
+import com.gtnewhorizons.angelica.glsm.backend.BackendOptions.Choice;
 import com.gtnewhorizons.angelica.glsm.backend.BackendStartGuard;
 import com.gtnewhorizons.angelica.glsm.backend.MacVulkanDriver;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig;
 import com.gtnewhorizons.angelica.glsm.loading.DependencyVerifier;
 import com.gtnewhorizons.angelica.glsm.loading.DependencyVerifier.Check;
+import com.gtnewhorizons.angelica.gpu.display.DisplayBridge;
 import com.gtnewhorizons.angelica.sdlgpu.SDLGPUGate;
-import com.gtnewhorizons.angelica.sdlgpu.SDLGPUDisplayBridge;
+import com.gtnewhorizons.angelica.vulkan.VulkanGate;
 import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions;
 import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions.MacVulkanDriverChoice;
 import org.apache.logging.log4j.LogManager;
@@ -32,11 +34,11 @@ public final class SdlGpuBootstrap {
     private static final Check MISSING_HOST_REQUIREMENT = DependencyVerifier.firstMissing(SdlGpuBootstrap.class, List.of(
         new Check("/net/minecraftforge/client/render/RenderBackendSelection.class", "Host render backend API"),
         new Check("/org/lwjgl/opengl/DisplayEvents.class", "Window lifecycle callbacks"),
-        new Check("/org/lwjgl/MainThread.class", "Main-thread API"),
-        new Check("/org/lwjgl/sdl/SDLGPU.class", "LWJGL SDL GPU bindings")
+        new Check("/org/lwjgl/MainThread.class", "Main-thread API")
     ));
     private static boolean initialized;
     private static boolean requested;
+    private static boolean firstFrameShown;
     private static volatile StartupSettings startupSettings;
 
     private SdlGpuBootstrap() {}
@@ -49,6 +51,13 @@ public final class SdlGpuBootstrap {
     public static String missingRequirement() {
         return isSupported() ? Outlands.missingRequirement() : MISSING_HOST_REQUIREMENT.errorMessage();
     }
+
+    public static String vulkanProblem() {
+        return isSupported() ? VulkanGate.problem() : MISSING_HOST_REQUIREMENT.errorMessage();
+    }
+
+    public static boolean vulkanAvailable() { return isSupported() && VulkanGate.isAvailable(); }
+    public static boolean vulkanActive() { return isSupported() && VulkanGate.isActive(); }
 
     /** Compares the applied renderer settings with those consumed before window creation. */
     public static boolean restartRequired(SodiumGameOptions.AdvancedSettings current) {
@@ -63,29 +72,32 @@ public final class SdlGpuBootstrap {
         var advanced = options.advanced;
         String guardDriver = BackendOptions.sdlGpuDriver(advanced.renderBackendDriver);
         if (MacVulkanDriver.MACOS) guardDriver += "/" + advanced.macVulkanDriver.name();
-        boolean guardTripped = BackendStartGuard.begin(new File("config/actinium"), advanced.renderBackendSdlGpu,
+        File dir = new File("config/actinium");
+        boolean vulkanReset = BackendStartGuard.VULKAN.beginUntilFirstScreen(dir, advanced.renderBackend == Choice.VULKAN,
+            SystemProperties.VULKAN_OVERRIDE != null);
+        boolean sdlReset = BackendStartGuard.SDL_GPU.beginUntilVerified(dir, advanced.renderBackend != Choice.OPENGL,
             SystemProperties.SDL_GPU_OVERRIDE != null, SDLGPUGate.REQUIREMENTS_REVISION, guardDriver);
-        if (guardTripped) {
-            advanced.renderBackendSdlGpu = false;
+        if (vulkanReset || sdlReset) {
+            advanced.renderBackend = Choice.OPENGL;
             try {
                 SodiumGameOptions.writeToDisk(options);
             } catch (IOException failure) {
-                LOGGER.error("Could not save the OpenGL backend selection after repeated SDL startup failures", failure);
+                LOGGER.error("Could not save the OpenGL selection after repeated renderer startup failures", failure);
             }
         }
-        BackendOptions.latch(advanced.renderBackendSdlGpu, advanced.renderBackendDriver, advanced.macVulkanDriver.driver(),
-            advanced.glVersion, advanced.sdlGpuPrecisePosition);
+        BackendOptions.latch(advanced.renderBackend, advanced.renderBackendDriver, advanced.macVulkanDriver.driver(),
+            advanced.glVersion, advanced.sdlGpuPrecisePosition, advanced.metalPresenter);
         GLSMConfig.sdlGpuDebug = options.debug.enableLwjglDebug();
         GLSMConfig.sdlGpuFramesInFlight = advanced.sdlGpuFramesInFlight;
         GLSMConfig.sdlGpuPresenterThread = advanced.sdlGpuPresenterThread;
         GLSMConfig.sdlGpuInitializeFragmentOutputs = advanced.sdlGpuInitializeFragmentOutputs;
-        requested = BackendOptions.sdlGpuRequested();
+        requested = BackendOptions.sdlGpuRequested() || BackendOptions.vulkanRequested();
         startupSettings = StartupSettings.capture(advanced);
         if (!requested) return;
         if (isSupported()) {
             Outlands.initialize();
         } else {
-            LOGGER.warn("Using OpenGL for this launch because SDL GPU is missing {}", MISSING_HOST_REQUIREMENT.errorMessage());
+            LOGGER.warn("Using OpenGL for this launch because the host lacks {}", MISSING_HOST_REQUIREMENT.errorMessage());
         }
     }
 
@@ -95,14 +107,28 @@ public final class SdlGpuBootstrap {
         if (isActive()) Outlands.ensureDrawableInstalled();
     }
 
-    public static void onLoadingComplete() {
-        if (isActive()) BackendStartGuard.latch();
+    /** A custom title screen or a direct world join can skip GuiMainMenu entirely. */
+    public static void onFrameDisplayed() {
+        if (firstFrameShown) return;
+        firstFrameShown = true;
+        if (!isActive()) return;
+        if (vulkanActive()) BackendStartGuard.VULKAN.latch();
+        else BackendStartGuard.SDL_GPU.latch();
     }
 
     public static boolean createDisplay(PixelFormat format) {
         initialize();
-        if (!requested || !isSupported() || !Outlands.isSelected()) return false;
-        Display.create(format);
+        if (!requested || !isSupported()) return false;
+        if (!Outlands.isSelected()) {
+            VulkanGate.cancelStart();
+            return false;
+        }
+        try {
+            Display.create(format);
+        } catch (RuntimeException | Error failure) {
+            VulkanGate.onCreationFailure(failure);
+            throw failure;
+        }
         return true;
     }
 
@@ -124,12 +150,13 @@ public final class SdlGpuBootstrap {
         GLStateManager.glClear(GL11.GL_COLOR_BUFFER_BIT);
     }
 
-    record StartupSettings(boolean sdlGpu, String driver, MacVulkanDriverChoice macVulkanDriver, int glVersion,
-                           int framesInFlight, boolean presenterThread, boolean initializeFragmentOutputs, boolean precisePosition) {
+    record StartupSettings(Choice backend, String driver, MacVulkanDriverChoice macVulkanDriver, int glVersion,
+                           int framesInFlight, boolean presenterThread, boolean initializeFragmentOutputs,
+                           boolean precisePosition, boolean metalPresenter) {
         static StartupSettings capture(SodiumGameOptions.AdvancedSettings options) {
-            return new StartupSettings(options.renderBackendSdlGpu, options.renderBackendDriver, options.macVulkanDriver,
+            return new StartupSettings(options.renderBackend, options.renderBackendDriver, options.macVulkanDriver,
                 options.glVersion, options.sdlGpuFramesInFlight, options.sdlGpuPresenterThread, options.sdlGpuInitializeFragmentOutputs,
-                options.sdlGpuPrecisePosition);
+                options.sdlGpuPrecisePosition, options.metalPresenter);
         }
 
         boolean differsFrom(SodiumGameOptions.AdvancedSettings current) {
@@ -139,18 +166,24 @@ public final class SdlGpuBootstrap {
 
     private static final class Outlands {
         private static String missingRequirement() { return SDLGPUGate.missingRequirement(); }
-        private static void initialize() { SDLGPUGate.registerBackend(); }
-        private static boolean isActive() { return SDLGPUGate.isActive(); }
-        private static boolean isSelected() { return SDLGPUGate.isSelected(); }
-        private static boolean isSharedDrawable(Object drawable) { return SDLGPUDisplayBridge.isSdlSharedDrawable(drawable); }
-        private static void ensureDrawableInstalled() { SDLGPUGate.ensureDrawableInstalled(); }
-        private static void makeCurrent(Drawable drawable) throws LWJGLException { SDLGPUDisplayBridge.makeCurrent(drawable); }
-        private static void releaseContext(Drawable drawable) throws LWJGLException { SDLGPUDisplayBridge.releaseContext(drawable); }
-        private static boolean isCurrent(Drawable drawable) { return SDLGPUDisplayBridge.isCurrent(drawable); }
-        private static void destroySharedDrawable(SharedDrawable drawable) throws LWJGLException { SDLGPUDisplayBridge.destroySharedDrawable(drawable); }
-        private static void present() { SDLGPUDisplayBridge.present(); }
-        private static void setSwapInterval(int interval) { SDLGPUDisplayBridge.setSwapInterval(interval); }
-        private static String adapter() { return SDLGPUDisplayBridge.adapter(); }
-        private static String version() { return SDLGPUDisplayBridge.version(); }
+        private static void initialize() {
+            if (BackendOptions.vulkanRequested()) {
+                if (VulkanGate.registerBackend()) return;
+                LOGGER.warn("Vulkan is unavailable: {}", VulkanGate.problem());
+            }
+            if (BackendOptions.sdlGpuRequested()) SDLGPUGate.registerBackend();
+        }
+        private static boolean isActive() { return VulkanGate.isActive() || SDLGPUGate.isActive(); }
+        private static boolean isSelected() { return VulkanGate.isSelected() || SDLGPUGate.isSelected(); }
+        private static boolean isSharedDrawable(Object drawable) { return DisplayBridge.isSharedDrawable(drawable); }
+        private static void ensureDrawableInstalled() { DisplayBridge.ensureDrawableInstalled(); }
+        private static void makeCurrent(Drawable drawable) throws LWJGLException { DisplayBridge.makeCurrent(drawable); }
+        private static void releaseContext(Drawable drawable) throws LWJGLException { DisplayBridge.releaseContext(drawable); }
+        private static boolean isCurrent(Drawable drawable) { return DisplayBridge.isCurrent(drawable); }
+        private static void destroySharedDrawable(SharedDrawable drawable) throws LWJGLException { DisplayBridge.destroySharedDrawable(drawable); }
+        private static void present() { DisplayBridge.present(); }
+        private static void setSwapInterval(int interval) { DisplayBridge.setSwapInterval(interval); }
+        private static String adapter() { return DisplayBridge.adapter(); }
+        private static String version() { return DisplayBridge.version(); }
     }
 }

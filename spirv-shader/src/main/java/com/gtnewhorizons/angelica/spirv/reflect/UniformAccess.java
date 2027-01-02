@@ -12,7 +12,7 @@ import java.util.List;
 
 /** SPIRV-Cross reports buffer activity per top-level member. GL exposes individual structure fields. */
 record UniformAccess(List<int[]> reads, int depth) {
-    private static final UniformAccess WHOLE_VALUE = new UniformAccess(List.of(), -1);
+    static final UniformAccess WHOLE_VALUE = new UniformAccess(List.of(), -1);
     private static final int DYNAMIC = -1;
 
     static UniformAccess scan(ByteBuffer module, int block) {

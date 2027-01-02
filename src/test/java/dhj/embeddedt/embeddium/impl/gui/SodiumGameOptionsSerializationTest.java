@@ -4,6 +4,7 @@ import com.electronwill.nightconfig.core.UnmodifiableCommentedConfig;
 import com.electronwill.nightconfig.toml.TomlParser;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.gtnewhorizons.angelica.glsm.backend.BackendOptions.Choice;
 import com.gtnewhorizons.angelica.glsm.backend.MacVulkanDriver;
 import dhj.embeddedt.embeddium.impl.gui.SodiumGameOptions.MacVulkanDriverChoice;
 import dhj.embeddedt.embeddium.impl.render.chunk.MultiDrawMode;
@@ -352,8 +353,48 @@ class SodiumGameOptionsSerializationTest {
 
         SodiumGameOptions reloaded = SodiumGameOptions.load(testConfigName);
         assertEquals(options.advanced.glVersion, reloaded.advanced.glVersion);
-        assertTrue(reloaded.advanced.renderBackendSdlGpu);
+        assertEquals(Choice.SDL_GPU, reloaded.advanced.renderBackend);
         assertEquals("vulkan", reloaded.advanced.renderBackendDriver);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true, SDL_GPU", "false, OPENGL"})
+    void migratesTheLegacyBackendFlagWithoutChangingTheSdlDriver(boolean enabled, Choice backend) throws IOException {
+        selectConfig("actinium-options.toml");
+        Files.writeString(testConfigPath, """
+                [advanced]
+                render_backend_sdl_gpu = %s
+                render_backend_driver = "vulkan"
+                """.formatted(enabled));
+        SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
+        assertEquals(backend, options.advanced.renderBackend);
+        options.save();
+
+        var saved = new TomlParser().parse(Files.readString(testConfigPath));
+        assertEquals(backend.name(), saved.get("advanced.render_backend"));
+        assertEquals("vulkan", saved.get("advanced.render_backend_driver"));
+        assertFalse(saved.contains("advanced.render_backend_sdl_gpu"));
+    }
+
+    @Test
+    void nativeVulkanSurvivesReloadAndTakesPrecedenceOverTheOldSdlSwitch() throws IOException {
+        selectConfig("actinium-options.toml");
+        Files.writeString(testConfigPath, """
+                [advanced]
+                render_backend = "VULKAN"
+                render_backend_sdl_gpu = true
+                render_backend_driver = "metal"
+                metal_presenter = false
+                async_shader_compilation = false
+                """);
+        SodiumGameOptions options = SodiumGameOptions.load(testConfigName);
+        assertEquals(Choice.VULKAN, options.advanced.renderBackend);
+        options.save();
+        SodiumGameOptions restored = SodiumGameOptions.load(testConfigName);
+        assertEquals(Choice.VULKAN, restored.advanced.renderBackend);
+        assertEquals("metal", restored.advanced.renderBackendDriver);
+        assertFalse(restored.advanced.metalPresenter);
+        assertFalse(restored.advanced.asyncShaderCompilation);
     }
 
     @Test

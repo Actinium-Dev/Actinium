@@ -25,7 +25,7 @@ public final class ClipZRemap {
     public static boolean collectEdits(ShaderIndex index, ShaderType stage, List<Edit> edits) {
         final GLSLParser.Translation_unitContext root = index.root();
         if (BackendOptions.precisePosition()) insertPrecise(root, edits);
-        return stage == ShaderType.GEOMETRY ? remapBeforeEmits(index, edits) : remapMainExits(index, edits);
+        return stage == ShaderType.GEOMETRY ? insertBeforeEmits(index, INJECTION_STD, edits) : remapMainExits(index, edits);
     }
 
     private static void insertPrecise(GLSLParser.Translation_unitContext root, List<Edit> edits) {
@@ -56,7 +56,7 @@ public final class ClipZRemap {
 
     private static void remapReturns(ParseTree node, List<Edit> edits) {
         if (node instanceof GLSLParser.Jump_statementContext jump) {
-            if (jump.RETURN() != null) remapBeforeStatement(jump, edits);
+            if (jump.RETURN() != null) remapBeforeStatement(jump, INJECTION_STD, edits);
             return;
         }
         if (node instanceof GLSLParser.ExpressionContext || node instanceof GLSLParser.Declaration_statementContext) return;
@@ -64,20 +64,20 @@ public final class ClipZRemap {
     }
 
     // An unbraced branch must control both the depth conversion and its original statement.
-    private static void remapBeforeStatement(ParserRuleContext statement, List<Edit> edits) {
+    private static void remapBeforeStatement(ParserRuleContext statement, String code, List<Edit> edits) {
         final int start = startIdx(statement);
         final int stop = stopIdx(statement);
-        edits.add(new Edit(start, start - 1, "{ " + INJECTION_STD));
+        edits.add(new Edit(start, start - 1, "{ " + code));
         edits.add(new Edit(stop + 1, stop, " }"));
     }
 
-    private static boolean remapBeforeEmits(ShaderIndex index, List<Edit> edits) {
+    static boolean insertBeforeEmits(ShaderIndex index, String code, List<Edit> edits) {
         boolean found = false;
         for (String name : EMIT_CALLS) {
             for (GLSLParser.Postfix_expressionContext call : index.callsTo(name)) {
                 final ParserRuleContext statement = enclosingStatement(call);
                 if (statement == null) continue;
-                remapBeforeStatement(statement, edits);
+                remapBeforeStatement(statement, code, edits);
                 found = true;
             }
         }

@@ -40,6 +40,8 @@ gradle-app.setting
 /assets/
 /logs/
 /sdl-gpu/logs/
+/vulkan/logs/
+/spirv-shader/logs/
 *.log
 
 # JMH extracts its bundled Mesa EGL runtime here; keep the generated DLLs out of Git.
@@ -52,3 +54,5 @@ celeritas-common/jmh-natives/
 # RenderDoc captures
 .rdc
 /sdl-gpu/shaderc_failures
+/spirv-shader/shaderc_failures/
+/vulkan/shaderc_failures/

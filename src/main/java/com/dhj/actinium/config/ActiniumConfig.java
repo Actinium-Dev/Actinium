@@ -15,10 +15,6 @@ public final class ActiniumConfig {
     /** Threads the GLSM worker pool may use. Zero sizes the pool from the core count. */
     public static int workerThreadCount = 0;
 
-    /** Requests the SDL GPU render backend. Read once at construction through {@code BackendOptions}. */
-    public static boolean renderBackendSdlGpu = false;
-    /** Driver the SDL GPU backend should pick; empty leaves the choice to the backend. */
-    public static String renderBackendDriver = "";
     private ActiniumConfig() {
     }
 }

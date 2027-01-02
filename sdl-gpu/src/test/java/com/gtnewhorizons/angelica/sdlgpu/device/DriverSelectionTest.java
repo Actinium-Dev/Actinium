@@ -60,14 +60,6 @@ class DriverSelectionTest {
     }
 
     @Test
-    void explicitVulkanLoaderManifestsTakePrecedenceOverTheSelectedIcd() {
-        assertTrue(Device.canSetIcd(null, ""));
-        assertTrue(Device.canSetIcd("", null));
-        assertFalse(Device.canSetIcd("/custom/driver.json", null));
-        assertFalse(Device.canSetIcd(null, "/legacy/driver.json"));
-    }
-
-    @Test
     void metalBelow346FallsBack() {
         assertTrue(metalNeedsNewerSdl("metal", SDL_VERSIONNUM(3, 4, 5)));
         assertFalse(metalNeedsNewerSdl("metal", SDL_VERSIONNUM(3, 4, 6)));

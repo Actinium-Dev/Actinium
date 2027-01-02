@@ -7,6 +7,8 @@ import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL43;
 
@@ -58,6 +60,11 @@ public final class GLSMEnable {
         }
 
         switch (cap) {
+            case GL30.GL_FRAMEBUFFER_SRGB -> ctx().framebufferSrgbState.enable();
+            case GL30.GL_RASTERIZER_DISCARD -> ctx().rasterizerDiscard.enable();
+            case GL32.GL_DEPTH_CLAMP -> ctx().depthClampState.enable();
+            case GL32.GL_PROGRAM_POINT_SIZE -> ctx().programPointSizeState.enable();
+            case GL32.GL_TEXTURE_CUBE_MAP_SEAMLESS -> ctx().cubeMapSeamlessState.enable();
             case GL11.GL_ALPHA_TEST -> enableAlphaTest();
             case GL11.GL_AUTO_NORMAL -> ctx().autoNormalState.enable();
             case GL11.GL_BLEND -> enableBlend();
@@ -144,6 +151,11 @@ public final class GLSMEnable {
         }
 
         switch (cap) {
+            case GL30.GL_FRAMEBUFFER_SRGB -> ctx().framebufferSrgbState.disable();
+            case GL30.GL_RASTERIZER_DISCARD -> ctx().rasterizerDiscard.disable();
+            case GL32.GL_DEPTH_CLAMP -> ctx().depthClampState.disable();
+            case GL32.GL_PROGRAM_POINT_SIZE -> ctx().programPointSizeState.disable();
+            case GL32.GL_TEXTURE_CUBE_MAP_SEAMLESS -> ctx().cubeMapSeamlessState.disable();
             case GL11.GL_ALPHA_TEST -> disableAlphaTest();
             case GL11.GL_AUTO_NORMAL -> ctx().autoNormalState.disable();
             case GL11.GL_BLEND -> disableBlend();
@@ -232,6 +244,11 @@ public final class GLSMEnable {
         }
 
         return switch (cap) {
+            case GL30.GL_FRAMEBUFFER_SRGB -> ctx().framebufferSrgbState.isEnabled();
+            case GL30.GL_RASTERIZER_DISCARD -> ctx().rasterizerDiscard.isEnabled();
+            case GL32.GL_DEPTH_CLAMP -> ctx().depthClampState.isEnabled();
+            case GL32.GL_PROGRAM_POINT_SIZE -> ctx().programPointSizeState.isEnabled();
+            case GL32.GL_TEXTURE_CUBE_MAP_SEAMLESS -> ctx().cubeMapSeamlessState.isEnabled();
             case GL11.GL_ALPHA_TEST -> ctx().alphaTest.isEnabled();
             case GL11.GL_AUTO_NORMAL -> ctx().autoNormalState.isEnabled();
             case GL11.GL_BLEND -> isBufferBlendEnabled(ctx(), 0);

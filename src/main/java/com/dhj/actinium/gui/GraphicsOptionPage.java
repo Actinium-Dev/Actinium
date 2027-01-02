@@ -7,6 +7,7 @@ import com.gtnewhorizons.angelica.config.GLVersionChoice;
 import com.gtnewhorizons.angelica.config.SystemProperties;
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.backend.BackendOptions;
+import com.gtnewhorizons.angelica.glsm.backend.BackendOptions.Choice;
 import com.gtnewhorizons.angelica.glsm.backend.BackendStartGuard;
 import com.gtnewhorizons.angelica.glsm.backend.MacVulkanDriver;
 import com.gtnewhorizons.angelica.glsm.backend.RenderBackend;
@@ -31,6 +32,7 @@ import me.flashyreese.mods.reeses_sodium_options.client.gui.SodiumVideoOptionsSc
 import net.minecraft.util.Util;
 import org.lwjgl.opengl.GL11;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.function.Supplier;
@@ -62,31 +64,41 @@ public final class GraphicsOptionPage {
         MacVulkanDriver.Located macVulkan = platform == Util.EnumOS.OSX ? MacVulkanDriver.selected() : null;
         String missingRequirement = SdlGpuBootstrap.missingRequirement();
         boolean sdlAvailable = missingRequirement == null;
-        Boolean backendOverride = SystemProperties.SDL_GPU_OVERRIDE;
+        boolean vulkanAvailable = SdlGpuBootstrap.vulkanAvailable();
+        Choice[] backends = offeredBackends(sdlAvailable, vulkanAvailable, SystemProperties.SDL_GPU_OVERRIDE,
+                SystemProperties.VULKAN_OVERRIDE, options.advanced.renderBackend);
+        TextComponent backendTooltip = tooltip("options.actinium.sdl_gpu.tooltip", missingRequirement,
+                SystemProperties.KEY_USE_SDL_GPU, SystemProperties.SDL_GPU_OVERRIDE);
+        if (SystemProperties.VULKAN_OVERRIDE != null) {
+            backendTooltip = TextComponent.translatable("options.actinium.graphics.overridden", backendTooltip,
+                    SystemProperties.KEY_USE_VULKAN, SystemProperties.VULKAN_OVERRIDE);
+        }
+        if (SdlGpuBootstrap.isSupported() && SdlGpuBootstrap.vulkanProblem() != null) {
+            backendTooltip = TextComponent.translatable("options.actinium.graphics.vulkan.unavailable",
+                    backendTooltip, SdlGpuBootstrap.vulkanProblem());
+        }
         String driverOverride = SystemProperties.SDL_GPU_DRIVER_OVERRIDE;
         boolean launcherControlsGlContext = CoreProfileDisplayCreator.launcherControlsGlContext();
         int glOverride = launcherControlsGlContext ? -1 : CoreProfileDisplayCreator.glVersionOverride();
         int glCeiling = CoreProfileDisplayCreator.glVersionCeiling();
-        boolean backendEditable = sdlAvailable && backendOverride == null;
+        boolean backendEditable = backends.length > 1;
         boolean driverEditable = sdlAvailable && driverOverride == null;
         boolean glEditable = glOverride == -1;
 
         OptionGroup settings = OptionGroup.createBuilder()
                 .setId(OptionIdentifier.create("actinium", "render_backend"))
                 .setName(TextComponent.translatable("options.actinium.graphics.link"))
-                .add(OptionImpl.createBuilder(boolean.class, options)
-                        .setId(OptionIdentifier.create("actinium", "sdl_gpu", boolean.class))
+                .add(OptionImpl.createBuilder(Choice.class, options)
+                        .setId(OptionIdentifier.create("actinium", "backend", Choice.class))
                         .setName(TextComponent.translatable("options.actinium.sdl_gpu"))
-                        .setTooltip(tooltip("options.actinium.sdl_gpu.tooltip", missingRequirement,
-                                SystemProperties.KEY_USE_SDL_GPU, backendOverride))
-                        .setControl(option -> new CyclingControl<>(option, new Boolean[]{false, true},
-                                new TextComponent[]{TextComponent.literal("OpenGL"),
-                                        TextComponent.translatable("options.actinium.graphics.backend.sdl_gpu")}))
-                        .setBinding((opts, value) -> opts.advanced.renderBackendSdlGpu = value,
-                                opts -> backendOverride != null ? backendOverride : opts.advanced.renderBackendSdlGpu)
+                        .setTooltip(backendTooltip)
+                        .setControl(option -> new CyclingControl<>(option, () -> backends, GraphicsOptionPage::backendLabel))
+                        .setBinding((opts, value) -> opts.advanced.renderBackend = value,
+                                opts -> shownBackend(opts.advanced.renderBackend, SystemProperties.SDL_GPU_OVERRIDE,
+                                        SystemProperties.VULKAN_OVERRIDE))
                         .setEnabled(backendEditable)
                         .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
-                        .setDefaultValue(backendEditable ? Boolean.FALSE : null)
+                        .setDefaultValue(backendEditable ? backends[0] : null)
                         .build())
                 .addConditionally(!launcherControlsGlContext, () -> OptionImpl.createBuilder(GLVersionChoice.class, options)
                         .setId(OptionIdentifier.create("actinium", "gl_version", GLVersionChoice.class))
@@ -113,8 +125,25 @@ public final class GraphicsOptionPage {
                         .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
                         .setDefaultValue(driverEditable ? SdlGpuDriver.AUTO : null)
                         .build())
-                .addConditionally(macVulkan != null, () -> macVulkanChoice(options, missingRequirement,
+                .addConditionally(macVulkan != null, () -> macVulkanChoice(options, vulkanAvailable ? null : missingRequirement,
                         macVulkan.source() == MacVulkanDriver.Source.ENV, MacVulkanDriver.kosmicKrispSupported()))
+                .addConditionally(macVulkan != null && vulkanAvailable, () -> OptionImpl.createBuilder(boolean.class, options)
+                        .setId(OptionIdentifier.create("actinium", "metal_presenter", boolean.class))
+                        .setName(TextComponent.translatable("options.actinium.graphics.metal_presenter"))
+                        .setTooltip(TextComponent.translatable("options.actinium.graphics.metal_presenter.tooltip"))
+                        .setControl(TickBoxControl::new)
+                        .setBinding((opts, value) -> opts.advanced.metalPresenter = value, opts -> opts.advanced.metalPresenter)
+                        .setFlags(OptionFlag.REQUIRES_GAME_RESTART)
+                        .setDefaultValue(true)
+                        .build())
+                .addConditionally(vulkanAvailable, () -> OptionImpl.createBuilder(boolean.class, options)
+                        .setId(OptionIdentifier.create("actinium", "async_shader_compilation", boolean.class))
+                        .setName(TextComponent.translatable("options.actinium.graphics.async_shader_compilation"))
+                        .setTooltip(TextComponent.translatable("options.actinium.graphics.async_shader_compilation.tooltip"))
+                        .setControl(TickBoxControl::new)
+                        .setBinding((opts, value) -> opts.advanced.asyncShaderCompilation = value, opts -> opts.advanced.asyncShaderCompilation)
+                        .setDefaultValue(true)
+                        .build())
                 .add(OptionImpl.createBuilder(int.class, options)
                         .setId(OptionIdentifier.create("actinium", "sdl_frames_in_flight", int.class))
                         .setName(TextComponent.translatable("options.actinium.sdl_frames_in_flight"))
@@ -200,6 +229,32 @@ public final class GraphicsOptionPage {
             case JAR, SYSTEM -> TextComponent.translatable(driver.source() == MacVulkanDriver.Source.JAR
                             ? "options.actinium.graphics.macvulkan.jar" : "options.actinium.graphics.macvulkan.system",
                     MacVulkanDriverChoice.of(driver.driver()).getLocalizedName());
+        };
+    }
+
+    private static Choice shownBackend(Choice saved, Boolean sdlOverride, Boolean vulkanOverride) {
+        if (BackendOptions.vulkanRequested(vulkanOverride, saved)) return Choice.VULKAN;
+        return BackendOptions.sdlGpuRequested(sdlOverride, vulkanOverride, saved)
+                ? Choice.SDL_GPU : Choice.OPENGL;
+    }
+
+    static Choice[] offeredBackends(boolean sdl, boolean vulkan, Boolean sdlOverride, Boolean vulkanOverride, Choice saved) {
+        Choice shown = shownBackend(saved, sdlOverride, vulkanOverride);
+        List<Choice> choices = new ArrayList<>(3);
+        for (Choice choice : Choice.values()) {
+            if (shownBackend(choice, sdlOverride, vulkanOverride) != choice) continue;
+            if (choice == shown || choice == Choice.OPENGL || (choice == Choice.SDL_GPU ? sdl : vulkan)) {
+                choices.add(choice);
+            }
+        }
+        return choices.toArray(Choice[]::new);
+    }
+
+    private static TextComponent backendLabel(Choice backend) {
+        return switch (backend) {
+            case OPENGL -> TextComponent.literal("OpenGL");
+            case SDL_GPU -> TextComponent.translatable("options.actinium.graphics.backend.sdl_gpu");
+            case VULKAN -> TextComponent.translatable("options.actinium.graphics.backend.vulkan");
         };
     }
 
@@ -293,11 +348,17 @@ public final class GraphicsOptionPage {
         String status;
         if (SdlGpuBootstrap.restartRequired(options.advanced)) {
             status = "restart";
-        } else if (BackendStartGuard.tripped() && !options.advanced.renderBackendSdlGpu) {
+        } else if ((BackendStartGuard.SDL_GPU.tripped() || BackendStartGuard.VULKAN.tripped())
+                && options.advanced.renderBackend == Choice.OPENGL) {
             status = "reset";
+        } else if (BackendOptions.vulkanRequested() && !SdlGpuBootstrap.vulkanActive()) {
+            status = SdlGpuBootstrap.vulkanAvailable() ? "vulkan_failed" : "vulkan_unavailable";
+        } else if (SdlGpuBootstrap.vulkanActive()) {
+            status = SystemProperties.VULKAN_OVERRIDE != null ? "forced" : "running";
         } else if (BackendOptions.sdlGpuRequested() && !BackendManager.RENDER_BACKEND.isSDLGPU()) {
             status = sdlAvailable ? "failed" : "unavailable";
-        } else if (SystemProperties.SDL_GPU_OVERRIDE != null || SystemProperties.SDL_GPU_DRIVER_OVERRIDE != null || glOverridden) {
+        } else if (SystemProperties.VULKAN_OVERRIDE != null || SystemProperties.SDL_GPU_OVERRIDE != null
+                || SystemProperties.SDL_GPU_DRIVER_OVERRIDE != null || glOverridden) {
             status = "forced";
         } else {
             status = "running";

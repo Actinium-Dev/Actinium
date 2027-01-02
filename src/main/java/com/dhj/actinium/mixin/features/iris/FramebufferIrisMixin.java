@@ -144,11 +144,17 @@ public class FramebufferIrisMixin implements IRenderTargetExt {
 
     @Inject(
         method = "framebufferRenderExt(IIZ)V",
-        at = @At(value = "INVOKE", target = "Lnet/minecraft/client/shader/Framebuffer;bindFramebufferTexture()V")
+        at = @At(value = "INVOKE", target = "Lnet/minecraft/client/shader/Framebuffer;bindFramebufferTexture()V"),
+        cancellable = true
     )
     private void actinium$beforeFramebufferTextureBind(int width, int height, boolean disableBlend, CallbackInfo ci) {
         if (IrisApiV0Impl.INSTANCE.isShaderPackInUse()) {
             this.actinium$prepareFramebufferOutputState();
+        }
+        if (MinecraftFramebufferHelper.tryPresent((Framebuffer) (Object) this, width, height, disableBlend)) {
+            IrisGlDebug.markStage("framebuffer-output:return");
+            ci.cancel();
+            return;
         }
         IrisGlDebug.logFramebufferOutputState(
             "before-bind-texture",

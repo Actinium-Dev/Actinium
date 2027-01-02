@@ -186,6 +186,7 @@ public final class VAOManager {
 
     private int arrayVersion;
     private int versionClock;
+    private int attribVersion;
     private int bufferEpoch;
     private final Int2IntOpenHashMap bufferDeletedAt = new Int2IntOpenHashMap();
     private final int pruneThreshold;
@@ -212,6 +213,11 @@ public final class VAOManager {
 
     private void bumpGeneration() {
         vertexInputGeneration++;
+        attribVersion = ++versionClock;
+    }
+
+    public int attribVersion() {
+        return attribVersion;
     }
 
     private void touch() {
@@ -278,6 +284,7 @@ public final class VAOManager {
             }
             current.clientSideEnabledCount = clientSideEnabledCount;
             current.arrayVersion = arrayVersion;
+            current.attribVersion = attribVersion;
         }
 
         VAOData data = vaoMap.get(vaoId);
@@ -295,6 +302,7 @@ public final class VAOManager {
         boundEBO = data.ebo;
         clientSideEnabledCount = data.clientSideEnabledCount;
         arrayVersion = data.arrayVersion;
+        attribVersion = data.attribVersion;
     }
 
     public void onDeleteVertexArray(int vaoId) {
@@ -452,6 +460,7 @@ public final class VAOManager {
         public int ebo;
         public int clientSideEnabledCount;
         int arrayVersion;
+        public int attribVersion;
         private VAOData nextEboOwner;
 
         private VAOData() {
@@ -539,6 +548,7 @@ public final class VAOManager {
         a.bindingStride = bindingStride;
         recountClientSide(a, wasClient);
         touch();
+        a.pointerVersion = arrayVersion;
         return changed;
     }
 
@@ -695,6 +705,7 @@ public final class VAOManager {
         g.epoch = bufferEpoch;
         recountClientSide(g, wasClient);
         touch();
+        g.pointerVersion = arrayVersion;
         if (changed) bumpGeneration();
         return currentAttribs[binding] == g;
     }
@@ -1281,6 +1292,7 @@ public final class VAOManager {
         public int bindingStride = DERIVED_STRIDE;
         public long pointer;
         int epoch;
+        public int pointerVersion;
         public ByteBuffer clientPointer;
         public boolean genericPointer;
         int uploadedBuffer;
@@ -1320,6 +1332,7 @@ public final class VAOManager {
             bindingStride = source.bindingStride;
             pointer = source.pointer;
             epoch = source.epoch;
+            pointerVersion = source.pointerVersion;
             clientPointer = source.clientPointer;
         }
 

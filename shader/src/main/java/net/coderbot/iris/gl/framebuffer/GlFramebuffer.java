@@ -118,6 +118,10 @@ public class GlFramebuffer extends GlResource {
 		return depthAttachmentManagedExternally;
 	}
 
+	public void markRedrawnEachFrame() {
+		GLSMFramebuffer.markRedrawnEachFrame(getGlId());
+	}
+
 	public void bind() {
 		GLSMFramebuffer.glBindFramebuffer(GL30.GL_FRAMEBUFFER, getGlId());
 	}

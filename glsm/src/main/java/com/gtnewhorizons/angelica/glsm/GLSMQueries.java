@@ -1001,7 +1001,7 @@ public final class GLSMQueries {
         return (int) value;
     }
 
-    private static int vertexAttribQuerySize(int index, int pname) {
+    public static int vertexAttribQuerySize(int index, int pname) {
         if (!GLSMVertexInput.isValidAttrib(index)) {
             recordError(GL11.GL_INVALID_VALUE);
             return 0;
@@ -1047,7 +1047,7 @@ public final class GLSMQueries {
         };
     }
 
-    private static double vertexAttribValue(GLContextState glCtx, int index, int pname, int lane) {
+    public static double vertexAttribValue(GLContextState glCtx, int index, int pname, int lane) {
         if (pname != GL20.GL_CURRENT_VERTEX_ATTRIB) return vertexAttribParam(glCtx.vaos, index, pname);
         final int value = glCtx.genericCurrent[index * 4 + lane];
         return switch (glCtx.genericCurrentKind[index]) {
@@ -1057,7 +1057,7 @@ public final class GLSMQueries {
         };
     }
 
-    private static int vertexAttribIntValue(GLContextState glCtx, int index, int pname, int lane, int kind) {
+    public static int vertexAttribIntValue(GLContextState glCtx, int index, int pname, int lane, int kind) {
         if (pname != GL20.GL_CURRENT_VERTEX_ATTRIB) return vertexAttribParam(glCtx.vaos, index, pname);
         if (kind != GLSMCurrentAttribs.KIND_FLOAT && glCtx.genericCurrentKind[index] != GLSMCurrentAttribs.KIND_FLOAT) {
             return glCtx.genericCurrent[index * 4 + lane];

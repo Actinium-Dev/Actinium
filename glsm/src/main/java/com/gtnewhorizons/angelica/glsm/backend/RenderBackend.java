@@ -77,6 +77,31 @@ public abstract class RenderBackend {
         return 4L << 30;
     }
 
+    /** Returned when the backend cannot present to additional SDL windows. */
+    public static final long NO_EXTRA_WINDOWS = -1L;
+
+    public long extraWindowFlags() { return NO_EXTRA_WINDOWS; }
+    public WindowOutput openExtraWindow(long window) { throw new IllegalStateException(getName() + " cannot draw to extra windows"); }
+    public void onShaderPackReloaded(String pack) {}
+    public int getShaderStorageBindingLimit() { return getInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS); }
+    public boolean prefersIndirectDraws() { return false; }
+    public boolean sharesFramebuffers() { return false; }
+    public boolean isBufferWrittenElsewhere(int target) { return false; }
+    public boolean preparesDraws() { return false; }
+    public void prepareDraw(int mode) {}
+    public boolean tryShowTexture(int texture) { return false; }
+    public Boolean handleIsCurrent(Object drawable) { return null; }
+    public void appendDebugLines(List<String> lines) {}
+
+    private boolean presentSkippable;
+    public final void allowPresentSkip() { presentSkippable = true; }
+
+    public final boolean takePresentSkip() {
+        final boolean skippable = presentSkippable;
+        presentSkippable = false;
+        return skippable;
+    }
+
     /** Attaches backend resources after the window exists, before render context initialization. */
     public void onPostWindowCreate(long window) {}
 

@@ -301,16 +301,16 @@ public class ShadowRenderTargets {
 	}
 
     public GlFramebuffer createShadowFramebuffer(IntSet stageWritesToAlt, int[] drawBuffers) {
-		if (drawBuffers.length == 0) {
-			return createEmptyFramebuffer();
-		}
-
-        IntSet stageWritesToMain = invert(stageWritesToAlt, drawBuffers);
-        GlFramebuffer framebuffer =  createColorFramebuffer(stageWritesToMain, drawBuffers);
-        framebuffer.addDepthAttachment(mainDepth.getTextureId());
-
-		return framebuffer;
-	}
+        GlFramebuffer framebuffer;
+        if (drawBuffers.length == 0) {
+            framebuffer = createEmptyFramebuffer();
+        } else {
+            framebuffer = createColorFramebuffer(invert(stageWritesToAlt, drawBuffers), drawBuffers);
+            framebuffer.addDepthAttachment(mainDepth.getTextureId());
+        }
+        framebuffer.markRedrawnEachFrame();
+        return framebuffer;
+    }
 
 	private GlFramebuffer createFullFramebuffer(boolean clearsAlt, int[] drawBuffers) {
 		if (drawBuffers.length == 0) {
