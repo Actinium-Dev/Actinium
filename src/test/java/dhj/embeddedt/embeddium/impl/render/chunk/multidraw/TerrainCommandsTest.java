@@ -8,13 +8,16 @@ import dhj.embeddedt.embeddium.api.render.chunk.TerrainView;
 import dhj.embeddedt.embeddium.impl.gl.arena.GlBufferArena;
 import dhj.embeddedt.embeddium.impl.gl.arena.GlBufferSegment;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlMutableBuffer;
+import dhj.embeddedt.embeddium.impl.gl.device.CommandList;
 import dhj.embeddedt.embeddium.impl.gl.tessellation.GlTessellation;
 import dhj.embeddedt.embeddium.impl.render.chunk.RenderSection;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
 import dhj.embeddedt.embeddium.impl.render.chunk.data.SectionRenderDataStorage;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.ChunkRenderList;
 import dhj.embeddedt.embeddium.impl.render.chunk.lists.SortedRenderLists;
 import dhj.embeddedt.embeddium.impl.render.chunk.region.RenderRegion;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.impl.CompactChunkVertex;
 import dhj.embeddedt.embeddium.impl.render.culling.SectionMetaBuffer;
 import dhj.embeddedt.embeddium.impl.render.viewport.Viewport;
 import org.joml.Vector3d;
@@ -81,6 +84,40 @@ class TerrainCommandsTest {
         assertEquals(0, pipeline.submitted);
         verify(fixture.storage, times(2)).matchesTerrainRange(fixture.section, fixture.range, fixture.arena,
                 fixture.range.vertexBuffer(), null, 0, false);
+    }
+
+    @Test
+    void replacingAnEqualPassDuringObservationRevokesTheBorrowedTessellation() {
+        var fixture = new Fixture(-1);
+        var pipeline = new RecordingPolicy(true);
+        var lists = fixture.lists(pipeline, 1, true, false);
+        var commands = mock(CommandList.class);
+        var buffer = mock(GlMutableBuffer.class);
+        when(buffer.handle()).thenReturn(fixture.range.vertexBuffer());
+        when(commands.createMutableBuffer()).thenReturn(buffer);
+        var resources = new RenderRegion.DeviceResources(commands, null, 16);
+        var page = resources.getGeometryPage(0);
+        when(fixture.region.getResources()).thenReturn(resources);
+        when(fixture.storage.matchesTerrainRange(fixture.section, fixture.range, page.getArena(),
+                fixture.range.vertexBuffer(), null, 0, false)).thenReturn(true);
+        var builder = TerrainRenderPass.builder().vertexType(new CompactChunkVertex())
+                .primitiveType(QuadPrimitiveType.TRIANGULATED);
+        var key = builder.name("solid").build().tessellationKey();
+        var alias = builder.name("cutout").build().tessellationKey();
+        when(fixture.pass.tessellationKey()).thenReturn(key);
+        resources.updateTessellation(commands, key, fixture.tessellation);
+        var replacement = mock(GlTessellation.class);
+        pipeline.open = () -> resources.updateTessellation(commands, alias, replacement);
+
+        assertTrue(fixture.commands.allow(lists, fixture.list, fixture.pass, page, fixture.tessellation, 1));
+        try (var draw = fixture.commands.beginDraw(lists, fixture.pass);
+             var scope = draw.openObserver()) {
+            assertFalse(draw.readyToSubmit());
+        }
+        assertSame(replacement, page.getTessellation(key));
+        verify(fixture.tessellation).delete(commands);
+        assertEquals(1, pipeline.closed);
+        assertEquals(0, pipeline.submitted);
     }
 
     @Test

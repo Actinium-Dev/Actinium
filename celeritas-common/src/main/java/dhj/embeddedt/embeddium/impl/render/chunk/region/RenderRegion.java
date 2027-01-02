@@ -610,6 +610,9 @@ public class RenderRegion {
     public static final class GeometryPage {
         private final GlBufferArena arena;
         private final Map<TerrainRenderPass.TessellationKey, GlTessellation> tessellations = new Object2ReferenceOpenHashMap<>();
+        // Render-thread only. The map owns the views, including those shared by equal pass keys.
+        private TerrainRenderPass.TessellationKey lastKey;
+        private GlTessellation lastTessellation;
         private GlBufferTexture geometryTexture;
 
         private GeometryPage(GlBufferArena arena) {
@@ -625,17 +628,39 @@ public class RenderRegion {
         }
 
         public GlTessellation getTessellation(TerrainRenderPass.TessellationKey key) {
-            return this.tessellations.get(key);
+            if (key == this.lastKey && this.lastTessellation != null) return this.lastTessellation;
+            var tessellation = this.tessellations.get(key);
+            if (tessellation != null) {
+                this.lastKey = key;
+                this.lastTessellation = tessellation;
+            }
+            return tessellation;
+        }
+
+        private void forgetTessellation() {
+            this.lastKey = null;
+            this.lastTessellation = null;
         }
 
         public void updateTessellation(CommandList commands, TerrainRenderPass.TessellationKey key, GlTessellation tessellation) {
-            var previous = this.tessellations.put(key, tessellation);
-            if (previous != null) previous.delete(commands);
+            this.forgetTessellation();
+            try {
+                var previous = this.tessellations.put(key, tessellation);
+                if (previous != null) previous.delete(commands);
+            } finally {
+                // Deletion can re-enter a lookup, even when the backend throws.
+                this.forgetTessellation();
+            }
         }
 
         private void deleteTessellations(CommandList commands) {
-            for (var tessellation : this.tessellations.values()) tessellation.delete(commands);
-            this.tessellations.clear();
+            this.forgetTessellation();
+            try {
+                for (var tessellation : this.tessellations.values()) tessellation.delete(commands);
+                this.tessellations.clear();
+            } finally {
+                this.forgetTessellation();
+            }
         }
 
         public GlBufferTexture getOrCreateGeometryTexture() {

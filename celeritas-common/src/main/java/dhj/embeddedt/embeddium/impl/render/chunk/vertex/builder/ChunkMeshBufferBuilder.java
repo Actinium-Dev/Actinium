@@ -152,14 +152,26 @@ public class ChunkMeshBufferBuilder {
     }
 
     public ByteBuffer slice() {
+        return this.writtenBytes().slice();
+    }
+
+    /** Copies directly from the worker's scratch view without publishing or retaining it in the mesh. */
+    public void copyTo(ByteBuffer destination) {
+        var source = this.writtenBytes();
+        try {
+            destination.put(source);
+        } finally {
+            source.rewind();
+        }
+    }
+
+    private ByteBuffer writtenBytes() {
         if (this.isEmpty()) {
             throw new IllegalStateException("No vertex data in buffer");
         }
 
         var direct = Objects.requireNonNull(this.directBuffer, "Buffer has not been allocated");
-        direct.limit(this.bytesPerPrimitive * this.primitiveCount);
-
-        return direct.slice();
+        return direct.limit(this.bytesPerPrimitive * this.primitiveCount);
     }
 
     public int count() {

@@ -11,11 +11,9 @@ import dhj.embeddedt.embeddium.impl.render.chunk.data.BuiltSectionMeshParts;
 import dhj.embeddedt.embeddium.impl.render.chunk.sorting.SortState;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.Material;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
 import lombok.Getter;
 
-import java.nio.ByteBuffer;
 import java.util.EnumMap;
 import java.util.Objects;
 import java.util.Set;
@@ -84,7 +82,6 @@ public final class ChunkBuildBuffers {
             return null;
         }
 
-        ObjectArrayList<ByteBuffer> vertexBuffers = new ObjectArrayList<>();
         var vertexRanges = new EnumMap<ModelQuadFacing, VertexRange>(ModelQuadFacing.class);
 
         int vertexCount = 0;
@@ -99,10 +96,9 @@ public final class ChunkBuildBuffers {
                 continue;
             }
 
-            vertexBuffers.add(buffer.slice());
-            vertexRanges.put(facing, new VertexRange(vertexCount, buffer.count()));
-
-            vertexCount += buffer.count();
+            int count = buffer.count();
+            vertexRanges.put(facing, new VertexRange(vertexCount, count));
+            vertexCount += count;
         }
 
         if (vertexCount == 0) {
@@ -116,10 +112,9 @@ public final class ChunkBuildBuffers {
         NativeBuffer mergedIndexBuffer = null;
         try {
             var mergedBufferBuilder = mergedBuffer.getDirectBuffer();
-            final var bufferCount = vertexBuffers.size();
-            final Object[] bufferArray = vertexBuffers.elements();
-            for (int i = 0; i < bufferCount; i++) {
-                mergedBufferBuilder.put((ByteBuffer) bufferArray[i]);
+            for (var facing : facingsToUpload) {
+                var buffer = builder.getVertexBuffer(facing);
+                if (!buffer.isEmpty()) buffer.copyTo(mergedBufferBuilder);
             }
             mergedBufferBuilder.flip();
             if (pass.isSorted()) {

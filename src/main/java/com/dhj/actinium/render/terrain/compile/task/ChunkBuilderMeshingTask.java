@@ -113,9 +113,6 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
     /** Blocks of this section that need the render thread, in the order the scan found them. */
     private final ObjectArrayList<DeferredRender> deferredRenders = new ObjectArrayList<>();
 
-    /** Vertex count of every render layer before one captured fluid render; reused per block. */
-    private final int[] captureStartVertices = new int[VintageChunkBuildContext.LAYERS.length];
-
     /** Render data of the build this task produced; kept until a handed-off mesh is finished. */
     @Nullable
     private MinecraftBuiltRenderSectionData<TextureAtlasSprite, TileEntity> renderData;
@@ -639,7 +636,8 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
                     }
 
                     if (FluidloggedCompat.IS_LOADED) {
-                        this.captureFluidRender(capture, buildContext, slice, blockPos, deferred.state());
+                        // The block ranges have been consumed. Fluid capture overwrites every layer count.
+                        this.captureFluidRender(capture, buildContext, slice, blockPos, deferred.state(), startVertices);
                     }
                 }
             } finally {
@@ -688,9 +686,7 @@ public class ChunkBuilderMeshingTask extends ChunkBuilderTask<ChunkBuildOutput> 
 
     /** Captures the Fluidlogged fluid of one deferred block, which renders through the same buffers. */
     private void captureFluidRender(DeferredCapture capture, VintageChunkBuildContext buildContext, DeferredSlice slice,
-                                    BlockPos pos, IBlockState state) {
-        int[] startVertices = this.captureStartVertices;
-
+                                    BlockPos pos, IBlockState state, int[] startVertices) {
         for (int layer = 0; layer < startVertices.length; layer++) {
             startVertices[layer] = buildContext.getBufferForLayer(VintageChunkBuildContext.LAYERS[layer]).getVertexCount();
         }
