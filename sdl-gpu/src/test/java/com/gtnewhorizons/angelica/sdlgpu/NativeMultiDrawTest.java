@@ -17,7 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class NativeMultiDrawTest extends MipSamplingFixture {
     enum Draw {
-        ARRAYS, ELEMENTS_BASE_VERTEX, ARRAYS_INDIRECT, ELEMENTS_INDIRECT, PADDED_ELEMENTS_INDIRECT
+        ARRAYS, ELEMENTS_BASE_VERTEX, ARRAYS_INDIRECT, PADDED_ARRAYS_INDIRECT, CLIENT_ARRAYS_INDIRECT,
+        ELEMENTS_INDIRECT, PADDED_ELEMENTS_INDIRECT
     }
 
     @ParameterizedTest
@@ -71,10 +72,18 @@ class NativeMultiDrawTest extends MipSamplingFixture {
                 case ELEMENTS_BASE_VERTEX -> backend.multiDrawElementsBaseVertex(GL11.GL_TRIANGLES,
                     MemoryUtilities.memAddress(stack.ints(3, 0, 3)), GL11.GL_UNSIGNED_INT, stack.pointers(0L, 0L, 0L).address(),
                     3, MemoryUtilities.memAddress(stack.ints(0, 0, 3)));
-                case ARRAYS_INDIRECT -> {
-                    backend.bufferData(GL40.GL_DRAW_INDIRECT_BUFFER, new int[]{
-                        0, 3, 1, 0, 4, 0, 3, 0, 3, 0, 0, 3, 2, 3, 7}, GL15.GL_STATIC_DRAW);
-                    backend.multiDrawArraysIndirect(GL11.GL_TRIANGLES, Integer.BYTES, 3, 5 * Integer.BYTES);
+                case ARRAYS_INDIRECT, PADDED_ARRAYS_INDIRECT, CLIENT_ARRAYS_INDIRECT -> {
+                    boolean padded = draw == Draw.PADDED_ARRAYS_INDIRECT;
+                    int[] data = padded ? new int[]{0, 3, 1, 0, 4, 0, 3, 0, 3, 0, 0, 3, 2, 3, 7}
+                        : new int[]{0, 3, 1, 0, 4, 3, 0, 3, 0, 3, 2, 3, 7};
+                    long offset = Integer.BYTES;
+                    if (draw == Draw.CLIENT_ARRAYS_INDIRECT) {
+                        backend.bindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);
+                        offset += MemoryUtilities.memAddress(stack.ints(data));
+                    } else {
+                        backend.bufferData(GL40.GL_DRAW_INDIRECT_BUFFER, data, GL15.GL_STATIC_DRAW);
+                    }
+                    backend.multiDrawArraysIndirect(GL11.GL_TRIANGLES, offset, 3, padded ? 5 * Integer.BYTES : 0);
                 }
                 case ELEMENTS_INDIRECT, PADDED_ELEMENTS_INDIRECT -> {
                     boolean padded = draw == Draw.PADDED_ELEMENTS_INDIRECT;
@@ -85,7 +94,7 @@ class NativeMultiDrawTest extends MipSamplingFixture {
                         3, padded ? 6 * Integer.BYTES : 0);
                 }
             }
-            boolean indexed = draw != Draw.ARRAYS && draw != Draw.ARRAYS_INDIRECT;
+            boolean indexed = draw == Draw.ELEMENTS_BASE_VERTEX || draw == Draw.ELEMENTS_INDIRECT || draw == Draw.PADDED_ELEMENTS_INDIRECT;
             int firstInstance = parameters && indirect ? 4 : 0;
             assertPixels(0, firstInstance, 0, 1, parameters ? 2 : 0, parameters && indirect ? 7 : 0,
                 parameters && indexed ? 3 : 0, indirect ? 2 : 1);
@@ -95,7 +104,17 @@ class NativeMultiDrawTest extends MipSamplingFixture {
             assertPixels(0, firstInstance, 0, 1, 0, 0, parameters ? 3 : 0, 1);
             backend.drawArrays(GL11.GL_TRIANGLES, 3, 3);
             assertPixels(0, firstInstance, 0, 1, 0, 0, 0, 1);
-            if (draw == Draw.PADDED_ELEMENTS_INDIRECT) {
+            if (draw == Draw.ARRAYS_INDIRECT) {
+                backend.multiDrawArraysIndirect(GL11.GL_TRIANGLES, 1, 3, 0);
+                assertEquals(GL11.GL_INVALID_VALUE, backend.getError());
+                backend.multiDrawArraysIndirect(GL11.GL_TRIANGLES, Integer.BYTES, 3, 18);
+                assertEquals(GL11.GL_INVALID_VALUE, backend.getError());
+                backend.multiDrawArraysIndirect(GL11.GL_TRIANGLES, 2 * Integer.BYTES, 3, 0);
+                assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+            } else if (draw == Draw.CLIENT_ARRAYS_INDIRECT) {
+                backend.multiDrawArraysIndirect(GL11.GL_TRIANGLES, 0, 1, 0);
+                assertEquals(GL11.GL_INVALID_OPERATION, backend.getError());
+            } else if (draw == Draw.PADDED_ELEMENTS_INDIRECT) {
                 backend.multiDrawElementsIndirect(GL11.GL_TRIANGLES, GL11.GL_UNSIGNED_INT, Integer.BYTES, 3, 22);
                 assertEquals(GL11.GL_INVALID_VALUE, backend.getError());
                 backend.multiDrawElementsIndirect(GL11.GL_TRIANGLES, GL11.GL_UNSIGNED_INT, Integer.BYTES, 3, 28);

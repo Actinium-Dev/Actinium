@@ -36,8 +36,12 @@ public record TextureBuffer(int buffer, int format) {
         return (int) (bytes / (components(format) * bits() / 8));
     }
 
-    public int[] parameters(long bytes) {
+    /** The generated ivec4 shares the raw float storage used by ordinary uniforms. */
+    public void writeParameters(int width, float[] data) {
         boolean half = format == GL30.GL_R16F || format == GL30.GL_RG16F || format == GL30.GL_RGBA16F;
-        return new int[]{width(bytes), components(format), bits(), half ? 1 : 0};
+        data[0] = Float.intBitsToFloat(width);
+        data[1] = Float.intBitsToFloat(components(format));
+        data[2] = Float.intBitsToFloat(bits());
+        data[3] = Float.intBitsToFloat(half ? 1 : 0);
     }
 }

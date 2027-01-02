@@ -389,14 +389,14 @@ public final class PipelineApplier {
         if (dummyVBO == 0) return;
         if (st.ringChunkStaging == null) {
             st.ringChunkStaging = MemoryUtilities.memAlloc(RING_CHUNK_BYTES);
+            st.ringChunkWords = st.ringChunkStaging.asIntBuffer();
         }
         if (st.ringChunkBaseOffset == 0) {
             st.ringChunkBaseOffset = resourceManager.nextAttribRingChunkOffset();
             st.ringChunkUsedBlocks = 0;
         }
         final int blockInChunk = st.ringChunkUsedBlocks * RING_BLOCK_BYTES;
-        st.ringChunkStaging.position(blockInChunk);
-        st.ringChunkStaging.asIntBuffer().put(st.attribDefaults);
+        st.ringChunkWords.position(blockInChunk / Integer.BYTES).put(st.attribDefaults);
         st.attribDefaultsRingBase = st.ringChunkBaseOffset + blockInChunk;
         st.ringChunkUsedBlocks++;
         if (st.ringChunkUsedBlocks == ResourceManager.ATTRIB_RING_CHUNK_BLOCKS) {
@@ -516,10 +516,6 @@ public final class PipelineApplier {
             return false;
         }
 
-        if (st.attribDefaultsDirtyMask != 0 && st.deferUploads && deferredUploadSink != null) {
-            advanceAttribDefaultsRing(st);
-        }
-
         final long rpGen = f.renderPassGeneration;
         if (rpGen != st.lastAppliedRenderPassGen) {
             st.lastAppliedRenderPassGen = rpGen;
@@ -615,6 +611,11 @@ public final class PipelineApplier {
 
         int bindings = st.pipeline.vertexBindings();
         int constants = st.pipeline.constantInputs();
+        // Keep deferred values dirty while the shader ignores them or the VAO supplies them.
+        if ((st.attribDefaultsDirtyMask & constants & st.pipeline.shaderInputMask) != 0
+            && st.deferUploads && deferredUploadSink != null) {
+            advanceAttribDefaultsRing(st);
+        }
         final ContextState.VAOState vao = st.currentVao;
         final long applyCb = frameManager.getCommandBuffer(f);
         if ((bindings | constants) != 0 && (st.attribStateGen != st.lastAppliedVboBindGen || st.boundProgram != st.lastAppliedVboBindProgram || applyCb != st.lastAppliedVboBindCb)) {

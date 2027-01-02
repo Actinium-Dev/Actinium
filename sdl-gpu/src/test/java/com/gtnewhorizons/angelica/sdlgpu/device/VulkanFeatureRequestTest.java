@@ -32,6 +32,7 @@ class VulkanFeatureRequestTest {
             if (storageWrites || multiDraw) {
                 VkPhysicalDeviceFeatures features = VkPhysicalDeviceFeatures.create(options.vulkan_10_physical_device_features());
                 assertEquals(multiDraw, features.multiDrawIndirect());
+                assertEquals(multiDraw, features.drawIndirectFirstInstance());
                 assertEquals(storageWrites, features.vertexPipelineStoresAndAtomics());
                 assertEquals(storageWrites, features.fragmentStoresAndAtomics());
                 assertEquals(storageWrites, features.shaderStorageImageWriteWithoutFormat());

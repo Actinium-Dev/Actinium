@@ -17,6 +17,10 @@ public final class VertexDrawParameters {
     }
 
     static void collectEdits(ShaderIndex index, String original, List<Edit> edits) {
+        // Relative gl_InstanceID already uses the core spelling. SPIR-V permits only one BaseInstance input.
+        for (var token : index.occurrences("gl_BaseInstanceARB")) {
+            edits.add(new Edit(token.getStartIndex(), token.getStopIndex(), "gl_BaseInstance"));
+        }
         if (index.occurrences("gl_DrawID").isEmpty() && index.occurrences("gl_DrawIDARB").isEmpty()
             && index.occurrences("gl_BaseVertex").isEmpty() && index.occurrences("gl_BaseVertexARB").isEmpty()) return;
         String uniform = uniformName(original);

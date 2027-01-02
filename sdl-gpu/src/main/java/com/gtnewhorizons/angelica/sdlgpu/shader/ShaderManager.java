@@ -219,7 +219,7 @@ public final class ShaderManager {
         if (inputs.source().contains("samplerBuffer")) key.str("buffer-samplers-v2");
         if (inputs.glShaderType() == GL20.GL_VERTEX_SHADER) {
             key.b(inputs.precisePosition());
-            if (inputs.relativeInstanceId()) key.str("draw-parameters-v2");
+            if (inputs.relativeInstanceId()) key.str("draw-parameters-v3");
         }
         appendBlock(key, inputs.perFrame());
         appendBlock(key, inputs.perPass());

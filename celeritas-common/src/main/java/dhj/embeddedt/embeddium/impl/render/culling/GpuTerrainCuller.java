@@ -39,7 +39,6 @@ import java.util.Map;
 import java.util.HashMap;
 import java.util.List;
 import java.util.ArrayList;
-import com.gtnewhorizons.angelica.glsm.debug.DebugCapabilities;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureEvidence;
 import com.gtnewhorizons.angelica.glsm.debug.capture.CaptureStackSite;
 import com.gtnewhorizons.angelica.glsm.debug.capture.RenderCaptures;
@@ -120,14 +119,14 @@ public final class GpuTerrainCuller {
         private int stamp;
         private long[] regionRanges = EMPTY_RANGES;
         private int[] regionStamps = EMPTY_STAMPS;
-        private final Map<Integer, List<SectionCommands>> captureCommands = DebugCapabilities.isAvailable() ? new HashMap<>() : null;
+        private Map<Integer, List<SectionCommands>> captureCommands;
 
         private PassState(TerrainRenderPass pass) {
             this.pass = pass;
         }
 
         private void reset(int indexPointerMask, int entryBase) {
-            if (captureCommands != null) captureCommands.clear();
+            captureCommands = RenderCaptures.isActive() ? new HashMap<>() : null;
             this.entryBase = entryBase;
             this.entryCount = 0;
             this.indexPointerMask = indexPointerMask;
@@ -158,7 +157,7 @@ public final class GpuTerrainCuller {
         }
 
         private void releaseRanges() {
-            if (captureCommands != null) captureCommands.clear();
+            captureCommands = null;
             this.regionRanges = EMPTY_RANGES;
             this.regionStamps = EMPTY_STAMPS;
         }
@@ -260,6 +259,12 @@ public final class GpuTerrainCuller {
     private boolean selectPrepared(PassState state) {
         if (!state.prepared || !this.computeActiveThisPass) {
             return false;
+        }
+        // A capture starting after preparation needs the section ranges from a fresh walk.
+        if (RenderCaptures.isActive()) {
+            if (state.captureCommands == null) return false;
+        } else {
+            state.captureCommands = null;
         }
         this.current = state;
         this.currentDrawStart = 0;

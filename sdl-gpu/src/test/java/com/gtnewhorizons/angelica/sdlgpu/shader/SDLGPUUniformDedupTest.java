@@ -6,6 +6,7 @@ import com.gtnewhorizons.angelica.glsm.shader.ShaderDiskCache;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineApplier;
+import com.gtnewhorizons.angelica.sdlgpu.resource.TextureBuffer;
 import com.gtnewhorizons.angelica.spirv.link.ProgramLinker;
 import com.gtnewhorizons.angelica.spirv.link.UniformMemberInfo;
 import com.gtnewhorizons.angelica.spirv.reflect.BlockReflection;
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL32;
 import org.lwjgl.util.spvc.Spvc;
 
@@ -72,6 +74,34 @@ class SDLGPUUniformDedupTest {
         st.cachedBlendColor.free();
         st.fragSamplerBindings.free();
         st.vertSamplerBindings.free();
+    }
+
+    @Test
+    void textureBufferChangesOnlyDirtyTheReadingStageAndPreserveBorrowedValues() {
+        float[] borrowed = {1f, 2f, 3f, 4f};
+        applier.putUniform(st, 0, borrowed);
+        var view = new TextureBuffer(1, GL30.GL_R32F);
+        us.setTextureBuffer(prog, 0, view, 32);
+        assertArrayEquals(new float[]{1f, 2f, 3f, 4f}, borrowed);
+        assertFalse(us.fsUniformDirty);
+        int width = us.vsUniformBuf.getInt(0);
+        us.vsUniformDirty = false;
+        us.setTextureBuffer(prog, 0, view, 32);
+        assertFalse(us.vsUniformDirty);
+
+        us.setTextureBuffer(prog, 0, new TextureBuffer(1, GL30.GL_RG16F), 32);
+        assertTrue(us.vsUniformDirty);
+        assertFalse(us.fsUniformDirty);
+        assertEquals(width, us.vsUniformBuf.getInt(0));
+        assertEquals(2, us.vsUniformBuf.getInt(Integer.BYTES));
+        assertEquals(1, us.vsUniformBuf.getInt(3 * Integer.BYTES));
+
+        us.vsUniformDirty = false;
+        us.setTextureBuffer(prog, 0, null, 0);
+        assertTrue(us.vsUniformDirty);
+        assertFalse(us.fsUniformDirty);
+        assertArrayEquals(new float[4], us.uniformDataBySlot[0]);
+        assertEquals(0, us.vsUniformBuf.getInt(0));
     }
 
     @Test

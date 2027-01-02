@@ -183,6 +183,29 @@ class ShaderTransformTest {
     }
 
     @Test
+    void relativeInstanceIdSharesTheArbBaseInstanceInput() {
+        var options = new TransformOptions(true, true, true, 1, 1, true, SpirvCompiler.Options.vulkanForced460Core());
+        String source = """
+            #version 430 core
+            #extension GL_ARB_shader_draw_parameters : require
+            void main() { gl_Position = vec4(float(gl_InstanceID), float(gl_BaseInstanceARB), 0, 1); }
+            """;
+        var result = ShaderTransform.applyPrewarmTransformsFull(options, source, null, 0, GL20.GL_VERTEX_SHADER, null, null, true);
+        var binary = compileOrFail(result.source(), ShaderTransform.shaderKindFor(GL20.GL_VERTEX_SHADER));
+        try {
+            var words = binary.asIntBuffer();
+            int inputs = 0;
+            for (int i = 5; i < words.limit(); i += words.get(i) >>> 16) {
+                if ((words.get(i) & 0xffff) == Spv.SpvOpDecorate && words.get(i + 2) == Spv.SpvDecorationBuiltIn
+                    && words.get(i + 3) == Spv.SpvBuiltInBaseInstance) inputs++;
+            }
+            assertEquals(1, inputs);
+        } finally {
+            memFree(binary);
+        }
+    }
+
+    @Test
     void treeHandoffPreservesVertexMetadataAndBothUniformBlocks() {
         final String body = """
             layout(location = 5) in vec3 position;

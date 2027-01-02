@@ -29,7 +29,10 @@ final class VulkanFeatureRequest {
         if (attempt.storageWrites() || attempt.multiDrawIndirect()) {
             // Vulkan 1.0 defines VkPhysicalDeviceFeatures as 55 consecutive VkBool32 fields.
             final IntBuffer features = stack.callocInt(55);
-            if (attempt.multiDrawIndirect()) features.put(9, 1);
+            if (attempt.multiDrawIndirect()) {
+                features.put(9, 1);  // multiDrawIndirect
+                features.put(10, 1); // drawIndirectFirstInstance
+            }
             if (attempt.storageWrites()) {
                 features.put(25, 1); // vertexPipelineStoresAndAtomics
                 features.put(26, 1); // fragmentStoresAndAtomics
@@ -65,6 +68,7 @@ final class VulkanFeatureRequest {
             if (attempt.storageWrites() || attempt.multiDrawIndirect()) {
                 final VkPhysicalDeviceFeatures features = VkPhysicalDeviceFeatures.calloc(stack)
                     .multiDrawIndirect(attempt.multiDrawIndirect())
+                    .drawIndirectFirstInstance(attempt.multiDrawIndirect())
                     .vertexPipelineStoresAndAtomics(attempt.storageWrites())
                     .fragmentStoresAndAtomics(attempt.storageWrites())
                     .shaderStorageImageWriteWithoutFormat(attempt.storageWrites());

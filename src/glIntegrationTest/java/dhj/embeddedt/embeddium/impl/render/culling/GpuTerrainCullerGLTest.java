@@ -264,6 +264,7 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
                     this.gpuTarget.close();
                 }
                 if (this.program != null) {
+                    GLSMPrograms.glUseProgram(0);
                     this.program.delete();
                 }
             } finally {
@@ -280,6 +281,7 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
     void computeCulledDrawsOfEveryPassMatchTheCpuAssembledDraws() throws IOException {
         final ChunkRenderMatrices matrices = new ChunkRenderMatrices(this.projection, this.modelView);
 
+        beginCapture();
         this.culler.prepareAllPasses(matrices, this.renderLists, this.camera, this.camera, false);
         assertTrue(this.culler.isComputeActiveThisPass(), "the culler did not switch to the compute path");
 
@@ -326,6 +328,28 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
         drawGpuPass(bounded, solid.getKey(), solid.getValue());
         this.culler.prepareAllPasses(bounded, this.renderLists, this.camera, this.camera, false);
         drawGpuPass(unbounded, solid.getKey(), solid.getValue());
+    }
+
+    @Test
+    void preparedPassTracksCaptureStartingAndEndingBetweenFrames() throws IOException {
+        var matrices = new ChunkRenderMatrices(this.projection, this.modelView);
+        var solid = this.passScenes.entrySet().stream().filter(entry -> !entry.getKey().isSorted()).findFirst().orElseThrow();
+        this.gpuTarget.clear();
+        this.gpuTarget.bind();
+        GLSMPrograms.glUseProgram(this.program.handle());
+        this.culler.prepareAllPasses(matrices, this.renderLists, this.camera, this.camera, false);
+        drawGpuPass(matrices, solid.getKey(), solid.getValue());
+
+        this.culler.prepareAllPasses(matrices, this.renderLists, this.camera, this.camera, false);
+        this.culler.beginRenderPass(matrices, this.renderLists, solid.getKey(), this.camera, this.camera, false);
+        try {
+            MultiDrawBatch batch = this.culler.batchForRegion(this.region);
+            assertNotNull(batch);
+            assertEquals(solid.getValue().gpuCommandCount, batch.size());
+            assertTrue(batch.sectionCommands().isEmpty());
+        } finally {
+            this.culler.endPass();
+        }
     }
 
     private void assertCpuMembershipPaths(TerrainRenderPass pass, PassScene scene) {
@@ -382,7 +406,13 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
         }
     }
 
+    private static void beginCapture() {
+        assertTrue(captureSession.request(CaptureSession.Mode.NEXT_FRAME));
+        captureSession.beginFrame(1, Map::of);
+    }
+
     private void drawGpuPass(ChunkRenderMatrices matrices, TerrainRenderPass pass, PassScene scene) throws IOException {
+        if (!captureSession.isActive()) beginCapture();
         this.culler.beginRenderPass(matrices, this.renderLists, pass, this.camera, this.camera, false);
 
         final MultiDrawBatch batch = this.culler.batchForRegion(this.region);
@@ -393,8 +423,6 @@ class GpuTerrainCullerGLTest extends GLStateManagerIntegrationFixture {
                     + " instead of the " + scene.gpuCommandCount + " its own runs hold");
             assertEquals(batch.size(), batch.sectionCommands().stream().mapToInt(MultiDrawBatch.SectionCommands::commandCount).sum());
             assertTrue(batch.sectionCommands().stream().allMatch(member -> scene.sections.containsKey(member.sectionIndex())));
-            assertTrue(captureSession.request(CaptureSession.Mode.NEXT_FRAME));
-            captureSession.beginFrame(1, Map::of);
             int previousRead = GL11.glGetInteger(GL31.GL_COPY_READ_BUFFER);
             int sentinel = GL15.glGenBuffers();
             GL15.glBindBuffer(GL31.GL_COPY_READ_BUFFER, sentinel);

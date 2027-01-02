@@ -154,6 +154,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_BUFFERUSAGE_INDIRECT;
 import static org.lwjgl.sdl.SDLGPU.SDL_AcquireGPUCommandBuffer;
 import static org.lwjgl.sdl.SDLGPU.SDL_BeginGPUCopyPass;
 import static org.lwjgl.sdl.SDLGPU.SDL_CancelGPUCommandBuffer;
@@ -163,6 +164,7 @@ import static org.lwjgl.sdl.SDLGPU.SDL_CopyGPUTextureToTexture;
 import static org.lwjgl.sdl.SDLGPU.SDL_DrawGPUIndexedPrimitives;
 import static org.lwjgl.sdl.SDLGPU.SDL_DrawGPUIndexedPrimitivesIndirect;
 import static org.lwjgl.sdl.SDLGPU.SDL_DrawGPUPrimitives;
+import static org.lwjgl.sdl.SDLGPU.SDL_DrawGPUPrimitivesIndirect;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COLORCOMPONENT_A;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COLORCOMPONENT_B;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COLORCOMPONENT_G;
@@ -621,6 +623,11 @@ public class SDLGPURenderBackend extends RenderBackend {
     private void releaseContextStaging(ContextState st) {
         shaderManager.changeCurrentProgram(st, 0);
         st.releaseAllUniformStaging();
+        if (st.ringChunkStaging != null) {
+            MemoryUtilities.memFree(st.ringChunkStaging);
+            st.ringChunkStaging = null;
+            st.ringChunkWords = null;
+        }
         st.pixelUploads.close();
     }
 
@@ -6798,23 +6805,68 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     @Override
     public void multiDrawArraysIndirect(int mode, long indirect, int drawcount, int stride) {
-        if (drawcount <= 0) return;
-        if (hasGeometry(s())) {
-            drawGeometryIndirect(s(), mode, 0, indirect, drawcount, stride);
+        if (drawcount == 0) return;
+        final ContextState st = s();
+        final int buffer = st.boundIndirectBuffer;
+        if (drawcount < 0 || stride < 0 || (stride & 3) != 0 || (buffer != 0 && (indirect < 0 || (indirect & 3) != 0))) {
+            st.recordError(GL11.GL_INVALID_VALUE);
             return;
         }
-        if (stride < 0 || (stride & 3) != 0)
-            throw new IllegalArgumentException("Indirect draw stride must be a nonnegative multiple of four");
-        final int commandStride = stride == 0 ? 16 : stride;
-        final int size = Math.addExact(Math.multiplyExact(drawcount - 1, commandStride), 16);
-        final ByteBuffer commands = MemoryUtilities.memAlloc(size);
+        final int commandBytes = 4 * Integer.BYTES;
+        final int commandStride = stride == 0 ? commandBytes : stride;
+        final long size = (long) (drawcount - 1) * commandStride + commandBytes;
+        if (buffer == 0 ? indirect == 0 : indirect > resourceManager.getBufferSize(buffer) - size) {
+            st.recordError(GL11.GL_INVALID_OPERATION);
+            return;
+        }
+        if (hasGeometry(st)) {
+            drawGeometryIndirect(st, mode, 0, indirect, drawcount, stride);
+            return;
+        }
+        if (st.rasterizerDiscard || !frameManager.isFrameActive()) return;
+        // Logic ops need a fresh destination copy per draw. Vertex replay needs the command contents.
+        if (buffer != 0 && device.hasMultiDrawIndirect() && !st.logicOpEnabled
+            && st.boundProgramObj != null && st.boundProgramObj.vertexWriteReplay == null
+            && (resourceManager.getBufferUsage(buffer) & SDL_GPU_BUFFERUSAGE_INDIRECT) != 0) {
+            long token = RenderProfiling.beginCpu(Z_SDL_INDIRECT_DRAW);
+            try {
+                drainMappedWrites(st, buffer);
+                long handle = resourceManager.getBufferHandle(buffer);
+                if (handle == 0) {
+                    st.recordError(GL11.GL_INVALID_OPERATION);
+                    return;
+                }
+                long pass = prepareArrayIndirectDraw(st, mode, 0);
+                if (pass == 0) return;
+                boolean split = drawcount > 1 && commandStride != commandBytes;
+                drawCapture.indirect(st, mode, 0, indirect, drawcount, stride, split ? drawcount : 1);
+                if (split) {
+                    for (int i = 0; i < drawcount; i++) {
+                        if (i > 0 && stageDrawParameters(st, i, true)) pipelineApplier.pushUniforms(pass, st);
+                        SDL_DrawGPUPrimitivesIndirect(pass, handle, (int) (indirect + (long) i * commandStride), 1);
+                    }
+                } else {
+                    SDL_DrawGPUPrimitivesIndirect(pass, handle, (int) indirect, drawcount);
+                }
+                st.frameUses.add(handle);
+            } finally {
+                RenderProfiling.endCpu(token);
+            }
+            return;
+        }
+        final ByteBuffer commands = MemoryUtilities.memAlloc(Math.toIntExact(size));
         try {
-            if (s().boundIndirectBuffer == 0) MemoryUtilities.memCopy(indirect, MemoryUtilities.memAddress(commands), size);
-            else getBufferSubData(GL40.GL_DRAW_INDIRECT_BUFFER, indirect, commands);
+            readDrawBuffer(st, GL40.GL_DRAW_INDIRECT_BUFFER, indirect, commands);
             for (int draw = 0; draw < drawcount; draw++) {
                 final int offset = draw * commandStride;
                 final int count = commands.getInt(offset), instances = commands.getInt(offset + 4), first = commands.getInt(offset + 8), baseInstance = commands.getInt(offset + 12);
-                drawArraysWithBaseInstance(mode, first, count, instances, baseInstance, draw);
+                if (count <= 0 || instances <= 0) continue;
+                long pass = prepareArrayIndirectDraw(st, mode, draw);
+                if (pass == 0) continue;
+                pipelineApplier.bindInstancedConstants(st, pass, Math.addExact(instances, baseInstance));
+                drawCapture.draw(st, "arraysIndirect", mode, count, 0, first, 0, instances);
+                SDL_DrawGPUPrimitives(pass, count, instances, first, baseInstance);
+                captureVertexWrites(st, first, count, instances, 0, 0L, 0, baseInstance, draw);
             }
         } finally {
             MemoryUtilities.memFree(commands);
@@ -6845,19 +6897,12 @@ public class SDLGPURenderBackend extends RenderBackend {
         }
     }
 
-    private void drawArraysWithBaseInstance(int mode, int first, int count, int instances, int baseInstance, int drawId) {
-        if (count <= 0 || instances <= 0 || !frameManager.isFrameActive()) return;
-        final ContextState state = s();
-        if (state.rasterizerDiscard) return;
+    private long prepareArrayIndirectDraw(ContextState state, int mode, int drawId) {
         prepareVertexWrites(state);
         stageDrawParameters(state, drawId, true);
         drawDispatch.setPrimitiveTypeForDraw(state, FormatMap.mapPrimitiveType(mode));
-        if (!pipelineApplier.ensureDrawRenderPass(state) || !pipelineApplier.applyPipelineAndState(state)) return;
-        final long pass = frameManager.getRenderPass();
-        pipelineApplier.bindInstancedConstants(state, pass, Math.addExact(instances, baseInstance));
-        drawCapture.draw(state, "arraysIndirect", mode, count, 0, first, 0, instances);
-        SDL_DrawGPUPrimitives(pass, count, instances, first, baseInstance);
-        captureVertexWrites(state, first, count, instances, 0, 0L, 0, baseInstance, drawId);
+        if (!pipelineApplier.ensureDrawRenderPass(state) || !pipelineApplier.applyPipelineAndState(state)) return 0;
+        return frameManager.getRenderPass();
     }
 
     @Override

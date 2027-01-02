@@ -802,6 +802,24 @@ class NativeBufferOrderTest {
     }
 
     @Test
+    void arrayIndirectDrawReadsComputeWritesBeforeTheCommandIsReplaced() {
+        int commands = store(SSBO, words(0, 1, 0, 0));
+        backend.bindBufferBase(SSBO, 2, commands);
+        ssbo(3, 3);
+        backend.useProgram(compute);
+        backend.dispatchCompute(1, 1, 1);
+        backend.memoryBarrier(GL43.GL_COMMAND_BARRIER_BIT);
+        backend.bindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, commands);
+        colorBuffer(GREEN, GREEN, GREEN, BLACK, BLUE, BLUE, BLUE);
+        half(0);
+        backend.multiDrawArraysIndirect(GL11.GL_TRIANGLES, 0, 1, 0);
+        backend.bufferSubData(GL40.GL_DRAW_INDIRECT_BUFFER, 2 * Integer.BYTES, words(4));
+        half(WIDTH / 2);
+        backend.multiDrawArraysIndirect(GL11.GL_TRIANGLES, 0, 1, 0);
+        assertHalves(GREEN, BLUE);
+    }
+
+    @Test
     void indirectDrawsReadPrecedingCommandWrites() {
         colorBuffer(GREEN, GREEN, GREEN, BLACK, BLUE, BLUE, BLUE);
         store(EBO, words(0, 1, 2, 4, 5, 6));
@@ -1273,6 +1291,18 @@ class NativeBufferOrderTest {
         } finally {
             stream.destroy();
         }
+    }
+
+    @Test
+    void currentAttributeSurvivesDrawsThatUseAnArrayInstead() {
+        colorBuffer(GREEN, GREEN, GREEN);
+        backend.vertexAttrib4f(0, 1, 0, 0, 1);
+        draw(0);
+        backend.vertexAttrib4f(0, 0, 0, 1, 1);
+        draw(0);
+        backend.disableVertexAttribArray(0);
+        draw(WIDTH / 2);
+        assertHalves(GREEN, BLUE);
     }
 
     @Test

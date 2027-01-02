@@ -36,6 +36,7 @@ import org.lwjgl.sdl.SDL_Rect;
 
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
 import java.util.Arrays;
 import java.util.BitSet;
 
@@ -560,6 +561,7 @@ public final class ContextState extends ThreadRegistry.Owned {
     public int ringChunkBaseOffset;
     public int ringChunkUsedBlocks;
     public ByteBuffer ringChunkStaging;
+    public IntBuffer ringChunkWords;
 
     public static int[] initialAttribDefaults() {
         final int[] defaults = new int[MAX_VERTEX_ATTRIBS * ATTRIB_DEFAULT_WORDS];
