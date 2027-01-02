@@ -1,9 +1,9 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.gtnewhorizons.angelica.glsm.streaming.ExtendedVertexFormats;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.DefaultVertexFormat;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement;
-import net.coderbot.batchedentityrendering.impl.BatchVertexFormats;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class VertexTransformTest {
-    private static final VertexFormat BATCH = BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL;
+    private static final VertexFormat BATCH = ExtendedVertexFormats.BATCH;
 
     @Test
     void fusedInstancesMatchGenericEncodingForEveryAttribute() {

@@ -9,8 +9,6 @@ import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL40;
-import org.lwjgl.opengl.GL42;
-import org.lwjgl.opengl.GL43;
 
 import java.nio.ByteBuffer;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -265,7 +263,7 @@ final class ProvokingVertexEmulation {
     private static synchronized boolean lockedCopyElements(int boundEbo, long offset, ByteBuffer dst) {
         final TrackedBuffer source = trackElements(boundEbo);
         final int bytes = dst.remaining();
-        if (source == null || offset < 0 || offset + bytes > source.size) return false;
+        if (source == null || offset < 0 || offset > source.size - bytes) return false;
         source.keepShadow = true;
         ensureShadow(source, GL15.GL_ELEMENT_ARRAY_BUFFER);
         memCopy(memAddress0(source.shadow) + offset, memAddress0(dst), bytes);
@@ -278,7 +276,7 @@ final class ProvokingVertexEmulation {
         if (source != null) return source;
         everConverted = true;
         setState(boundEbo, TRACKED);
-        final int size = RENDER_BACKEND.getBufferParameteri(GL15.GL_ELEMENT_ARRAY_BUFFER, GL15.GL_BUFFER_SIZE);
+        final int size = GLSMBuffers.glGetBufferParameteri(GL15.GL_ELEMENT_ARRAY_BUFFER, GL15.GL_BUFFER_SIZE);
         if (size <= 0) {
             setState(boundEbo, UNTRACKED);
             return null;
@@ -312,8 +310,10 @@ final class ProvokingVertexEmulation {
     private static void ensureShadow(TrackedBuffer source, int boundTarget) {
         if (source.shadowCurrent) return;
         final ByteBuffer shadow = shadow(source);
-        RENDER_BACKEND.getBufferSubData(boundTarget, 0L, shadow);
-        GLSMDraws.convertReadbackBytes += source.size;
+        if (boundTarget != GL15.GL_ELEMENT_ARRAY_BUFFER || !BufferContents.read(GLStateManager.ctx().vaos.boundEBO, 0L, shadow)) {
+            RENDER_BACKEND.getBufferSubData(boundTarget, 0L, shadow);
+            GLSMDraws.convertReadbackBytes += source.size;
+        }
         source.shadowCurrent = true;
         source.generation++;
     }
@@ -515,7 +515,7 @@ final class ProvokingVertexEmulation {
         defined(buffer);
         final TrackedBuffer source = trackedBuffers.get(buffer);
         if (source == null || !source.shadowCurrent) return;
-        if (src == 0L || offset < 0 || size < 0 || offset + size > source.size) {
+        if (src == 0L || offset < 0 || size < 0 || offset > source.size - size) {
             invalidateShadow(source);
             return;
         }
@@ -677,12 +677,6 @@ final class ProvokingVertexEmulation {
     static void onGpuWritable(int buffer) {
         if (!ENABLED || buffer == 0 || stateKind(buffer) == WRITTEN_UNSEEN) return;
         markWrittenUnseen(buffer);
-    }
-
-    static void onIndexedBind(int target, int buffer) {
-        if (!ENABLED || buffer == 0) return;
-        if (target != GL43.GL_SHADER_STORAGE_BUFFER && target != GL30.GL_TRANSFORM_FEEDBACK_BUFFER && target != GL42.GL_ATOMIC_COUNTER_BUFFER) return;
-        if (stateKind(buffer) != WRITTEN_UNSEEN) markWrittenUnseen(buffer);
     }
 
     private static synchronized void markWrittenUnseen(int buffer) {

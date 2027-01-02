@@ -232,6 +232,16 @@ public final class GLSMPrograms {
     }
 
     public static void glLinkProgram(int program) {
+        finishLink(program, requestLink(program));
+    }
+
+    public static boolean useCompilerThreads(int count) {
+        rejectExitCapture();
+        return RENDER_BACKEND.useCompilerThreads(count);
+    }
+
+    /** Keep the attached stages alive until finishLink resolves the linked uniform aliases. */
+    public static long requestLink(int program) {
         rejectExitCapture();
         if (ctx().activeProgram == program) ctx().invalidateModelDrawInputs();
         if (ProgramBinaryCache.isEnabled()) {
@@ -244,6 +254,11 @@ public final class GLSMPrograms {
         } finally {
             if (generatedVertex != 0) RENDER_BACKEND.detachShader(program, generatedVertex);
         }
+        return linkEpoch;
+    }
+
+    public static void finishLink(int program, long linkEpoch) {
+        rejectExitCapture();
         if (ctx().trianglePatchPrograms.contains(program) && RENDER_BACKEND.getProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_TRUE) {
             discardPatchTopology(program);
         }

@@ -24,6 +24,7 @@ import org.joml.Vector3d;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.MockMakers;
 
 import java.util.Map;
 
@@ -37,6 +38,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
 class TerrainCommandsTest {
     @ParameterizedTest
@@ -91,7 +93,7 @@ class TerrainCommandsTest {
         var fixture = new Fixture(-1);
         var pipeline = new RecordingPolicy(true);
         var lists = fixture.lists(pipeline, 1, true, false);
-        var commands = mock(CommandList.class);
+        var commands = mock(CommandList.class, withSettings().mockMaker(MockMakers.PROXY));
         var buffer = mock(GlMutableBuffer.class);
         when(buffer.handle()).thenReturn(fixture.range.vertexBuffer());
         when(commands.createMutableBuffer()).thenReturn(buffer);
@@ -106,7 +108,7 @@ class TerrainCommandsTest {
         var alias = builder.name("cutout").build().tessellationKey();
         when(fixture.pass.tessellationKey()).thenReturn(key);
         resources.updateTessellation(commands, key, fixture.tessellation);
-        var replacement = mock(GlTessellation.class);
+        var replacement = mock(GlTessellation.class, withSettings().mockMaker(MockMakers.PROXY));
         pipeline.open = () -> resources.updateTessellation(commands, alias, replacement);
 
         assertTrue(fixture.commands.allow(lists, fixture.list, fixture.pass, page, fixture.tessellation, 1));
@@ -171,7 +173,7 @@ class TerrainCommandsTest {
         final SectionRenderDataStorage storage = mock(SectionRenderDataStorage.class);
         final TerrainRenderPass pass = mock(TerrainRenderPass.class);
         final GlBufferArena arena = mock(GlBufferArena.class);
-        final GlTessellation tessellation = mock(GlTessellation.class);
+        final GlTessellation tessellation = mock(GlTessellation.class, withSettings().mockMaker(MockMakers.PROXY));
         final RenderRegion.GeometryPage page = mock(RenderRegion.GeometryPage.class);
         final ChunkRenderList list = mock(ChunkRenderList.class);
         final TerrainCommands commands = new TerrainCommands(storage, 0);

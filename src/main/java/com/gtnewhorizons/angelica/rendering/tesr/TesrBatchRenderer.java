@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.gtnewhorizons.angelica.glsm.streaming.ExtendedVertexFormats;
 import com.gtnewhorizons.angelica.glsm.DepthEcho;
 import com.gtnewhorizons.angelica.rendering.RenderFailures;
 import com.gtnewhorizon.gtnhlib.client.renderer.MatrixHelper;
@@ -38,7 +39,6 @@ import com.gtnewhorizons.angelica.shadercompat.ShaderGlint;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.coderbot.batchedentityrendering.impl.AngelicaBufferSource;
-import net.coderbot.batchedentityrendering.impl.SegmentedBufferBuilder;
 import net.coderbot.batchedentityrendering.impl.TransparencyType;
 import net.coderbot.iris.Iris;
 import net.coderbot.iris.layer.GbufferPrograms;
@@ -167,7 +167,7 @@ public final class TesrBatchRenderer {
 
     /** Selects compute only for the exact software output layout supported by the backend. */
     public SoftwareVertexTransforms softwareTransforms(VertexFormat format) {
-        if (format != SegmentedBufferBuilder.FORMAT || !AngelicaConfig.gpuModelDataEnabled()) return null;
+        if (format != ExtendedVertexFormats.BATCH || !AngelicaConfig.gpuModelDataEnabled()) return null;
         final ImmediateExtendedAttribHandler extended = GLSMHooks.immediateExtendedHandler;
         if (extended != null && extended.wantsExtended()) return null;
         if (!softwareTransformsChecked) {
@@ -786,8 +786,8 @@ public final class TesrBatchRenderer {
     private void drawImmediate(TemplateBuffer template, ResourceLocation texture, TesrMaterial material, int packedLight, int colorABGR) {
         final int vertexCount = template.vertexCount;
         if (vertexCount == 0) return;
-        final VertexFormat format = SegmentedBufferBuilder.FORMAT;
         final RenderLayer layer = noPassLayerFor(texture, material);
+        final VertexFormat format = layer.getVertexFormat();
         final int d = GLSMAttribStack.pushState(StateSet.BATCH);
         try {
             GLSMTextures.glActiveTexture(GL13.GL_TEXTURE0);

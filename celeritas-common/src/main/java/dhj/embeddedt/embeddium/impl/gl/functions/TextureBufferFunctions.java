@@ -5,12 +5,11 @@ import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.mitchej123.lwjgl.GLExtension;
 import com.mitchej123.lwjgl.GL31;
 import dhj.embeddedt.embeddium.impl.gl.buffer.GlBuffer;
-import dhj.embeddedt.embeddium.impl.gl.device.RenderDevice;
 
 import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
 
 /**
- * Provides the texture buffer entry point supported by the active OpenGL context.
+ * Provides the texture buffer entry point supported by the active backend.
  */
 public enum TextureBufferFunctions {
     CORE {
@@ -48,7 +47,8 @@ public enum TextureBufferFunctions {
         return this.isSupported() ? GLSMQueries.glGetInteger(GL31.GL_MAX_TEXTURE_BUFFER_SIZE) : 0;
     }
 
-    public static TextureBufferFunctions pickBest(RenderDevice device) {
+    public static TextureBufferFunctions pickBest() {
+        if (RenderSystem.bufferTexturesAreStorageBuffers()) return CORE;
         if (!RenderSystem.isOpenGL()) return NONE;
         if (!LWJGL.isOpenGLVersionSupported(3, 2)
                 && !LWJGL.isExtensionSupported(GLExtension.EXT_texture_buffer_object)) {

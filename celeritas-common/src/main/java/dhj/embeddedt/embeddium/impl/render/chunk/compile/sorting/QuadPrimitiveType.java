@@ -1,12 +1,15 @@
 package dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting;
 
+import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import dhj.embeddedt.embeddium.impl.render.chunk.sorting.PartitionTree;
 import dhj.embeddedt.embeddium.impl.render.chunk.sorting.SortState;
 import dhj.embeddedt.embeddium.impl.render.chunk.sorting.TranslucentSorter;
 import org.jetbrains.annotations.Nullable;
-import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
+import org.lwjgl.opengl.GL32;
 
 import java.nio.ByteBuffer;
+
+import static com.mitchej123.lwjgl.LWJGLServiceProvider.LWJGL;
 
 public final class QuadPrimitiveType implements ChunkPrimitiveType {
     /**
@@ -23,6 +26,12 @@ public final class QuadPrimitiveType implements ChunkPrimitiveType {
     private final boolean firstProvokingVertex;
 
     private static final int VERTICES_PER_PRIMITIVE = 4;
+
+    /** Shader warmup and terrain draws must use the same provoking vertex order. */
+    public static QuadPrimitiveType triangulatedForBackend() {
+        return GLSMDraws.fixedProvokingVertex() == GL32.GL_FIRST_VERTEX_CONVENTION
+                ? TRIANGULATED_FIRST_VERTEX : TRIANGULATED;
+    }
 
     public QuadPrimitiveType(boolean triangulating) {
         this(triangulating, false);
@@ -56,7 +65,6 @@ public final class QuadPrimitiveType implements ChunkPrimitiveType {
         }
     }
 
-    /** writes the indices of the given quad as the primitive at the given position */
     private void writePrimitive(long ptr, int primitiveIndex, int quad) {
         int indexOffset = primitiveIndex * this.getIndexBufferElementsPerPrimitive();
         int vertexOffset = quad * VERTICES_PER_PRIMITIVE;

@@ -13,7 +13,7 @@ public record DeviceFunctions(BufferStorageFunctions bufferStorageFunctions,
                 MultidrawFunctions.pickBest(device),
                 BufferCopyFunctions.pickBest(device),
                 BufferMapRangeFunctions.pickBest(device),
-                TextureBufferFunctions.pickBest(device)
+                TextureBufferFunctions.pickBest()
         );
     }
 }

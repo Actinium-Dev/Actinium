@@ -2,6 +2,7 @@ package net.coderbot.iris.gl.blending;
 
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
+import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.hooks.ModelDrawInputs;
 import com.gtnewhorizons.angelica.glsm.hooks.VanillaBooleanLayer;
 import com.gtnewhorizons.angelica.glsm.hooks.VanillaStateLayer;
@@ -88,6 +89,8 @@ public class BlendModeStorage {
 		}
 
 		boolean previousLock = blendLocked;
+		// Replaying a queued layer here can switch passes and clear the indexed overrides mid-draw.
+		BatchStateGuard.suspend();
 		blendLocked = false;
 		try {
 			applyOriginalBlend();
@@ -95,6 +98,7 @@ public class BlendModeStorage {
 			hasDeferredChanges = false;
 		} finally {
 			blendLocked = previousLock;
+			BatchStateGuard.resume();
 		}
 	}
 
@@ -119,6 +123,7 @@ public class BlendModeStorage {
 			enabled = stateAccess.isBlendEnabled();
 			stateAccess.copyBlendState(saved);
 			temporary = this;
+			BatchStateGuard.suspend();
 			blendLocked = false;
 			try {
 				stateAccess.setBlendEnabled(true);
@@ -134,6 +139,7 @@ public class BlendModeStorage {
 				throw failure;
 			} finally {
 				blendLocked = overrideHeld;
+				BatchStateGuard.resume();
 			}
 		}
 
@@ -142,6 +148,15 @@ public class BlendModeStorage {
 			if (temporary != this) return;
 			temporary = previous;
 			previous = null;
+			BatchStateGuard.suspend();
+			try {
+				restoreBlendState();
+			} finally {
+				BatchStateGuard.resume();
+			}
+		}
+
+		private void restoreBlendState() {
 			blendLocked = false;
 			try {
 				if (temporary != null || hasGlobalOverride) {

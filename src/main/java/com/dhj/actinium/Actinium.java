@@ -90,6 +90,7 @@ import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.Mod.EventHandler;
 import net.minecraftforge.fml.common.event.FMLConstructionEvent;
 import net.minecraftforge.fml.common.event.FMLInitializationEvent;
+import net.minecraftforge.fml.common.event.FMLLoadCompleteEvent;
 import net.minecraftforge.fml.common.event.FMLModIdMappingEvent;
 import net.minecraftforge.fml.common.eventhandler.EventPriority;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
@@ -277,6 +278,11 @@ public class Actinium {
             ClientCommandHandler.instance.registerCommand(new ShaderSettingsCommand());
         }
 
+    }
+
+    @EventHandler
+    public void onLoadComplete(FMLLoadCompleteEvent event) {
+        if (Iris.enabled && GLStateManager.isMainThread()) Iris.compileDuringSplash();
     }
 
     @EventHandler

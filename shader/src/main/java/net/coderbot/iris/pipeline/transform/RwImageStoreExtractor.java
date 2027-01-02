@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 import com.gtnewhorizons.angelica.glsm.shader.ConstantInts;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderIndex;
 import com.gtnewhorizons.angelica.glsm.texture.StorageImageReads;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchGenerator;
 import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
@@ -179,9 +180,11 @@ public final class RwImageStoreExtractor {
         }
         Set<String> writtenBuffers = storage.writtenBlocks();
 
-        List<VertexInput> inputs = stage == PatchShaderType.VERTEX && vertexMode != RwExtractMode.COMPOSITE_VSH
+        var vertexData = stage == PatchShaderType.VERTEX && (vertexMode == null || vertexMode == RwExtractMode.CHUNK)
+            ? vertexDataDeclaration(root) : null;
+        List<VertexInput> inputs = vertexData == null && stage == PatchShaderType.VERTEX && vertexMode != RwExtractMode.COMPOSITE_VSH
             ? collectVertexInputs(decls) : List.of();
-        if (vertexMode == null && inputs != null && inputs.stream().anyMatch(input -> TERRAIN_INPUT_NAMES.contains(input.name()))) {
+        if (vertexMode == null && (vertexData != null || inputs != null && inputs.stream().anyMatch(input -> TERRAIN_INPUT_NAMES.contains(input.name())))) {
             return tryExtract(source, stage, programName, RwExtractMode.CHUNK);
         }
         final RwExtractMode mode = stage == PatchShaderType.FRAGMENT ? RwExtractMode.COMPOSITE_FSH
@@ -227,6 +230,7 @@ public final class RwImageStoreExtractor {
         String rasterVertex = capture ? quad.captureOnce(fragment) : null;
         if (quad != null) applyComputeMutations(quad.vertex(), Set.of(), RwExtractMode.COMPOSITE_VSH, images, declared, null);
         final Transformer tc = computeTransformer(root, images, readImages);
+        if (vertexData != null) useReplayVertexBuffer(tc, vertexData, exprs);
         if (gradients != null) gradients.rewrite(tc);
         applyComputeMutations(tc, inputNames, mode, images, declared, fragment);
         if (injectTransform) {
@@ -236,6 +240,45 @@ public final class RwImageStoreExtractor {
         }
         final String compute = buildComputeOutput(parsed, mode, writtenImages, images.nonWriteonly, declared, inputs, quadInputs, replay, quad, fragment, gradients);
         return new Result(fragment == null ? stripped : fragment.raster(), compute, writtenImages, mode, atomicImages, writtenBuffers, rasterVertex);
+    }
+
+    private static GLSLParser.External_declarationContext vertexDataDeclaration(GLSLParser.Translation_unitContext root) {
+        for (var external : root.external_declaration()) {
+            var declaration = external.declaration();
+            if (declaration == null) continue;
+            if (declaration.struct_declaration_list() != null && "_VertexData".equals(declaration.IDENTIFIER(0).getText())
+                && ShaderIndex.hasStorageQualifier(declaration.type_qualifier(), "buffer")
+                && ShaderIndex.hasStorageQualifier(declaration.type_qualifier(), "readonly")) {
+                var fields = declaration.struct_declaration_list().struct_declaration();
+                if (fields.size() == 1 && "_vf_words".equals(fields.get(0).struct_declarator_list()
+                        .struct_declarator(0).IDENTIFIER().getText())) return external;
+            }
+            var list = declaration.init_declarator_list();
+            if (list == null) continue;
+            var single = list.single_declaration();
+            var variable = single.typeless_declaration();
+            if (variable != null && variable.IDENTIFIER() != null
+                && VertexFetchGenerator.VERTEX_DATA_SAMPLER.equals(variable.IDENTIFIER().getText())
+                && "usamplerBuffer".equals(single.fully_specified_type().type_specifier().getText())) return external;
+        }
+        return null;
+    }
+
+    /** The voxelizer binds the current geometry page as an SSBO for both vertex fetch modes. */
+    private static void useReplayVertexBuffer(Transformer transformer, GLSLParser.External_declarationContext vertexData,
+                                              List<GLSLParser.Postfix_expressionContext> expressions) {
+        transformer.mutateTree(root -> root.children.remove(vertexData));
+        if (vertexData.declaration().struct_declaration_list() != null) {
+            transformer.rename("_vf_words", "_vg_vbuf.data");
+            return;
+        }
+        String sampler = VertexFetchGenerator.VERTEX_DATA_SAMPLER;
+        for (var call : expressions) {
+            if (!"texelFetch".equals(GlslAstHelpers.extractCallName(call))
+                || !sampler.equals(GlslAstHelpers.firstArgIdentifier(call))) continue;
+            String word = "_vg_vbuf.data[" + GlslAstHelpers.secondArgText(call) + "]";
+            GlslAstHelpers.replaceNode(call, ShaderParser.parseSnippet("uvec4(" + word + ", 0u, 0u, 1u)", GLSLParser::postfix_expression));
+        }
     }
 
     private static ShaderIndex vertexIndex(String source) {
@@ -1003,8 +1046,9 @@ public final class RwImageStoreExtractor {
         out.append("#define gl_VertexIndex _vg_id_global\n");
         out.append("#define gl_InstanceID 0\n");
         out.append("#define gl_InstanceIndex 0\n\n");
+        if (chunkInputs.isEmpty()) return;
         out.append("#define _VG_CHUNK_FETCH\n");
-        out.append("uniform ivec4 _vg_layout[").append(Math.max(1, chunkInputs.size())).append("];\n");
+        out.append("uniform ivec4 _vg_layout[").append(chunkInputs.size()).append("];\n");
         out.append(ShaderLoader.getShaderSource("angelica:include/vertex_replay_fetch.glsl")).append('\n');
     }
 

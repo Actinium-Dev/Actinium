@@ -9,6 +9,7 @@ import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchMode;
 import it.unimi.dsi.fastutil.objects.Object2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceLinkedOpenHashMap;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockMakers;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -18,15 +19,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.withSettings;
 
 class GeometryPageTest {
-    private final CommandList commands = mock(CommandList.class);
+    private final CommandList commands = mock(CommandList.class, withSettings().mockMaker(MockMakers.PROXY));
     private final RenderRegion region = new RenderRegion(0, 0, 0, 0, null, 16);
     private final RenderRegion.DeviceResources resources = region.createResources(commands);
     private final RenderRegion.GeometryPage page = resources.getGeometryPage(0);
     private final CountingFormat format = new CountingFormat();
     private final TessellationKey key = key(false);
-    private final GlTessellation original = mock(GlTessellation.class);
+    private final GlTessellation original = mock(GlTessellation.class, withSettings().mockMaker(MockMakers.PROXY));
 
     private TessellationKey key(boolean sorted) {
         return new TessellationKey(format, QuadPrimitiveType.TRIANGULATED, sorted, VertexFetchMode.ATTRIBUTES);
@@ -59,8 +61,8 @@ class GeometryPageTest {
     @Test
     void replacementByEqualKeyIsVisibleDuringDeletionAndIsLocalToThePage() {
         var other = new RenderRegion.DeviceResources(commands, null, 16);
-        var independent = mock(GlTessellation.class);
-        var replacement = mock(GlTessellation.class);
+        var independent = mock(GlTessellation.class, withSettings().mockMaker(MockMakers.PROXY));
+        var replacement = mock(GlTessellation.class, withSettings().mockMaker(MockMakers.PROXY));
         other.updateTessellation(commands, key, independent);
         resources.updateTessellation(commands, key, original);
         assertSame(original, page.getTessellation(key));
@@ -104,7 +106,7 @@ class GeometryPageTest {
         assertNull(page.getTessellation(key));
 
         var sorted = key(true);
-        var indexed = mock(GlTessellation.class);
+        var indexed = mock(GlTessellation.class, withSettings().mockMaker(MockMakers.PROXY));
         resources.getOrCreateIndexArena(commands);
         page.updateTessellation(commands, sorted, indexed);
         assertSame(indexed, page.getTessellation(sorted));
@@ -112,7 +114,7 @@ class GeometryPageTest {
         verify(indexed).delete(commands);
         assertNull(page.getTessellation(sorted));
 
-        var rebuilt = mock(GlTessellation.class);
+        var rebuilt = mock(GlTessellation.class, withSettings().mockMaker(MockMakers.PROXY));
         page.updateTessellation(commands, key, rebuilt);
         assertSame(rebuilt, page.getTessellation(key));
         region.update(commands);

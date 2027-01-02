@@ -397,10 +397,9 @@ public class GLContextState {
     final IntOpenHashSet shaderBuffers = new IntOpenHashSet();
     /** Generic shader storage binding, including the side effect of indexed base and range binds. */
     public int boundStorageBuffer;
-    /** Buffers mapped for writing since the last unmap, so the contents change without a respecification call. */
-    public final IntOpenHashSet writeMappedBuffers = new IntOpenHashSet();
     /** Depth of draws the FFP layer issues on its own behalf; such draws skip the extended-attribute rebuild. */
-    public int internalDrawDepth;    /** Depth of buffer work the FFP layer issues on its own behalf; such calls do not invalidate the rebuild cache. */
+    public int internalDrawDepth;
+    /** Depth of buffer work the FFP layer issues on its own behalf; such calls do not invalidate the rebuild cache. */
     public int internalGlDepth;
     /** Device limits are constant for the context. Resolve them on first use of each target. */
     int uniformBufferLimit, storageBufferLimit;

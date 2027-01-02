@@ -10,6 +10,8 @@ import com.gtnewhorizons.angelica.glsm.ffp.ShaderManager;
 import com.gtnewhorizons.angelica.glsm.hooks.BatchStateGuard;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.ImmediateExtendedAttribHandler;
+import com.gtnewhorizons.angelica.glsm.streaming.ExtendedVertexFormats;
+import com.gtnewhorizons.angelica.glsm.streaming.LineQuads;
 import com.gtnewhorizons.angelica.glsm.streaming.OrphanStreamingBuffer;
 import com.gtnewhorizons.angelica.glsm.streaming.PersistentStreamingBuffer;
 import com.gtnewhorizons.angelica.glsm.streaming.TessellatorEntityIds;
@@ -29,7 +31,6 @@ import java.util.Map;
 
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAddress0;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memAlloc;
-import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memCopy;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 
 public final class BufferBuilderStreamingDrawer {
@@ -44,10 +45,8 @@ public final class BufferBuilderStreamingDrawer {
     private static long extScratchAddress;
     private static int extScratchCapacity;
 
-    private static OrphanStreamingBuffer entityIdBuffer;
-    private static ByteBuffer entityIdScratch;
-    private static long entityIdScratchAddress;
-    private static int entityIdScratchCapacity;
+    private static final int EXTRAS = 1;
+    private static final int IDS = 2;
 
     private BufferBuilderStreamingDrawer() {
     }
@@ -71,7 +70,6 @@ public final class BufferBuilderStreamingDrawer {
             if (perfDebugEnabled) {
                 GLSMPerfDebug.countBufferBuilder(debugSource, drawMode, vertexCount);
             }
-            // drawRaw already creates the bounded view and leaves the source buffer untouched.
             drawRaw(bufferBuilder.getByteBuffer(), format, vertexCount, drawMode, debugSource,
                 TessellatorEntityIds.runsFor(bufferBuilder, vertexCount));
             TessellatorEntityIds.onReset(bufferBuilder);
@@ -103,21 +101,32 @@ public final class BufferBuilderStreamingDrawer {
         upload.position(0);
         upload.limit(byteCount);
 
-        final ImmediateExtendedAttribHandler extHandler = GLSMHooks.immediateExtendedHandler;
-        final int extPrim = extHandler == null || state.glyph ? 0 : ImmediateExtendedAttribHandler.extPrimVerts(drawMode, vertexCount);
-        final int texOffset = extPrim == 0 ? -1 : elementOffset(format, VertexFormatElement.EnumUsage.UV);
-        final int normalOffset = extPrim == 0 ? -1 : elementOffset(format, VertexFormatElement.EnumUsage.NORMAL);
-        final boolean doExt = extPrim != 0 && texOffset >= 0 && extHandler.wantsExtended();
-        if (doExt) {
+        final ImmediateExtendedAttribHandler handler = state.glyph ? null : GLSMHooks.immediateExtendedHandler;
+        final boolean extras = handler != null && state.position >= 0 && state.uv >= 0
+            && !LineQuads.isLineMode(drawMode) && handler.wantsExtended();
+        final boolean ids = handler != null && idRuns > 1 && handler.wantsEntityIds();
+        final int layout = (extras ? EXTRAS : 0) | (ids ? IDS : 0);
+        if (layout != 0) {
             final int baseSize = stride;
-            stride = baseSize + ImmediateExtendedAttribHandler.EXT_STRIDE;
-            byteCount = vertexCount * stride;
+            final int light = extras ? state.light : -1;
+            final int extraOffset = baseSize + (light >= 0 ? Integer.BYTES : 0);
+            final int idOffset = extraOffset + (extras ? ImmediateExtendedAttribHandler.EXT_STRIDE : 0);
+            stride = idOffset + (ids ? ImmediateExtendedAttribHandler.ENTITY_IDS_STRIDE : 0);
+            byteCount = Math.multiplyExact(vertexCount, stride);
             ensureExtScratch(byteCount);
-            interleaveBase(memAddress0(upload) + upload.position(), extScratchAddress, vertexCount, baseSize, stride);
-            extHandler.buildPacked(memAddress0(upload) + upload.position(), baseSize, 0, texOffset, normalOffset,
-                vertexCount, extPrim, extScratchAddress + baseSize, stride);
-            extScratch.position(0);
-            extScratch.limit(byteCount);
+            final long source = memAddress0(upload);
+            ExtendedVertexFormats.widen(source, extScratchAddress, vertexCount, baseSize, stride, light);
+            if (extras) {
+                final int prim = ImmediateExtendedAttribHandler.extPrimVerts(drawMode, vertexCount);
+                if (prim == 0) {
+                    ExtendedVertexFormats.writeNeutral(extScratchAddress + extraOffset, stride, vertexCount);
+                } else {
+                    handler.buildPacked(source, baseSize, state.position, state.uv, state.normal,
+                        vertexCount, prim, extScratchAddress + extraOffset, stride, false);
+                }
+            }
+            if (ids) TessellatorEntityIds.write(extScratchAddress + idOffset, stride, vertexCount, idRuns);
+            extScratch.position(0).limit(byteCount);
             upload = extScratch;
         }
 
@@ -144,24 +153,15 @@ public final class BufferBuilderStreamingDrawer {
             if (drawPath == DrawPath.ORPHAN && state.orphanBuffer == null) {
                 restoreArrayBuffer = true;
                 state.orphanBuffer = new OrphanStreamingBuffer();
-                state.orphanVao = VanillaVertexBufferRenderer.createStreamingVertexArray(format, state.orphanBuffer.getBufferId());
             }
-            final int persistentVbo = drawPath == DrawPath.PERSISTENT ? persistentBuffer.getBufferId() : 0;
-            if (doExt) {
-                if (drawPath == DrawPath.PERSISTENT) {
-                    if (state.extendedPersistentVao == 0) {
-                        state.extendedPersistentVao = VanillaVertexBufferRenderer.createExtendedStreamingVertexArray(
-                            format, persistentVbo, stride);
-                    }
-                } else if (state.extendedOrphanVao == 0) {
-                    state.extendedOrphanVao = VanillaVertexBufferRenderer.createExtendedStreamingVertexArray(
-                        format, state.orphanBuffer.getBufferId(), stride);
-                }
+            final int vbo = drawPath == DrawPath.PERSISTENT ? persistentBuffer.getBufferId() : state.orphanBuffer.getBufferId();
+            final int[] vaos = drawPath == DrawPath.PERSISTENT ? state.persistent : state.orphan;
+            if (vaos[layout] == 0) {
+                vaos[layout] = layout == 0 ? VanillaVertexBufferRenderer.createStreamingVertexArray(format, vbo)
+                    : VanillaVertexBufferRenderer.createExtendedStreamingVertexArray(format, vbo, stride,
+                        extras ? state.light : -1, extras, ids);
             }
-            final int vao = doExt
-                ? drawPath.select(state.extendedPersistentVao, state.extendedOrphanVao)
-                : drawPath.select(state.persistentVao, state.orphanVao);
-            final int vbo = drawPath == DrawPath.PERSISTENT ? persistentVbo : state.orphanBuffer.getBufferId();
+            final int vao = drawPath.select(state.persistent[layout], state.orphan[layout]);
             // Force the real VAO binding even when the GLStateManager cache already matches.
             // Native code outside this drawer can change the actual binding without updating the cache.
             final long initialVaoBindStart = perfDebugEnabled
@@ -209,12 +209,8 @@ public final class BufferBuilderStreamingDrawer {
                     }
                 }
             }
-            final boolean entityIdsBound = !state.glyph && prepareEntityIds(idRuns, vertexCount);
             final long drawStart = perfDebugEnabled ? GLSMPerfDebug.now() : 0L;
             VanillaVertexBufferRenderer.drawPreparedArrays(drawMode, firstVertex, vertexCount);
-            if (entityIdsBound) {
-                GLSMVertexInput.glDisableVertexAttribArray(ImmediateExtendedAttribHandler.LOC_ENTITY_IDS);
-            }
             if (perfDebugEnabled) {
                 GLSMPerfDebug.record(GLSMPerfDebug.Stage.BUFFERBUILDER_DRAW_CALL, drawStart, GLSMPerfDebug.now());
             }
@@ -264,17 +260,19 @@ public final class BufferBuilderStreamingDrawer {
 
     public static void destroy() {
         for (DrawState state : DRAW_STATES.values()) {
-            if (state.persistentVao != 0) {
-                GLSMVertexInput.glDeleteVertexArrays(state.persistentVao);
-            }
-            if (state.orphanVao != 0) {
-                GLSMVertexInput.glDeleteVertexArrays(state.orphanVao);
-            }
+            for (int vao : state.persistent) if (vao != 0) GLSMVertexInput.glDeleteVertexArrays(vao);
+            for (int vao : state.orphan) if (vao != 0) GLSMVertexInput.glDeleteVertexArrays(vao);
             if (state.orphanBuffer != null) {
                 state.orphanBuffer.destroy();
             }
         }
         DRAW_STATES.clear();
+        if (extScratch != null) {
+            memFree(extScratch);
+            extScratch = null;
+            extScratchAddress = 0L;
+            extScratchCapacity = 0;
+        }
 
         if (persistentBuffer != null) {
             persistentBuffer.destroy();
@@ -284,23 +282,21 @@ public final class BufferBuilderStreamingDrawer {
     }
 
     /**
-     * Recreates the per-format VAOs on the current context. Splash replacements can migrate the
-     * game to a different GL context when the splash finishes (issue #150); VAOs from the
-     * previous context are invalid afterward, while the streaming VBOs are shared and stay valid.
+     * Splash replacements may migrate the GL context. Rebuild each VAO on its next draw and keep the shared VBOs.
      */
     public static void recreateVertexArrays() {
         if (!initialized) {
             return;
         }
-        for (Map.Entry<VertexFormat, DrawState> entry : DRAW_STATES.entrySet()) {
-            final VertexFormat format = entry.getKey();
-            final DrawState state = entry.getValue();
-            if (state.orphanVao != 0 && !VanillaVertexBufferRenderer.vaoMatchesCurrentContext(state.orphanVao)) {
-                state.orphanVao = VanillaVertexBufferRenderer.createStreamingVertexArray(format, state.orphanBuffer.getBufferId());
-            }
-            if (state.persistentVao != 0 && !VanillaVertexBufferRenderer.vaoMatchesCurrentContext(state.persistentVao)) {
-                state.persistentVao = VanillaVertexBufferRenderer.createStreamingVertexArray(format, persistentBuffer.getBufferId());
-            }
+        for (DrawState state : DRAW_STATES.values()) {
+            invalidateForeignArrays(state.orphan);
+            invalidateForeignArrays(state.persistent);
+        }
+    }
+
+    private static void invalidateForeignArrays(int[] vaos) {
+        for (int i = 0; i < vaos.length; i++) {
+            if (vaos[i] != 0 && !VanillaVertexBufferRenderer.vaoMatchesCurrentContext(vaos[i])) vaos[i] = 0;
         }
     }
 
@@ -317,30 +313,6 @@ public final class BufferBuilderStreamingDrawer {
         }
     }
 
-
-    /**
-     * Uploads the packed entity, block entity and item ids of this batch and points the id attribute at them.
-     * Only batches that cross an entity boundary need the per-vertex attribute; a single run is covered by the
-     * constant value ShaderManager writes before the draw.
-     *
-     * @return whether the attribute was bound, so the caller can disable it again
-     */
-
-
-    /** @return byte offset of the first element with the given usage, or {@code -1} when the format has none */
-    private static int elementOffset(VertexFormat format, VertexFormatElement.EnumUsage usage) {
-        for (int i = 0; i < format.getElementCount(); i++) {
-            if (format.getElement(i).getUsage() == usage) return format.getOffset(i);
-        }
-        return -1;
-    }
-
-    private static void interleaveBase(long src, long dst, int vertexCount, int vertexSize, int combinedStride) {
-        for (int vertex = 0; vertex < vertexCount; vertex++) {
-            memCopy(src + (long) vertex * vertexSize, dst + (long) vertex * combinedStride, vertexSize);
-        }
-    }
-
     private static void ensureExtScratch(int requiredBytes) {
         if (extScratch != null && requiredBytes <= extScratchCapacity) return;
 
@@ -354,41 +326,6 @@ public final class BufferBuilderStreamingDrawer {
         extScratchCapacity = newCapacity;
     }
 
-    private static boolean prepareEntityIds(int idRuns, int vertexCount) {
-        if (idRuns <= 1) return false;
-        final ImmediateExtendedAttribHandler handler = GLSMHooks.immediateExtendedHandler;
-        if (handler == null || !handler.wantsEntityIds()) return false;
-
-        final int stride = ImmediateExtendedAttribHandler.ENTITY_IDS_STRIDE;
-        final int bytes = vertexCount * stride;
-        ensureEntityIdScratch(bytes);
-        TessellatorEntityIds.write(entityIdScratchAddress, stride, vertexCount, idRuns);
-        entityIdScratch.position(0);
-        entityIdScratch.limit(bytes);
-
-        if (entityIdBuffer == null) entityIdBuffer = new OrphanStreamingBuffer();
-        entityIdBuffer.upload(entityIdScratch);
-
-        final int savedVbo = GLStateManager.getBoundVBO();
-        GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, entityIdBuffer.getBufferId());
-        ImmediateExtendedAttribHandler.setupEntityIdsPointer(0L, stride);
-        GLSMBuffers.glBindBuffer(GL15.GL_ARRAY_BUFFER, savedVbo);
-        return true;
-    }
-
-    private static void ensureEntityIdScratch(int requiredBytes) {
-        if (entityIdScratch != null && requiredBytes <= entityIdScratchCapacity) return;
-
-        int newCapacity = Math.max(0x4000, entityIdScratchCapacity);
-        while (newCapacity < requiredBytes) {
-            newCapacity *= 2;
-        }
-        if (entityIdScratch != null) memFree(entityIdScratch);
-        entityIdScratch = memAlloc(newCapacity);
-        entityIdScratchAddress = memAddress0(entityIdScratch);
-        entityIdScratchCapacity = newCapacity;
-    }
-
     private static DrawState ensureDrawState(VertexFormat format) {
         DrawState state = DRAW_STATES.get(format);
         if (state != null) {
@@ -396,10 +333,27 @@ public final class BufferBuilderStreamingDrawer {
         }
 
         state = new DrawState();
-        state.glyph = format.getElements().stream().anyMatch(element -> element instanceof GlyphAttribute);
         state.vertexFlags = VanillaVertexBufferRenderer.vertexFlags(format);
-        if (persistentBuffer != null) {
-            state.persistentVao = VanillaVertexBufferRenderer.createStreamingVertexArray(format, persistentBuffer.getBufferId());
+        for (int i = 0; i < format.getElementCount(); i++) {
+            final VertexFormatElement element = format.getElement(i);
+            if (element instanceof GlyphAttribute) state.glyph = true;
+            switch (element.getUsage()) {
+                case POSITION -> {
+                    if (element.getType() == VertexFormatElement.EnumType.FLOAT && element.getElementCount() >= 3)
+                        state.position = format.getOffset(i);
+                }
+                case NORMAL -> {
+                    if (element.getType() == VertexFormatElement.EnumType.BYTE && format.getOffset(i) + 4 <= format.getSize())
+                        state.normal = format.getOffset(i);
+                }
+                case UV -> {
+                    if (element.getIndex() == 0 && element.getType() == VertexFormatElement.EnumType.FLOAT
+                        && element.getElementCount() >= 2) state.uv = format.getOffset(i);
+                    if (element.getIndex() == 1 && element.getType() == VertexFormatElement.EnumType.SHORT
+                        && element.getElementCount() == 2) state.light = format.getOffset(i);
+                }
+                default -> {}
+            }
         }
 
         DRAW_STATES.put(format, state);
@@ -409,10 +363,12 @@ public final class BufferBuilderStreamingDrawer {
     private static final class DrawState {
         private boolean glyph;
         private int vertexFlags;
-        private int orphanVao;
-        private int persistentVao;
-        private int extendedOrphanVao;
-        private int extendedPersistentVao;
+        private int position = -1;
+        private int uv = -1;
+        private int normal = -1;
+        private int light = -1;
+        private final int[] orphan = new int[4];
+        private final int[] persistent = new int[4];
         private OrphanStreamingBuffer orphanBuffer;
     }
 

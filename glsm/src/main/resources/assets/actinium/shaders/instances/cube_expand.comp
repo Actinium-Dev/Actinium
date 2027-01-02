@@ -38,8 +38,8 @@ void main() {
         instances[target + wordIndex] = parts[part + wordIndex];
     }
     uint light = parts[part + 16u];
-    instances[target + 16u] = floatBitsToUint(float(light & 65535u));
-    instances[target + 17u] = floatBitsToUint(float(light >> 16u));
+    instances[target + 16u] = floatBitsToUint(float(int(light << 16u) >> 16));
+    instances[target + 17u] = floatBitsToUint(float(int(light) >> 16));
     instances[target + 18u] = cubes[cube + 12u];
     instances[target + 19u] = cubes[cube + 13u];
     for (uint textureWord = 0u; textureWord < 4u; textureWord++) {

@@ -33,6 +33,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.GLSMEnable;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
+import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
@@ -180,6 +181,26 @@ class ModelSubmissionScopesGLTest extends GLStateManagerIntegrationFixture {
         GLSMBlend.disableBlend();
         ShaderManager.disable();
         assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+    }
+
+    @Test
+    void externalProgramKeepsModelsImmediateUntilItIsReleased() {
+        int program = BatchDrawDefaultsGLTest.linkProgram();
+        try {
+            GLSMPrograms.glUseProgram(program);
+            assertFalse(ModelPartBatcher.partDraw(part, 1, QUAD));
+            assertEquals(program, GLSMPrograms.getActiveProgram());
+            GLSMPrograms.glUseProgram(0);
+            assertTrue(ModelPartBatcher.partDraw(part, 1, QUAD));
+            endScope();
+            GLSMPrograms.glUseProgram(program);
+            assertFalse(ModelPartBatcher.partDraw(part, 1, QUAD));
+            assertFalse(batcher.acceptsGeometry());
+        } finally {
+            GLSMPrograms.glUseProgram(0);
+            GLSMPrograms.glDeleteProgram(program);
+        }
+        assertTrue(ModelPartBatcher.partDraw(part, 1, QUAD));
     }
 
     @Test

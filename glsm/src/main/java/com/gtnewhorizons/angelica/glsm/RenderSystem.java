@@ -403,8 +403,7 @@ public class RenderSystem {
     }
 
     public static void bufferData(int target, FloatBuffer data, int usage) {
-        RENDER_BACKEND.bufferData(target, data, usage);
-        CaptureResources.bufferData(target, (long) data.remaining() * Float.BYTES, usage);
+        GLSMBuffers.glBufferData(target, data, usage);
     }
 
     public static int bufferStorage(int target, FloatBuffer data, int usage) {
@@ -459,6 +458,8 @@ public class RenderSystem {
     public static boolean requiresClipDistanceMask() { return RENDER_BACKEND.requiresClipDistanceMask(); }
     public static boolean supportsGraphicsStageStorageWrites() { return RENDER_BACKEND.supportsGraphicsStageStorageWrites(); }
     public static boolean supportsIntegerTextureSampling() { return RENDER_BACKEND.supportsIntegerTextureSampling(); }
+    public static boolean bufferTexturesAreStorageBuffers() { return RENDER_BACKEND.bufferTexturesAreStorageBuffers(); }
+    public static boolean vertexIdIncludesBaseVertex() { return RENDER_BACKEND.vertexIdIncludesBaseVertex(); }
     public static List<String> shaderPackMacros() { return RENDER_BACKEND.shaderPackMacros(); }
     public static boolean hidesMacOsFromShaderPacks() { return RENDER_BACKEND.hidesMacOsFromShaderPacks(); }
     public static boolean prefersUnorderedBufferWrites() { return RENDER_BACKEND.prefersUnorderedBufferWrites(); }
@@ -739,15 +740,13 @@ public class RenderSystem {
     }
 
     public static void bufferStorage(int target, long size, int flags) {
-        GLStateManager.rejectExitCapture();
-        RENDER_BACKEND.bufferStorage(target, size, flags);
-        CaptureResources.bufferStorage(target, size, flags);
+        GLSMBuffers.glBufferStorage(target, size, flags);
     }
 
     public static void clearBufferSubData(int target, int internalFormat, long offset, long size, int format, int type, int[] data) {
         final ByteBuffer buf = BufferUtils.createByteBuffer(data.length * 4);
         buf.asIntBuffer().put(data);
-        RENDER_BACKEND.clearBufferSubData(target, internalFormat, offset, size, format, type, buf);
+        GLSMBuffers.glClearBufferSubData(target, internalFormat, offset, size, format, type, buf);
     }
 
     public static void deleteBuffers(int buffer) {

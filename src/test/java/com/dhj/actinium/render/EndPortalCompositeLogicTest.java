@@ -10,13 +10,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EndPortalCompositeLogicTest {
     @Test
-    void precomposesOnlyNearShaderPackTiers() {
-        assertFalse(EndPortalCompositeLogic.shouldPrecompose(false, 16));
-        assertFalse(EndPortalCompositeLogic.shouldPrecompose(true, 13));
-        assertTrue(EndPortalCompositeLogic.shouldPrecompose(true, 14));
-        assertTrue(EndPortalCompositeLogic.shouldPrecompose(true, 15));
-        assertTrue(EndPortalCompositeLogic.shouldPrecompose(true, 16));
-        assertFalse(EndPortalCompositeLogic.shouldPrecompose(true, 17));
+    void onlyUnmappedPortalsCanSwitchToACompositeTextureAtCloseRange() {
+        assertFalse(EndPortalCompositeLogic.shouldPrecompose(13, 0));
+        for (int layers = 14; layers <= 16; layers++) {
+            assertTrue(EndPortalCompositeLogic.shouldPrecompose(layers, 0));
+            assertFalse(EndPortalCompositeLogic.shouldPrecompose(layers, 1));
+        }
+        assertFalse(EndPortalCompositeLogic.shouldPrecompose(17, 0));
     }
 
     @Test

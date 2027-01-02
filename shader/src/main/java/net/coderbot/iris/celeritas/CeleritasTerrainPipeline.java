@@ -1,7 +1,9 @@
 package net.coderbot.iris.celeritas;
 
 import com.google.common.primitives.Ints;
+import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import dhj.embeddedt.embeddium.api.shader.ShaderProviderHolder;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import dhj.embeddedt.embeddium.impl.render.chunk.terrain.material.parameters.AlphaCutoffParameter;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import lombok.Getter;
@@ -23,6 +25,7 @@ import net.coderbot.iris.gl.shader.ShaderType;
 import net.coderbot.iris.gl.state.FogMode;
 import net.coderbot.iris.pipeline.PatchedShaderPrinter;
 import net.coderbot.iris.pipeline.transform.PatchShaderType;
+import net.coderbot.iris.pipeline.transform.TransformPatcher;
 import net.coderbot.iris.shaderpack.ProgramDirectives;
 import net.coderbot.iris.shaderpack.ProgramFallbackResolver;
 import net.coderbot.iris.shaderpack.ProgramSource;
@@ -34,6 +37,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -49,6 +53,10 @@ public class CeleritasTerrainPipeline {
 
     @Getter
     private final TerrainVertexFormatRequirements vertexFormatRequirements;
+
+    @Nullable
+    @Getter
+    private final TerrainRenderPass replayLayout;
 
     private final Function<LinkedUniforms, ProgramSamplers> createTerrainSamplers;
     private final Function<LinkedUniforms, ProgramSamplers> createShadowSamplers;
@@ -127,12 +135,20 @@ public class CeleritasTerrainPipeline {
             info.alphaReference = info.alphaTestOverride.getReference();
         }
 
-        List<String> transformedVertexSources = new ObjectArrayList<>();
-        transforms.forEach((source, future) -> processShaderFuture(future, source.getName(), transformedVertexSources));
-        this.vertexFormatRequirements = passInfoMap.values().stream()
-                .anyMatch(info -> info.sources.get(PatchShaderType.COMPUTE).isPresent())
-                ? TerrainVertexFormatRequirements.all()
-                : TerrainVertexFormatRequirements.analyze(transformedVertexSources);
+        var transformed = new LinkedHashMap<String, Map<PatchShaderType, String>>();
+        transforms.forEach((source, future) -> {
+            try {
+                transformed.put(source.getName(), future.join());
+            } catch (RuntimeException e) {
+                throw ShaderCompileException.wrap(source.getName(), e);
+            }
+        });
+        // Include inputs used only by imageStore before splitting the raster and compute stages.
+        vertexFormatRequirements = TerrainVertexFormatRequirements.analyze(transformed.values().stream()
+                .map(stages -> stages.get(PatchShaderType.VERTEX)).toList());
+        replayLayout = ShaderProviderHolder.getProvider() instanceof IrisCeleritasShaderProvider provider
+                && !RenderSystem.supportsGraphicsStageStorageWrites() ? provider.terrainWarmupPass(this) : null;
+        transformed.forEach(this::processShaders);
     }
 
     private static List<BufferBlendOverride> resolveBufferBlendOverrides(ProgramDirectives directives) {
@@ -150,16 +166,15 @@ public class CeleritasTerrainPipeline {
         return overrides;
     }
 
-    private void processShaderFuture(CompletableFuture<Map<PatchShaderType, String>> future, String sourceName,
-                                     List<String> transformedVertexSources) {
+    private void processShaders(String sourceName, Map<PatchShaderType, String> transformed) {
         try {
-            final Map<PatchShaderType, String> result = future.join();
+            var result = RenderSystem.supportsGraphicsStageStorageWrites() ? transformed
+                    : TransformPatcher.prepareTerrainReplay(transformed, replayLayout);
             final String vertexSource = result.get(PatchShaderType.VERTEX);
             final String geometrySource = result.get(PatchShaderType.GEOMETRY);
             final String controlSource = result.get(PatchShaderType.TESS_CONTROL);
             final String evaluationSource = result.get(PatchShaderType.TESS_EVAL);
             final String fragmentSource = result.get(PatchShaderType.FRAGMENT);
-            transformedVertexSources.add(vertexSource == null ? "" : vertexSource);
             for (PassInfo target : passInfoMap.values()) {
                 if (!sourceName.equals(target.sourceName)) continue;
                 final String targetFragment = target.fragmentForPass(fragmentSource);
@@ -210,7 +225,7 @@ public class CeleritasTerrainPipeline {
 
     public void discardPreparedGbuffers() {
         var prepared = takePreparedGbuffers();
-        if (prepared != null) prepared.delete();
+        if (prepared != null) prepared.discard();
     }
 
     public void attachShadowFramebuffers(Function<IrisTerrainPass, GlFramebuffer> framebuffers) {

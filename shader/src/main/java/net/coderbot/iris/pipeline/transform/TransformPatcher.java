@@ -7,6 +7,7 @@ import com.gtnewhorizons.angelica.glsm.ffp.Instancing;
 import com.gtnewhorizons.angelica.glsm.hooks.GLSMHooks;
 import com.gtnewhorizons.angelica.glsm.hooks.ShaderTransformPostProcessor;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import net.coderbot.iris.Iris;
@@ -263,7 +264,8 @@ public class TransformPatcher {
             }
             size = cache.size();
         }
-        if (!reused && key.capabilities.spirv()) prewarm(result);
+        if (!reused && key.capabilities.spirv()
+            && (key.parameters.patch != Patch.CELERITAS_TERRAIN || key.capabilities.graphicsWrites())) prewarm(result);
         if (logCacheEvents) {
             final long transformNanos = System.nanoTime() - transformStart;
             Iris.logger.info("[ShaderTransformCache] {} {} transformMs={} cacheSize={}",
@@ -360,6 +362,18 @@ public class TransformPatcher {
 
     public static Map<PatchShaderType, String> patchCeleritasTerrain(ProgramSource source, boolean chunkFade) {
         return transform(source, new CeleritasTerrainParameters(Patch.CELERITAS_TERRAIN, chunkFade, textureMap(source)));
+    }
+
+    /** Keep cached transforms independent of the layout selected by each world pipeline. */
+    public static Map<PatchShaderType, String> prepareTerrainReplay(Map<PatchShaderType, String> transformed, @Nullable TerrainRenderPass layout) {
+        var stages = new EnumMap<PatchShaderType, String>(PatchShaderType.class);
+        stages.putAll(transformed);
+        if (layout != null) {
+            stages.computeIfPresent(PatchShaderType.VERTEX, (stage, source) -> ShaderTransformer.useTerrainVertexPulling(source, layout));
+        }
+        ShaderTransformer.extractRwImageStores(stages, Patch.CELERITAS_TERRAIN, RwImageStoreExtractor::supportsAtomics);
+        if (RenderSystem.requiresSpirvShaders()) prewarm(stages);
+        return stages;
     }
 
     public static Map<PatchShaderType, String> patchComposite(String vertex, String geometry, String fragment) {

@@ -122,7 +122,7 @@ public class CommonOptionPages {
                         .setEnabled(VertexFetchMode.isPullingSupported())
                         .setDisabledDisplayValue(false)
                         .setBinding((opts, value) -> opts.performance.useVertexPulling = value, opts -> opts.performance.useVertexPulling)
-                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD)
+                        .setFlags(OptionFlag.REQUIRES_RENDERER_RELOAD, OptionFlag.REQUIRES_SHADER_PIPELINE_RELOAD)
                         .setDefaultValue(true)
                         .build())
                 .add(OptionImpl.createBuilder(boolean.class, sodiumOpts)

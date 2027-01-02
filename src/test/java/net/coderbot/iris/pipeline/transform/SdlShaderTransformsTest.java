@@ -5,6 +5,12 @@ import com.gtnewhorizons.angelica.glsm.GlslTransformUtils;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.shader.SpirvCompiler;
 import com.gtnewhorizons.angelica.sdlgpu.shader.ShaderManager;
+import dhj.embeddedt.embeddium.impl.render.chunk.compile.sorting.QuadPrimitiveType;
+import dhj.embeddedt.embeddium.impl.render.chunk.terrain.TerrainRenderPass;
+import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.VertexFetchMode;
+import net.coderbot.iris.celeritas.vertices.ExtendedChunkVertexType;
+import net.coderbot.iris.celeritas.vertices.QuadRelativeIrisVertexType;
+import net.coderbot.iris.celeritas.vertices.TerrainVertexFormatRequirements;
 import net.coderbot.iris.gl.image.ImageInformation;
 import net.coderbot.iris.gl.shader.StandardMacros;
 import net.coderbot.iris.gl.texture.InternalTextureFormat;
@@ -50,7 +56,9 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
 import static com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities.memFree;
 
 class SdlShaderTransformsTest {
@@ -624,8 +632,9 @@ class SdlShaderTransformsTest {
         assertCompiles(compute, GL43.GL_COMPUTE_SHADER);
     }
 
-    @Test
-    void transformedTerrainHeaderAndEntityEncodingCompileInTheVoxelizationProgram() {
+    @ParameterizedTest
+    @EnumSource(VertexFetchMode.class)
+    void transformedTerrainHeaderAndEntityEncodingCompileInTheVoxelizationProgram(VertexFetchMode mode) {
         RenderSystem.initializeGlslCapabilityForTesting(460);
         String vertex = """
             #version 430 core
@@ -640,13 +649,23 @@ class SdlShaderTransformsTest {
             #version 430 core
             void main() { gl_FragData[0] = vec4(1.0); }
             """;
-        EnumMap<PatchShaderType, String> stages = new EnumMap<>(PatchShaderType.class);
-        stages.putAll(TransformPatcher.patchCeleritasTerrain(vertex, null, fragment));
-
-        ShaderTransformer.extractRwImageStores(stages, Patch.CELERITAS_TERRAIN, image -> true);
+        var transformed = TransformPatcher.patchCeleritasTerrain(vertex, null, fragment);
+        var requirements = TerrainVertexFormatRequirements.analyze(List.of(transformed.get(PatchShaderType.VERTEX)));
+        assertTrue(requirements.requires(TerrainVertexFormatRequirements.Attribute.MC_ENTITY));
+        var layout = mock(TerrainRenderPass.class);
+        when(layout.vertexFetchMode()).thenReturn(mode);
+        when(layout.vertexType()).thenReturn(mode.isPulled() ? new QuadRelativeIrisVertexType(requirements)
+            : new ExtendedChunkVertexType(requirements));
+        when(layout.primitiveType()).thenReturn(QuadPrimitiveType.TRIANGULATED);
+        var stages = TransformPatcher.prepareTerrainReplay(transformed, layout);
 
         String compute = stages.get(PatchShaderType.COMPUTE);
         assertEquals(RwImageStoreExtractor.RwExtractMode.CHUNK, RwImageStoreExtractor.parseSentinel(compute));
+        assertEquals(mode.isPulled(), RwImageStoreExtractor.parseVertexReplayInputs(compute).isEmpty());
+        String raster = stages.get(PatchShaderType.VERTEX);
+        assertFalse(calls(raster).contains("imageStore"));
+        assertTrue(calls(transformed.get(PatchShaderType.VERTEX)).contains("imageStore"));
+        assertCompiles(raster, GL20.GL_VERTEX_SHADER);
         assertTrue(calls(compute).stream().anyMatch(name -> name.equals("imageStore")));
         assertCompiles(compute, GL43.GL_COMPUTE_SHADER);
     }

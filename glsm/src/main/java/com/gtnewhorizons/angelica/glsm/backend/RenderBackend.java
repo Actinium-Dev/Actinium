@@ -129,6 +129,9 @@ public abstract class RenderBackend {
     /** Integer textures can be bound to signed and unsigned samplers. */
     public boolean supportsIntegerTextureSampling() { return true; }
 
+    /** Buffer samplers read storage buffers without sampling an integer texture. */
+    public boolean bufferTexturesAreStorageBuffers() { return false; }
+
     /** The backend accepts tessellation stages when the context advertises them. */
     public boolean supportsTessellationShaders() { return true; }
 
@@ -879,6 +882,8 @@ public abstract class RenderBackend {
     public abstract void attachShader(int program, int shader);
     public abstract void detachShader(int program, int shader);
     public abstract void linkProgram(int program);
+    /** Whether the driver accepts links concurrently without an immediate status query. */
+    public boolean useCompilerThreads(int count) { return false; }
     public abstract void useProgram(int program);
 
     /** Validates a program bind before GLSM updates its state cache. */

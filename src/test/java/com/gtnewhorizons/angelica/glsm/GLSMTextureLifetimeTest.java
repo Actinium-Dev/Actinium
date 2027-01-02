@@ -65,6 +65,28 @@ class GLSMTextureLifetimeTest {
     }
 
     @Test
+    void splashCaptureExcludesDeletesFromAnotherThread() throws InterruptedException {
+        GLSMTextureLifetime.captureDeletes();
+        try {
+            GLSMTextureLifetime.markDeferred(RESCUED);
+            Thread other = new Thread(() -> {
+                GLSMTextureLifetime.claimForBind(RESCUED, GL11.GL_TEXTURE_2D);
+                GLSMTextureLifetime.markDeferred(RELEASED);
+            });
+            other.start();
+            other.join();
+        } finally {
+            GLSMTextureLifetime.releaseCapturedDeletes();
+        }
+
+        assertFalse(GLSMTextureLifetime.isDeferredDelete(RESCUED));
+        framesPass(releaseDelay() - 1);
+        assertTrue(released.isEmpty());
+        framesPass(1);
+        assertEquals(new IntArrayList(new int[]{RELEASED}), released);
+    }
+
+    @Test
     void repeatedFramesAfterReleaseDoNotReleaseAgain() {
         GLSMTextureLifetime.markDeferred(RELEASED);
         framesPass(releaseDelay());
@@ -146,13 +168,13 @@ class GLSMTextureLifetimeTest {
     }
 
     @Test
-    void non2DNameIsDeferredWithoutA2DStorageRelease() {
+    void volumeStorageIsReleasedAfterTheSameDelay() {
         GLSMTextureLifetime.recordTarget(NON_2D, GL12.GL_TEXTURE_3D);
         GLSMTextureLifetime.markDeferred(NON_2D);
 
         framesPass(releaseDelay());
 
-        assertEquals(new IntArrayList(new int[]{}), released, "a non-2D name has no 2D storage to shrink");
+        assertEquals(new IntArrayList(new int[]{NON_2D}), released);
         assertTrue(GLSMTextureLifetime.isDeferredDelete(NON_2D), "it still enters the released state");
         assertEquals(0, GLSMTextureLifetime.deferredTexturesAwaitingRelease());
     }

@@ -1,10 +1,10 @@
 package com.gtnewhorizons.angelica.rendering.tesr;
 
+import com.gtnewhorizons.angelica.glsm.streaming.ExtendedVertexFormats;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormat;
 import com.gtnewhorizon.gtnhlib.client.renderer.vertex.VertexFormatElement;
 import com.gtnewhorizons.angelica.glsm.numeric.NumericKernels;
 import com.gtnewhorizons.angelica.glsm.numeric.NumericBuffer;
-import net.coderbot.batchedentityrendering.impl.BatchVertexFormats;
 import net.coderbot.iris.vertices.NormI8;
 import org.joml.Matrix4fc;
 import org.joml.Vector3f;
@@ -138,7 +138,7 @@ public final class VertexTransform {
     }
 
     public static long writeInstance(long destPtr, VertexFormat destFormat, TemplateBuffer template, Matrix4fc mv, Vector3f scratch, int colorABGR, int packedLight, Matrix4fc texMatrix) {
-        if (destFormat == BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL) {
+        if (destFormat == ExtendedVertexFormats.BATCH) {
             return writeBatchVertices(destPtr, template.data, template.vertexCount, mv, scratch,
                 colorABGR, packedLight, texMatrix, true);
         }
@@ -175,7 +175,7 @@ public final class VertexTransform {
     public static int writeInstance(NumericBuffer destination, int destinationOffset, VertexFormat destFormat,
                                     TemplateBuffer template, Matrix4fc mv, Vector3f scratch, int colorABGR,
                                     int packedLight, Matrix4fc texMatrix) {
-        if (NumericKernels.isVectorized() && destFormat == BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL) {
+        if (NumericKernels.isVectorized() && destFormat == ExtendedVertexFormats.BATCH) {
             if (template.reuseCardinalNormals) {
                 NumericKernels.vertices().writeBatchVertices(destination, destinationOffset, template.data,
                     template.vertexCount, mv, scratch, colorABGR, packedLight, texMatrix, true, true);
@@ -192,7 +192,7 @@ public final class VertexTransform {
     /** Writes a synchronous copy of packed vertices into the destination batch. */
     public static long writePackedVertices(long destPtr, VertexFormat destFormat, int[] packed, int vertexCount,
                                            Matrix4fc mv, Vector3f scratch) {
-        if (destFormat == BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL) {
+        if (destFormat == ExtendedVertexFormats.BATCH) {
             return writeBatchVertices(destPtr, packed, vertexCount, mv, scratch, -1, 0, null, false);
         }
         return destFormat.writeToBuffer0(destPtr, packed, vertexCount * VERTEX_SIZE, mv, scratch);
@@ -209,7 +209,7 @@ public final class VertexTransform {
     public static int writePackedVertices(ByteBuffer destination, int destinationOffset, VertexFormat destFormat,
                                           int[] packed, int firstVertex, int vertexCount, Matrix4fc mv, Vector3f scratch) {
         final long base = memAddress0(destination);
-        if (destFormat == BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL) {
+        if (destFormat == ExtendedVertexFormats.BATCH) {
             return (int) (writeBatchVertices(base + destinationOffset, packed, firstVertex, vertexCount,
                 mv, scratch, -1, 0, null, false) - base);
         }
@@ -227,7 +227,7 @@ public final class VertexTransform {
     /** Writes borrowed vertices through the destination owner's cached numeric view. */
     public static int writePackedVertices(NumericBuffer destination, int destinationOffset, VertexFormat destFormat,
                                           int[] packed, int vertexCount, Matrix4fc mv, Vector3f scratch) {
-        if (NumericKernels.isVectorized() && destFormat == BatchVertexFormats.POSITION_COLOR_TEXTURE_LIGHTF_NORMAL) {
+        if (NumericKernels.isVectorized() && destFormat == ExtendedVertexFormats.BATCH) {
             NumericKernels.vertices().writeBatchVertices(destination, destinationOffset, packed, vertexCount,
                 mv, scratch, -1, 0, null, false);
             return destinationOffset + vertexCount * 36;
@@ -263,8 +263,8 @@ public final class VertexTransform {
                 memPutFloat(pointer + 20, texMatrix.m01() * u + texMatrix.m11() * t + texMatrix.m31());
             }
             final int light = instance ? packedLight : src[index | LIGHT_INDEX];
-            memPutFloat(pointer + 24, light & 0xFFFF);
-            memPutFloat(pointer + 28, light >>> 16);
+            memPutFloat(pointer + 24, (short) light);
+            memPutFloat(pointer + 28, (short) (light >>> 16));
             final int normal = src[index | NORMAL_INDEX] & 0xFFFFFF;
             if (normal != previousNormal) {
                 scratch.set((byte) normal / 127f, (byte) (normal >> 8) / 127f, (byte) (normal >> 16) / 127f)

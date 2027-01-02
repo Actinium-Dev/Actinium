@@ -46,58 +46,51 @@ public final class FramePacer {
         @Override public long nanoTime() { return System.nanoTime(); }
     }
 
-    private static final Logger LOGGER = ActiniumRuntime.logger();
+    private static final FramePacer INSTANCE = new FramePacer(new RenderBackendAdapter(), ActiniumRuntime.logger());
 
-    private static Backend BACKEND = new RenderBackendAdapter();
+    private final Backend backend;
+    private final Logger logger;
+    private final PacerSleeper sleeper;
+    final PacerCore core;
+    private final GateSample sample = new GateSample();
+    private final Runnable pumpMessages;
 
-    private static void parkNanos(long nanos) {
-        BACKEND.parkNanos(nanos);
+    private boolean warnedUncapped;
+    private int lastDisplayGeneration;
+
+    private VSyncMode currentMode = VSyncMode.ON;
+    // -1 ensures the first frame with an unknown refresh rate is logged.
+    private int currentRefreshHz = -1;
+    private int currentCapHz;
+    private int currentEffectiveCapHz;
+
+    FramePacer(Backend backend, Logger logger) {
+        this.backend = backend;
+        this.logger = logger;
+        this.sleeper = new PacerSleeper(backend::nanoTime, backend::parkNanos, true);
+        this.core = new PacerCore(backend::nanoTime, sleeper);
+        this.pumpMessages = backend::pumpDisplayMessages;
     }
-
-    private static long nanoTime() {
-        return BACKEND.nanoTime();
-    }
-
-    private static PacerSleeper sleeper = new PacerSleeper(FramePacer::nanoTime, FramePacer::parkNanos, true);
-    static PacerCore core = new PacerCore(FramePacer::nanoTime, sleeper);
-    private static final GateSample sample = new GateSample();
-
-    private static boolean warnedUncapped;
-    private static int lastDisplayGeneration;
-
-    private static VSyncMode currentMode = VSyncMode.ON;
-    private static int currentRefreshHz;
-    private static int currentCapHz;
-    private static int currentEffectiveCapHz;
-
-    private static VSyncMode loggedMode;
-    private static int loggedRefreshHz;
-    private static int loggedCapHz;
-    private static int loggedEffectiveCapHz;
-    private static boolean loggedLocked;
-    private static boolean loggedProbing;
-
-    private FramePacer() {}
 
     public static void setIdleWork(LongConsumer work) {
-        core.setIdleWork(work);
+        INSTANCE.core.setIdleWork(work);
     }
 
     public static void invalidate() {
-        core.invalidate();
+        INSTANCE.core.invalidate();
     }
 
     public static boolean pacedLastFrame() {
-        return core.paced();
+        return INSTANCE.core.paced();
     }
 
     public static void beginStats() {
-        sleeper.resetStats();
+        INSTANCE.sleeper.resetStats();
     }
 
     public static String endStats() {
-        final String summary = sleeper.summary(configLine());
-        LOGGER.info(summary);
+        final String summary = INSTANCE.sleeper.summary(INSTANCE.configLine());
+        INSTANCE.logger.info(summary);
         return summary;
     }
 
@@ -105,7 +98,7 @@ public final class FramePacer {
         return "cfg=[" + mode + " refresh=" + refreshHz + "Hz cap=" + capHz + " ceiling=" + ceilingHz + "Hz]";
     }
 
-    private static String configLine() {
+    private String configLine() {
         return configLine(currentMode, currentRefreshHz, currentCapHz, currentEffectiveCapHz);
     }
 
@@ -123,10 +116,14 @@ public final class FramePacer {
      * which the HUD chart uses as the measured frame time.
      */
     public static long endFrame(int capHz, Runnable renderAheadWait) {
-        final VSyncMode mode = BACKEND.effectiveVSyncMode();
+        return INSTANCE.advanceFrame(capHz, renderAheadWait);
+    }
+
+    long advanceFrame(int capHz, Runnable renderAheadWait) {
+        final VSyncMode mode = backend.effectiveVSyncMode();
         final int cap = Math.max(capHz, 0);
-        final long refreshPeriodNanos = BACKEND.refreshPeriodNanos();
-        final boolean honored = BACKEND.vsyncHonored();
+        final long refreshPeriodNanos = backend.refreshPeriodNanos();
+        final boolean honored = backend.vsyncHonored();
         final int refreshHz = refreshHz(mode, cap, refreshPeriodNanos);
 
         core.setRefreshPeriodNanos(refreshPeriodNanos);
@@ -134,69 +131,55 @@ public final class FramePacer {
         core.setVsyncOn(mode == VSyncMode.ON && honored);
         core.setCap(cap);
 
-        final int generation = BACKEND.displayGeneration();
+        final int generation = backend.displayGeneration();
         if (generation != lastDisplayGeneration) {
             lastDisplayGeneration = generation;
             core.invalidate();
         }
 
         if (mode == VSyncMode.ON && honored) {
-            BACKEND.awaitPresent();
+            backend.awaitPresent();
         }
-        BACKEND.readGateSample(sample);
+        backend.readGateSample(sample);
         core.onGateSample(sample.durationNanos, sample.endNanos);
         core.onGpuWait(sample.gpuWaitNanos);
 
-        core.beginFrame(renderAheadWait, () -> BACKEND.pumpDisplayMessages());
-
-        final int effectiveCapHz = core.effectiveCapHz();
-        final boolean locked = core.locked();
-        final boolean probing = core.probing();
-
-        currentMode = mode;
-        currentRefreshHz = refreshHz;
-        currentCapHz = cap;
-        currentEffectiveCapHz = effectiveCapHz;
-
-        maybeLog(mode, refreshHz, cap, effectiveCapHz, locked, probing);
+        core.beginFrame(renderAheadWait, pumpMessages);
+        noteConfig(mode, refreshHz, cap, core.effectiveCapHz());
 
         return core.lastPresentIntervalNanos();
     }
 
     /** Swaps a generated image without polling events or advancing the real-frame clock. */
     public static void swapGenerated(int index, int count) {
-        core.presentGenerated(index, count, GLStateManager::swapBuffers);
+        INSTANCE.core.presentGenerated(index, count, GLStateManager::swapBuffers);
     }
 
     /** Includes a second display backend in the real frame's pacing budget. */
     public static boolean swapGenerated(int index, int count, BooleanSupplier swap) {
-        return core.tryPresentGenerated(index, count, swap);
+        return INSTANCE.core.tryPresentGenerated(index, count, swap);
     }
 
     /** Reserves the last presentation slot for Minecraft's real image. */
     public static void beforePresent() {
-        core.beforePresent(nanoTime(), GLSMFramebuffer.takeFirstClearBlockNanos());
+        INSTANCE.core.beforePresent(INSTANCE.backend.nanoTime(), GLSMFramebuffer.takeFirstClearBlockNanos());
     }
 
-    private static void maybeLog(VSyncMode mode, int refreshHz, int capHz, int effectiveCapHz, boolean locked, boolean probing) {
-        if (mode == loggedMode && refreshHz == loggedRefreshHz && capHz == loggedCapHz
-            && effectiveCapHz == loggedEffectiveCapHz && locked == loggedLocked && probing == loggedProbing) {
+    private void noteConfig(VSyncMode mode, int refreshHz, int capHz, int effectiveCapHz) {
+        if (mode == currentMode && refreshHz == currentRefreshHz && capHz == currentCapHz
+            && effectiveCapHz == currentEffectiveCapHz) {
             return;
         }
-        loggedMode = mode;
-        loggedRefreshHz = refreshHz;
-        loggedCapHz = capHz;
-        loggedEffectiveCapHz = effectiveCapHz;
-        loggedLocked = locked;
-        loggedProbing = probing;
 
-        final String line = pacingLine(mode, refreshHz, capHz, effectiveCapHz, locked, probing);
-        final boolean wallClock = mode == VSyncMode.ON && !locked && !probing;
-        if (wallClock) LOGGER.warn(line);
-        else LOGGER.info(line);
+        currentMode = mode;
+        currentRefreshHz = refreshHz;
+        currentCapHz = capHz;
+        currentEffectiveCapHz = effectiveCapHz;
+
+        logger.info(pacingLine(mode, refreshHz, capHz, effectiveCapHz));
     }
 
-    static String pacingLine(VSyncMode mode, int refreshHz, int capHz, int effectiveCapHz, boolean locked, boolean probing) {
+    static String pacingLine(VSyncMode mode, int refreshHz, int capHz, int effectiveCapHz) {
         final StringBuilder sb = new StringBuilder("Frame pacing: ");
         sb.append(switch (mode) {
             case OFF -> "vsync off";
@@ -204,10 +187,8 @@ public final class FramePacer {
             case ON -> "vsync";
         });
         if (mode.tearFree() && refreshHz > 0) sb.append(' ').append(refreshHz).append("Hz");
-        if (mode == VSyncMode.ON) {
-            if (locked) sb.append(", hardware paced");
-            else if (probing) sb.append(", probing");
-            else sb.append(", driver not blocking, paced by wall clock");
+        if (mode.tearFree() && refreshHz <= 0) {
+            sb.append(", refresh rate unknown");
         }
         if (capHz > 0) {
             sb.append(", cap ").append(capHz);
@@ -216,11 +197,11 @@ public final class FramePacer {
         return sb.toString();
     }
 
-    private static int refreshHz(VSyncMode mode, int capHz, long refreshPeriodNanos) {
+    private int refreshHz(VSyncMode mode, int capHz, long refreshPeriodNanos) {
         final int hz = RenderBackend.hzFromPeriod(refreshPeriodNanos);
         if (hz == 0 && capHz == 0 && mode == VSyncMode.ON && !warnedUncapped) {
             warnedUncapped = true;
-            LOGGER.warn("Display refresh rate is unknown, so the frame rate cannot be bounded if the driver ignores vsync. Set Max Framerate to bound it.");
+            logger.warn("Display refresh rate is unknown, so the frame rate cannot be bounded if the driver ignores vsync. Set Max Framerate to bound it.");
         }
         return hz;
     }
@@ -245,27 +226,28 @@ public final class FramePacer {
         return sb.append(']').toString();
     }
 
-    public static long gateDurationNanos() { return sample.durationNanos; }
+    public static long gateDurationNanos() { return INSTANCE.sample.durationNanos; }
 
-    public static long gpuWaitNanos() { return core.lastGpuWaitNanos(); }
+    public static long gpuWaitNanos() { return INSTANCE.core.lastGpuWaitNanos(); }
 
-    public static long slackNanos() { return core.slackNanos(); }
+    public static long slackNanos() { return INSTANCE.core.slackNanos(); }
 
-    public static long spinNanos() { return sleeper.lastFrameSpinNanos; }
+    public static long spinNanos() { return INSTANCE.sleeper.lastFrameSpinNanos; }
 
-    public static long marginNanos() { return core.marginNanos(); }
+    public static long marginNanos() { return INSTANCE.core.marginNanos(); }
 
-    public static long presentIntervalNanos() { return core.lastPresentIntervalNanos(); }
+    public static long presentIntervalNanos() { return INSTANCE.core.lastPresentIntervalNanos(); }
 
-    public static long idleOvershootNanos() { return core.lastIdleOvershootNanos(); }
+    public static long idleOvershootNanos() { return INSTANCE.core.lastIdleOvershootNanos(); }
 
-    public static int effectiveCapHz() { return core.effectiveCapHz(); }
+    public static int effectiveCapHz() { return INSTANCE.core.effectiveCapHz(); }
 
-    public static boolean locked() { return core.locked(); }
+    public static boolean locked() { return INSTANCE.core.locked(); }
 
-    public static boolean probing() { return core.probing(); }
+    public static boolean probing() { return INSTANCE.core.probing(); }
 
     public static String debugIndicator() {
-        return debugIndicator(currentMode, currentRefreshHz, currentCapHz, currentEffectiveCapHz, core.locked(), core.probing());
+        return debugIndicator(INSTANCE.currentMode, INSTANCE.currentRefreshHz, INSTANCE.currentCapHz,
+                INSTANCE.currentEffectiveCapHz, locked(), probing());
     }
 }

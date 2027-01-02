@@ -58,6 +58,22 @@ class BlendConstantsGuardTest {
         final PipelineCache pc = createCache();
         setup.accept(pc);
         assertEquals(expected, pc.usesBlendConstants());
+        assertEquals(expected, pc.usesBlendConstants(), "cached blend state");
+    }
+
+    @Test
+    void followsDrawBufferRoutingAfterMultipleFactorChanges() {
+        final PipelineCache pc = createCache();
+        pc.blendEnabledPerDrawBuffer[0] = true;
+        pc.blendEnabledPerDrawBuffer[1] = true;
+        pc.setBlendFactors(SDL_GPU_BLENDFACTOR_CONSTANT_COLOR, SDL_GPU_BLENDFACTOR_ZERO, SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ZERO);
+        pc.setBlendFactors(0, SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ZERO, SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ZERO);
+        assertTrue(pc.usesBlendConstants());
+
+        pc.setDrawBuffers(new int[]{0, -1});
+        assertFalse(pc.usesBlendConstants());
+        pc.setDrawBuffers(new int[]{0, 1});
+        assertTrue(pc.usesBlendConstants());
     }
 
     @Test

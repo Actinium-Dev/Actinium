@@ -771,6 +771,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override public boolean supportsGraphicsStageStorageWrites() { return false; }
     @Override public boolean supportsSeparateVertexFormat() { return true; }
     @Override public boolean supportsIntegerTextureSampling() { return false; }
+    @Override public boolean bufferTexturesAreStorageBuffers() { return true; }
     @Override public boolean supportsTessellationShaders() {
         return device.supportsSpirv() || device.supportsDxil() || device.supportsDxbc();
     }

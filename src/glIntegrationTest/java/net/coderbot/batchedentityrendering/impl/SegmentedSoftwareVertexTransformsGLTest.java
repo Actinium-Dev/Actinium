@@ -1,5 +1,6 @@
 package net.coderbot.batchedentityrendering.impl;
 
+import com.gtnewhorizons.angelica.glsm.streaming.ExtendedVertexFormats;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import com.gtnewhorizon.gtnhlib.client.renderer.cel.model.quad.ModelQuad;
@@ -95,7 +96,7 @@ class SegmentedSoftwareVertexTransformsGLTest extends GLStateManagerIntegrationF
         ActiniumRuntime.options().performance.enableEntityBatching = true;
         ActiniumRuntime.options().performance.enableGpuCubeData = true;
         CapturedRenderingState.INSTANCE.pushEntityState();
-        transforms = renderer.softwareTransforms(SegmentedBufferBuilder.FORMAT);
+        transforms = renderer.softwareTransforms(ExtendedVertexFormats.BATCH);
         assumeTrue(transforms != null);
     }
 
@@ -118,9 +119,9 @@ class SegmentedSoftwareVertexTransformsGLTest extends GLStateManagerIntegrationF
             .rotateXYZ(0.17F, -0.29F, 0.41F).scale(0.8F, 1.3F, 1.1F);
         final Matrix4f texture = new Matrix4f().translation(0.125F, 0.25F, 0).scale(0.5F, 0.75F, 1);
         final ByteBuffer expected = BufferUtils.createByteBuffer(8 * 36);
-        VertexTransform.writeInstance(expected, 0, SegmentedBufferBuilder.FORMAT, template, pose,
+        VertexTransform.writeInstance(expected, 0, ExtendedVertexFormats.BATCH, template, pose,
             new Vector3f(), 0xA47F91B3, 0x00D00090, texture);
-        VertexTransform.writePackedVertices(expected, 4 * 36, SegmentedBufferBuilder.FORMAT,
+        VertexTransform.writePackedVertices(expected, 4 * 36, ExtendedVertexFormats.BATCH,
             borrowed, 4, pose, new Vector3f());
 
         final CapturedRenderingState state = CapturedRenderingState.INSTANCE;
@@ -160,7 +161,7 @@ class SegmentedSoftwareVertexTransformsGLTest extends GLStateManagerIntegrationF
             .rotateXYZ(0.17F, -0.29F, 0.41F).scale(0.8F, 1.3F, 1.1F);
         final Matrix4f texture = new Matrix4f().translation(0.125F, 0.25F, 0).scale(0.5F, 0.75F, 1);
         final ByteBuffer expected = BufferUtils.createByteBuffer(vertexCount * 36);
-        VertexTransform.writeInstance(expected, 0, SegmentedBufferBuilder.FORMAT, template, pose,
+        VertexTransform.writeInstance(expected, 0, ExtendedVertexFormats.BATCH, template, pose,
             new Vector3f(), 0xA47F91B3, 0x00D00090, texture);
         builder.begin(layer(), 17, true);
         builder.addTemplateInstance(template, pose, new Vector3f(), 0xA47F91B3, 0x00D00090, texture);
@@ -183,7 +184,7 @@ class SegmentedSoftwareVertexTransformsGLTest extends GLStateManagerIntegrationF
         owner.uploadForDraw();
         compare(expected, read(vertexCount));
         renderer.clearRetained();
-        transforms = renderer.softwareTransforms(SegmentedBufferBuilder.FORMAT);
+        transforms = renderer.softwareTransforms(ExtendedVertexFormats.BATCH);
         assertNotNull(transforms);
         transforms.register(new Object(), vertices(4), 4);
         owner.uploadForDraw();
@@ -199,9 +200,9 @@ class SegmentedSoftwareVertexTransformsGLTest extends GLStateManagerIntegrationF
         final Matrix4f pose = new Matrix4f().translation(.5F, -.25F, .75F).rotateY(.3F).scale(.8F, 1.2F, .6F);
         final Matrix4f texture = new Matrix4f().translate(.125F, .25F, 0).scale(.5F, .75F, 1);
         final ByteBuffer expected = BufferUtils.createByteBuffer(verticesPerCommand * 2 * 36);
-        VertexTransform.writeInstance(expected, 0, SegmentedBufferBuilder.FORMAT, template, pose,
+        VertexTransform.writeInstance(expected, 0, ExtendedVertexFormats.BATCH, template, pose,
             new Vector3f(), 0xA47F91B3, 0x00D00090, texture);
-        VertexTransform.writePackedVertices(expected, verticesPerCommand * 36, SegmentedBufferBuilder.FORMAT,
+        VertexTransform.writePackedVertices(expected, verticesPerCommand * 36, ExtendedVertexFormats.BATCH,
             borrowed, verticesPerCommand, pose, new Vector3f());
         builder.begin(layer(), 17, true);
         builder.addTemplateInstance(template, pose, new Vector3f(), 0xA47F91B3, 0x00D00090, texture);
@@ -254,7 +255,7 @@ class SegmentedSoftwareVertexTransformsGLTest extends GLStateManagerIntegrationF
         owner.uploadForDraw();
         assertEquals(batches + 1, renderer.statGpuSoftwareBatches());
         final ByteBuffer expected = BufferUtils.createByteBuffer(8192 * 36);
-        VertexTransform.writeInstance(expected, 0, SegmentedBufferBuilder.FORMAT, large, pose, scratch, -1, 0, null);
+        VertexTransform.writeInstance(expected, 0, ExtendedVertexFormats.BATCH, large, pose, scratch, -1, 0, null);
         compare(expected, read(8192));
     }
 
@@ -265,10 +266,10 @@ class SegmentedSoftwareVertexTransformsGLTest extends GLStateManagerIntegrationF
         final ModelQuad quad = new ModelQuad();
         System.arraycopy(vertices(4), 0, quad.getDataArray(), 0, 32);
         final ByteBuffer expected = BufferUtils.createByteBuffer(8 * 36);
-        VertexTransform.writeInstance(expected, 0, SegmentedBufferBuilder.FORMAT, template, pose,
+        VertexTransform.writeInstance(expected, 0, ExtendedVertexFormats.BATCH, template, pose,
             new Vector3f(), -1, 0x00F000A0, null);
         expected.position(4 * 36);
-        SegmentedBufferBuilder.FORMAT.writeQuad(quad, expected);
+        ExtendedVertexFormats.BATCH.writeQuad(quad, expected);
 
         builder.begin(layer(), 3);
         builder.addTemplateInstance(template, pose, new Vector3f(), -1, 0x00F000A0, null);
@@ -286,10 +287,10 @@ class SegmentedSoftwareVertexTransformsGLTest extends GLStateManagerIntegrationF
         final ModelQuad quad = new ModelQuad();
         System.arraycopy(vertices(4), 0, quad.getDataArray(), 0, 32);
         final ByteBuffer expected = BufferUtils.createByteBuffer(8 * 36);
-        VertexTransform.writeInstance(expected, 0, SegmentedBufferBuilder.FORMAT, template, pose,
+        VertexTransform.writeInstance(expected, 0, ExtendedVertexFormats.BATCH, template, pose,
             new Vector3f(), 0xA47F91B3, 0x00D00090, texture);
         expected.position(4 * 36);
-        SegmentedBufferBuilder.FORMAT.writeQuad(quad, expected);
+        ExtendedVertexFormats.BATCH.writeQuad(quad, expected);
         builder.begin(layer(), 3);
         builder.addTemplateInstance(template, pose, new Vector3f(), 0xA47F91B3, 0x00D00090, texture);
         pose.zero();
@@ -430,13 +431,13 @@ class SegmentedSoftwareVertexTransformsGLTest extends GLStateManagerIntegrationF
 
         @Override
         public void build(int[] rawBuffer, int vertexCount, int vertsPerPrim, int normalIntIndex,
-                          long dstAddr, int dstStride) {
+                          long dstAddr, int dstStride, boolean reusable) {
             throw new AssertionError("the layer uses a packed vertex source");
         }
 
         @Override
         public void buildPacked(long srcBase, int stride, int posOffset, int texOffset, int normalOffset,
-                                int vertexCount, int vertsPerPrim, long dstAddr, int dstStride) {
+                                int vertexCount, int vertsPerPrim, long dstAddr, int dstStride, boolean reusable) {
             for (int vertex = 0; vertex < vertexCount; vertex++) {
                 final long target = dstAddr + (long) vertex * dstStride;
                 MemoryUtilities.memPutFloat(target, 0.5F);

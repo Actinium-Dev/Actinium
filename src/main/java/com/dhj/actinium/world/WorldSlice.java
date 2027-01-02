@@ -37,22 +37,12 @@ import com.dhj.actinium.world.cloned.DeferredSlice;
 import java.util.Arrays;
 import java.util.function.IntPredicate;
 
-/**
- * Takes a slice of world state (block states, biome and light data arrays) and copies the data for use in off-thread
- * operations. This allows chunk build tasks to see a consistent snapshot of chunk data at the exact moment the task was
- * created.
- *
- * World slices are not safe to use from multiple threads at once, but the data they contain is safe from modification
- * by the main client thread.
- *
- * Object pooling should be used to avoid huge allocations as this class contains many large arrays.
- */
+/** A pooled snapshot owned by one chunk build task at a time. */
 public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, WorldHeight.View {
     private static final int SECTION_BLOCK_LENGTH = 16;
-
-    private static final int SECTION_BLOCK_COUNT = SECTION_BLOCK_LENGTH * SECTION_BLOCK_LENGTH * SECTION_BLOCK_LENGTH;
-
     private static final int NEIGHBOR_BLOCK_RADIUS = 2;
+    private static final int SLICE_LENGTH = SECTION_BLOCK_LENGTH + 2 * NEIGHBOR_BLOCK_RADIUS;
+    private static final int SLICE_SIZE = SLICE_LENGTH * SLICE_LENGTH * SLICE_LENGTH;
 
     /** The snapshot cache and the slice must address the same neighborhood. */
     public static final int NEIGHBOR_CHUNK_RADIUS = MathHelper.roundUp(NEIGHBOR_BLOCK_RADIUS, 16) >> 4;
@@ -65,7 +55,6 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
 
     private static final int TABLE_BITS = Integer.bitCount(TABLE_LENGTH - 1);
 
-    // The default block state used for out-of-bounds access
     private static final IBlockState EMPTY_BLOCK_STATE = Blocks.AIR.getDefaultState();
 
     private static final int SECTION_TABLE_ARRAY_SIZE = TABLE_LENGTH * TABLE_LENGTH * TABLE_LENGTH;
@@ -76,15 +65,11 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
     private final WorldType worldType;
     private final int defaultSkyLightValue;
 
-
-    private final IBlockState[][] blockStatesArrays;
-
+    private final IBlockState[] blockStates = new IBlockState[SLICE_SIZE];
+    // Fluid state arrays are shared with the cloned sections.
     private final Object[][] fluidStatesArrays;
     private final IntPredicate confirmedBaseAir = this::isConfirmedBaseAir;
 
-    // Local section copies. Read-only. The array itself belongs to this slice and is reused across
-    // chunk build tasks: copyData refills it from the task-owned snapshot array, and reset clears
-    // the element references so no ClonedChunkSection outlives its task inside this pooled object.
     private final ClonedChunkSection[] sections = new ClonedChunkSection[SECTION_TABLE_ARRAY_SIZE];
 
     // Cache that owns the snapshot references held in `sections`; non-null only between
@@ -94,22 +79,17 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
     private LightSnapshot dynamicLights = LightSnapshot.EMPTY;
     @Nullable private LinkedRandomColumns linkedColumns;
 
-    // Biome tables are per chunk, so this covers SECTION_LENGTH chunks per axis rather than one
-    // table per section (see BiomeLookup).
     private final BiomeLookup biomeLookup = new BiomeLookup(SECTION_LENGTH);
 
     private final BiomeColorCache biomeColorCache;
 
-    // The starting point from which this slice captures blocks
+    // Relative coordinates start at the outer section corner, before the copied border.
     private int baseX, baseY, baseZ;
 
     private SectionPos origin;
 
-    // Bounding box reused for every snapshot volume. copyData rewrites all six coordinates in full
-    // before publishing it, so coordinates of a previous task are never observable.
     private final StructureBoundingBox volumeBox = new StructureBoundingBox(0, 0, 0, 0, 0, 0);
 
-    // The volume that this slice contains; only non-null between copyData and reset.
     @Nullable
     private StructureBoundingBox volume;
 
@@ -157,10 +137,7 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
     }
 
     private boolean hasSkyLight() {
-        //? if >1.10.2 {
         return this.world.provider.hasSkyLight();
-        //?} else
-        /*return true;*/
     }
 
     public WorldSlice(World world) {
@@ -168,25 +145,8 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
         this.worldType = world.getWorldType();
         this.defaultSkyLightValue = this.hasSkyLight() ? EnumSkyBlock.SKY.defaultLightValue : 0;
 
-        this.blockStatesArrays = new IBlockState[SECTION_TABLE_ARRAY_SIZE][];
         this.biomeColorCache = new BiomeColorCache(this, ActiniumRuntime.options().quality.legacyBiomeBlendRadius);
-        // Only the outer table: each entry is aliased to the cloned section's shared unpacked fluid data, so no
-        // per-slice copy of 4096 fluid states is needed.
-        if(!FluidloggedCompat.IS_LOADED) this.fluidStatesArrays = null;
-        else this.fluidStatesArrays = new Object[SECTION_TABLE_ARRAY_SIZE][];
-
-        for (int x = 0; x < SECTION_LENGTH; x++) {
-            for (int y = 0; y < SECTION_LENGTH; y++) {
-                for (int z = 0; z < SECTION_LENGTH; z++) {
-                    int i = getLocalSectionIndex(x, y, z);
-
-                    this.blockStatesArrays[i] = new IBlockState[SECTION_BLOCK_COUNT];
-                    Arrays.fill(this.blockStatesArrays[i], EMPTY_BLOCK_STATE);
-
-
-                }
-            }
-        }
+        this.fluidStatesArrays = FluidloggedCompat.IS_LOADED ? new Object[SECTION_TABLE_ARRAY_SIZE][] : null;
     }
 
     public void copyData(ChunkRenderContext context) {
@@ -197,9 +157,7 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
         SectionPos origin = context.getOrigin();
         this.origin = origin;
 
-        // The snapshot array travels with the pending build task, so its entries are copied into
-        // this slice's persistent array instead of being aliased; the task keeps its own container.
-        // The cache reference moves with the entries: from here on this slice releases them.
+        // The task retains its array, but the slice now owns the section references.
         System.arraycopy(context.getSections(), 0, this.sections, 0, SECTION_TABLE_ARRAY_SIZE);
         this.sectionCache = context.getSectionCache();
         context.transferOwnership();
@@ -221,9 +179,7 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
         this.baseY = (this.origin.y() - NEIGHBOR_CHUNK_RADIUS) << 4;
         this.baseZ = (this.origin.z() - NEIGHBOR_CHUNK_RADIUS) << 4;
 
-        // Biome tables are per chunk column, so the snapshot publishes one per captured chunk
-        // rather than one per section: every section of a chunk carries the same table. The
-        // y = 0 section is used as that column's carrier.
+        // Every section in a chunk column carries the same biome table.
         this.biomeLookup.beginSnapshot(this.baseX, this.baseZ);
 
         for (int x = 0; x < SECTION_LENGTH; x++) {
@@ -239,7 +195,7 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
 
                     ClonedChunkSection section = this.sections[idx];
 
-                    this.unpackBlockData(this.blockStatesArrays[idx], section, this.volumeBox);
+                    unpackBlockData(this.blockStates, section, this.volumeBox);
 
                     if (FluidloggedCompat.IS_LOADED) {
                         this.fluidStatesArrays[idx] = section.getUnpackedFluidData();
@@ -286,27 +242,11 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
         this.volume = null;
     }
 
-    private void unpackBlockData(IBlockState[] states, ClonedChunkSection section, StructureBoundingBox box) {
-        if (this.origin.equals(section.getPosition()))  {
-            this.unpackBlockDataZ(states, section);
-        } else {
-            this.unpackBlockDataR(states, section, box);
-        }
+    static int blockIndex(StructureBoundingBox box, int x, int y, int z) {
+        return ((y - box.minY) * SLICE_LENGTH + (z - box.minZ)) * SLICE_LENGTH + (x - box.minX);
     }
 
-
-    private static void copyBlocks(IBlockState[] blocks, ClonedChunkSection section, int minBlockY, int maxBlockY, int minBlockZ, int maxBlockZ, int minBlockX, int maxBlockX) {
-        for (int y = minBlockY; y <= maxBlockY; y++) {
-            for (int z = minBlockZ; z <= maxBlockZ; z++) {
-                for (int x = minBlockX; x <= maxBlockX; x++) {
-                    final int blockIdx = getLocalBlockIndex(x & 15, y & 15, z & 15);
-                    blocks[blockIdx] = section.getBlockState(x & 15, y & 15, z & 15);
-                }
-            }
-        }
-    }
-
-    private void unpackBlockDataR(IBlockState[] states, ClonedChunkSection section, StructureBoundingBox box) {
+    static void unpackBlockData(IBlockState[] states, ClonedChunkSection section, StructureBoundingBox box) {
         SectionPos pos = section.getPosition();
 
         int minBlockX = Math.max(box.minX, pos.minX());
@@ -318,22 +258,14 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
         int minBlockZ = Math.max(box.minZ, pos.minZ());
         int maxBlockZ = Math.min(box.maxZ, pos.maxZ());
 
-        copyBlocks(states, section, minBlockY, maxBlockY, minBlockZ, maxBlockZ, minBlockX, maxBlockX);
-    }
-
-    private void unpackBlockDataZ(IBlockState[] states, ClonedChunkSection section) {
-        final SectionPos pos = section.getPosition();
-
-        final int minBlockX = pos.minX();
-        final int maxBlockX = pos.maxX();
-
-        final int minBlockY = pos.minY();
-        final int maxBlockY = pos.maxY();
-
-        final int minBlockZ = pos.minZ();
-        final int maxBlockZ = pos.maxZ();
-
-        copyBlocks(states, section, minBlockY, maxBlockY, minBlockZ, maxBlockZ, minBlockX, maxBlockX);
+        for (int y = minBlockY; y <= maxBlockY; y++) {
+            for (int z = minBlockZ; z <= maxBlockZ; z++) {
+                int index = blockIndex(box, minBlockX, y, z);
+                for (int x = minBlockX; x <= maxBlockX; x++) {
+                    states[index++] = section.getBlockState(x & 15, y & 15, z & 15);
+                }
+            }
+        }
     }
 
     /**
@@ -373,18 +305,11 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
             return this.getBlockStateFallback(x, y, z);
         }
 
-        int relX = x - this.baseX;
-        int relY = y - this.baseY;
-        int relZ = z - this.baseZ;
-
-        return this.blockStatesArrays[getLocalSectionIndex(relX >> 4, relY >> 4, relZ >> 4)]
-                [getLocalBlockIndex(relX & 15, relY & 15, relZ & 15)];
+        return this.blockStates[blockIndex(this.volumeBox, x, y, z)];
     }
 
     public IBlockState getBlockStateRelative(int x, int y, int z) {
-        // NOTE: Not bounds checked. We assume ChunkRenderRebuildTask is the only function using this
-        return this.blockStatesArrays[getLocalSectionIndex(x >> 4, y >> 4, z >> 4)]
-                [getLocalBlockIndex(x & 15, y & 15, z & 15)];
+        return this.getBlockState(x + this.baseX, y + this.baseY, z + this.baseZ);
     }
 
     /** The deferred-mask callback borrows the already unpacked center snapshot. */
@@ -393,9 +318,19 @@ public class WorldSlice implements DeferredSlice, LinkedRandomColumns.View, Worl
     }
 
     private boolean isConfirmedBaseAir(int bit) {
-        return this.blockStatesArrays[CENTER_SECTION_INDEX][bit] == EMPTY_BLOCK_STATE
+        return isCenterAir(this.blockStates, this.volumeBox, this.origin, bit)
                 && (this.fluidStatesArrays == null
                 || this.fluidStatesArrays[CENTER_SECTION_INDEX][bit] == FluidloggedCompat.getEmptyFluidState());
+    }
+
+    /** Only Y can be clipped by world bounds. Rows outside the copied volume have no air evidence. */
+    static boolean isCenterAir(IBlockState[] states, StructureBoundingBox box, SectionPos origin, int bit) {
+        if ((bit & ~0xfff) != 0) throw new IndexOutOfBoundsException("Invalid section cell: " + bit);
+        int y = origin.minY() + (bit >>> 8);
+        if (y < box.minY || y > box.maxY) return false;
+        int x = origin.minX() + (bit & 15);
+        int z = origin.minZ() + ((bit >>> 4) & 15);
+        return states[blockIndex(box, x, y, z)] == EMPTY_BLOCK_STATE;
     }
 
     @Override

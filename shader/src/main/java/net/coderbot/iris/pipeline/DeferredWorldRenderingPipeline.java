@@ -46,6 +46,7 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import net.coderbot.iris.Iris;
+import net.coderbot.iris.StartupShaderProgress;
 import net.coderbot.iris.block_rendering.BlockMaterialMapping;
 import net.coderbot.iris.block_rendering.BlockRenderingSettings;
 import net.coderbot.iris.celeritas.CeleritasTerrainPipeline;
@@ -79,6 +80,7 @@ import net.coderbot.iris.gl.program.LinkedUniforms;
 import net.coderbot.iris.gl.program.Program;
 import net.coderbot.iris.gl.program.ProgramBuilder;
 import net.coderbot.iris.gl.program.ProgramImages;
+import net.coderbot.iris.gl.program.ProgramRequests;
 import net.coderbot.iris.gl.program.ProgramSamplers;
 import net.coderbot.iris.gl.shader.ShaderCompileException;
 import net.coderbot.iris.gl.sampler.SamplerHolder;
@@ -171,11 +173,13 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 /**
  * Encapsulates the compiled shader program objects for the currently loaded shaderpack.
  */
 public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, RenderTargetStateListener, TesrInstancingPipeline, PendingProgramSelection  {
+    private static final int COMPILER_THREADS = 10;
 	private static final ProfilePoint VARIANT_PREWARM = new ProfilePoint("iris.variant-prewarm");
 	private static final ProfilePoint VARIANT_LINK = new ProfilePoint("iris.variant-link");
 
@@ -304,6 +308,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
     /** Eager variants use the same link path as variants compiled on demand after loading. */
     @Nullable private PipelineConstruction construction;
+    @Nullable private ProgramRequests pendingLinks;
 
     public DeferredWorldRenderingPipeline(ProgramSet programs) {
         Objects.requireNonNull(programs);
@@ -321,7 +326,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         construction.onFailure(horizonRenderer::destroy);
         construction.onFailure(pbrSamplers::destroy);
         construction.onFailure(entityOverlay::close);
-        try {
+        try (var requests = new ProgramRequests()) {
             this.adaptiveShadowBoundsStats = AdaptiveShadowBoundsStats.create(programs.getPack().getBufferObjects());
             construction.onFailure(adaptiveShadowBoundsStats::destroy);
             AdaptiveShadowBoundsStats.activate(this.adaptiveShadowBoundsStats);
@@ -360,6 +365,22 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 if (source == null) continue;
                 terrainTransforms.computeIfAbsent(source, s -> Iris.ShaderTransformExecutor.submitTracked(
                     () -> TransformPatcher.patchCeleritasTerrain(s, !pass.isShadow())));
+            }
+
+            final ProgramSource lineSource = resolver.resolveNullable(ProgramId.Line);
+            lineMode = programs.get(ProgramId.Line).isPresent() ? LineMode.PACK : LineMode.WIDE;
+            final var lines = submitLineTransform(lineSource, LINE_INPUTS, lineMode);
+            final boolean mayUseShadows = programs.getPackDirectives().getShadowDirectives().isShadowEnabled().orElse(true);
+            final var shadowLines = mayUseShadows
+                ? submitLineTransform(resolver.resolveNullable(ProgramId.Shadow), SHADOW_INPUTS, LineMode.WIDE) : null;
+            if (StartupShaderProgress.isOpen()) {
+                int count = countScreenPrograms(programs);
+                for (IrisTerrainPass pass : IrisTerrainPass.VALUES) {
+                    if ((!pass.isShadow() || mayUseShadows) && resolver.resolveNullable(pass.program()) != null) count++;
+                }
+                count += worldPrograms(false, attributeTransformFutures, instancedTransformFutures).size();
+                if (mayUseShadows) count += worldPrograms(true, attributeTransformFutures, instancedTransformFutures).size();
+                StartupShaderProgress.start(count + (lines == null ? 0 : 1) + (shadowLines == null ? 0 : 1));
             }
 
             this.cloudSetting = programs.getPackDirectives().getCloudSetting();
@@ -580,9 +601,11 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                     }
                 });
             };
+            if (GLSMPrograms.useCompilerThreads(COMPILER_THREADS)) {
+                pendingLinks = requests;
+                requestWorldPrograms(false, lines);
+            }
             this.table = ProgramTable.gbuffers(buildPass);
-            final ProgramSource lineSource = resolver.resolveNullable(ProgramId.Line);
-            lineMode = programs.get(ProgramId.Line).isPresent() ? LineMode.PACK : LineMode.WIDE;
             if (lineSource == null) {
                 linePass = null;
             } else {
@@ -590,7 +613,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 linePass.setVariantSource(lineSource, LINE_INPUTS, LINE_INPUTS, false);
                 final long prewarmToken = RenderProfiling.beginCpu(VARIANT_PREWARM);
                 try {
-                    linePass.lineProgram(lineMode, false);
+                    linePass.lineProgram(lineMode, false, lines);
                 } finally {
                     RenderProfiling.endCpu(prewarmToken);
                 }
@@ -645,6 +668,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             this.dhCompat = new DHCompat(this, shadowDirectives.isDhShadowEnabled().orElse(false));
             construction.onFailure(dhCompat::clearPipeline);
             if (shadowDirectives.isShadowEnabled().orElse(shadowRenderTargets != null)) {
+                if (pendingLinks != null) requestWorldPrograms(true, shadowLines);
                 table.populateShadows(buildPass);
                 celeritasTerrainPipeline.attachShadowFramebuffers(this::terrainFramebuffer);
             }
@@ -689,7 +713,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 logTerrainPrograms(terrainTransforms.size());
             }
 
-            compileVariants();
+            compileVariants(shadowLines);
             if (setup.length != 0) {
                 rebuildClearPasses();
                 if (customUniforms.initializeSetupInputs(Arrays.asList(setup), realtimeSettings, CommonUniforms::setupNeedsFrame)) {
@@ -702,6 +726,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
             construction.abort(failure);
             throw failure;
         } finally {
+            pendingLinks = null;
             construction = null;
         }
     }
@@ -1308,7 +1333,83 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 		return id != null ? id : ids[idx];
 	}
 
-	private record SharedProgramKey(String sourceName, InputAvailability availability, boolean shadow) {}
+    private static boolean unsafeWideLine(ProgramSource source, LineMode mode) {
+        String vertex = source.getVertexSource().orElse("");
+        return mode == LineMode.WIDE && (vertex.contains("imageStore(") || vertex.contains("atomic") || vertex.contains("buffer "));
+    }
+
+    @Nullable
+    private static CompletableFuture<Map<PatchShaderType, String>> submitLineTransform(
+            @Nullable ProgramSource source, InputAvailability inputs, LineMode mode) {
+        if (source == null || unsafeWideLine(source, mode)) return null;
+        return Iris.ShaderTransformExecutor.submitTracked(() -> TransformPatcher.patchLine(source, inputs, false, mode));
+    }
+
+    private static int countScreenPrograms(ProgramSet programs) {
+        long passes = Stream.of(programs.getBegin(), programs.getPrepare(), programs.getDeferred(),
+                programs.getComposite(), programs.getShadowComposite())
+            .flatMap(Arrays::stream).filter(source -> source != null && source.isValid()).count();
+        long computes = Stream.concat(Stream.of(programs.getSetup(), programs.getShadowCompute(), programs.getFinalCompute()),
+                Stream.of(programs.getBeginCompute(), programs.getPrepareCompute(), programs.getDeferredCompute(),
+                    programs.getCompositeCompute(), programs.getShadowCompCompute()).flatMap(Arrays::stream))
+            .filter(Objects::nonNull).flatMap(Arrays::stream).filter(source -> source != null && source.isValid()).count();
+        int finalPass = programs.getCompositeFinal().filter(ProgramSource::isValid).isPresent() ? 1 : 0;
+        return (int) (passes + computes) + finalPass + 1; // Center depth sampler
+    }
+
+    /** The sky pass specializes vertex color, but instanced variants use the live inputs. */
+    private <T> List<Pair<String, T>> worldPrograms(boolean shadow, Map<Pair<String, InputAvailability>, T> base,
+            Map<Instancing, ? extends Map<Pair<String, InputAvailability>, T>> instanced) {
+        Set<Pair<String, InputAvailability>> baseKeys = new LinkedHashSet<>();
+        Set<Pair<String, InputAvailability>> instanceKeys = new LinkedHashSet<>();
+        for (RenderCondition condition : RenderCondition.VALUES) {
+            if (condition.isShadow() != shadow) continue;
+            for (var live : INPUT_AVAILABILITIES) {
+                var inputs = inputsFor(condition, live);
+                var id = gbufferProgramId(PROGRAM_IDS, condition, inputs);
+                var source = resolver.resolveNullable(id);
+                if (source == null) continue;
+                baseKeys.add(Pair.of(source.getName(), getTransformInputAvailability(id, inputs)));
+                instanceKeys.add(Pair.of(source.getName(), inputs));
+            }
+        }
+        List<Pair<String, T>> result = new ObjectArrayList<>();
+        for (var key : baseKeys) {
+            T stages = base.get(key);
+            if (stages != null) result.add(Pair.of(key.getLeft(), stages));
+        }
+        instanced.forEach((kind, variants) -> {
+            if (!supportsInstancing[kind.ordinal()]) return;
+            for (var key : instanceKeys) {
+                T stages = variants.get(key);
+                if (stages != null) result.add(Pair.of(key.getLeft() + kind.variantSuffix, stages));
+            }
+        });
+        return result;
+    }
+
+    private void requestWorldPrograms(boolean shadow, @Nullable CompletableFuture<Map<PatchShaderType, String>> lines) {
+        try {
+            for (var entry : worldPrograms(shadow, attributeTransforms, instancedAttributeTransforms)) {
+                requestProgram(entry.getLeft(), entry.getRight());
+            }
+            if (lines != null && lines.isDone() && !lines.isCompletedExceptionally()) {
+                String name = resolver.resolveNullable(shadow ? ProgramId.Shadow : ProgramId.Line).getName();
+                requestProgram(name + "_line_quads", lines.join());
+            }
+        } catch (ShaderCompileException failure) {
+            // Let the owning pass decide whether a failing variant is optional.
+            Iris.logger.warn("Failed to prelink shader, retrying when the pass is built", failure);
+        }
+    }
+
+    private void requestProgram(String name, Map<PatchShaderType, String> stages) {
+        if (stages.get(PatchShaderType.COMPUTE) != null) return;
+        pendingLinks.request(name, stages.get(PatchShaderType.VERTEX), stages.get(PatchShaderType.GEOMETRY),
+            stages.get(PatchShaderType.TESS_CONTROL), stages.get(PatchShaderType.TESS_EVAL), stages.get(PatchShaderType.FRAGMENT));
+    }
+
+    private record SharedProgramKey(String sourceName, InputAvailability availability, boolean shadow) {}
 
 	private record BuiltProgram(Program program, Pass firstPass) {}
 
@@ -1343,7 +1444,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
         try (var replay = prepareVertexReplay(source.getName(), transformed, availability, shadow);
              var builder = ProgramBuilder.begin(source.getName(), vertex, geometry, tessControl, tessEval, fragment,
-                 IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS, replay == null ? null : replay.link)) {
+                 IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS, replay == null ? null : replay.link, pendingLinks)) {
             wireGbufferProgram(builder, availability, shadow);
             final Program program = construction.own(builder.build());
             IrisGlDebug.logProgramSamplerState("create-pass", program.getProgramId(), availability.toString(), getPhase().name());
@@ -1848,7 +1949,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
         try (var replay = prepareVertexReplay(name, transformed, availability, shadow)) {
 			RenderProfiling.detail(linkToken, name);
             final ProgramBuilder builder = ProgramBuilder.begin(name, vertex, geometry, tessControl, tessEval, fragment,
-                IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS, replay == null ? null : replay.link);
+                IrisSamplers.WORLD_RESERVED_TEXTURE_UNITS, replay == null ? null : replay.link, pendingLinks);
             try (builder) {
                 wireGbufferProgram(builder, availability, shadow);
                 final Program variant = builder.build();
@@ -2033,12 +2134,12 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
     private record LineProgram(Program program, int width, int screenSize) {}
 
-    private void compileVariants() {
+    private void compileVariants(@Nullable CompletableFuture<Map<PatchShaderType, String>> shadowLines) {
         final long prewarmToken = RenderProfiling.beginCpu(VARIANT_PREWARM);
         try {
             forEachInstancingTarget(table, Pass::instancedVariant);
             final Pass shadowPass = table.match(RenderCondition.SHADOW, SHADOW_INPUTS);
-            if (shadowPass != null) shadowPass.lineProgram(LineMode.WIDE, false);
+            if (shadowPass != null) shadowPass.lineProgram(LineMode.WIDE, false, shadowLines);
         } finally {
             RenderProfiling.endCpu(prewarmToken);
         }
@@ -3239,10 +3340,13 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
 
         @Nullable
         LineProgram lineProgram(LineMode mode, boolean clipped) {
+            return lineProgram(mode, clipped, null);
+        }
+
+        @Nullable
+        LineProgram lineProgram(LineMode mode, boolean clipped, @Nullable CompletableFuture<Map<PatchShaderType, String>> prepared) {
             if (variantSource == null) return null;
-            final String vertexSource = variantSource.getVertexSource().orElse("");
-            if (mode == LineMode.WIDE && (vertexSource.contains("imageStore(")
-                || vertexSource.contains("atomic") || vertexSource.contains("buffer "))) {
+            if (unsafeWideLine(variantSource, mode)) {
                 Iris.logger.warn("Skipping wide-line shader {} because its vertex stage has side effects", variantSource.getName());
                 return null;
             }
@@ -3253,7 +3357,7 @@ public class DeferredWorldRenderingPipeline implements WorldRenderingPipeline, R
                 if (linePrograms == null) linePrograms = new LineProgram[2];
                 final String name = variantSource.getName() + "_line_quads" + (clipped ? "_clipped" : "");
                 try {
-                    final var transformed = TransformPatcher.patchLine(variantSource, variantAvailability, clipped, mode);
+                    final var transformed = prepared != null ? prepared.join() : TransformPatcher.patchLine(variantSource, variantAvailability, clipped, mode);
                     final Program variant = linkVariant(name, transformed, variantAvailability, variantShadow);
                     if (variant.getActiveImages() != 0) {
                         variant.destroy();

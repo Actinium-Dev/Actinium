@@ -9,11 +9,13 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import com.dhj.actinium.render.terrain.VintageRenderPassConfigurationBuilder;
+import com.dhj.actinium.render.terrain.compile.pipeline.TerrainPackGeometry;
 import com.dhj.actinium.resourcepack.ResourcePackTestSupport;
 import com.dhj.actinium.resourcepack.ctm.BetterGlass.Pass;
 import com.dhj.actinium.resourcepack.ctm.api.client.QuadProcessor.ProcessingResult;
 import com.dhj.actinium.resourcepack.ctm.client.CtmRuleTypes;
 import com.dhj.actinium.resourcepack.ctm.client.processor.BaseCachingPredicates;
+import com.dhj.actinium.resourcepack.item.EmissiveTestSupport;
 import com.dhj.actinium.runtime.ActiniumRuntime;
 import dhj.embeddedt.embeddium.impl.render.chunk.vertex.format.ChunkMeshFormats;
 import net.minecraft.client.renderer.block.model.BakedQuad;
@@ -68,6 +70,25 @@ class BetterGlassTest {
             assertTrue(replacement.appended());
             assertFalse(replacement.tinted());
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"SOLID,CUTOUT_MIPPED", "BACKFACE,BACKFACE", "OVERLAY,OVERLAY", "TRANSLUCENT,TRANSLUCENT"})
+    void emissiveCompanionKeepsTheBasePassAndMasksSolidFaces(Pass pass, Pass glowPass) throws Exception {
+        write("mcpatcher/ctm/glass/rule.properties", "method=fixed\nmatchBlocks=stone\ntiles=0\nrenderPass=" + pass.key());
+        var snapshot = load(new FolderResourcePack(directory.toFile()));
+        var input = List.of(quad("minecraft:blocks/stone"));
+        var state = Blocks.STONE.getDefaultState();
+        var layer = BlockRenderLayer.SOLID;
+        var base = TerrainPackRules.transformQuads(snapshot, state, null, BlockPos.ORIGIN, layer, 0, input);
+        var glow = new Sprite("test:glow");
+        var geometry = new TerrainPackGeometry(snapshot, EmissiveTestSupport.pair(base.getLast().quad().getSprite(), glow));
+        var result = geometry.transform(state, null, BlockPos.ORIGIN, layer, layer, true, null, 0, input, null);
+        assertEquals(base.size() + 1, result.size());
+        assertEquals(pass, result.get(base.size() - 1).renderPass());
+        assertSame(glow, result.getLast().quad().getSprite());
+        assertEquals(glowPass, result.getLast().renderPass());
+        assertEquals(glowPass.layer(), result.getLast().layer());
     }
 
     @Test
