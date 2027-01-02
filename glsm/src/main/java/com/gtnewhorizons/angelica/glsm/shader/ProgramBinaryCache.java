@@ -551,7 +551,8 @@ public final class ProgramBinaryCache {
         public Key stage(int shaderType, String source) {
             diskKey.str("stage").i(shaderType).str(source);
             int names = GlslTransformUtils.uniformNames(source);
-            if (names != 0 || GlslTransformUtils.hasUserNames(source)) diskKey.str("preserve-user-names");
+            if ((names & GlslTransformUtils.LIGHT_SOURCE) != 0) diskKey.str("light-source-array");
+            if ((names & ~GlslTransformUtils.LIGHT_SOURCE) != 0 || GlslTransformUtils.hasUserNames(source)) diskKey.str("preserve-user-names");
             if (GlslTransformUtils.hasSampleQualifier(source)) diskKey.str("sample-interpolation");
             uniformNames |= names;
             return this;

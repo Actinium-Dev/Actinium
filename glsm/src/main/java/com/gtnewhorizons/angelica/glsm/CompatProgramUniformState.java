@@ -2,6 +2,13 @@ package com.gtnewhorizons.angelica.glsm;
 
 import com.gtnewhorizons.angelica.glsm.states.GenerationTrackedState;
 
+import static com.gtnewhorizons.angelica.glsm.CompatUniformManager.LIGHT_FIELDS;
+import static com.gtnewhorizons.angelica.glsm.CompatUniformManager.LOC_LIGHT_BASE;
+import static com.gtnewhorizons.angelica.glsm.CompatUniformManager.LOC_MAT_BASE;
+import static com.gtnewhorizons.angelica.glsm.CompatUniformManager.LOC_SCENE_COLOR;
+import static com.gtnewhorizons.angelica.glsm.CompatUniformManager.MAT_FIELDS;
+import static com.gtnewhorizons.angelica.glsm.CompatUniformManager.hasUniformLocation;
+
 /**
  * Records compat uniform locations and successful uploads for one linked OpenGL program.
  *
@@ -20,10 +27,19 @@ final class CompatProgramUniformState extends GenerationTrackedState {
     private static final int TEX_COORD = 7;
 
     private final int[] locations;
+    final int lightMask;
+    final boolean material;
 
     CompatProgramUniformState(int[] locations) {
         super(TEX_COORD + 1);
         this.locations = locations;
+        material = locations.length >= LOC_MAT_BASE + MAT_FIELDS
+            && (locations[LOC_SCENE_COLOR] != -1 || hasUniformLocation(locations, LOC_MAT_BASE, MAT_FIELDS));
+        int mask = 0;
+        for (int i = 0, base = LOC_LIGHT_BASE; base + LIGHT_FIELDS <= locations.length; i++, base += LIGHT_FIELDS) {
+            if (hasUniformLocation(locations, base, LIGHT_FIELDS)) mask |= 1 << i;
+        }
+        lightMask = mask;
     }
 
     int[] getLocations() {

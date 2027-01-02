@@ -108,6 +108,8 @@ public class GlslTransformUtils {
     };
     private static final int ESCAPED_NAMES = 1 << RESERVED_WORDS.length;
     private static final int ALL_WORDS = ESCAPED_NAMES - 1;
+    /** An array of structs can have active fields at high indices only. */
+    public static final int LIGHT_SOURCE = ESCAPED_NAMES << 1;
 
     /**
      * Initialises the ANTLR grammar classes during early startup, so their static tables are built
@@ -205,8 +207,12 @@ public class GlslTransformUtils {
     }
 
     static int uploadedUniformNames(String source, String uploaded) {
-        if (uploaded != null && !usesLinkPrefix(uploaded)) return 0;
-        int names = usesLinkPrefix(source) && (uploaded == null || uploaded.contains(ESCAPED_LINK_PREFIX)) ? ESCAPED_NAMES : 0;
+        boolean lights = uploaded == null
+            ? source.contains("gl_LightSource") || source.contains("gl_FrontLightProduct") || source.contains("actinium_LightSource")
+            : uploaded.contains("actinium_LightSource");
+        int names = lights ? LIGHT_SOURCE : 0;
+        if (uploaded != null && !usesLinkPrefix(uploaded)) return names;
+        if (usesLinkPrefix(source) && (uploaded == null || uploaded.contains(ESCAPED_LINK_PREFIX))) names |= ESCAPED_NAMES;
         for (int index = 0; index < RESERVED_WORDS.length; index++) {
             Identifier word = RESERVED_WORDS[index];
             if (uploaded != null && !containsWholeWord(uploaded, word.linkedName)) continue;

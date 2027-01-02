@@ -53,11 +53,10 @@ public class CompatUniformManager {
     static final int LF_HALF_VECTOR = 4, LF_SPOT_DIRECTION = 5, LF_SPOT_EXPONENT = 6;
     static final int LF_SPOT_CUTOFF = 7, LF_SPOT_COS_CUTOFF = 8;
     static final int LF_CONSTANT_ATTEN = 9, LF_LINEAR_ATTEN = 10, LF_QUADRATIC_ATTEN = 11;
-    static final int LOC_LIGHT_BASE = 20;
 
     static final int MF_EMISSION = 0, MF_AMBIENT = 1, MF_DIFFUSE = 2, MF_SPECULAR = 3, MF_SHININESS = 4;
     static final int MAT_FIELDS = 5;
-    static final int LOC_MAT_BASE = LOC_LIGHT_BASE + 2 * LIGHT_FIELDS;
+    static final int LOC_MAT_BASE = LOC_IRIS_CURRENT_COLOR + 1;
 
     static final int LOC_CLIP_PLANE_MASK = LOC_MAT_BASE + MAT_FIELDS;
     static final int LOC_NORMAL_SCALE = LOC_CLIP_PLANE_MASK + 1;
@@ -65,7 +64,8 @@ public class CompatUniformManager {
     static final int LOC_CURRENT_TEX_COORD_3 = LOC_CURRENT_TEX_COORD_2 + 1;
     static final int LOC_IRIS_MODELVIEW_INVERSE = LOC_CURRENT_TEX_COORD_3 + 1;
     static final int LOC_IRIS_PROJECTION_INVERSE = LOC_IRIS_MODELVIEW_INVERSE + 1;
-    static final int LOC_COUNT = LOC_IRIS_PROJECTION_INVERSE + 1;
+    static final int LOC_LIGHT_BASE = LOC_IRIS_PROJECTION_INVERSE + 1;
+    static final int LOC_COUNT = LOC_LIGHT_BASE + GLContextState.LIGHT_COUNT * LIGHT_FIELDS;
 
     private static final String[] LIGHT_FIELD_NAMES = {
         "ambient", "diffuse", "specular", "position", "halfVector",
@@ -107,7 +107,7 @@ public class CompatUniformManager {
         UNIFORM_NAMES[LOC_CLIP_PLANE_MASK] = "actinium_ClipPlaneMask";
         // Iris owns iris_ColorModulator. Only draws without vertex colors read the legacy current color.
         UNIFORM_NAMES[LOC_IRIS_CURRENT_COLOR] = "iris_CurrentColor";
-        for (int li = 0; li < 2; li++) {
+        for (int li = 0; li < GLContextState.LIGHT_COUNT; li++) {
             for (int fi = 0; fi < LIGHT_FIELDS; fi++) {
                 UNIFORM_NAMES[LOC_LIGHT_BASE + li * LIGHT_FIELDS + fi] = "actinium_LightSource[" + li + "]." + LIGHT_FIELD_NAMES[fi];
             }
@@ -131,7 +131,7 @@ public class CompatUniformManager {
     }
 
     public static void onLinkProgram(int program, long linkEpoch) {
-        onLinkProgram(program, linkEpoch, 0);
+        onLinkProgram(program, linkEpoch, GlslTransformUtils.LIGHT_SOURCE);
     }
 
     public static void invalidateUploads(int program) {
@@ -147,11 +147,12 @@ public class CompatUniformManager {
         boolean linked = RENDER_BACKEND.getProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_TRUE;
         CompatProgramUniformState state = null;
         if (linked) {
-            int[] locs = new int[LOC_COUNT];
-            for (int i = 0; i < LOC_COUNT; i++) {
+            boolean lights = (uniformNames & GlslTransformUtils.LIGHT_SOURCE) != 0;
+            int[] locs = new int[lights ? LOC_COUNT : LOC_LIGHT_BASE];
+            for (int i = 0; i < locs.length; i++) {
                 locs[i] = RENDER_BACKEND.getUniformLocation(program, UNIFORM_NAMES[i]);
             }
-            state = programStates.storeLinkedProgram(program, linkEpoch, locs, uniformNames);
+            state = programStates.storeLinkedProgram(program, linkEpoch, locs, uniformNames & ~GlslTransformUtils.LIGHT_SOURCE);
             if (state != null) {
                 GLStateManager.LOGGER.debug("CompatUniformManager: program {} has compat uniforms", program);
             }
@@ -207,13 +208,15 @@ public class CompatUniformManager {
             state.markColorUploaded(colorGen);
         }
 
-        final int litGen = GLStateManager.getLightingGeneration();
-        final boolean lightingChanged = state.needsLightingUpload(litGen);
-        if (lightingChanged) {
+        final boolean lightsChanged = state.needsLightingUpload(context.lightingGeneration);
+        if ((lightsChanged || colorChanged) && state.material && context.colorMaterial.isEnabled()) {
+            GLSMLighting.bakeCurrentColorIntoTrackedMaterial(context);
+        }
+        if (state.needsLightingUpload(context.lightingGeneration)) {
             if (locs[LOC_SCENE_COLOR] != -1) uploadSceneColor(locs);
-            uploadLightSources(locs);
-            uploadMaterial(locs);
-            state.markLightingUploaded(litGen);
+            if (lightsChanged && state.lightMask != 0) uploadLightSources(locs, state.lightMask);
+            if (state.material) uploadMaterial(locs);
+            state.markLightingUploaded(context.lightingGeneration);
         }
 
         final boolean hasClipPlaneUniforms = locs[LOC_CLIP_PLANES] != -1 || locs[LOC_CLIP_PLANES_ENABLED] != -1
@@ -393,10 +396,10 @@ public class CompatUniformManager {
         RENDER_BACKEND.uniform4(locs[LOC_SCENE_COLOR], vec4Buf);
     }
 
-    private static void uploadLightSources(int[] locs) {
-        if (!hasUniformLocation(locs, LOC_LIGHT_BASE, 2 * LIGHT_FIELDS)) return;
+    private static void uploadLightSources(int[] locs, int lightMask) {
         final LightStateStack[] lights = GLStateManager.getLightDataStates();
-        for (int li = 0; li < 2; li++) {
+        for (; lightMask != 0; lightMask &= lightMask - 1) {
+            final int li = Integer.numberOfTrailingZeros(lightMask);
             final int base = LOC_LIGHT_BASE + li * LIGHT_FIELDS;
             final LightState light = lights[li];
 
@@ -440,7 +443,6 @@ public class CompatUniformManager {
     }
 
     private static void uploadMaterial(int[] locs) {
-        if (!hasUniformLocation(locs, LOC_MAT_BASE, MAT_FIELDS)) return;
         final MaterialState mat = GLStateManager.getFrontMaterial();
         if (locs[LOC_MAT_BASE + MF_EMISSION] != -1)
             RENDER_BACKEND.uniform4f(locs[LOC_MAT_BASE + MF_EMISSION], mat.emission.x, mat.emission.y, mat.emission.z, mat.emission.w);

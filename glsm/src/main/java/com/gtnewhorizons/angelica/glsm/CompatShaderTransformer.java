@@ -88,7 +88,7 @@ public class CompatShaderTransformer {
         "gl_Vertex", "gl_MultiTexCoord", "gl_TexCoord", "gl_Normal", "ftransform",
         "texture2D", "texture3D", "texelFetch2D", "texelFetch3D", "textureSize2D",
         "shadow2D", "texture1D", "textureCube", "shadow1D", "gl_FrontLightModelProduct",
-        "gl_LightSource", "gl_FrontMaterial"
+        "gl_LightSource", "gl_FrontMaterial", "gl_FrontLightProduct", "gl_MaxLights"
     );
 
     private static final Pattern NEEDS_TRANSFORM_PATTERN = Pattern.compile(
@@ -187,9 +187,10 @@ public class CompatShaderTransformer {
     }
 
     static ShaderDiskCache.Key diskKey(String source, boolean isFragment) {
-        // Previously evaluated conditionals may have selected the wrong branch, even without a normal scale.
         final String layer;
-        if (GlslTransformUtils.hasSampleQualifier(source)) {
+        if (source.contains("gl_FrontLightProduct") || source.contains("gl_LightSource") || source.contains("gl_MaxLights")) {
+            layer = "compat8";
+        } else if (GlslTransformUtils.hasSampleQualifier(source)) {
             layer = "compat7";
         } else if (GlslTransformUtils.hasUserNames(source)) {
             layer = "compat6";
@@ -249,25 +250,26 @@ public class CompatShaderTransformer {
 
         transformFog(transformer, isFragment, source);
 
-        // gl_FrontLightModelProduct.sceneColor → actinium_SceneColor uniform
         if (source.contains("gl_FrontLightModelProduct")) {
             transformer.injectVariable("uniform vec4 actinium_SceneColor;");
             transformer.replaceExpression("gl_FrontLightModelProduct.sceneColor", "actinium_SceneColor");
         }
 
-        // gl_LightSource[i] → struct + uniform array (both via injectFunction to keep struct before uniform)
-        if (source.contains("gl_LightSource")) {
+        if (source.contains("gl_MaxLights")) {
+            transformer.replaceExpression("gl_MaxLights", Integer.toString(GLContextState.LIGHT_COUNT));
+        }
+        final boolean products = source.contains("gl_FrontLightProduct");
+        if (products || source.contains("gl_LightSource")) {
             transformer.injectFunction("struct actinium_LightSourceParameters {"
                     + "vec4 ambient;vec4 diffuse;vec4 specular;vec4 position;vec4 halfVector;"
                     + "vec3 spotDirection;float spotExponent;float spotCutoff;float spotCosCutoff;"
                     + "float constantAttenuation;float linearAttenuation;float quadraticAttenuation;"
                     + "};");
-            transformer.injectFunction("uniform actinium_LightSourceParameters actinium_LightSource[2];");
+            transformer.injectFunction("uniform actinium_LightSourceParameters actinium_LightSource[" + GLContextState.LIGHT_COUNT + "];");
             transformer.rename("gl_LightSource", "actinium_LightSource");
         }
 
-        // gl_FrontMaterial → struct + uniform (both via injectFunction to keep struct before uniform)
-        if (source.contains("gl_FrontMaterial")) {
+        if (products || source.contains("gl_FrontMaterial")) {
             transformer.injectFunction("struct actinium_MaterialParameters {"
                     + "vec4 emission;vec4 ambient;vec4 diffuse;vec4 specular;float shininess;"
                     + "};");
@@ -275,7 +277,17 @@ public class CompatShaderTransformer {
             transformer.rename("gl_FrontMaterial", "actinium_FrontMaterial");
         }
 
-        // gl_FrontColor (vertex) → gl_Color (fragment) varying chain
+        if (products) {
+            transformer.injectFunction("struct actinium_LightProducts {vec4 ambient;vec4 diffuse;vec4 specular;};");
+            transformer.injectFunction("actinium_LightProducts actinium_FrontLightProduct[" + GLContextState.LIGHT_COUNT + "];");
+            transformer.rename("gl_FrontLightProduct", "actinium_FrontLightProduct");
+            transformer.prependMain("for (int i = 0; i < " + GLContextState.LIGHT_COUNT + "; ++i) {"
+                    + "actinium_FrontLightProduct[i] = actinium_LightProducts("
+                    + "actinium_FrontMaterial.ambient * actinium_LightSource[i].ambient,"
+                    + "actinium_FrontMaterial.diffuse * actinium_LightSource[i].diffuse,"
+                    + "actinium_FrontMaterial.specular * actinium_LightSource[i].specular);}");
+        }
+
         // Vertex side is unconditional: fragment may read gl_Color without vertex writing gl_FrontColor.
         // Uses actinium_ prefix to avoid colliding with user-declared varyings (e.g. "v_Color").
         if (!isFragment) {
