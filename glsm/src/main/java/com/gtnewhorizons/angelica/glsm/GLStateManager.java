@@ -1248,14 +1248,8 @@ public class GLStateManager {
 
     public static void glBlendFuncSeparate(int srcRGB, int dstRGB, int srcAlpha, int dstAlpha) { GLSMBlend.glBlendFuncSeparate(srcRGB, dstRGB, srcAlpha, dstAlpha); }
 
-    /**
-     * StellarCore and Gnetum render the HUD into a cached framebuffer and change the blend factors
-     * directly on the driver. GLSM answers their blend calls from its cache, so their interceptors
-     * never run and the cached blit would show the per-element alpha areas as fully transparent.
-     * While the override is active the cache keeps the factors the caller asked for and only the
-     * driver receives {@code (ONE, ONE_MINUS_SRC_ALPHA)} for the alpha factors.
-     */
-            public static void setHudCacheOverride(boolean enabled) { GLSMBlend.setHudCacheOverride(enabled); }
+    /** Additive HUD glow must preserve coverage when StellarCore or Gnetum composites the cache. */
+    public static void setHudCacheOverride(boolean enabled) { GLSMBlend.setHudCacheOverride(enabled); }
 
     static void issueBlendFunc(BlendStateStack blend) {
         issueBlendFunc(blend.getSrcRgb(), blend.getDstRgb(), blend.getSrcAlpha(), blend.getDstAlpha());
@@ -1270,12 +1264,12 @@ public class GLStateManager {
 
     static int emittedBlendSrcAlpha(boolean coverage, boolean preserve, int srcAlpha) {
         if (preserve) return GL11.GL_ZERO;
-        return coverage || GLSMConfig.hudCacheOverride ? GL11.GL_ONE : srcAlpha;
+        return coverage ? GL11.GL_ONE : srcAlpha;
     }
 
     static int emittedBlendDstAlpha(boolean coverage, boolean preserve, int dstAlpha) {
         if (preserve) return GL11.GL_ONE;
-        return coverage || GLSMConfig.hudCacheOverride ? GL11.GL_ONE_MINUS_SRC_ALPHA : dstAlpha;
+        return coverage ? GL11.GL_ONE_MINUS_SRC_ALPHA : dstAlpha;
     }
 
     static void postBlendFuncChange(int srcRgb, int dstRgb, int srcAlpha, int dstAlpha) {

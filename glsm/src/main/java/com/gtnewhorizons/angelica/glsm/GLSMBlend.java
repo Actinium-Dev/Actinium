@@ -535,7 +535,7 @@ public final class GLSMBlend {
 
     static boolean accumulatingCoverage() {
         GLContextState context = ctx();
-        return context.layerBlending || capturingUi(context);
+        return GLSMConfig.hudCacheOverride || context.layerBlending || capturingUi(context);
     }
 
     /** A multiplicative vignette has opaque source alpha even where it leaves the scene untouched. */
