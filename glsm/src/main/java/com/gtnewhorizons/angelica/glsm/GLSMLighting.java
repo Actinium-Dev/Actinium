@@ -6,13 +6,13 @@ import com.gtnewhorizons.angelica.glsm.stacks.IntegerStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.LightModelStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.LightStateStack;
 import com.gtnewhorizons.angelica.glsm.stacks.MaterialStateStack;
+import org.joml.Vector4f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 
-import static com.gtnewhorizons.angelica.glsm.GLSMCurrentAttribs.getColor;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.BYPASS_CACHE;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.ctx;
 import static com.gtnewhorizons.angelica.glsm.GLStateManager.glMaterialBack;
@@ -365,22 +365,23 @@ public final class GLSMLighting {
     }
 
     public static void glColorMaterial(int face, int mode) {
-        ctx().exitCapture.write(ExitStateCapture.COLOR_MATERIAL_SETTINGS);
         final RecordMode recordMode = DisplayListManager.getRecordMode();
         if (recordMode != RecordMode.NONE) {
             DisplayListManager.recordColorMaterial(face, mode);
-            if (recordMode == RecordMode.COMPILE) {
-                return;
-            }
+            if (recordMode == RecordMode.COMPILE) return;
         }
+        final GLContextState context = ctx();
+        final boolean changed = context.colorMaterialFace.getValue() != face || context.colorMaterialParameter.getValue() != mode;
+        if (changed) context.invalidateModelDrawInputs();
         final boolean caching = isCachingEnabled();
-        if (BYPASS_CACHE || !caching || ctx().colorMaterialFace.getValue() != face || ctx().colorMaterialParameter.getValue() != mode) {
-            if (ctx().colorMaterialFace.getValue() != face || ctx().colorMaterialParameter.getValue() != mode) ctx().invalidateModelDrawInputs();
-            if (caching) {
-                mod(ctx().colorMaterialFace).setValue(face);
-                mod(ctx().colorMaterialParameter).setValue(mode);
-                ctx().lightingGeneration++;
-            }
+        final boolean tracking = caching && changed && context.colorMaterial.isEnabled();
+        if (tracking) bakeCurrentColorIntoTrackedMaterial(context);
+        context.exitCapture.write(ExitStateCapture.COLOR_MATERIAL_SETTINGS);
+        if (caching && (BYPASS_CACHE || changed)) {
+            mod(context.colorMaterialFace).setValue(face);
+            mod(context.colorMaterialParameter).setValue(mode);
+            context.lightingGeneration++;
+            if (tracking) bakeCurrentColorIntoTrackedMaterial(context);
         }
     }
 
@@ -409,57 +410,60 @@ public final class GLSMLighting {
         }
 
     public static void enableColorMaterial() {
-            final RecordMode mode = DisplayListManager.getRecordMode();
-            if (mode != RecordMode.NONE) {
-                DisplayListManager.recordEnable(GL11.GL_COLOR_MATERIAL);
-                if (mode == RecordMode.COMPILE) {
-                    return;
-                }
-            }
-            ctx().colorMaterial.enable();
-            ctx().exitCapture.requireMaterialBakeInputs();
-            final float r = getColor().getRed();
-            final float g = getColor().getGreen();
-            final float b = getColor().getBlue();
-            final float a = getColor().getAlpha();
-            if (ctx().colorMaterialFace.getValue() == GL11.GL_FRONT || ctx().colorMaterialFace.getValue() == GL11.GL_FRONT_AND_BACK) {
-                ctx().exitCapture.material(GL11.GL_FRONT, ctx().colorMaterialParameter.getValue());
-                switch (ctx().colorMaterialParameter.getValue()) {
-                    case GL11.GL_AMBIENT_AND_DIFFUSE -> {
-                        ctx().frontMaterial.ambient.set(r, g, b, a);
-                        ctx().frontMaterial.diffuse.set(r, g, b, a);
-                    }
-                    case GL11.GL_AMBIENT -> ctx().frontMaterial.ambient.set(r, g, b, a);
-                    case GL11.GL_DIFFUSE -> ctx().frontMaterial.diffuse.set(r, g, b, a);
-                    case GL11.GL_SPECULAR -> ctx().frontMaterial.specular.set(r, g, b, a);
-                    case GL11.GL_EMISSION -> ctx().frontMaterial.emission.set(r, g, b, a);
-                }
-            }
-            if (ctx().colorMaterialFace.getValue() == GL11.GL_BACK || ctx().colorMaterialFace.getValue() == GL11.GL_FRONT_AND_BACK) {
-                ctx().exitCapture.material(GL11.GL_BACK, ctx().colorMaterialParameter.getValue());
-                switch (ctx().colorMaterialParameter.getValue()) {
-                    case GL11.GL_AMBIENT_AND_DIFFUSE -> {
-                        ctx().backMaterial.ambient.set(r, g, b, a);
-                        ctx().backMaterial.diffuse.set(r, g, b, a);
-                    }
-                    case GL11.GL_AMBIENT -> ctx().backMaterial.ambient.set(r, g, b, a);
-                    case GL11.GL_DIFFUSE -> ctx().backMaterial.diffuse.set(r, g, b, a);
-                    case GL11.GL_SPECULAR -> ctx().backMaterial.specular.set(r, g, b, a);
-                    case GL11.GL_EMISSION -> ctx().backMaterial.emission.set(r, g, b, a);
-                }
-            }
+        final RecordMode mode = DisplayListManager.getRecordMode();
+        if (mode != RecordMode.NONE) {
+            DisplayListManager.recordEnable(GL11.GL_COLOR_MATERIAL);
+            if (mode == RecordMode.COMPILE) return;
         }
+        GLContextState context = ctx();
+        context.colorMaterial.enable();
+        bakeCurrentColorIntoTrackedMaterial(context);
+    }
 
     public static void disableColorMaterial() {
-            final RecordMode mode = DisplayListManager.getRecordMode();
-            if (mode != RecordMode.NONE) {
-                DisplayListManager.recordDisable(GL11.GL_COLOR_MATERIAL);
-                if (mode == RecordMode.COMPILE) {
-                    return;
-                }
-            }
-            ctx().colorMaterial.disable();
+        final RecordMode mode = DisplayListManager.getRecordMode();
+        if (mode != RecordMode.NONE) {
+            DisplayListManager.recordDisable(GL11.GL_COLOR_MATERIAL);
+            if (mode == RecordMode.COMPILE) return;
         }
+        GLContextState context = ctx();
+        if (context.colorMaterial.isEnabled()) bakeCurrentColorIntoTrackedMaterial(context);
+        context.colorMaterial.disable();
+    }
+
+    static void bakeCurrentColorIntoTrackedMaterial(GLContextState context) {
+        context.exitCapture.requireMaterialBakeInputs();
+        final int face = context.colorMaterialFace.getValue();
+        if (face == GL11.GL_FRONT || face == GL11.GL_FRONT_AND_BACK) {
+            bakeMaterialColor(context, context.frontMaterial);
+        }
+        if (face == GL11.GL_BACK || face == GL11.GL_FRONT_AND_BACK) {
+            bakeMaterialColor(context, context.backMaterial);
+        }
+    }
+
+    private static void bakeMaterialColor(GLContextState context, MaterialStateStack material) {
+        final int param = context.colorMaterialParameter.getValue();
+        context.exitCapture.material(material.face, param);
+        final Vector4f target = switch (param) {
+            case GL11.GL_AMBIENT, GL11.GL_AMBIENT_AND_DIFFUSE -> material.ambient;
+            case GL11.GL_DIFFUSE -> material.diffuse;
+            case GL11.GL_SPECULAR -> material.specular;
+            case GL11.GL_EMISSION -> material.emission;
+            default -> throw new IllegalArgumentException("Unsupported color material parameter: " + param);
+        };
+
+        final float r = context.color.getRed();
+        final float g = context.color.getGreen();
+        final float b = context.color.getBlue();
+        final float a = context.color.getAlpha();
+        final boolean both = param == GL11.GL_AMBIENT_AND_DIFFUSE;
+        if (target.equals(r, g, b, a) && (!both || material.diffuse.equals(r, g, b, a))) return;
+        mod(material);
+        target.set(r, g, b, a);
+        if (both) material.diffuse.set(r, g, b, a);
+        context.lightingGeneration++;
+    }
 
     public static void disableLighting() {
             final RecordMode mode = DisplayListManager.getRecordMode();

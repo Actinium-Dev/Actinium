@@ -780,7 +780,7 @@ public final class GLSMPrograms {
     }
 
     public static void glProgramBinary(int program, int binaryFormat, ByteBuffer binary) {
-        glProgramBinary(program, binaryFormat, binary, 0);
+        glProgramBinary(program, binaryFormat, binary, GlslTransformUtils.LIGHT_SOURCE);
     }
 
     public static void glProgramBinary(int program, int binaryFormat, ByteBuffer binary, int uniformNames) {
