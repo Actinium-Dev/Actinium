@@ -4,17 +4,24 @@ import com.gtnewhorizons.angelica.glsm.GLStateManager;
 import com.gtnewhorizons.angelica.glsm.ffp.FfpExtendedAttribs;
 import com.gtnewhorizons.angelica.glsm.recording.ImmediateModeRecorder;
 import com.gtnewhorizons.angelica.glsm.streaming.TessellatorStreamingDrawer;
+import com.dhj.actinium.compat.modernsplash.ModernSplashLockCompat;
 import com.dhj.actinium.compat.modernsplash.ModernSplashOverlayCompat;
 import com.dhj.actinium.render.BufferBuilderStreamingDrawer;
 import com.dhj.actinium.render.VanillaVertexBufferRenderer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.lwjgl.LWJGLException;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.Drawable;
+import java.util.concurrent.locks.Lock;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import com.gtnewhorizons.angelica.glsm.GLSMBuffers;
@@ -23,6 +30,14 @@ import com.gtnewhorizons.angelica.glsm.GLSMVertexInput;
 @SuppressWarnings("deprecation")
 @Mixin(targets = "net/minecraftforge/fml/client/SplashProgress")
 public class MixinSplashProgress {
+    @Shadow
+    @Final
+    private static Lock lock;
+
+    @Redirect(method = "resume", at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/Drawable;makeCurrent()V"))
+    private static void celeritas$makeResumeContextCurrent(Drawable drawable) throws LWJGLException {
+        ModernSplashLockCompat.makeCurrent(drawable, lock);
+    }
     @Unique
     private static final Logger celeritas$LOGGER = LogManager.getLogger("Celeritas");
 
