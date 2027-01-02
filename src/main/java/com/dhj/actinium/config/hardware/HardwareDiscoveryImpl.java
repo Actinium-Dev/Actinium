@@ -41,9 +41,9 @@ public final class HardwareDiscoveryImpl implements HardwareDiscovery {
             String pojavRenderer = System.getenv("POJAV_RENDERER");
             int[] parsedVersion = HardwareSnapshot.parseMajorMinor(glVersion);
             boolean isGles = RenderSystem.isGLES();
-            String backend = BackendManager.RENDER_BACKEND.isSDLGPU()
-                    ? "sdl_gpu"
-                    : (isGles ? "gles" : "opengl");
+            String backend = BackendManager.RENDER_BACKEND.isOpenGL()
+                    ? (isGles ? "gles" : "opengl")
+                    : (BackendManager.RENDER_BACKEND.isSDLGPU() ? "sdl_gpu" : "vulkan");
             Vendor vendor = GLStateManager.getVENDOR() != null
                     ? GLStateManager.getVENDOR()
                     : Vendor.getVendor(glVendor.toLowerCase(Locale.ROOT));

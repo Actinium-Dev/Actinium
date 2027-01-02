@@ -415,16 +415,16 @@ public class RenderTargets {
 	}
 
     public GlFramebuffer createGbufferFramebuffer(IntSet stageWritesToAlt, int[] drawBuffers) {
-		if (drawBuffers.length == 0) {
-			return createEmptyFramebuffer();
-		}
-
-        IntSet stageWritesToMain = invert(stageWritesToAlt, drawBuffers);
-        GlFramebuffer framebuffer =  createColorFramebuffer(stageWritesToMain, drawBuffers);
-        framebuffer.addDepthAttachment(currentDepthTexture);
-
-		return framebuffer;
-	}
+        GlFramebuffer framebuffer;
+        if (drawBuffers.length == 0) {
+            framebuffer = createEmptyFramebuffer();
+        } else {
+            framebuffer = createColorFramebuffer(invert(stageWritesToAlt, drawBuffers), drawBuffers);
+            framebuffer.addDepthAttachment(currentDepthTexture);
+        }
+        framebuffer.markRedrawnEachFrame();
+        return framebuffer;
+    }
 
 	private GlFramebuffer createFullFramebuffer(boolean clearsAlt, int[] drawBuffers) {
 		if (drawBuffers.length == 0) {

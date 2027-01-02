@@ -132,6 +132,10 @@ public final class SpirvReflector {
     }
 
     public static boolean isStorageBufferReadOnly(long compiler, int varId, MemoryStack stack) {
+        return hasBlockDecoration(compiler, varId, Spv.SpvDecorationNonWritable, stack);
+    }
+
+    public static boolean hasBlockDecoration(long compiler, int varId, int decoration, MemoryStack stack) {
         final PointerBuffer pDecorations = stack.pointers(0);
         final PointerBuffer pNumDecorations = stack.pointers(0);
         final int result = Spvc.spvc_compiler_get_buffer_block_decorations(compiler, varId, pDecorations, pNumDecorations);
@@ -144,7 +148,7 @@ public final class SpirvReflector {
         final long ptr = pDecorations.get(0);
         final IntBuffer decs = MemoryUtilities.memIntBuffer(ptr, (int) n);
         for (int i = 0; i < n; i++) {
-            if (decs.get(i) == Spv.SpvDecorationNonWritable) return true;
+            if (decs.get(i) == decoration) return true;
         }
         return false;
     }
@@ -162,15 +166,20 @@ public final class SpirvReflector {
     }
 
     public static StageReflection reflectStage(ByteBuffer spirv, ShaderType stage, int defaultUboBinding, Set<String> explicitInputs) {
+        return reflectStage(spirv, stage, defaultUboBinding, explicitInputs, false);
+    }
+
+    public static StageReflection reflectStage(ByteBuffer spirv, ShaderType stage, int defaultUboBinding,
+                                               Set<String> explicitInputs, boolean preserveDeclarations) {
         if (spirv == null) return StageReflection.EMPTY;
         final InterfaceLocations locations = InterfaceLocations.scan(spirv, stage);
         return withSpvc(spirv, StageReflection.EMPTY,
-            (compiler, resources, stack) -> reflectStageImpl(compiler, resources, stack, stage, defaultUboBinding, explicitInputs, locations, spirv));
+            (compiler, resources, stack) -> reflectStageImpl(compiler, resources, stack, stage, defaultUboBinding, explicitInputs, locations, spirv, preserveDeclarations));
     }
 
     private static StageReflection reflectStageImpl(long compiler, long resources, MemoryStack stack, ShaderType stage,
                                                      int defaultUboBinding, Set<String> explicitInputs, InterfaceLocations locations,
-                                                     ByteBuffer spirv) {
+                                                     ByteBuffer spirv, boolean preserveDeclarations) {
         final int numUBOs = countResources(resources, Spvc.SPVC_RESOURCE_TYPE_UNIFORM_BUFFER, stack);
         final int[] roRwBuf = countStorageBuffersSplit(resources, compiler, stack);
         final int[] roRwImg = countStorageImagesSplit(resources, compiler, stack);
@@ -213,7 +222,7 @@ public final class SpirvReflector {
                     uboSize = (int) pSize.get(0);
                 }
                 new UniformFields(compiler, pOffset, pStride, pSize, uboMembers, declarations)
-                    .collect(spirv, ubo, baseTypeHandle, stack);
+                    .collect(spirv, ubo, baseTypeHandle, stack, preserveDeclarations);
             }
         }
 
@@ -296,7 +305,7 @@ public final class SpirvReflector {
         return resourceIds(activeResources(compiler, stack), stack, Spvc.SPVC_RESOURCE_TYPE_STAGE_INPUT);
     }
 
-    private static long activeResources(long compiler, MemoryStack stack) {
+    public static long activeResources(long compiler, MemoryStack stack) {
         final PointerBuffer active = stack.mallocPointer(1);
         final PointerBuffer resources = stack.mallocPointer(1);
         if (Spvc.spvc_compiler_get_active_interface_variables(compiler, active) != Spvc.SPVC_SUCCESS
@@ -337,8 +346,8 @@ public final class SpirvReflector {
             return active;
         }
 
-        void collect(ByteBuffer spirv, SpvcReflectedResource block, long type, MemoryStack stack) {
-            UniformAccess access = null;
+        void collect(ByteBuffer spirv, SpvcReflectedResource block, long type, MemoryStack stack, boolean preserveDeclarations) {
+            UniformAccess access = preserveDeclarations ? UniformAccess.WHOLE_VALUE : null;
             int count = Spvc.spvc_type_get_num_member_types(type);
             boolean[] active = activeMembers(block, count, stack);
             for (int i = 0; i < count; i++) {
@@ -351,7 +360,7 @@ public final class SpirvReflector {
                     appendType(layout, field);
                     declarations.add(new UniformDeclaration(member.name(), layout.toString(), true, false));
                 }
-                if (active != null && !active[i]) continue;
+                if (!preserveDeclarations && active != null && !active[i]) continue;
                 if (member.baseType() != Spvc.SPVC_BASETYPE_STRUCT && dimensions <= 1) {
                     out.add(member);
                     continue;

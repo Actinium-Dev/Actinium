@@ -1,5 +1,7 @@
 package net.coderbot.iris.gl.framebuffer;
 
+import com.gtnewhorizons.angelica.glsm.GLSMBlend;
+import com.gtnewhorizons.angelica.glsm.GLSMDepthStencilAlpha;
 import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.GLSMPrograms;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
@@ -10,6 +12,7 @@ import net.coderbot.iris.rendertarget.WorldViewBridge;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.client.shader.Framebuffer;
+import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
 
@@ -19,6 +22,17 @@ public final class MinecraftFramebufferHelper {
 
     public static void bindMainFramebuffer(boolean setViewport) {
         bindMinecraftFramebuffer(Minecraft.getMinecraft().getFramebuffer(), setViewport);
+    }
+
+    /** Only a full, opaque framebuffer copy can replace the vanilla textured quad. */
+    public static boolean tryPresent(Framebuffer source, int width, int height, boolean disableBlend) {
+        if (!disableBlend || width != source.framebufferWidth || height != source.framebufferHeight
+                || width != source.framebufferTextureWidth || height != source.framebufferTextureHeight
+                || !GLSMFramebuffer.tryShowTexture(source.framebufferTexture)) return false;
+        GLSMTextures.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+        GLSMDepthStencilAlpha.glDepthMask(true);
+        GLSMBlend.glColorMask(true, true, true, true);
+        return true;
     }
 
     public static void bindWorldFramebuffer(boolean setViewport) {

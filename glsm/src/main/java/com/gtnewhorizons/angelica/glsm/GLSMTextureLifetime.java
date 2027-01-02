@@ -488,22 +488,30 @@ public final class GLSMTextureLifetime {
         if (slots == null) {
             if (texture == 0) return;
             slots = new int[FRAMEBUFFER_SLOTS];
-            glCtx.framebufferTextures.put(framebuffer, slots);
+            synchronized (glCtx.framebufferTextures) {
+                final int[] current = glCtx.framebufferTextures.get(framebuffer);
+                if (current == null) glCtx.framebufferTextures.put(framebuffer, slots);
+                else slots = current;
+            }
         }
         setFramebufferSlot(slots, slot, texture);
     }
 
     static void setFramebufferSlot(int[] slots, int slot, int texture) {
+        if (isSplashComplete() && !RENDER_BACKEND.sharesFramebuffers()) {
+            updateAttachment(slots, slot, texture);
+        } else {
+            synchronized (SPLASH_LOCK) {
+                updateAttachment(slots, slot, texture);
+            }
+        }
+    }
+
+    private static void updateAttachment(int[] slots, int slot, int texture) {
         final int previous = slots[slot];
         if (previous == texture) return;
         slots[slot] = texture;
-        if (isSplashComplete()) {
-            changeAttachment(previous, texture);
-        } else {
-            synchronized (SPLASH_LOCK) {
-                changeAttachment(previous, texture);
-            }
-        }
+        changeAttachment(previous, texture);
     }
 
     private static void changeAttachment(int previous, int texture) {

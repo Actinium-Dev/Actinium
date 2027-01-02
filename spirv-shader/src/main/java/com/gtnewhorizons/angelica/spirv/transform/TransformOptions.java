@@ -21,7 +21,9 @@ public record TransformOptions(
     ShaderType clipZStage,
     Set<ShaderType> injectedStages,
     Set<ShaderType> reflectedStages,
-    Set<ShaderType> prewarmedStages
+    Set<ShaderType> prewarmedStages,
+    boolean nativeBufferTextures,
+    boolean instanceIdFromZero
 ) {
     private static final Set<ShaderType> SDL_RASTER_STAGES = Set.of(VERTEX, FRAGMENT);
 
@@ -29,6 +31,13 @@ public record TransformOptions(
                             int samplerSlots, int textureSlots, boolean hoistDerivatives, SpirvCompiler.Options compileOptions) {
         this(samplerlessReadonlyImages, clipZRemap, stripUnusedSamplers, samplerSlots, textureSlots, hoistDerivatives,
             compileOptions, VERTEX, SDL_RASTER_STAGES, SDL_RASTER_STAGES, Set.of(VERTEX, FRAGMENT, GEOMETRY, COMPUTE));
+    }
+
+    public TransformOptions(boolean samplerlessReadonlyImages, boolean clipZRemap, boolean stripUnusedSamplers,
+                            int samplerSlots, int textureSlots, boolean hoistDerivatives, SpirvCompiler.Options compileOptions,
+                            ShaderType clipZStage, Set<ShaderType> injectedStages, Set<ShaderType> reflectedStages, Set<ShaderType> prewarmedStages) {
+        this(samplerlessReadonlyImages, clipZRemap, stripUnusedSamplers, samplerSlots, textureSlots, hoistDerivatives,
+            compileOptions, clipZStage, injectedStages, reflectedStages, prewarmedStages, false, false);
     }
 
     public TransformOptions {

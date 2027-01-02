@@ -2,7 +2,7 @@ package com.dhj.actinium.startup;
 
 import com.gtnewhorizons.angelica.glsm.backend.BackendManager;
 
-/** Pairs SDL command recording with every Minecraft display update, including loading screens. */
+/** Pairs GPU command recording with Minecraft display updates, including loading screens. */
 public final class SdlFrameLifecycle {
     private SdlFrameLifecycle() {}
 

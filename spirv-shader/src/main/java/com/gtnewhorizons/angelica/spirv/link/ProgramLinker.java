@@ -112,14 +112,16 @@ public final class ProgramLinker {
             }
             final UboMember m = declaredMember(member, boolUniforms);
             final int loc = ensureLocation(prog, m);
-            final UniformMemberInfo info = new UniformMemberInfo(
-                m.offset(), m.size(), m.arrayStride(), type == ShaderType.VERTEX,
-                m.vectorSize(), m.columns(), m.baseType(), m.arrayLen()
-            );
-            prog.locationToMemberInfo.put(loc, info);
-            stage.memberInfo.put(loc, info);
+            putUboMember(prog, stage, loc, m);
         }
         return privateOffset;
+    }
+
+    public static void putUboMember(LinkedProgram program, StageProgram stage, int location, UboMember member) {
+        final UniformMemberInfo info = new UniformMemberInfo(member.offset(), member.size(), member.arrayStride(),
+            stage.type == ShaderType.VERTEX, member.vectorSize(), member.columns(), member.baseType(), member.arrayLen());
+        program.locationToMemberInfo.put(location, info);
+        stage.memberInfo.put(location, info);
     }
 
     private static UboMember declaredMember(UboMember member, Set<String> boolUniforms) {
@@ -151,8 +153,12 @@ public final class ProgramLinker {
     }
 
     public static int ensureLocation(LinkedProgram prog, String name) {
+        return ensureLocation(prog, name, 0);
+    }
+
+    public static int ensureLocation(LinkedProgram prog, String name, int arrayLen) {
         final int existing = prog.nameToLocation.getInt(name);
-        return existing == -1 ? allocateLocations(prog, name, 0) : existing;
+        return existing == -1 ? allocateLocations(prog, name, arrayLen) : existing;
     }
 
     public static int ensureLocation(LinkedProgram prog, UboMember member) {

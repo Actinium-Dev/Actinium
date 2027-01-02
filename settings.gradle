@@ -40,5 +40,6 @@ plugins {
 }
 
 rootProject.name = 'Actinium'
+include 'gpu-common', 'vulkan'
 
 include 'GTNHLib', 'glsm', 'lwjgl2-backend', 'celeritas-common', 'shader', 'spirv-shader', 'sdl-gpu', 'moltenvk', 'kosmickrisp', 'debugger'

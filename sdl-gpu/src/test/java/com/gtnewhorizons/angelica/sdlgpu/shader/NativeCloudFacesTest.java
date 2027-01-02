@@ -154,7 +154,8 @@ class NativeCloudFacesTest {
             + "_textured_" + textured + "_prewarm_" + prewarm;
         ShaderManager.clearPrewarmCache();
         try {
-            BackendOptions.latch(BackendOptions.configSdlGpu(), BackendOptions.configDriver(), BackendOptions.configGlVersion(), precise);
+            BackendOptions.latch(BackendOptions.configBackend(), BackendOptions.configDriver(), BackendOptions.configMacVulkanDriver(),
+                BackendOptions.configGlVersion(), precise, BackendOptions.metalPresenter());
             ShaderDiskCache.configure(cache, "cloud-faces");
             final boolean positionChain = precise && SDLGPUGate.device().isVulkan();
             final var key = prewarm ? ShaderManager.prewarmKey(vertex, GL20.GL_VERTEX_SHADER, null, null, positionChain)
@@ -171,7 +172,8 @@ class NativeCloudFacesTest {
         } finally {
             ShaderManager.clearPrewarmCache();
             ShaderDiskCache.resetForTesting();
-            BackendOptions.latch(BackendOptions.configSdlGpu(), BackendOptions.configDriver(), BackendOptions.configGlVersion(), previousPrecision);
+            BackendOptions.latch(BackendOptions.configBackend(), BackendOptions.configDriver(), BackendOptions.configMacVulkanDriver(),
+                BackendOptions.configGlVersion(), previousPrecision, BackendOptions.metalPresenter());
         }
     }
 

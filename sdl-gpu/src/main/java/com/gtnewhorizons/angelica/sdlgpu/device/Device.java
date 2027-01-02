@@ -272,20 +272,15 @@ public final class Device {
             LOG.info("Vulkan library from {}: {}", MacVulkanDriver.ENV_VULKAN_LIBRARY, vk.library());
             return;
         }
-        if (vk.icd() != null && canSetIcd(System.getenv("VK_DRIVER_FILES"), System.getenv("VK_ICD_FILENAMES"))) {
-            if (SDLStdinc.SDL_setenv_unsafe("VK_DRIVER_FILES", vk.icd(), 1) != 0) {
-                LOG.warn("Could not set VK_DRIVER_FILES to {}: {}", vk.icd(), SDLError.SDL_GetError());
-            }
+        final String icd = MacVulkanDriver.icdToExport(vk);
+        if (icd != null && SDLStdinc.SDL_setenv_unsafe("VK_DRIVER_FILES", icd, 1) != 0) {
+            LOG.warn("Could not set VK_DRIVER_FILES to {}: {}", icd, SDLError.SDL_GetError());
         }
         if (SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, vk.library())) {
             LOG.info("Vulkan driver: {} ({}): {}", vk.driver(), vk.source(), vk.library());
         } else {
             LOG.warn("Could not point SDL at {} {}: {}", vk.driver(), vk.library(), SDLError.SDL_GetError());
         }
-    }
-
-    static boolean canSetIcd(String driverFiles, String icdFilenames) {
-        return (driverFiles == null || driverFiles.isEmpty()) && (icdFilenames == null || icdFilenames.isEmpty());
     }
 
     private long createGPUDevice(boolean gpuDebug, String[] candidates, boolean requestClipDistance) {

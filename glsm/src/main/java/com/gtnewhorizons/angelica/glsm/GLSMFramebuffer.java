@@ -65,12 +65,25 @@ public final class GLSMFramebuffer {
         firstClearPending = true;
     }
 
+    public static void markRedrawnEachFrame(int framebuffer) {
+        framebufferState(ctx(), framebuffer).redrawnEachFrame = true;
+    }
+
+    public static boolean tryShowTexture(int texture) {
+        rejectExitCapture();
+        return !DisplayListManager.isRecording() && RENDER_BACKEND.tryShowTexture(texture);
+    }
+
     static FramebufferState framebufferState(GLContextState glCtx, int framebuffer) {
         if (framebuffer == 0) return glCtx.defaultFramebufferState;
         FramebufferState state = glCtx.framebufferStates.get(framebuffer);
         if (state == null) {
             state = new FramebufferState(GL30.GL_COLOR_ATTACHMENT0, GL30.GL_COLOR_ATTACHMENT0);
-            glCtx.framebufferStates.put(framebuffer, state);
+            synchronized (glCtx.framebufferStates) {
+                final FramebufferState other = glCtx.framebufferStates.get(framebuffer);
+                if (other != null) return other;
+                glCtx.framebufferStates.put(framebuffer, state);
+            }
         }
         return state;
     }

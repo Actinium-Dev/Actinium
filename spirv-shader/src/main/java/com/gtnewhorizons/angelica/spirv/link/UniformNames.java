@@ -5,7 +5,7 @@ public final class UniformNames {
     private UniformNames() {}
 
     /** An indexed field such as lights[1].enabled shares its declared type with all elements. */
-    static String declaration(String name) {
+    public static String declaration(String name) {
         int bracket = name.indexOf('[');
         if (bracket < 0) return name;
         StringBuilder result = new StringBuilder(name.length());

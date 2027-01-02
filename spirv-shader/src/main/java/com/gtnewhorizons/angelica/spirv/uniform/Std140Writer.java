@@ -9,8 +9,28 @@ import java.nio.FloatBuffer;
 
 public final class Std140Writer {
 
-    private static final int MAT_COLUMN_STRIDE_BYTES = 16;
+    public static final int MAT_COLUMN_STRIDE_BYTES = 16;
     private Std140Writer() {}
+
+    /** Padding between matrix columns and array elements has no GLSL value. */
+    public static boolean matches(FloatBuffer ubo, UniformMemberInfo info, float[] src, int srcCount) {
+        final int columns = info.columns();
+        final int words = info.wordsPerElement();
+        final int columnWords = words / columns;
+        final int columnStride = (columnWords + 3) & ~3;
+        final int arrayStride = info.arrayStride() > 0 ? info.arrayStride() / Float.BYTES : words;
+        final int count = Math.min(Math.min(srcCount, info.arrayLen()), src.length / words);
+        int cursor = 0;
+        for (int i = 0; i < count; i++) {
+            final int base = info.offset() / Float.BYTES + i * arrayStride;
+            for (int c = 0; c < columns; c++) {
+                for (int w = 0; w < columnWords; w++) {
+                    if (Float.floatToRawIntBits(ubo.get(base + c * columnStride + w)) != Float.floatToRawIntBits(src[cursor++])) return false;
+                }
+            }
+        }
+        return true;
+    }
 
     public static void write(FloatBuffer ubo, UniformMemberInfo info, float[] src, int srcCount) {
         final int rows = info.vectorSize();

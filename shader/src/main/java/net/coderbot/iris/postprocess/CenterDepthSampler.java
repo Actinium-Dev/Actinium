@@ -1,6 +1,8 @@
 package net.coderbot.iris.postprocess;
 
 import com.gtnewhorizon.gtnhlib.util.ReadOnlyIntSets;
+import com.gtnewhorizons.angelica.glsm.GLSMBlend;
+import com.gtnewhorizons.angelica.glsm.GLSMEnable;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
@@ -8,6 +10,7 @@ import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import dhj.embeddedt.embeddium.impl.render.shader.ShaderLoader;
 import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 import net.coderbot.iris.debug.IrisGlDebug;
+import net.coderbot.iris.gl.blending.BlendModeOverride;
 import net.coderbot.iris.gl.framebuffer.GlFramebuffer;
 import net.coderbot.iris.gl.framebuffer.MinecraftFramebufferHelper;
 import net.coderbot.iris.gl.program.Program;
@@ -62,6 +65,8 @@ public class CenterDepthSampler {
                 builder.uniform1f(UniformUpdateFrequency.ONCE, "decay", () -> (1.0f / ((halfLife * 0.1) / LN2)));
                 this.program = builder.build();
             }
+            construction.onFailure(program::destroy);
+            FullScreenQuadRenderer.INSTANCE.prepare(framebuffer, program, null);
         } catch (RuntimeException | Error failure) {
             construction.abort(failure);
             throw failure;
@@ -83,13 +88,19 @@ public class CenterDepthSampler {
 
 		GLSMRasterizer.glViewport(0, 0, 1, 1);
 
-		FullScreenQuadRenderer.INSTANCE.render();
+        BlendModeOverride.restore();
+        boolean blend = GLSMEnable.glIsEnabled(GL11.GL_BLEND);
+        GLSMBlend.disableBlend();
+        try {
+            FullScreenQuadRenderer.INSTANCE.render();
+        } finally {
+            if (blend) GLSMBlend.enableBlend();
+        }
         IrisGlDebug.check("center-depth:render");
 
 		ProgramUniforms.clearActiveUniforms();
 		ProgramSamplers.clearActiveSamplers();
 
-		// The API contract of DepthCopyStrategy claims it can only copy depth, however the 2 non-stencil methods used are entirely capable of copying color as of now.
 		DepthCopyStrategy.fastest(false).copy(this.framebuffer, texture, null, altTexture, 1, 1);
         IrisGlDebug.check("center-depth:copy");
 

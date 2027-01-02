@@ -4,6 +4,9 @@ import com.dhj.actinium.render.RenderWorldRecursionGuard;
 import com.dhj.actinium.render.fps.GuiWorldFrames;
 import com.dhj.actinium.render.iris.WorldRenderRecovery;
 import com.dhj.actinium.render.translucency.TranslucencyLayers;
+import com.dhj.actinium.runtime.ActiniumRuntime;
+import com.gtnewhorizons.angelica.glsm.GLSMDraws;
+import com.gtnewhorizons.angelica.glsm.GLSMFramebuffer;
 import com.gtnewhorizons.angelica.glsm.profiling.GpuTimings;
 import com.gtnewhorizons.angelica.glsm.profiling.ProfilePoint;
 import com.gtnewhorizons.angelica.glsm.profiling.RenderProfiling;
@@ -23,6 +26,7 @@ public final class WorldPass {
         long view = GpuTimings.beginView(RenderViewKind.WORLD);
         long cpuToken = RenderProfiling.beginCpu(ProfilePoint.WORLD);
         long stageScope = IrisGlDebug.beginWorldPassTiming(pass);
+        boolean leftOut = GLSMDraws.leaveOutUnbuiltDraws(ActiniumRuntime.options().advanced.asyncShaderCompilation);
         try {
             if (RenderWorldRecursionGuard.outerPassId() != 0 || RenderWorldRecursionGuard.isNested()) {
                 Framebuffer outerWorld = WorldRenderFrames.active() ? WorldRenderFrames.target() : null;
@@ -32,6 +36,7 @@ public final class WorldPass {
             }
         } finally {
             try {
+                GLSMDraws.leaveOutUnbuiltDraws(leftOut);
                 GpuTimings.endView(view);
             } finally {
                 try {
@@ -54,6 +59,10 @@ public final class WorldPass {
                 WorldRenderFrames.begin(partialTicks);
             } else if (displayView && pass == 0 && !layerFrame) {
                 WorldRenderFrames.skip();
+            }
+            if (displayView) {
+                Framebuffer target = WorldRenderFrames.active() ? WorldRenderFrames.target() : mc.getFramebuffer();
+                GLSMFramebuffer.markRedrawnEachFrame(Math.max(0, target.framebufferObject));
             }
             if (layerFrame) TranslucencyLayers.INSTANCE.beginFrame();
             wireframeActive = Iris.shouldActivateWireframe() && mc.isSingleplayer();

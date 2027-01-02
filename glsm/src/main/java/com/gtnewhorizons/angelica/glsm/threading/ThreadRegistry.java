@@ -6,7 +6,7 @@ public final class ThreadRegistry<T extends ThreadRegistry.Owned> {
     public abstract static class Owned {
         private final Thread owner = Thread.currentThread();
 
-        final boolean ownedByCurrentThread() {
+        public final boolean ownedByCurrentThread() {
             return owner == Thread.currentThread();
         }
     }
@@ -46,15 +46,20 @@ public final class ThreadRegistry<T extends ThreadRegistry.Owned> {
         final T entry = local.get();
         if (entry == null) return null;
         local.remove();
+        if (!remove(entry)) throw new IllegalStateException("Missing registered entry for " + Thread.currentThread().getName());
+        return entry;
+    }
+
+    public synchronized boolean remove(T entry) {
         final T[] previous = entries;
         for (int i = 0; i < previous.length; i++) {
             if (previous[i] != entry) continue;
             final T[] next = Arrays.copyOf(previous, previous.length - 1);
             System.arraycopy(previous, i + 1, next, i, previous.length - i - 1);
             entries = next;
-            return entry;
+            return true;
         }
-        throw new IllegalStateException("Missing registered entry for " + Thread.currentThread().getName());
+        return false;
     }
 
     public T[] snapshot() {

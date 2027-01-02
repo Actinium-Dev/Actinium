@@ -156,6 +156,7 @@ public class FinalPassRenderer {
                 swap.refresh(renderTargets);
                 swapPasses.add(swap);
             }
+            if (finalPass != null) FullScreenQuadRenderer.INSTANCE.prepare(colorHolder, finalPass.program, finalPass.blend);
             GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
         } catch (RuntimeException | Error failure) {
             releaseResources(failure);

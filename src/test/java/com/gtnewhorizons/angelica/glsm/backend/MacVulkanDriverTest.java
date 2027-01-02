@@ -36,6 +36,15 @@ class MacVulkanDriverTest {
     private static final Map<Driver, Install> INSTALLED = Map.of(Driver.KOSMICKRISP, KK_SYSTEM, Driver.MOLTENVK, MVK_SYSTEM);
 
     @Test
+    void explicitVulkanLoaderManifestsTakePrecedenceOverTheSelectedIcd() {
+        assertEquals(KK_SYSTEM.icd(), MacVulkanDriver.icdToExport(KOSMICKRISP_SYSTEM, null, ""));
+        assertEquals(KK_SYSTEM.icd(), MacVulkanDriver.icdToExport(KOSMICKRISP_SYSTEM, "", null));
+        assertNull(MacVulkanDriver.icdToExport(KOSMICKRISP_SYSTEM, "/custom/driver.json", null));
+        assertNull(MacVulkanDriver.icdToExport(KOSMICKRISP_SYSTEM, null, "/legacy/driver.json"));
+        assertNull(MacVulkanDriver.icdToExport(MOLTENVK_SYSTEM, null, null));
+    }
+
+    @Test
     void automaticSelectionPrefersKosmicKrispAndEachDriversJarOverItsSystemInstall() {
         assertEquals(List.of(KOSMICKRISP_JAR, KOSMICKRISP_SYSTEM, MOLTENVK_JAR, MOLTENVK_SYSTEM),
             MacVulkanDriver.candidates(true, null, null, true, d -> true, INSTALLED::get));

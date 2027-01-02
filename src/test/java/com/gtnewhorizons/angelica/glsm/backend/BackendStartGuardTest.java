@@ -19,7 +19,7 @@ class BackendStartGuardTest {
     }
 
     private boolean boot(int revision) {
-        return BackendStartGuard.begin(dir.toFile(), true, false, revision, "");
+        return BackendStartGuard.SDL_GPU.beginUntilVerified(dir.toFile(), true, false, revision, "");
     }
 
     private File marker() {
@@ -27,11 +27,31 @@ class BackendStartGuardTest {
     }
 
     @Test
+    void vulkanMustReachTheFirstScreenOnEveryLaunchIndependentlyOfSdl() {
+        BackendStartGuard vulkan = BackendStartGuard.VULKAN;
+        for (int i = 0; i < BackendStartGuard.STRIKE_LIMIT; i++) {
+            assertFalse(vulkan.beginUntilFirstScreen(dir.toFile(), true, false));
+            vulkan.arm();
+            vulkan.latch();
+        }
+        for (int i = 0; i < BackendStartGuard.STRIKE_LIMIT; i++) {
+            assertFalse(vulkan.beginUntilFirstScreen(dir.toFile(), true, false));
+            vulkan.arm();
+            assertFalse(boot());
+            BackendStartGuard.SDL_GPU.arm();
+            BackendStartGuard.SDL_GPU.latch();
+        }
+        assertTrue(vulkan.beginUntilFirstScreen(dir.toFile(), true, false));
+        assertFalse(boot());
+        assertFalse(vulkan.beginUntilFirstScreen(dir.toFile(), true, false));
+    }
+
+    @Test
     void bootsThatReachTheBackendNeverCountAsStrikes() {
         for (int i = 0; i < BackendStartGuard.STRIKE_LIMIT; i++) {
             assertFalse(boot());
-            BackendStartGuard.arm();
-            BackendStartGuard.disarm();
+            BackendStartGuard.SDL_GPU.arm();
+            BackendStartGuard.SDL_GPU.disarm();
         }
         assertFalse(boot());
     }
@@ -40,25 +60,25 @@ class BackendStartGuardTest {
     void thirdDeathInTheDeviceWindowResets() {
         for (int i = 0; i < BackendStartGuard.STRIKE_LIMIT; i++) {
             assertFalse(boot());
-            BackendStartGuard.arm();
+            BackendStartGuard.SDL_GPU.arm();
         }
         assertTrue(boot());
-        assertTrue(BackendStartGuard.tripped());
+        assertTrue(BackendStartGuard.SDL_GPU.tripped());
         assertFalse(marker().exists());
     }
 
     @Test
     void latchStopsArmingUntilTheRequirementsRevisionChanges() {
         assertFalse(boot());
-        BackendStartGuard.arm();
-        BackendStartGuard.disarm();
-        BackendStartGuard.latch();
+        BackendStartGuard.SDL_GPU.arm();
+        BackendStartGuard.SDL_GPU.disarm();
+        BackendStartGuard.SDL_GPU.latch();
         assertFalse(boot());
-        BackendStartGuard.arm();
+        BackendStartGuard.SDL_GPU.arm();
         assertFalse(marker().exists());
 
         assertFalse(boot(2));
-        BackendStartGuard.arm();
+        BackendStartGuard.SDL_GPU.arm();
         assertTrue(marker().isFile());
     }
 }

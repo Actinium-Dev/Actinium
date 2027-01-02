@@ -156,6 +156,7 @@ public final class GameOptionsFile {
     private String serializeToml(JsonObject options) throws IOException {
         // Updating the parsed tables retains comments and options supplied by other versions.
         update(toml, options);
+        if (toml.contains("advanced.render_backend")) toml.remove("advanced.render_backend_sdl_gpu");
         addMissingComments();
         TomlWriter writer = new TomlWriter();
         writer.setIndent("");

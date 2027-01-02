@@ -119,6 +119,17 @@ public final class MacVulkanDriver {
         return KOSMICKRISP_SUPPORTED;
     }
 
+    /** Both Vulkan loaders must preserve a driver manifest selected by the launcher. */
+    public static String icdToExport(Located vk) {
+        return icdToExport(vk, System.getenv("VK_DRIVER_FILES"), System.getenv("VK_ICD_FILENAMES"));
+    }
+
+    static String icdToExport(Located vk, String driverFiles, String icdFilenames) {
+        if (driverFiles != null && !driverFiles.isEmpty()) return null;
+        if (icdFilenames != null && !icdFilenames.isEmpty()) return null;
+        return vk.icd();
+    }
+
     private static List<Located> candidates() {
         return candidates(MACOS, System.getenv(ENV_VULKAN_LIBRARY), BackendOptions.configMacVulkanDriver(), KOSMICKRISP_SUPPORTED,
             Driver::bundled, Driver::installed);

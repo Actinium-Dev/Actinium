@@ -63,6 +63,12 @@ public class CompatShaderTransformer {
 
     private static final Logger LOGGER = LogManager.getLogger(CompatShaderTransformer.class);
 
+    public static boolean isBuiltinVarying(String name) {
+        final String texCoord = "actinium_TexCoord";
+        return name.equals("actinium_FrontColor") || name.equals("actinium_FogFragCoord")
+            || name.startsWith(texCoord) && name.length() > texCoord.length() && Character.isDigit(name.charAt(texCoord.length()));
+    }
+
     private static final Pattern VERSION_PATTERN = Pattern.compile("#version[ \\t]+(\\d+)(?:[ \\t]+(\\w+))?");
 
     private static final Pattern GLES_IFDEF_PATTERN = Pattern.compile(

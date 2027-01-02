@@ -134,9 +134,9 @@ public final class GLSMCurrentAttribs {
         cacheEntityAttrib(index, v0, v1, v2, v3);
     }
 
-    static final int KIND_FLOAT = 0;
-    static final int KIND_INT = 1;
-    static final int KIND_UINT = 2;
+    public static final int KIND_FLOAT = 0;
+    public static final int KIND_INT = 1;
+    public static final int KIND_UINT = 2;
 
     private static boolean validateGenericIndex(int index) {
         if (GLSMVertexInput.isValidAttrib(index)) return true;

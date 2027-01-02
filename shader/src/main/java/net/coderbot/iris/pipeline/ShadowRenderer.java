@@ -19,6 +19,7 @@ import com.gtnewhorizons.angelica.glsm.GLSMMatrices;
 import com.gtnewhorizons.angelica.glsm.GLSMRasterizer;
 import com.gtnewhorizons.angelica.glsm.GLSMTextures;
 import com.gtnewhorizons.angelica.glsm.GLStateManager;
+import com.gtnewhorizons.angelica.glsm.GLSMDraws;
 import com.gtnewhorizons.angelica.glsm.RenderSystem;
 import com.gtnewhorizons.angelica.glsm.StateSet;
 import com.gtnewhorizons.angelica.glsm.debug.GLSMPerfDebug;
@@ -1150,10 +1151,12 @@ public class ShadowRenderer {
 			mc.renderEngine.bindTexture(TextureMap.LOCATION_BLOCKS_TEXTURE);
 			final long opaqueTerrainStart = perfDebugEnabled
 				? GLSMPerfDebug.begin(GLSMPerfDebug.Stage.SHADOW_OPAQUE_TERRAIN) : 0L;
+			final boolean leftOut = GLSMDraws.leaveOutUnbuiltDraws(false);
 			try {
 				TerrainPhaseScope.runOpaque(renderingPipeline, WorldRendererCompatBridge.instance(),
 					entityX, entityY, entityZ);
 			} finally {
+				GLSMDraws.leaveOutUnbuiltDraws(leftOut);
 				if (perfDebugEnabled) {
 					GLSMPerfDebug.end(GLSMPerfDebug.Stage.SHADOW_OPAQUE_TERRAIN, opaqueTerrainStart);
 				}

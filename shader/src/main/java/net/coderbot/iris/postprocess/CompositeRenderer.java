@@ -192,6 +192,9 @@ public class CompositeRenderer {
             this.passes = passes.build();
             IrisGlDebug.logCompositePasses(stageName, sources.length, this.passes.size());
             this.flippedAtLeastOnceFinal = ReadOnlyIntSets.view(new IntLinkedOpenHashSet(flippedAtLeastOnce));
+            for (Pass pass : this.passes) {
+                if (!(pass instanceof ComputeOnlyPass)) FullScreenQuadRenderer.INSTANCE.prepare(pass.framebuffer, pass.program, pass.blend);
+            }
 
             GLSMFramebuffer.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
         } catch (RuntimeException | Error failure) {

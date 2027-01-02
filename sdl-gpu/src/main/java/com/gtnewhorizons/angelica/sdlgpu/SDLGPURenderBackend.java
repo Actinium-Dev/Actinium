@@ -1,5 +1,6 @@
 package com.gtnewhorizons.angelica.sdlgpu;
 
+import com.gtnewhorizons.angelica.glsm.backend.BufferParams;
 import com.gtnewhorizons.angelica.glsm.texture.TextureTargets;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizon.gtnhlib.util.FastutilIterators;
@@ -27,6 +28,8 @@ import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
 import com.gtnewhorizons.angelica.glsm.texture.ProxyTexture;
 import com.gtnewhorizons.angelica.glsm.texture.TextureInfoCache;
 import com.gtnewhorizons.angelica.glsm.texture.TextureStaging;
+import com.gtnewhorizons.angelica.gpu.display.BackendDrawable;
+import com.gtnewhorizons.angelica.gpu.display.DisplayBridge;
 import com.gtnewhorizons.angelica.sdlgpu.compute.ComputeBinder;
 import com.gtnewhorizons.angelica.sdlgpu.compute.GeometryDispatcher;
 import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryPrimitives;
@@ -35,7 +38,6 @@ import com.gtnewhorizons.angelica.sdlgpu.shader.geometry.GeometryProgram;
 import com.gtnewhorizons.angelica.sdlgpu.compute.VertexWriteReplayer;
 import com.gtnewhorizons.angelica.sdlgpu.compute.VoxelizationDispatcher;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
-import com.gtnewhorizons.angelica.sdlgpu.device.SDLDrawable;
 import com.gtnewhorizons.angelica.sdlgpu.device.Submits;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FenceTracker;
@@ -56,7 +58,6 @@ import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineCache;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.PipelineStore;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.TextureSampleReadback;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.VertexAttribs;
-import com.gtnewhorizons.angelica.sdlgpu.resource.BufferParams;
 import com.gtnewhorizons.angelica.sdlgpu.resource.ByteRegionCopy;
 import com.gtnewhorizons.angelica.sdlgpu.resource.CompressedTextureFormats;
 import com.gtnewhorizons.angelica.sdlgpu.resource.CopyRectClip;
@@ -855,10 +856,10 @@ public class SDLGPURenderBackend extends RenderBackend {
     public boolean handleMakeCurrent(Object drawable) {
         if (!isSDLManagedDrawable(drawable)) return false;
         SDLHostHooks.installCapabilities(advertisedCapabilities());
-        final boolean splashDrawable = drawable instanceof SDLDrawable
-            || (!GLStateManager.isSplashComplete() && SDLGPUDisplayBridge.isSdlSharedDrawable(drawable));
+        final boolean splashDrawable = drawable instanceof BackendDrawable
+            || (!GLStateManager.isSplashComplete() && DisplayBridge.isSharedDrawable(drawable));
         enterContext(splashDrawable);
-        SDLGPUDisplayBridge.onMadeCurrent(drawable);
+        DisplayBridge.onMadeCurrent(drawable);
         return true;
     }
 
@@ -889,7 +890,7 @@ public class SDLGPURenderBackend extends RenderBackend {
     @Override
     public boolean handleReleaseContext(Object drawable) {
         if (!isSDLManagedDrawable(drawable)) return false;
-        SDLGPUDisplayBridge.onReleased(drawable);
+        DisplayBridge.onReleased(drawable);
         if (Thread.currentThread() == GLStateManager.getMainThread()) return true;
         SDLHostHooks.clearCapabilities();
         onRenderThreadReleased(Thread.currentThread());
@@ -898,8 +899,8 @@ public class SDLGPURenderBackend extends RenderBackend {
 
     private static boolean isSDLManagedDrawable(Object drawable) {
         if (drawable == null) return false;
-        if (drawable instanceof SDLDrawable) return true;
-        return SDLGPUDisplayBridge.isSdlSharedDrawable(drawable);
+        if (drawable instanceof BackendDrawable) return true;
+        return DisplayBridge.isSharedDrawable(drawable);
     }
 
     @Override

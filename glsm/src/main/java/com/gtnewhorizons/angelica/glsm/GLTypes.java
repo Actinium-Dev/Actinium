@@ -3,6 +3,7 @@ package com.gtnewhorizons.angelica.glsm;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL33;
 
 /**
  * GL pixel/attrib type sizing and naming used by the GLES upload path and the display-list
@@ -32,6 +33,19 @@ public final class GLTypes {
             default -> throw new IllegalArgumentException("Unknown GL type: 0x" + Integer.toHexString(glType));
         };
     }
+
+    public static int vertexElementBytes(int size, int glType) {
+        return isPackedVertexType(glType) ? 4 : (size == GL12.GL_BGRA ? 4 : size) * sizeBytes(glType);
+    }
+
+    public static int vertexAlignBytes(int glType) {
+        return isPackedVertexType(glType) ? 4 : sizeBytes(glType);
+    }
+
+    private static boolean isPackedVertexType(int glType) {
+        return glType == GL12.GL_UNSIGNED_INT_2_10_10_10_REV || glType == GL33.GL_INT_2_10_10_10_REV || glType == GL30.GL_UNSIGNED_INT_10F_11F_11F_REV;
+    }
+
 
     public static int packedTexelBytes(int glType) {
         return switch (glType) {
@@ -90,7 +104,11 @@ public final class GLTypes {
     public static int pixelBytes(int format, int type) {
         final int packed = packedTexelBytes(type);
         if (packed != 0) return packed;
-        final int components = switch (format) {
+        return formatComponents(format) * sizeBytes(type);
+    }
+
+    public static int formatComponents(int format) {
+        return switch (format) {
             case GL11.GL_RED, GL11.GL_GREEN, GL11.GL_BLUE, GL11.GL_ALPHA, GL11.GL_LUMINANCE,
                  GL30.GL_RED_INTEGER, GL30.GL_GREEN_INTEGER, GL30.GL_BLUE_INTEGER, GL30.GL_ALPHA_INTEGER,
                  GL11.GL_DEPTH_COMPONENT, GL11.GL_STENCIL_INDEX -> 1;
@@ -98,7 +116,6 @@ public final class GLTypes {
             case GL11.GL_RGB, GL12.GL_BGR, GL30.GL_RGB_INTEGER, GL30.GL_BGR_INTEGER -> 3;
             default -> 4;
         };
-        return components * sizeBytes(type);
     }
 
     public static String name(int glType) {

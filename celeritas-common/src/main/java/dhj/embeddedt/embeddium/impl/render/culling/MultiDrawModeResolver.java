@@ -35,16 +35,18 @@ public final class MultiDrawModeResolver {
         boolean required = BackendManager.RENDER_BACKEND.isIndirectRequired();
         boolean supportsIndirect = required || ((requested == MultiDrawMode.AUTO || requested == MultiDrawMode.INDIRECT)
                 && LWJGL.supportsMultiDrawIndirect());
-        return resolve(requested, required, supportsIndirect, HardwareDiscoveryBridge.snapshot());
+        return resolve(requested, required, supportsIndirect, BackendManager.RENDER_BACKEND.prefersIndirectDraws(),
+                HardwareDiscoveryBridge.snapshot());
     }
 
     static MultiDrawMode resolve(MultiDrawMode requested, boolean indirectRequired, boolean supportsIndirect,
-                                 @Nullable HardwareSnapshot hardware) {
+                                 boolean backendPrefersIndirect, @Nullable HardwareSnapshot hardware) {
         if (indirectRequired) {
             return MultiDrawMode.INDIRECT;
         }
         return switch (requested) {
-            case AUTO -> supportsIndirect && prefersIndirect(hardware) ? MultiDrawMode.INDIRECT : MultiDrawMode.DIRECT;
+            case AUTO -> supportsIndirect && (backendPrefersIndirect || prefersIndirect(hardware))
+                    ? MultiDrawMode.INDIRECT : MultiDrawMode.DIRECT;
             case INDIRECT -> supportsIndirect ? MultiDrawMode.INDIRECT : MultiDrawMode.DIRECT;
             case DIRECT, INDIVIDUAL -> requested;
         };

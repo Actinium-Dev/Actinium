@@ -52,6 +52,10 @@ public final class ShaderTransform {
 
     public record Transformed(String source, Set<String> boolUniforms, Map<String, int[]> uniformDefaults,
                               Set<String> explicitVsInputs) {
+        public Transformed(String source, Set<String> boolUniforms, Map<String, int[]> uniformDefaults) {
+            this(source, boolUniforms, uniformDefaults, Set.of());
+        }
+
         private Transformed(String source, GlslVulkanPreprocess.Metadata metadata) {
             this(source, metadata.boolUniforms(), metadata.uniformDefaults(), metadata.explicitVsInputs());
         }
@@ -77,6 +81,11 @@ public final class ShaderTransform {
         }
         final Transformed result = transformOrNull(options, source, glShaderType, "prewarm", perFrame, perPass, relativeInstanceId);
         return result != null ? result : new Transformed(source, Set.of(), Map.of(), Set.of());
+    }
+
+    public static Transformed transformOrNull(TransformOptions options, String source, int glShaderType, String debugName,
+                                              PerFrameUniformBlock perFrame, PerFrameUniformBlock perPass) {
+        return transformOrNull(options, source, glShaderType, debugName, perFrame, perPass, false);
     }
 
     public static Transformed transformOrNull(TransformOptions options, String source, int glShaderType, String debugName,
@@ -124,7 +133,7 @@ public final class ShaderTransform {
             PerFrameBlockInjector.collectEdits(index, perFrame, perPass, edits);
         }
         final GlslVulkanPreprocess.Metadata meta = GlslVulkanPreprocess.collectEdits(index, glShaderType,
-            options.samplerlessReadonlyImages(), relativeInstanceId, edits);
+            options.samplerlessReadonlyImages(), relativeInstanceId || options.instanceIdFromZero(), edits);
         if (relativeInstanceId && stage == ShaderType.VERTEX) VertexDrawParameters.collectEdits(index, original, edits);
         if (stage == options.clipZStage()) {
             // At the same insertion point, gl_PerVertex must precede precise gl_Position.
@@ -140,7 +149,7 @@ public final class ShaderTransform {
         final Set<String> strippedSamplers = options.stripUnusedSamplers()
             ? SamplerStripper.collectEdits(index, declarations, edits) : Set.of();
         final boolean compute = stage == ShaderType.COMPUTE;
-        if ((compute || injected) && body.contains("samplerBuffer")) {
+        if (!options.nativeBufferTextures() && (compute || injected) && body.contains("samplerBuffer")) {
             BufferSamplers.collectEdits(index, declarations, strippedSamplers, stage, edits);
         }
         final boolean movedSamplers = (compute || injected) && SamplerOverflow.collectEdits(index, declarations, strippedSamplers,

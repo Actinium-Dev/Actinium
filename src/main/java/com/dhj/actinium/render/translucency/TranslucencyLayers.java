@@ -491,6 +491,7 @@ public final class TranslucencyLayers {
         final int activeVao = GLSMQueries.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
         final boolean layerBlending = GLSMBlend.isLayerBlending();
         final int state = GLSMAttribStack.pushState(StateSet.forMask(GL11.GL_ALL_ATTRIB_BITS));
+        final boolean leftOut = GLSMDraws.leaveOutUnbuiltDraws(false);
         try {
             if (vao == 0) vao = GLSMVertexInput.glGenVertexArrays();
             GLSMRasterizer.disableScissorTest();
@@ -508,6 +509,7 @@ public final class TranslucencyLayers {
             GLSMVertexInput.glBindVertexArray(vao);
             GLSMDraws.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
         } finally {
+            GLSMDraws.leaveOutUnbuiltDraws(leftOut);
             compositeBindings.restore();
             GLSMVertexInput.glBindVertexArray(activeVao);
             GLSMPrograms.glUseProgram(activeProgram);
@@ -753,6 +755,7 @@ public final class TranslucencyLayers {
                 framebuffer.addColorAttachment(0, color);
                 framebuffer.drawBuffers(SINGLE_BUFFER);
                 framebuffer.readBuffer(0);
+                framebuffer.markRedrawnEachFrame();
             } else {
                 color = 0;
                 framebuffer.noDrawBuffers();

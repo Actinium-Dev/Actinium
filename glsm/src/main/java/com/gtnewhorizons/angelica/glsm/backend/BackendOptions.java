@@ -2,35 +2,47 @@ package com.gtnewhorizons.angelica.glsm.backend;
 
 import com.gtnewhorizons.angelica.config.SystemProperties;
 
-/** Backend settings captured before window creation and shader prewarming. */
+/** Captures the settings used to choose a renderer before Outlands creates its window. */
 public final class BackendOptions {
 
-    private static boolean configSdlGpu;
+    public enum Choice {
+        OPENGL,
+        SDL_GPU,
+        VULKAN
+    }
+
+    private static Choice configBackend = Choice.OPENGL;
     private static String configDriver = "";
-    private static MacVulkanDriver.Driver configMacVulkanDriver;
     private static int configGlVersion;
     private static boolean configPrecisePosition = true;
+    private static MacVulkanDriver.Driver configMacVulkanDriver;
+    private static boolean configMetalPresenter;
 
     private BackendOptions() {}
 
-    public static void latch(boolean sdlGpu, String driver, int glVersion) {
-        latch(sdlGpu, driver, glVersion, true);
-    }
-
-    public static void latch(boolean sdlGpu, String driver, int glVersion, boolean precisePosition) {
-        latch(sdlGpu, driver, null, glVersion, precisePosition);
-    }
-
-    public static void latch(boolean sdlGpu, String driver, MacVulkanDriver.Driver macVulkanDriver, int glVersion, boolean precisePosition) {
-        configSdlGpu = sdlGpu;
+    public static void latch(Choice backend, String driver, MacVulkanDriver.Driver macVulkanDriver, int glVersion, boolean precisePosition, boolean metalPresenter) {
+        configBackend = backend;
         configDriver = driver;
         configMacVulkanDriver = macVulkanDriver;
         configGlVersion = glVersion;
         configPrecisePosition = precisePosition;
+        configMetalPresenter = metalPresenter;
     }
 
     public static boolean sdlGpuRequested() {
-        return SystemProperties.SDL_GPU_OVERRIDE != null ? SystemProperties.SDL_GPU_OVERRIDE : configSdlGpu;
+        return sdlGpuRequested(SystemProperties.SDL_GPU_OVERRIDE, SystemProperties.VULKAN_OVERRIDE, configBackend);
+    }
+
+    public static boolean sdlGpuRequested(Boolean sdlGpuFlag, Boolean vulkanFlag, Choice config) {
+        return sdlGpuFlag != null ? sdlGpuFlag : config != Choice.OPENGL || vulkanRequested(vulkanFlag, config);
+    }
+
+    public static boolean vulkanRequested() {
+        return vulkanRequested(SystemProperties.VULKAN_OVERRIDE, configBackend);
+    }
+
+    public static boolean vulkanRequested(Boolean vulkanFlag, Choice config) {
+        return vulkanFlag != null ? vulkanFlag : config == Choice.VULKAN;
     }
 
     public static String sdlGpuDriver() {
@@ -41,20 +53,24 @@ public final class BackendOptions {
         return SystemProperties.SDL_GPU_DRIVER_OVERRIDE != null ? SystemProperties.SDL_GPU_DRIVER_OVERRIDE : driver;
     }
 
-    public static boolean configSdlGpu() {
-        return configSdlGpu;
+    public static Choice configBackend() {
+        return configBackend;
     }
 
     public static String configDriver() {
         return configDriver;
     }
 
+    public static int configGlVersion() {
+        return configGlVersion;
+    }
+
     public static MacVulkanDriver.Driver configMacVulkanDriver() {
         return configMacVulkanDriver;
     }
 
-    public static int configGlVersion() {
-        return configGlVersion;
+    public static boolean metalPresenter() {
+        return configMetalPresenter;
     }
 
     public static boolean precisePosition() {

@@ -9,81 +9,90 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
-/**
- * Counts consecutive boots that die before the render backend is proven usable and asks for a
- * fallback once the count reaches {@link #STRIKE_LIMIT}. A backend that comes up records a marker,
- * so the guard stays quiet until the requirements revision or the requested driver changes.
- *
- * <p>The SDL GPU backend is the only caller; with the LWJGL backend the configured flag is false
- * and every entry point returns without touching the filesystem.</p>
- */
+/** Counts interrupted starts independently for each optional graphics backend. */
 public final class BackendStartGuard {
 
     private static final Logger LOGGER = LogManager.getLogger("Actinium/BackendStartGuard");
 
     static final int STRIKE_LIMIT = 3;
 
-    private static File marker;
-    private static File verified;
-    private static String key;
-    private static int strikes;
-    private static boolean pending;
-    private static boolean tripped;
+    public static final BackendStartGuard SDL_GPU = new BackendStartGuard("SDL GPU", "sdlgpu");
+    public static final BackendStartGuard VULKAN = new BackendStartGuard("Vulkan", "vulkan");
 
-    private BackendStartGuard() {}
+    private final String backend;
+    private final String filePrefix;
+    private File marker;
+    private File verified;
+    private String key;
+    private String failure;
+    private int strikes;
+    private boolean pending;
+    private boolean tripped;
 
-    /**
-     * Prepares the guard for this boot. Returns true when the caller must fall back to the other
-     * backend instead of attempting the configured one.
-     */
-    public static boolean begin(File dir, boolean sdlGpuConfigured, boolean flagForced, int requirementsRevision, String requestedDriver) {
-        marker = new File(dir, "sdlgpu-starting");
-        verified = new File(dir, "sdlgpu-verified");
-        key = requirementsRevision + "/" + requestedDriver;
+    private BackendStartGuard(String backend, String filePrefix) {
+        this.backend = backend;
+        this.filePrefix = filePrefix;
+    }
+
+    public boolean beginUntilFirstScreen(File dir, boolean configured, boolean flagForced) {
+        failure = "did not present the first game frame";
+        return begin(dir, configured, flagForced, null);
+    }
+
+    public boolean beginUntilVerified(File dir, boolean configured, boolean flagForced, int requirementsRevision, String requestedDriver) {
+        failure = "failed to bring up the device";
+        return begin(dir, configured, flagForced, requirementsRevision + "/" + requestedDriver);
+    }
+
+    private boolean begin(File dir, boolean configured, boolean flagForced, String key) {
+        marker = new File(dir, filePrefix + "-starting");
+        verified = new File(dir, filePrefix + "-verified");
+        this.key = key;
         pending = tripped = false;
+        strikes = 0;
         if (flagForced) return false;
-        if (!sdlGpuConfigured) {
+        if (!configured) {
             delete(marker);
             return false;
         }
-        if (key.equals(read(verified))) return false;
+        if (key != null && key.equals(read(verified))) return false;
         final String count = read(marker);
         final Integer parsed = count == null ? null : Ints.tryParse(count.trim());
         strikes = parsed == null ? 0 : parsed;
         if (strikes >= STRIKE_LIMIT) {
-            LOGGER.warn("SDL GPU failed to bring up the device {} times in a row; resetting the render backend to OpenGL", strikes);
+            LOGGER.warn("{} {} {} times in a row; resetting the render backend to OpenGL", backend, failure, strikes);
             delete(marker);
             tripped = true;
             return true;
         }
         if (strikes == STRIKE_LIMIT - 1) {
-            LOGGER.warn("SDL GPU failed to bring up the device {} times in a row; one more and the render backend switches to OpenGL", strikes);
+            LOGGER.warn("{} {} {} times in a row; one more and the render backend switches to OpenGL", backend, failure, strikes);
         } else if (strikes > 0) {
-            LOGGER.info("The last start ended while bringing up the SDL GPU device");
+            if (key == null) LOGGER.info("The last start with {} ended before the first game frame", backend);
+            else LOGGER.info("The last start ended while bringing up the {} device", backend);
         }
         pending = true;
         return false;
     }
 
-    /** Records that this boot is about to enter the window where a device failure is fatal. */
-    public static void arm() {
+    public void arm() {
         if (pending) write(marker, Integer.toString(strikes + 1));
     }
 
-    /** Records that the boot reached a point where a device failure is no longer the guard's business. */
-    public static void disarm() {
+    public void disarm() {
         if (pending) delete(marker);
     }
 
-    /** Records that the backend came up, so the guard stays quiet for this configuration. */
-    public static void latch() {
+    public void latch() {
         if (!pending) return;
         pending = false;
+        delete(marker);
+        if (key == null) return;
         write(verified, key);
-        LOGGER.info("SDL GPU booted; the startup guard stays off until the requirements revision or driver changes");
+        LOGGER.info("{} booted; the startup guard stays off until the requirements revision or driver changes", backend);
     }
 
-    public static boolean tripped() {
+    public boolean tripped() {
         return tripped;
     }
 

@@ -108,7 +108,7 @@ public class PixelUploadBenchmark {
             case "packedRev" -> GL12.GL_UNSIGNED_INT_8_8_8_8_REV;
             default -> throw new IllegalArgumentException("Unknown source type: " + sourceType);
         };
-        BackendOptions.latch(true, "vulkan", 0);
+        BackendOptions.latch(BackendOptions.Choice.SDL_GPU, "vulkan", null, 0, true, false);
         videoInitialized = SDL_InitSubSystem(SDL_INIT_VIDEO);
         if (!videoInitialized) throw failure("initialize SDL video");
         try {

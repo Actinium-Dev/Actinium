@@ -11,8 +11,9 @@ import com.gtnewhorizons.angelica.glsm.hooks.ShaderTransformPostProcessor;
 import com.gtnewhorizons.angelica.glsm.loading.DependencyVerifier;
 import com.gtnewhorizons.angelica.glsm.loading.DependencyVerifier.Check;
 import com.gtnewhorizons.angelica.glsm.shader.ShaderType;
+import com.gtnewhorizons.angelica.gpu.display.BackendDrawable;
+import com.gtnewhorizons.angelica.gpu.display.DisplayBridge;
 import com.gtnewhorizons.angelica.sdlgpu.device.Device;
-import com.gtnewhorizons.angelica.sdlgpu.device.SDLDrawable;
 import net.minecraftforge.client.render.RenderBackend;
 import net.minecraftforge.client.render.RenderBackendSelection;
 import net.minecraftforge.client.render.RenderBackends;
@@ -63,11 +64,11 @@ public final class SDLGPUGate {
     public static synchronized boolean isDeviceReady() {
         if (deviceReady != null) return deviceReady;
         if (!BackendOptions.sdlGpuRequested() || !isSDLGPUAvailable()) {
-            BackendStartGuard.disarm();
+            BackendStartGuard.SDL_GPU.disarm();
             return deviceReady = false;
         }
         Device target = device();
-        BackendStartGuard.arm();
+        BackendStartGuard.SDL_GPU.arm();
         try {
             Sys.initialize();
             deviceReady = MainThread.runOnMainThread(target::createDevice);
@@ -78,7 +79,7 @@ public final class SDLGPUGate {
         if (!deviceReady) {
             MainThread.runOnMainThread(target::destroyDevice);
             SDLLog.SDL_ResetLogPriorities();
-            BackendStartGuard.disarm();
+            BackendStartGuard.SDL_GPU.disarm();
         }
         return deviceReady;
     }
@@ -104,7 +105,7 @@ public final class SDLGPUGate {
         DisplayEvents.addPostWindowCreateListener(context -> {
             if (!isSelected()) return;
             onWindowCreated(context.window());
-            Display.setDrawable(new SDLDrawable());
+            Display.setDrawable(new BackendDrawable());
         });
         DisplayEvents.addPreWindowDestroyListener(context -> beforeWindowDestroy());
     }
@@ -140,7 +141,7 @@ public final class SDLGPUGate {
                         SDLHostHooks.clearCapabilities();
                     } finally {
                         try {
-                            SDLGPUDisplayBridge.clearCurrentDrawable();
+                            DisplayBridge.clearCurrentDrawable();
                         } finally {
                             engaged = false;
                         }
@@ -164,10 +165,6 @@ public final class SDLGPUGate {
         }
         if (failure instanceof Error error) throw error;
         if (failure instanceof RuntimeException exception) throw exception;
-    }
-
-    public static void ensureDrawableInstalled() {
-        if (isActive()) SDLGPUDisplayBridge.ensureDrawableInstalled();
     }
 
     private static final class OutlandsBackend implements RenderBackend {
