@@ -12,9 +12,9 @@ final class EndPortalCompositeLogic {
     private EndPortalCompositeLogic() {
     }
 
-    /** Returns whether the expensive near-distance shader path should be precomposed. */
-    static boolean shouldPrecompose(boolean shaderPackInUse, int layerCount) {
-        return shaderPackInUse
+    /** Mapped materials can sample the original sky and portal textures in the pack's block shader. */
+    static boolean shouldPrecompose(int layerCount, int blockEntityId) {
+        return blockEntityId == 0
             && layerCount >= MINIMUM_PRECOMPOSED_LAYER_COUNT
             && layerCount <= MAXIMUM_PRECOMPOSED_LAYER_COUNT;
     }

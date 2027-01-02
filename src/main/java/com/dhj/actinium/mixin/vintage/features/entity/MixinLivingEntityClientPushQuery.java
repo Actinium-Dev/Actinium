@@ -14,7 +14,8 @@ import java.util.List;
 
 @Mixin(EntityLivingBase.class)
 public abstract class MixinLivingEntityClientPushQuery {
-    @Redirect(method = "collideWithNearbyEntities", at = @At(value = "INVOKE",
+    // RLTweaker replaces the entire query with HookWorld, which owns its collision radius.
+    @Redirect(method = "collideWithNearbyEntities", require = 0, expect = 0, at = @At(value = "INVOKE",
         target = "Lnet/minecraft/world/World;getEntitiesInAABBexcluding(Lnet/minecraft/entity/Entity;Lnet/minecraft/util/math/AxisAlignedBB;Lcom/google/common/base/Predicate;)Ljava/util/List;"))
     private List<Entity> actinium$queryPushCandidates(World world, Entity excluded, AxisAlignedBB bounds,
                                                       Predicate<? super Entity> predicate) {

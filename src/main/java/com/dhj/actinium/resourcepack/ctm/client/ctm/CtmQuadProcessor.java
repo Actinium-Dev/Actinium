@@ -90,7 +90,10 @@ public class CtmQuadProcessor implements QuadProcessor {
 	public ProcessingResult processQuad(BakedQuad quad, TextureAtlasSprite sprite, IBlockAccess level, BlockPos pos, IBlockState appearanceState, IBlockState state, long rand, int pass, ProcessingContext context) {
 		List<BakedQuad> out = context.getExtraQuads();
 		out.clear();
-		transformQuad(quad, sprite, level, pos, appearanceState, state, rand, out);
+		// Forge adds unlisted model properties after the world state has been resolved.
+		// CTM compares world states on both sides and applies use_actual_state itself.
+		IBlockState source = level == null ? state : level.getBlockState(pos);
+		transformQuad(quad, sprite, level, pos, appearanceState, source, rand, out);
 		if (context.subdivideCtmFace() && logic == null && (type == CtmType.NORMAL || type == CtmType.PATTERN
 				|| type == CtmType.RANDOM || type == CtmType.EDGES_FULL)) {
 			QuadClipper.subdivideMappedFace(out.removeFirst(), out);
