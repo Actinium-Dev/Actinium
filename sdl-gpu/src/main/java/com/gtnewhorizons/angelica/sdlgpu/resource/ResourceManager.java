@@ -436,7 +436,7 @@ public final class ResourceManager {
                 sdlFormat = fallback;
             } else {
                 LOG.error("No supported format found for GL format 0x{} usage 0x{}", Integer.toHexString(glFormat), Integer.toHexString(usage));
-                if (glFormat == GL30.GL_RGB16F || glFormat == GL30.GL_RG16) return 0;
+                if (PixelOps.hasImplicitAlpha(glFormat, sdlFormat) || glFormat == GL30.GL_RG16) return 0;
             }
         }
 
@@ -464,9 +464,9 @@ public final class ResourceManager {
                 return 0;
             }
             final TextureMeta meta = new TextureMeta(glTarget, glFormat, sdlFormat, width, height, dCount, lCount, usage);
-            if (glFormat == GL30.GL_RGB16F) {
+            if (meta.hasImplicitAlpha()) {
                 try {
-                    TextureTransfers.initializeRgb16f(device, handle, meta);
+                    TextureTransfers.initializeRgbAlpha(device, handle, meta);
                 } catch (RuntimeException failure) {
                     SDL_ReleaseGPUTexture(device.getDevice(), handle);
                     throw failure;
@@ -3412,5 +3412,9 @@ public final class ResourceManager {
         plainMappingPoolCount = 0;
     }
 
-    public record TextureMeta(int glTarget, int glFormat, int sdlFormat, int width, int height, int depth, int levels, int usage) {}
+    public record TextureMeta(int glTarget, int glFormat, int sdlFormat, int width, int height, int depth, int levels, int usage) {
+        public boolean hasImplicitAlpha() {
+            return PixelOps.hasImplicitAlpha(glFormat, sdlFormat);
+        }
+    }
 }

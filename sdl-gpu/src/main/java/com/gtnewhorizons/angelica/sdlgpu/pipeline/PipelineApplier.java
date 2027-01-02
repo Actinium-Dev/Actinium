@@ -202,10 +202,7 @@ public final class PipelineApplier {
         }
 
         if (fbo.targetsDirty) fbo.recomputeTargets();
-        if (fbo.cachedFormatsDirty) {
-            fboClearTracker.updatePipelineCacheColorFormats(st, fbo);
-            st.pipeline.markOutputDirty();
-        }
+        if (fbo.cachedFormatsDirty) fboClearTracker.updatePipelineCacheColorFormats(st, fbo);
         if (!fbo.hasAnyColor && fbo.depthTexture == 0) return;
 
         final long primaryTarget = fbo.primaryTarget;
@@ -238,7 +235,9 @@ public final class PipelineApplier {
             layoutHash = Hashing.fmix64(layoutHash, level);
             if (pendingClear || firstUse) {
                 final float[] c = pendingClear ? st.pendingColorValues.get(tex) : null;
-                layoutHash = foldClearColor(layoutHash, c != null ? c[0] : st.clearR, c != null ? c[1] : st.clearG, c != null ? c[2] : st.clearB, c != null ? c[3] : st.clearA);
+                final float alpha = fbo.hasImplicitAlpha(db) ? 1f : st.clearA;
+                layoutHash = foldClearColor(layoutHash, c != null ? c[0] : st.clearR, c != null ? c[1] : st.clearG,
+                    c != null ? c[2] : st.clearB, c != null ? c[3] : alpha);
             }
         }
         final boolean proposedDepthClear;

@@ -2,7 +2,6 @@ package com.gtnewhorizons.angelica.sdlgpu.resource;
 
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
 import com.gtnewhorizons.angelica.sdlgpu.pipeline.Hashing;
-import org.lwjgl.opengl.GL30;
 import org.lwjgl.sdl.SDL_GPUColorTargetInfo;
 import org.lwjgl.sdl.SDL_GPUDepthStencilTargetInfo;
 
@@ -78,7 +77,8 @@ public final class FboState {
     }
 
     public boolean hasImplicitAlpha(int attachment) {
-        return attachment >= 0 && attachment < colorGlFormats.length && colorGlFormats[attachment] == GL30.GL_RGB16F;
+        return attachment >= 0 && attachment < colorGlFormats.length && colorTextures[attachment] != 0L
+            && PixelOps.hasImplicitAlpha(colorGlFormats[attachment], colorFormats[attachment]);
     }
 
     public void detachColor(int colorIdx) {

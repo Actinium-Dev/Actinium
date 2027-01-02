@@ -26,7 +26,6 @@ import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COMPAREOP_ALWAYS;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_COLORCOMPONENT_A;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_LOADOP_LOAD;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_STOREOP_STORE;
-import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_STENCILOP_REPLACE;
 import static org.lwjgl.sdl.SDLGPU.SDL_PushGPUFragmentUniformData;
 import static org.lwjgl.sdl.SDLGPU.SDL_SetGPUStencilReference;
@@ -58,7 +57,7 @@ public final class AttachmentClear {
     private final FrameManager frameManager;
     private final PipelineStore pipelineStore;
 
-    private final Target rgb16fTarget = new Target();
+    private final Target alphaTarget = new Target();
     private final Target fboTarget = new Target();
     private final Target fbo0Target = new Target();
 
@@ -85,7 +84,7 @@ public final class AttachmentClear {
         this.frameManager = frameManager;
         this.pipelineStore = pipelineStore;
         this.fullscreen = fullscreen;
-        rgb16fTarget.colorFormats = new int[]{SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT};
+        alphaTarget.colorFormats = new int[1];
         for (int i = 0; i <= MAX_COLOR_TARGETS; i++) {
             final int count = i;
             fragments[i] = fullscreen.fragment(FRAGMENT_SOURCE + " COLOR_TARGETS=" + count, count > 0 ? 16 : -1, () -> {
@@ -205,17 +204,19 @@ public final class AttachmentClear {
     }
 
     /** A native blit copies all four physical channels, including the source's alpha. */
-    public void restoreRgb16fAlpha(ContextState st, long texture, int level, int width, int height) {
-        final long pipeline = getOrCreatePipeline(rgb16fTarget, 1, false, false, 0, SDL_GPU_COLORCOMPONENT_A);
-        if (pipeline == 0) throw new IllegalStateException("Unable to restore implicit RGB16F alpha after a texture copy");
+    public void restoreAlpha(ContextState st, long texture, int format, int level, int levelWidth, int levelHeight,
+        int x, int y, int width, int height) {
+        alphaTarget.colorFormats[0] = format;
+        final long pipeline = getOrCreatePipeline(alphaTarget, 1, false, false, 0, SDL_GPU_COLORCOMPONENT_A);
+        if (pipeline == 0) throw new IllegalStateException("Unable to restore implicit RGB alpha after a texture copy");
         try (MemoryStack stack = stackPush()) {
             final SDL_GPUColorTargetInfo.Buffer target = SDL_GPUColorTargetInfo.calloc(1, stack);
             target.texture(texture).mip_level(level).load_op(SDL_GPU_LOADOP_LOAD).store_op(SDL_GPU_STOREOP_STORE);
             final long pass = frameManager.beginRenderPass(target, null);
             try {
                 SDL_BindGPUGraphicsPipeline(pass, pipeline);
-                FullscreenPass.setViewport(pass, st, width, height, 0f);
-                FullscreenPass.setScissor(pass, st, 0, 0, width, height);
+                FullscreenPass.setViewport(pass, st, levelWidth, levelHeight, 0f);
+                FullscreenPass.setScissor(pass, st, x, y, width, height);
                 SDL_PushGPUFragmentUniformData(frameManager.getCommandBuffer(), 0, stack.calloc(16).putFloat(12, 1f));
                 SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
                 st.lastPushedProgramFs = -1;

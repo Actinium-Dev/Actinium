@@ -15,10 +15,12 @@ import java.util.function.IntFunction;
 
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_SNORM;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16G16_UNORM;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R16_UNORM;
 import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
+import static org.lwjgl.sdl.SDLGPU.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_SNORM;
 
 /** Encodes client color components into the SDL texture layout. */
 final class ColorUpload {
@@ -68,7 +70,9 @@ final class ColorUpload {
         final boolean r11 = storage == SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT;
         final boolean float32 = storage == SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
         final boolean rgb9 = internalFormat == GL30.GL_RGB9_E5;
-        final boolean opaque = rgb9 || internalFormat == GL11.GL_RGB16 || internalFormat == GL30.GL_RGB16F || internalFormat == GL30.GL_RGB32F;
+        final boolean opaque = PixelOps.hasImplicitAlpha(internalFormat, storage);
+        final boolean snorm8 = storage == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_SNORM;
+        final boolean snorm16 = storage == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_SNORM;
         final int outputTexelBytes = PixelOps.sdlFormatTexelBytes(storage);
         final int pixelBytes = PixelOps.glPixelSize(format, type);
         final int alignment = store != null ? store.unpackAlignment : unorm8 ? 1 : 4;
@@ -98,9 +102,16 @@ final class ColorUpload {
                 for (int x = 0; x < width; x++, pixel += pixelBytes, destination += outputTexelBytes) {
                     if (unorm8) {
                         for (int c = 0; c < 4; c++) {
-                            final int index = channels[bgra ? BGRA[c] : c];
+                            final int index = opaque && c == 3 ? ONE : channels[bgra ? BGRA[c] : c];
                             final double value = component(input, pixel, type, index);
                             output.put(destination + c, (byte) Math.round(Math.max(0.0, Math.min(value, 1.0)) * 255.0));
+                        }
+                    } else if (snorm8 || snorm16) {
+                        for (int c = 0; c < 4; c++) {
+                            final int index = opaque && c == 3 ? ONE : channels[c];
+                            final double value = Math.clamp(component(input, pixel, type, index), -1.0, 1.0);
+                            if (snorm8) output.put(destination + c, (byte) Math.round(value * Byte.MAX_VALUE));
+                            else output.putShort(destination + c * Short.BYTES, (short) Math.round(value * Short.MAX_VALUE));
                         }
                     } else if (rgb10ui) {
                         for (int c = 0; c < 4; c++) {

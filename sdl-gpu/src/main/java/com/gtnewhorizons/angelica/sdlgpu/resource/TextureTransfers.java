@@ -5,6 +5,7 @@ import com.gtnewhorizons.angelica.sdlgpu.device.Device;
 import com.gtnewhorizons.angelica.sdlgpu.device.FenceWait;
 import com.gtnewhorizons.angelica.sdlgpu.device.Submits;
 import com.gtnewhorizons.angelica.sdlgpu.frame.FrameManager;
+import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
@@ -161,26 +162,32 @@ public final class TextureTransfers {
     }
 
     /** Initializes the extra alpha even in untouched mip levels and slices of a promoted RGB texture. */
-    static void initializeRgb16f(Device device, long texture, ResourceManager.TextureMeta meta) {
-        final int rowBytes = Math.multiplyExact(meta.width(), 8);
+    static void initializeRgbAlpha(Device device, long texture, ResourceManager.TextureMeta meta) {
+        final int texelBytes = PixelOps.sdlFormatTexelBytes(meta.sdlFormat());
+        final int rowBytes = Math.multiplyExact(meta.width(), texelBytes);
         final int rows = Math.max(1, Math.min(mipHeight(meta, 0), 65536 / rowBytes));
         final int bytes = Math.multiplyExact(rows, rowBytes);
         final long transfer = createTransfer(device, bytes, SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD);
         try (MemoryStack stack = MemoryStack.stackPush()) {
             final ByteBuffer stripe = SDL_MapGPUTransferBuffer(device.getDevice(), transfer, false, bytes);
-            if (stripe == null) throw failure("map RGB16F initialization buffer");
+            if (stripe == null) throw failure("map RGB initialization buffer");
             try {
-                MemoryUtilities.memSet(stripe, 0);
-                for (int i = 6; i < bytes; i += 8) stripe.putShort(i, (short) 0x3c00);
+                final ByteBuffer black = ColorUpload.convert(GL11.GL_RGB, GL11.GL_UNSIGNED_BYTE, meta.sdlFormat(),
+                    meta.glFormat(), stack.calloc(3), 1, 1, 1, false, null, null);
+                try {
+                    repeatTexel(stripe, black, texelBytes);
+                } finally {
+                    MemoryUtilities.memFree(black);
+                }
             } finally {
                 SDL_UnmapGPUTransferBuffer(device.getDevice(), transfer);
             }
             final long cb = SDL_AcquireGPUCommandBuffer(device.getDevice());
-            if (cb == 0L) throw failure("acquire RGB16F initialization command buffer");
+            if (cb == 0L) throw failure("acquire RGB initialization command buffer");
             final long pass = SDL_BeginGPUCopyPass(cb);
             if (pass == 0L) {
                 SDL_CancelGPUCommandBuffer(cb);
-                throw failure("begin RGB16F initialization copy pass");
+                throw failure("begin RGB initialization copy pass");
             }
             final SDL_GPUTextureTransferInfo src = SDL_GPUTextureTransferInfo.calloc(stack).transfer_buffer(transfer);
             final SDL_GPUTextureRegion dst = SDL_GPUTextureRegion.calloc(stack).texture(texture).d(1);
@@ -188,7 +195,7 @@ public final class TextureTransfers {
             for (int level = 0; level < meta.levels(); level++) {
                 final int height = mipHeight(meta, level);
                 final int width = PixelOps.mipLevelSize(meta.width(), level);
-                final int batchRows = Math.min(height, bytes / (width * 8));
+                final int batchRows = Math.min(height, bytes / (width * texelBytes));
                 dst.mip_level(level).w(width);
                 for (int z = 0; z < mipDepth(meta, level); z++) {
                     dst.layer(array ? z : 0).z(array ? 0 : z);
@@ -199,9 +206,20 @@ public final class TextureTransfers {
                 }
             }
             SDL_EndGPUCopyPass(pass);
-            if (!Submits.submit(cb)) throw failure("submit RGB16F initialization");
+            if (!Submits.submit(cb)) throw failure("submit RGB initialization");
         } finally {
             SDL_ReleaseGPUTransferBuffer(device.getDevice(), transfer);
+        }
+    }
+
+    /** Replicates the encoded pixel without converting it again for each texel in a transfer stripe. */
+    public static void repeatTexel(ByteBuffer stripe, ByteBuffer texel, int texelBytes) {
+        stripe.put(0, texel, texel.position(), texelBytes);
+        int filled = texelBytes;
+        while (filled < stripe.limit()) {
+            final int count = Math.min(filled, stripe.limit() - filled);
+            stripe.put(filled, stripe, 0, count);
+            filled += count;
         }
     }
 

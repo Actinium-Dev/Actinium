@@ -2550,7 +2550,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int glId = boundTextureFor(s(), GL11.GL_TEXTURE_2D);
         if (glId == 0) return null;
         final ResourceManager.TextureMeta meta = resourceManager.getTextureMeta(glId);
-        if (meta == null || level >= meta.levels() || meta.glFormat() == GL30.GL_RGB16F
+        if (meta == null || level >= meta.levels() || meta.hasImplicitAlpha()
             || meta.glFormat() == GL30.GL_RG16 || meta.glFormat() == GL33.GL_RGB10_A2UI) return null;
         final long texHandle = resourceManager.getTextureHandle(glId);
         if (texHandle == 0 || frameManager.getCommandBuffer() == 0) return null;
@@ -2777,11 +2777,11 @@ public class SDLGPURenderBackend extends RenderBackend {
             cs.pipeline.setDrawBuffers(null);
             cs.pipeline.setFboDebug(0);
             cs.pipeline.setDepthTargetFormat(resourceManager.getSwapchainDepthStencilFormat());
+            cs.pipeline.markOutputDirty();
         } else if (drawing != null) {
             fboClearTracker.updatePipelineCacheColorFormats(cs, drawing);
             cs.pipeline.setDepthTargetFormat(drawing.depthTexture != 0 ? drawing.depthFormat : 0);
         }
-        cs.pipeline.markOutputDirty();
     }
 
     private void makeColorTargets(FboState fbo) {
@@ -2816,10 +2816,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (colorIdx >= 0 && colorIdx < ContextState.MAX_COLOR_ATTACHMENTS) {
             if (texture == 0) {
                 fbo.detachColor(colorIdx);
-                if (drawTarget) {
-                    fboClearTracker.updatePipelineCacheColorFormats(cs, fbo);
-                    cs.pipeline.markOutputDirty();
-                }
+                if (drawTarget) fboClearTracker.updatePipelineCacheColorFormats(cs, fbo);
                 return;
             }
             final long handle = colorAttachmentHandle(texture, drawTarget);
@@ -2843,10 +2840,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             }
             fbo.colorAttachmentCount = Math.max(fbo.colorAttachmentCount, colorIdx + 1);
             fbo.cachedFormatsDirty = true;
-            if (drawTarget) {
-                fboClearTracker.updatePipelineCacheColorFormats(cs, fbo);
-                cs.pipeline.markOutputDirty();
-            }
+            if (drawTarget) fboClearTracker.updatePipelineCacheColorFormats(cs, fbo);
         } else if (attachment == GL30.GL_DEPTH_ATTACHMENT || attachment == GL30.GL_DEPTH_STENCIL_ATTACHMENT || attachment == GL30.GL_STENCIL_ATTACHMENT) {
             final boolean stencilOnly = attachment == GL30.GL_STENCIL_ATTACHMENT;
             if (texture == 0) {
@@ -2992,10 +2986,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final ContextState cs = s();
         fbo.targetsDirty = true;
         fbo.cachedFormatsDirty = true;
-        if (isBound) {
-            fboClearTracker.updatePipelineCacheColorFormats(cs, fbo);
-            cs.pipeline.markOutputDirty();
-        }
+        if (isBound) fboClearTracker.updatePipelineCacheColorFormats(cs, fbo);
     }
 
     @Override
@@ -5555,10 +5546,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         cs.boundFboId = savedFbo;
         if (savedFbo != 0 && savedFbo != framebuffer) {
             final FboState currentFbo = resourceManager.getFbo(savedFbo);
-            if (currentFbo != null) {
-                fboClearTracker.updatePipelineCacheColorFormats(cs, currentFbo);
-                cs.pipeline.markOutputDirty();
-            }
+            if (currentFbo != null) fboClearTracker.updatePipelineCacheColorFormats(cs, currentFbo);
         }
     }
 
@@ -5662,6 +5650,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int cdy = CopyRectClip.dstY(clip, sy, dy);
         resolveBlitClears(cs, srcTex, dstTex, dstMeta, dstLevel, cdx, cdy, cw, ch, allAspects);
         textureOps.copyTexture(srcTex, srcLevel, CopyRectClip.srcX(clip), CopyRectClip.srcY(clip), dstTex, dstLevel, cdx, cdy, cw, ch);
+        TextureOps.restoreCopiedAlpha(cs, attachmentClear, srcMeta, dstMeta, dstTex, dstLevel, cdx, cdy, cw, ch);
     }
 
     private void blitColorTarget(ContextState cs, ResourceManager.TextureMeta srcMeta, long srcTex, int srcLevel, int sx, int sy, int sw, int sh, long dstTex, int dstGlId, int dstLevel, int dx, int dy, int dw, int dh, int filter, int flipMode, boolean srcIsFbo0, boolean dstIsFbo0) {
@@ -5676,7 +5665,6 @@ public class SDLGPURenderBackend extends RenderBackend {
         if (srcTex == dstTex && srcLevel == dstLevel) return;
         if (direct) {
             copyClipped(cs, srcTex, srcMeta, srcLevel, sx, sy, dstTex, dstMeta, dstLevel, dx, dy, sw, sh, true);
-            TextureOps.restoreCopiedAlpha(cs, attachmentClear, srcMeta, dstMeta, dstTex, dstLevel);
             return;
         }
         final boolean flipH = (flipMode & SDL_FLIP_HORIZONTAL) != 0;
@@ -5696,7 +5684,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             return;
         resolveBlitClears(cs, srcTex, dstTex, dstMeta, dstLevel, r[4], r[5], r[6], r[7], true);
         textureOps.blitTexture(srcTex, srcLevel, r[0], r[1], r[2], r[3], dstTex, dstLevel, r[4], r[5], r[6], r[7], filter, flipMode);
-        TextureOps.restoreCopiedAlpha(cs, attachmentClear, srcMeta, dstMeta, dstTex, dstLevel);
+        TextureOps.restoreCopiedAlpha(cs, attachmentClear, srcMeta, dstMeta, dstTex, dstLevel, r[4], r[5], r[6], r[7]);
     }
 
     static boolean clipScaled(int[] r, int a, int limW, int limH, boolean flipH, boolean flipV) {
@@ -6623,8 +6611,7 @@ public class SDLGPURenderBackend extends RenderBackend {
             final int rows = Math.min(height, Math.max(1, 65536 / rowBytes));
             final ByteBuffer stripe = MemoryUtilities.memAlloc(Math.multiplyExact(rowBytes, rows));
             try {
-                for (int i = 0; i < stripe.capacity(); i++)
-                    stripe.put(i, converted.get(converted.position() + i % texelBytes));
+                TextureTransfers.repeatTexel(stripe, converted, texelBytes);
                 fboClearTracker.resolvePendingClearBeforeUpload(s(), resourceManager.getTextureHandle(texture), meta, level, x, y, width, height);
                 TextureTransfers.uploadRepeatedStripe(device, frameManager, resourceManager, texture, level,
                     x, y, z, width, height, depth, rows, stripe);
@@ -6872,7 +6859,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final int mipW = PixelOps.mipLevelSize(meta.width(), level);
         final int mipH = TextureTransfers.mipHeight(meta, level);
         final int mipD = TextureTransfers.mipDepth(meta, level);
-        if (TextureTransfers.layered(meta.glTarget()) || meta.glFormat() == GL30.GL_RGB16F || meta.glFormat() == GL30.GL_RG16) {
+        if (TextureTransfers.layered(meta.glTarget()) || meta.hasImplicitAlpha() || meta.glFormat() == GL30.GL_RG16) {
             clearTexSubImage(texture, level, 0, 0, 0, mipW, mipH, mipD, format, type, null);
             return;
         }
