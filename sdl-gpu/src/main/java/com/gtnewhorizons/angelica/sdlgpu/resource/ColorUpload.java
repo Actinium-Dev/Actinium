@@ -3,6 +3,7 @@ package com.gtnewhorizons.angelica.sdlgpu.resource;
 import com.gtnewhorizon.gtnhlib.bytebuf.MemoryUtilities;
 import com.gtnewhorizons.angelica.glsm.GLTypes;
 import com.gtnewhorizons.angelica.glsm.numeric.NumericBuffer;
+import com.gtnewhorizons.angelica.glsm.numeric.NumericKernels;
 import com.gtnewhorizons.angelica.sdlgpu.frame.ContextState;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -80,17 +81,30 @@ final class ColorUpload {
         final long imageOffset = volume && store != null ? Math.multiplyExact((long) store.unpackSkipImages, sliceBytes) : 0L;
         final long base = Math.addExact(source.position() + rowOffset, imageOffset);
         final int bytes = Math.multiplyExact(Math.multiplyExact(width, height), Math.multiplyExact(depth, outputTexelBytes));
-        if (bytes > 0 && Math.addExact(base, Math.addExact(Math.multiplyExact(depth - 1L, sliceBytes),
+        if (base < 0 || bytes > 0 && Math.addExact(base, Math.addExact(Math.multiplyExact(depth - 1L, sliceBytes),
             (height - 1L) * stride + (long) width * pixelBytes)) > source.limit())
             throw new IllegalArgumentException("Pixel unpack layout exceeds source buffer");
         final boolean swapped = store != null && store.unpackSwapBytes;
         final boolean copy = !opaque && !swapped && !rgb10ui && PixelPack.layoutMatches(storage, format, type);
         final int rowBytes = width * pixelBytes;
-        if (copy && base == source.position() && bytes == source.remaining()
-            && stride == rowBytes && (depth == 1 || imageHeight == height)) return source;
-        final ByteBuffer input = source.duplicate().order(swapped ? SWAPPED : NATIVE);
+        final boolean packed = stride == rowBytes && (depth == 1 || imageHeight == height);
+        if (copy && packed && base == source.position() && bytes == source.remaining()) return source;
         final ByteBuffer output = workspace == null ? MemoryUtilities.memAlloc(bytes) : workspace.apply(bytes).buffer();
         output.position(0).limit(bytes);
+        if (bytes == 0) return output;
+        if (copy && packed) {
+            // JVM Downgrader emulates absolute ByteBuffer.put with a byte loop.
+            NumericKernels.pixels().copyRows(source, Math.toIntExact(base), bytes, output, 0, bytes, 1);
+            return output;
+        }
+        if (copy) {
+            for (int z = 0; z < depth; z++) {
+                final int offset = Math.toIntExact(base + z * sliceBytes);
+                NumericKernels.pixels().copyRows(source, offset, stride, output, z * height * rowBytes, rowBytes, height);
+            }
+            return output;
+        }
+        final ByteBuffer input = source.duplicate().order(swapped ? SWAPPED : NATIVE);
         int destination = 0;
         for (int z = 0; z < depth; z++) {
             for (int y = 0; y < height; y++) {

@@ -695,13 +695,16 @@ class NativeBufferOrderTest {
         assertHalves(GREEN, BLUE);
     }
 
-    @Test
-    void indexedDrawsReadPrecedingIndexWrites() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void indexedDrawsReadCurrentIndicesWithSharedVertices(boolean switchBuffer) {
         colorBuffer(GREEN, GREEN, GREEN, BLACK, BLUE, BLUE, BLUE);
+        int second = switchBuffer ? store(EBO, words(4, 5, 6)) : 0;
         store(EBO, words(0, 1, 2));
         half(0);
         backend.drawElements(GL11.GL_TRIANGLES, 3, GL11.GL_UNSIGNED_INT, 0L);
-        backend.bufferSubData(EBO, 0, words(4, 5, 6));
+        if (switchBuffer) backend.bindBuffer(EBO, second);
+        else backend.bufferSubData(EBO, 0, words(4, 5, 6));
         half(WIDTH / 2);
         backend.drawElements(GL11.GL_TRIANGLES, 3, GL11.GL_UNSIGNED_INT, 0L);
         assertHalves(GREEN, BLUE);

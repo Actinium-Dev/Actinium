@@ -85,7 +85,7 @@ public final class SdlInstanceUploadBufferImpl implements InstanceUploadBuffer {
             || reservedFrame.frameNumber != reservedFrameNumber || reservedFrame.arenaMapped != reservedMapping) {
             throw new IllegalStateException("Instance transfer reservation changed before commit");
         }
-        resources.commitArenaUpload(reservedSourceOffset, bytes, gpuBuffer, offset, cycleNextWrite);
+        ResourceManager.commitStreamUpload(reservedFrame, reservedSourceOffset, bytes, gpuBuffer, reservedOffset, cycleNextWrite);
         contentsWritten.accept(bufferId);
         cycleNextWrite = false;
         clearReservation();
@@ -114,6 +114,8 @@ public final class SdlInstanceUploadBufferImpl implements InstanceUploadBuffer {
     @Override
     public void destroy() {
         clearReservation();
+        final FrameState frame = frames.frame();
+        if (frame.arena.pendingBuffer == gpuBuffer) ResourceManager.flushStreamUpload(frame);
         deleteBuffer.accept(bufferId);
     }
 

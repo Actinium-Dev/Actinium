@@ -4263,12 +4263,7 @@ public class SDLGPURenderBackend extends RenderBackend {
         final ContextState st = s();
         switch (target) {
             case GL15.GL_ARRAY_BUFFER -> st.boundArrayBuffer = buffer;
-            case GL15.GL_ELEMENT_ARRAY_BUFFER -> {
-                if (st.currentVao.elementBuffer != buffer) {
-                    st.currentVao.elementBuffer = buffer;
-                    st.bumpAttribStateGen();
-                }
-            }
+            case GL15.GL_ELEMENT_ARRAY_BUFFER -> st.currentVao.elementBuffer = buffer;
             case GL31.GL_UNIFORM_BUFFER -> st.boundUniformBuffer = buffer;
             case GL31.GL_TEXTURE_BUFFER -> st.boundTextureBuffer = buffer;
             case GL30.GL_PIXEL_UNPACK_BUFFER -> st.boundPixelUnpackBuffer = buffer;

@@ -11,6 +11,19 @@ public final class UploadArena {
     private int growTo = INITIAL_CAPACITY;
     private int offset;
     private int copyCount;
+    long pendingBuffer;
+    int pendingSource;
+    int pendingOffset;
+    int pendingBytes;
+
+    boolean extendStreamUpload(int source, int size, long buffer, int destination) {
+        if (pendingBuffer != buffer || pendingSource + pendingBytes != source || pendingOffset + pendingBytes != destination) {
+            return false;
+        }
+        pendingBytes += size;
+        copyCount--;
+        return true;
+    }
 
     public int reserve(int size) {
         if (size < 0) return -1;
@@ -32,7 +45,7 @@ public final class UploadArena {
         growTo = (int) Math.min(next, MAX_CAPACITY);
     }
 
-   public boolean applyGrow() {
+    public boolean applyGrow() {
         if (growTo > capacity) {
             capacity = growTo;
             return true;
@@ -41,6 +54,7 @@ public final class UploadArena {
     }
 
     public void reset() {
+        pendingBuffer = 0;
         offset = 0;
         copyCount = 0;
     }

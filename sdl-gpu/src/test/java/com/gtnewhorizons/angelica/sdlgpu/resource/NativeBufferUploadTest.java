@@ -118,16 +118,20 @@ class NativeBufferUploadTest {
     @Test
     void instanceWrapKeepsTheStorageReferencedByEarlierGpuCommands() {
         final int stride = CubeInstancedAttribs.STRIDE;
-        final int bytes = stride * 3;
+        final int bytes = stride * 6;
         final SdlInstanceUploadBufferImpl stream = instanceStream(bytes);
         final int capturedId = resources.genBuffer();
         final long captured = resources.createBuffer(capturedId, SDL_GPU_BUFFERUSAGE_VERTEX, bytes);
         try {
             frames.beginFrame();
             frames.frame().swapchainUnavailable = true;
-            final long initial = stream.reserve(bytes, stride);
-            writePattern(stream.address(initial), bytes, 31);
-            stream.commit(initial, bytes);
+            final int[] offsets = new int[5];
+            for (int i = 0; i < offsets.length; i++) {
+                offsets[i] = (int) stream.reserve(stride, i == 3 ? 4 * stride : stride);
+                writePattern(stream.address(offsets[i]), stride, 31 + i);
+                stream.commit(offsets[i], stride);
+            }
+            final int copiesBeforeWrap = frames.frame().arena.copyCount();
             final int oldEpoch = stream.getEpoch();
             final long gpuBuffer = resources.getBufferHandle(stream.getBufferId());
             try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -141,10 +145,11 @@ class NativeBufferUploadTest {
             stream.commit(wrapped, bytes);
             resources.flushUploadArena();
             frames.endFrame();
+            assertEquals(3, copiesBeforeWrap, "One cycle and two runs separated by an alignment gap");
             final ByteBuffer beforeWrap = download(captured, bytes);
             final ByteBuffer afterWrap = download(gpuBuffer, bytes);
             try {
-                assertPattern(beforeWrap, 0, bytes, 31);
+                for (int i = 0; i < offsets.length; i++) assertPattern(beforeWrap, offsets[i], stride, 31 + i);
                 assertPattern(afterWrap, 0, bytes, 127);
             } finally {
                 MemoryUtilities.memFree(beforeWrap);

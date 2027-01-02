@@ -2221,7 +2221,9 @@ public final class ResourceManager {
         final FrameManager.FrameState f = frameManager.frame();
         f.arenaMapped.position(at);
         copyMappedFromData(f.arenaMapped, data, size, COPY_CALLSITE_ARENA);
-        commitArenaUpload(at, size, dstHandle, dstOffset, cycle);
+        flushStreamUpload(f);
+        f.arenaWrites.add(dstHandle);
+        recordArenaUpload(f, at, size, dstHandle, (int) dstOffset, cycle);
         return true;
     }
 
@@ -2243,19 +2245,39 @@ public final class ResourceManager {
         return at;
     }
 
-    /** Records a previously filled arena range in the arena's existing upload command buffer. */
-    public void commitArenaUpload(int at, int size, long dstHandle, long dstOffset, boolean cycle) {
-        final FrameManager.FrameState f = frameManager.frame();
+    static void commitStreamUpload(FrameManager.FrameState f, int at, int size, long dstHandle, int dstOffset, boolean cycle) {
+        final UploadArena arena = f.arena;
+        if (!cycle && arena.extendStreamUpload(at, size, dstHandle, dstOffset)) return;
+        flushStreamUpload(f);
+        f.arenaWrites.add(dstHandle);
+        if (cycle) {
+            // SDL selects the new allocation here, before subsequent draws bind the buffer.
+            recordArenaUpload(f, at, size, dstHandle, dstOffset, true);
+            return;
+        }
+        arena.pendingBuffer = dstHandle;
+        arena.pendingSource = at;
+        arena.pendingOffset = dstOffset;
+        arena.pendingBytes = size;
+    }
+
+    static void flushStreamUpload(FrameManager.FrameState f) {
+        final UploadArena arena = f.arena;
+        if (arena.pendingBuffer == 0) return;
+        recordArenaUpload(f, arena.pendingSource, arena.pendingBytes, arena.pendingBuffer, arena.pendingOffset, false);
+        arena.pendingBuffer = 0;
+    }
+
+    private static void recordArenaUpload(FrameManager.FrameState f, int at, int size, long dstHandle, int dstOffset, boolean cycle) {
         try (var stack = stackPush()) {
             final SDL_GPUTransferBufferLocation src = SDL_GPUTransferBufferLocation.calloc(stack)
                 .transfer_buffer(f.arenaXfer)
                 .offset(at);
             final SDL_GPUBufferRegion dst = SDL_GPUBufferRegion.calloc(stack)
                 .buffer(dstHandle)
-                .offset((int) dstOffset)
+                .offset(dstOffset)
                 .size(size);
             SDL_UploadToGPUBuffer(f.arenaCopyPass, src, dst, cycle);
-            f.arenaWrites.add(dstHandle);
         }
     }
 
@@ -2306,10 +2328,8 @@ public final class ResourceManager {
     }
 
     public void flushUploadArena(FrameManager.FrameState f) {
-        if (f.arenaMapped != null) {
-            SDL_UnmapGPUTransferBuffer(device.getDevice(), f.arenaXfer);
-            f.arenaMapped = null;
-        }
+        flushStreamUpload(f);
+        unmapArena(f);
         if (f.arenaCopyPass != 0) {
             SDL_EndGPUCopyPass(f.arenaCopyPass);
             f.arenaCopyPass = 0;
