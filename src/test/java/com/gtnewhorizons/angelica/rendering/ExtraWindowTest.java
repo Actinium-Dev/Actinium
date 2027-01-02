@@ -5,10 +5,12 @@ import com.gtnewhorizons.angelica.gpu.display.SdlWindowState;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.MockMakers;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.withSettings;
 
 class ExtraWindowTest {
 
@@ -41,10 +43,11 @@ class ExtraWindowTest {
 
     @Test
     void shutdownClosesEveryOpenWindow() {
-        final WindowOutput first = mock(WindowOutput.class);
-        final WindowOutput second = mock(WindowOutput.class);
+        final WindowOutput first = mock(WindowOutput.class, withSettings().mockMaker(MockMakers.PROXY));
+        final WindowOutput second = mock(WindowOutput.class, withSettings().mockMaker(MockMakers.PROXY));
         new ExtraWindow(mock(SdlWindowState.class), first);
         new ExtraWindow(mock(SdlWindowState.class), second);
+        ExtraWindow.closeAll();
         ExtraWindow.closeAll();
         verify(first).close();
         verify(second).close();
