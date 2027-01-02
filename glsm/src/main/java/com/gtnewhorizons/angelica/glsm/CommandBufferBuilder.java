@@ -4,8 +4,6 @@ import com.gtnewhorizons.angelica.glsm.recording.AccumulatedDraw;
 import com.gtnewhorizons.angelica.glsm.recording.CommandBuffer;
 import com.gtnewhorizons.angelica.glsm.recording.CommandBufferProcessor;
 
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-
 import java.util.List;
 
 /**
@@ -16,44 +14,28 @@ public final class CommandBufferBuilder {
 
     private CommandBufferBuilder() {}
 
-    /**
-     * Build commands with transform collapsing optimization.
-     * Accumulates MODELVIEW transforms and emits MultMatrix at barriers (draws, CallList).
-     * Uses mergedRanges where consecutive same-transform draws are combined.
-     */
+    /** Each draw's command index counts the raw commands that precede it. */
     public static void buildFromRawBuffer(
             CommandBuffer rawBuffer,
             List<AccumulatedDraw> accumulatedDraws,
             CommandBuffer finalBuffer) {
 
-        final var drawCount = accumulatedDraws.size();
-        final Object[] drawArray = accumulatedDraws instanceof ObjectArrayList<AccumulatedDraw> list
-            ? list.elements() : null;
         rawBuffer.resetRead();
         int cmdIndex = 0;
-        int rangeIndex = 0;
-
-        AccumulatedDraw draw;
-        while (rawBuffer.hasRemaining()) {
-            CommandBufferProcessor.copyCommand(rawBuffer, finalBuffer);
-
-            while (rangeIndex < drawCount && (draw = (drawArray == null ? accumulatedDraws.get(rangeIndex) : (AccumulatedDraw) drawArray[rangeIndex])).commandIndex == cmdIndex) {
-                emitDrawRangeToBuffer(draw, finalBuffer, rangeIndex);
-                rangeIndex++;
+        for (int rangeIndex = 0; rangeIndex < accumulatedDraws.size(); rangeIndex++) {
+            final AccumulatedDraw draw = accumulatedDraws.get(rangeIndex);
+            while (cmdIndex < draw.commandIndex && rawBuffer.hasRemaining()) {
+                CommandBufferProcessor.copyCommand(rawBuffer, finalBuffer);
+                cmdIndex++;
             }
-
-            cmdIndex++;
+            emitDrawRangeToBuffer(draw, finalBuffer, rangeIndex);
         }
 
-        while (rangeIndex < drawCount) {
-            emitDrawRangeToBuffer((drawArray == null ? accumulatedDraws.get(rangeIndex) : (AccumulatedDraw) drawArray[rangeIndex]), finalBuffer, rangeIndex);
-            rangeIndex++;
+        while (rawBuffer.hasRemaining()) {
+            CommandBufferProcessor.copyCommand(rawBuffer, finalBuffer);
         }
     }
 
-    /**
-     * Emit a draw range to the output buffer, with transform if needed.
-     */
     private static void emitDrawRangeToBuffer(
             AccumulatedDraw draw,
             CommandBuffer out,
